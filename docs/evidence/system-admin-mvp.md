@@ -54,3 +54,9 @@
 正式镜像分别由[候选构建](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/46580166791)和[恢复构建](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/46580161048)导出。两套原始归档与对应 OCI digest、Git 来源、82 条 SQL 摘要均已核对。候选镜像 47 项应用静态资源与双视口验收字节一致。
 
 隔离环境从实际旧版 `9404d66` 的 81 条注册记录开始。旧服务进入写隔离后，在 PostgreSQL 17 上执行 0082，原 81 条的摘要和应用时间逐项相等。正常候选的 API 和 Web 通过探针；随后对新候选启动注入错误端口，实测进程退出。恢复版 `1940ae1` 在写隔离下恢复服务，解除隔离后原会话创建线索返回 201、按 ID 读回 200。已发编号和计数器、配置生效指针和版本、角色和授权、既有审计与会话逐项对账通过；仅新增预期的线索、审计和事件各一条。六步受控前滚演练原件通过正式校验，发布批准仅含 `0082_tenant_setting_publish_receipt.sql`。[原始演练报告](../../release-materials/compatible-recovery/69d811509beae7d01bd7dc6a3d8dd0bbfa66476b/report.json)
+
+### 正式发布回执
+
+生产发布编号为 `46583845793`，由固定控制提交 `2b8c1385d199529b3fba64ea4092dd84b1da08a2` 发起，业务版本为 `69d811509beae7d01bd7dc6a3d8dd0bbfa66476b`。正式运行重新构建不可变镜像，采用部署任务收到的制品核对实际运行版本。恢复镜像及 0082 批准绑定于同一份已复核报告。[正式发布与原始回执](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/46583845793) · [发布材料 PR #68](https://github.com/ivanzhao299/kingturf-bessiness-os/pull/68)
+
+运行详情中的 `migration-evidence` 记录生产迁移执行与最终注册表；`approved-application-image-bundle` 提供正式 OCI 原件及 SHA-256；`application-recovery-evidence` 提供部署、运行身份及后验探针。治理权限、双租户和真实写入结果来自上文的隔离合成库。
