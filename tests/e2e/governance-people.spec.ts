@@ -70,6 +70,37 @@ for (const width of [1440, 390]) {
     await expect(access.getByTestId('kt-identity-action-provision')).toBeVisible();
     await expect(access.getByTestId('kt-identity-action-state')).toHaveCount(0);
   });
+  test(`second tenant directory reader at ${String(width)}px`, async ({ page }) => {
+    expect(new URL(process.env.KINGTURF_BASE_URL ?? '').hostname).toBe('127.0.0.1');
+    const password = process.env.KINGTURF_GOV_OTHER;
+    if (!password) throw new Error('Synthetic second tenant required');
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.goto('/');
+    await page.getByPlaceholder('账号').fill('gov.other');
+    await page.getByPlaceholder('密码').fill(password);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+    await expect(page.getByPlaceholder('密码')).toHaveCount(0);
+    for (const [route, id, name, own, empty] of [
+      ['organization', 'kt-org-page', '员工查询', 'OTHER-TENANT-051', '该组织暂无员工'],
+      ['identity', 'kt-identity-page', '账号查询', 'other-tenant-051', '暂无用户档案'],
+    ] as const) {
+      await page.goto('/#/governance/' + route);
+      const host = page.getByTestId(id);
+      const input = host.getByRole('searchbox', { name });
+      await input.fill(own);
+      await host.getByRole('button', { name: '查询', exact: true }).click();
+      const record = host.locator('tbody tr').first();
+      await expect(record).toContainText('异租户验收员工');
+      await record
+        .getByRole('button', { name: route === 'organization' ? '员工详情' : '访问详情' })
+        .click();
+      await expect(page.getByRole('dialog')).toContainText('异租户验收员工');
+      await page.getByRole('button', { name: '关闭详情' }).click();
+      await input.fill('GOV-051');
+      await host.getByRole('button', { name: '查询', exact: true }).click();
+      await expect(host.getByText(empty)).toBeVisible();
+    }
+  });
   test(`employee reader at ${String(width)}px`, async ({ page }) => {
     expect(new URL(process.env.KINGTURF_BASE_URL ?? '').hostname).toBe('127.0.0.1');
     const password = process.env.KINGTURF_APPROVER_PASSWORD;

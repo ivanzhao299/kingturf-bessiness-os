@@ -2,7 +2,7 @@ BEGIN;
 DO $$ BEGIN
   IF current_database() <> 'kingturf_test_gov_mvp' THEN RAISE EXCEPTION 'dedicated governance fixture required'; END IF;
 END $$;
-WITH company AS (SELECT company_id id FROM employees ORDER BY created_at LIMIT 1)
+WITH company AS (SELECT e.company_id id FROM employees e JOIN identities i ON i.employee_id=e.id WHERE i.login_name='admin')
 INSERT INTO organizations(owner_organization_id,parent_id,code,name,organization_type)
  SELECT company.id,company.id,'GOV-DEPT-'||n,'验收部门'||n,'DEPARTMENT'
  FROM company,generate_series(1,51) n;
@@ -15,7 +15,7 @@ INSERT INTO identities(employee_id,login_name)
 INSERT INTO employee_role_assignments(employee_id,role_id)
  SELECT e.id,r.id FROM employees e JOIN LATERAL (SELECT id FROM roles WHERE organization_id=e.company_id AND deleted_at IS NULL ORDER BY code LIMIT 1) r ON true WHERE e.employee_number='GOV-106';
 WITH company AS (
- INSERT INTO organizations(code,name,organization_type) VALUES('GOV-OTHER-COMPANY','合成第二租户','COMPANY') RETURNING id
+ SELECT id FROM organizations WHERE code='GOV-OTHER-COMPANY' AND organization_type='COMPANY'
 ), department AS (
  INSERT INTO organizations(owner_organization_id,parent_id,code,name,organization_type)
  SELECT id,id,'OTHER-DEPT','异租户部门','DEPARTMENT' FROM company RETURNING owner_organization_id,id

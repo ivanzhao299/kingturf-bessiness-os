@@ -72,6 +72,16 @@ export async function bootstrapAccounts(connectionString) {
             [accounts[key].login],
           );
       }
+      const secondCompany = randomUUID();
+      await database.query(
+        "INSERT INTO organizations(id,code,name,organization_type) VALUES($1,'GOV-OTHER-COMPANY','合成第二租户','COMPANY')",
+        [secondCompany],
+      );
+      accounts.other = await seedUser(database, hasher, secondCompany, {
+        login: 'gov.other',
+        displayName: '第二租户目录只读',
+        permissions: ['employee:read', 'identity:read'],
+      });
     }
     return { companyId, accounts };
   } finally {
