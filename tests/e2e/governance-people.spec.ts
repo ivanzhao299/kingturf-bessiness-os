@@ -15,6 +15,9 @@ for (const width of [1440, 390]) {
     const org = page.getByTestId('kt-org-page');
     const table = org.locator('tbody tr');
     await expect(table).toHaveCount(25);
+    await org.getByRole('searchbox', { name: '员工查询' }).fill('OTHER-TENANT-051');
+    await org.getByRole('button', { name: '查询', exact: true }).click();
+    await expect(org.getByText('该组织暂无员工')).toBeVisible();
     await org.getByRole('searchbox', { name: '员工查询' }).fill('GOV-');
     await org.getByRole('button', { name: '查询', exact: true }).click();
     await org.getByLabel('排序').selectOption('number');
@@ -48,6 +51,9 @@ for (const width of [1440, 390]) {
     await page.goto('/#/governance/identity');
     const access = page.getByTestId('kt-identity-page');
     await expect(access.locator('tbody tr')).toHaveCount(25);
+    await access.getByRole('searchbox', { name: '账号查询' }).fill('other-tenant-051');
+    await access.getByRole('button', { name: '查询', exact: true }).click();
+    await expect(access.getByText('暂无用户档案')).toBeVisible();
     await access.getByRole('searchbox', { name: '账号查询' }).fill('GOV-');
     await access.getByRole('button', { name: '查询', exact: true }).click();
     await access.getByLabel('排序').selectOption('number');

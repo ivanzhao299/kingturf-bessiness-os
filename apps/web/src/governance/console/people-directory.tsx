@@ -104,9 +104,12 @@ export function DirectoryToolbar({
             }}
           />
         </label>
-        <button type="submit">查询</button>
+        <button class="secondary compact" type="submit">
+          查询
+        </button>
       </form>
       <button
+        class="secondary compact"
         type="button"
         onClick={() => {
           d.draft.value = '';
@@ -174,6 +177,7 @@ export function DirectoryToolbar({
         </select>
       </label>
       <button
+        class="secondary compact"
         type="button"
         disabled={d.busy.value || d.cursors.value.length === 1}
         onClick={d.previous}
@@ -184,6 +188,7 @@ export function DirectoryToolbar({
         第 {d.cursors.value.length} 页 · {d.page.value.items.length} 条
       </span>
       <button
+        class="secondary compact"
         type="button"
         disabled={d.busy.value || !d.page.value.nextCursor}
         data-testid="kt-directory-next"
@@ -195,6 +200,7 @@ export function DirectoryToolbar({
         <span role="alert">
           {d.error.value}{' '}
           <button
+            class="secondary compact"
             type="button"
             onClick={() => {
               void d.retry();

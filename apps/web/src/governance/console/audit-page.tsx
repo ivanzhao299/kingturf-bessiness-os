@@ -140,6 +140,7 @@ const AuditToolbar = (props: ToolbarProps) => (
     </button>
     <div class="console-view-switch" role="group" aria-label="日志视图">
       <button
+        class="secondary compact"
         type="button"
         aria-pressed={props.view === 'timeline' ? 'true' : 'false'}
         data-testid="kt-audit-view-timeline"
@@ -150,6 +151,7 @@ const AuditToolbar = (props: ToolbarProps) => (
         时间线
       </button>
       <button
+        class="secondary compact"
         type="button"
         aria-pressed={props.view === 'table' ? 'true' : 'false'}
         data-testid="kt-audit-view-table"
@@ -382,6 +384,7 @@ export function AuditConsolePage(ports: ConsolePorts) {
                 field: () => '',
                 render: (row) => (
                   <button
+                    class="secondary compact"
                     type="button"
                     onClick={() => {
                       void openDetail(row);
@@ -428,6 +431,7 @@ export function AuditConsolePage(ports: ConsolePorts) {
               <p role="alert">
                 {detailError.value}{' '}
                 <button
+                  class="secondary compact"
                   type="button"
                   onClick={() => {
                     if (detail.value) void openDetail(detail.value);

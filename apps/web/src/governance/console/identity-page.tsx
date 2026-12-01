@@ -361,6 +361,7 @@ function RoleDirectory({
             field: () => '角色权限',
             render: (row) => (
               <button
+                class="secondary compact"
                 type="button"
                 onClick={() => {
                   setSelected(row);
@@ -559,6 +560,7 @@ export function IdentityConsolePage(ports: ConsolePorts) {
         <nav class="action-bar" aria-label="访问管理目录">
           {mayReadProfiles && (
             <button
+              class="secondary compact"
               type="button"
               aria-pressed={!roleTab.value}
               onClick={() => {
@@ -569,6 +571,7 @@ export function IdentityConsolePage(ports: ConsolePorts) {
             </button>
           )}
           <button
+            class="secondary compact"
             type="button"
             aria-pressed={roleTab.value}
             onClick={() => {

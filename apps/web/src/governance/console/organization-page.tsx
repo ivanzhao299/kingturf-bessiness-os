@@ -284,6 +284,7 @@ const OrgView = (state: OrgState) => {
             </dl>
             {state.mayUpdate && (
               <button
+                class="secondary compact"
                 type="button"
                 onClick={() => {
                   if (state.detail) state.openUpdate(state.detail);

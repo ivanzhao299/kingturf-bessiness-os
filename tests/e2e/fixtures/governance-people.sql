@@ -14,6 +14,16 @@ INSERT INTO identities(employee_id,login_name)
  SELECT id,lower(employee_number) FROM employees WHERE employee_number LIKE 'GOV-%' AND substring(employee_number from 5)::int<=105;
 INSERT INTO employee_role_assignments(employee_id,role_id)
  SELECT e.id,r.id FROM employees e JOIN LATERAL (SELECT id FROM roles WHERE organization_id=e.company_id AND deleted_at IS NULL ORDER BY code LIMIT 1) r ON true WHERE e.employee_number='GOV-106';
+WITH company AS (
+ INSERT INTO organizations(code,name,organization_type) VALUES('GOV-OTHER-COMPANY','合成第二租户','COMPANY') RETURNING id
+), department AS (
+ INSERT INTO organizations(owner_organization_id,parent_id,code,name,organization_type)
+ SELECT id,id,'OTHER-DEPT','异租户部门','DEPARTMENT' FROM company RETURNING owner_organization_id,id
+), employee AS (
+ INSERT INTO employees(company_id,organization_id,employee_number,display_name,normalized_email)
+ SELECT owner_organization_id,id,'OTHER-TENANT-051','异租户验收员工','other-051@example.invalid' FROM department RETURNING id
+)
+INSERT INTO identities(employee_id,login_name) SELECT id,'other-tenant-051' FROM employee;
 COMMIT;
 DO $$
 BEGIN

@@ -115,9 +115,7 @@ def advance_image_evidence(root, bundle, approval, identities):
 
 def checked_manifest(bundle, approval):
     expected = json.loads((bundle / 'migrations.json').read_bytes())
-    # Migration count must track each migration batch; keep in sync with
-    # prepare_release_bundle.sh (bumped 77->81 with the final 0078-0081 migration set).
-    images.require(hashlib.sha256((bundle / 'migrations.json').read_bytes()).hexdigest() == approval['migration_manifest_sha256'] and len(expected) == 81, 'Candidate migration manifest binding invalid')
+    images.require(hashlib.sha256((bundle / 'migrations.json').read_bytes()).hexdigest() == approval['migration_manifest_sha256'] and isinstance(expected, dict) and images.complete_migration_set(expected) and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in expected.values()), 'Candidate migration manifest binding invalid')
     return expected
 
 

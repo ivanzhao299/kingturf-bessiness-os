@@ -83,6 +83,7 @@ const TimelineItem = ({
       </span>
       {onOpen && (
         <button
+          class="secondary compact"
           type="button"
           onClick={() => {
             onOpen(row);

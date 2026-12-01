@@ -44,6 +44,7 @@ const PAGE_BY_ROUTE: Readonly<Record<string, (ports: ConsolePorts) => preact.Com
           </dl>
         )}
         <button
+          class="secondary compact"
           type="button"
           onClick={() => {
             void refresh();

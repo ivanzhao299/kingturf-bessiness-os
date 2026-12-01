@@ -503,3 +503,8 @@ a.metric:focus-visible {
 .governance-object-actions {
   margin-block: 0.5rem;
 }
+
+.action-bar[aria-label='访问管理目录'] button[aria-pressed='true'] {
+  background: var(--kt-primary);
+  color: var(--kt-color-surface);
+}

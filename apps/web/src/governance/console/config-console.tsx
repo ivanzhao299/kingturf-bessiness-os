@@ -293,10 +293,10 @@ function createTable(path: string, ports: ConsolePorts) {
       if (request === generation) busy.value = false;
     }
   }
+  const environment: { location?: Pick<Location, 'hash'> } = globalThis;
   if (
     path === '/api/v1/notifications' &&
-    typeof globalThis.location !== 'undefined' &&
-    globalThis.location.hash === '#/governance/notifications?unread=true'
+    environment.location?.hash === '#/governance/notifications?unread=true'
   ) {
     unread.value = true;
     rows.value = [];
@@ -361,11 +361,14 @@ function ConfigTable({
               仅未读
             </label>
           )}
-          <button type="submit">查询</button>
+          <button class="secondary compact" type="submit">
+            查询
+          </button>
         </form>
       )}
       {table.error.value && (
         <button
+          class="secondary compact"
           type="button"
           onClick={() => {
             void table.retry();
@@ -454,6 +457,7 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
                 <p role="alert">
                   {detailError.value}{' '}
                   <button
+                    class="secondary compact"
                     type="button"
                     onClick={() => {
                       void openRow(selected);
@@ -480,6 +484,7 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
               )}
               {spec.route === 'governance/notifications' && (
                 <button
+                  class="secondary compact"
                   type="button"
                   onClick={() => {
                     void markNotification(selected);
