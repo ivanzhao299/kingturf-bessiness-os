@@ -137,7 +137,11 @@ describe('profiles inline contract', () => {
     const response = await f.dispatch('GET', profilesPath);
     expect(response.statusCode).toBe(200);
     // permittedDto always keeps `id`; displayName is not in the grant's allowlist.
-    expect(response.body).toEqual({ items: [{ id: 'fixed-profile' }], nextCursor: null });
+    expect(response.body).toEqual({
+      items: [{ id: 'fixed-profile' }],
+      readableFields: ['displayName'],
+      nextCursor: null,
+    });
   });
   it.each(['identity:read', 'authorization:read'] as const)(
     'honors the selected %s grant',
@@ -149,6 +153,7 @@ describe('profiles inline contract', () => {
       });
       expect((await f.dispatch('GET', profilesPath)).body).toEqual({
         items: [{ displayName: 'Test' }],
+        readableFields: ['displayName'],
         nextCursor: null,
       });
     },
@@ -221,7 +226,7 @@ describe('identity state inline validation and field permission contract', () =>
   it.each(['identity:manage', 'authorization:manage'] as const)(
     'checks each requested field on %s before booleans',
     async (capability) => {
-      const f = fixture([[capability, { scopes: ['SELF'], fields: ['active'] }]]);
+      const f = fixture([[capability, { scopes: ['COMPANY'], fields: ['active'] }]]);
       expect(
         await f.dispatch('PATCH', statePath, { active: true, revokeSessions: 'invalid' }),
       ).toEqual(fieldDenied);
@@ -250,7 +255,7 @@ describe('identity state inline validation and field permission contract', () =>
   );
   it('does not retry fallback after preferred field denial', async () => {
     const f = fixture([
-      ['identity:manage', { scopes: ['SELF'], fields: ['active'] }],
+      ['identity:manage', { scopes: ['COMPANY'], fields: ['active'] }],
       ['authorization:manage', grant],
     ]);
     expect(await f.dispatch('PATCH', statePath, { active: true, revokeSessions: true })).toEqual(
@@ -259,7 +264,7 @@ describe('identity state inline validation and field permission contract', () =>
     expect(f.setIdentityActive).not.toHaveBeenCalled();
   });
   it('requires active field authorization independently of revokeSessions', async () => {
-    const f = fixture([['identity:manage', { scopes: ['SELF'], fields: ['revokeSessions'] }]]);
+    const f = fixture([['identity:manage', { scopes: ['COMPANY'], fields: ['revokeSessions'] }]]);
     expect(await f.dispatch('PATCH', statePath, { active: true, revokeSessions: false })).toEqual(
       fieldDenied,
     );
@@ -304,7 +309,7 @@ describe('identity state successful calls and global boundaries', () => {
   );
   it('allows both explicitly requested fields when granted', async () => {
     const f = fixture([
-      ['identity:manage', { scopes: ['SELF'], fields: ['active', 'revokeSessions'] }],
+      ['identity:manage', { scopes: ['COMPANY'], fields: ['active', 'revokeSessions'] }],
     ]);
     expect(
       (await f.dispatch('PATCH', statePath, { active: true, revokeSessions: false })).statusCode,

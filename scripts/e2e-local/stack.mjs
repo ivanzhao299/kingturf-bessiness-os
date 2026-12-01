@@ -422,6 +422,8 @@ export async function runPlaywright(context, credentials, options = {}, args = [
     KINGTURF_BASE_URL: `http://127.0.0.1:${context.webPort}`,
     KINGTURF_ADMIN_LOGIN: credentials.admin.login,
     KINGTURF_ADMIN_PASSWORD: credentials.admin.password,
+    KINGTURF_APPROVER_LOGIN: credentials.approver.login,
+    KINGTURF_APPROVER_PASSWORD: credentials.approver.password,
     E2E_LOCAL_RESULTS: join(context.out, 'results'),
   };
   const played = await docker(

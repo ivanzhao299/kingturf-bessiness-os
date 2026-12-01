@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChild } from 'preact';
 
 /** 抽屉尺寸：default 为既有宽度；wide 用于内容本来就多的详情（资质、报价历史、对比表）。 */
@@ -41,7 +41,7 @@ export const DetailDrawer = (props: DetailDrawerProps) => {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [titleId] = useState(() => `drawer-title-${String(++drawerTitleSeq)}`);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const doc = globalThis.document;
     const previous = doc.activeElement as unknown as Focusable | null;
     const focusables = focusableIn(dialogRef.current);

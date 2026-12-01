@@ -4,9 +4,9 @@ import {
   type AuthorizationRepository,
 } from '@kingturf/domain';
 import type { ApiResponse } from '../app.ts';
-import { authorizeOneOf, permittedDto } from '../app-values.ts';
+import { permittedDto, version } from '../app-values.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
-import { parsePageFilter } from '../pagination.ts';
+import { peopleFilter, authorizeIdentityManagement } from '../people-filter.ts';
 
 type IdentityAccessContext = Readonly<{
   repository: AuthorizationRepository | undefined;
@@ -25,6 +25,7 @@ type IdentityStateInput =
       kind: 'ready';
       identityId: string;
       active: boolean;
+      expectedVersion?: number;
       revokeSessions: boolean;
       setIdentityActive: NonNullable<AuthorizationRepository['setIdentityActive']>;
     }>;
@@ -47,9 +48,10 @@ export function identityAccessRoutes(context: IdentityAccessContext): readonly R
         const repository = context.repository;
         if (!repository?.listUserAccessProfiles)
           return context.unavailable('User access profile repository is unavailable');
+        const filter = peopleFilter(request.query, true, grant.fields);
         const page = await repository.listUserAccessProfiles(
           context.authorization.actor.companyId,
-          parsePageFilter(request.query),
+          filter,
         );
         // A2-F2: profiles honor the identity:read field allowlist — a narrow grant
         // sees only the projected intersection instead of the full identity
@@ -58,7 +60,11 @@ export function identityAccessRoutes(context: IdentityAccessContext): readonly R
         if (!fields) return { statusCode: 200, body: page };
         return {
           statusCode: 200,
-          body: { ...page, items: page.items.map((item) => permittedDto(item, fields)) },
+          body: {
+            ...page,
+            readableFields: fields,
+            items: page.items.map((item) => permittedDto(item, fields)),
+          },
         };
       },
     }),
@@ -70,12 +76,10 @@ export function identityAccessRoutes(context: IdentityAccessContext): readonly R
       },
       validate: (request, match): IdentityStateInput => {
         const body = p.objectBody(request.body);
-        p.allow(body, ['active', 'revokeSessions']);
-        authorizeOneOf(
+        p.allow(body, ['active', 'revokeSessions', 'expectedVersion']);
+        authorizeIdentityManagement(
           context.authorization,
-          'identity:manage',
-          'authorization:manage',
-          Object.keys(body),
+          Object.keys(body).filter((key) => key !== 'expectedVersion'),
         );
         if (
           typeof body.active !== 'boolean' ||
@@ -93,6 +97,9 @@ export function identityAccessRoutes(context: IdentityAccessContext): readonly R
           kind: 'ready',
           identityId: p.uuid(match.params[0], 'identityId'),
           active: body.active,
+          ...(body.expectedVersion === undefined
+            ? {}
+            : { expectedVersion: version(body.expectedVersion) }),
           revokeSessions: body.revokeSessions === true,
           // Capture the available method with its original repository receiver.
           setIdentityActive: repository.setIdentityActive.bind(repository),
@@ -106,6 +113,7 @@ export function identityAccessRoutes(context: IdentityAccessContext): readonly R
           input.revokeSessions,
           context.authorization.actor,
           context.correlationId,
+          ...(input.expectedVersion === undefined ? [] : [input.expectedVersion]),
         );
         return { statusCode: 204, body: {} };
       },

@@ -148,10 +148,7 @@ export class PostgresTenantSettingsRepository {
       ).rows[0];
       if (replay) {
         if (replay.value !== value)
-          throw new DomainError(
-            'conflict',
-            'Draft request key already belongs to a different value',
-          );
+          throw new DomainError('conflict', 'Draft key belongs to another value');
         return { version: replay.version, value: replay.value, status: 'DRAFT', publishedAt: null };
       }
       const next = (
@@ -217,10 +214,7 @@ export class PostgresTenantSettingsRepository {
       ).rows[0];
       if (receipt) {
         if (receipt.version !== input.expectedVersion)
-          throw new DomainError(
-            'conflict',
-            'Publish request key already belongs to a different version',
-          );
+          throw new DomainError('conflict', 'Publish key belongs to another version');
         return {
           version: receipt.version,
           value: receipt.value,

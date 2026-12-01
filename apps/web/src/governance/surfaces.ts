@@ -146,6 +146,15 @@ export const GOVERNANCE_ROUTE_ORDER: readonly AppRoute[] = [
   'governance/system',
 ];
 
+const identitySources: Readonly<Record<string, string>> = {
+  '/api/v1/user-access-profiles': 'identity:read',
+  '/api/v1/roles': 'role:read',
+  '/api/v1/permissions': 'permission:read',
+  '/api/v1/grants': 'role:read',
+  '/api/v1/assignments': 'role-assignment:read',
+  '/api/v1/scope-grants': 'data-scope:read',
+};
+
 export const visibleGovernanceSurfaces = (permissions: ReadonlySet<string>) =>
   GOVERNANCE_SURFACES.filter(
     (surface) =>
@@ -159,6 +168,13 @@ export const visibleGovernanceSurfaces = (permissions: ReadonlySet<string>) =>
           'data-scope:',
         ])) ||
       (surface.managePermission !== undefined && permissions.has(surface.managePermission)),
+  ).map((surface) =>
+    surface.id === 'identity-access' && !permissions.has('authorization:read')
+      ? {
+          ...surface,
+          paths: surface.paths.filter((path) => permissions.has(identitySources[path] ?? '')),
+        }
+      : surface,
   );
 
 export const governanceSurfacesForRoute = (

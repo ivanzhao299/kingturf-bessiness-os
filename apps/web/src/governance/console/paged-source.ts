@@ -49,3 +49,30 @@ export const loadPagedSource = async (
     };
   }
 };
+
+/** Organization and role directories must include parents and roles on later pages. */
+export async function loadCompleteDirectory(
+  fetchPage: PageFetcher,
+  path: string,
+  first: ConsolePageData,
+): Promise<PagedSource> {
+  const rows = first.items.map(recordOf);
+  const seen = new Set<string>();
+  let cursor = first.nextCursor;
+  try {
+    while (cursor !== null) {
+      if (seen.has(cursor)) throw new Error('服务器返回了重复的分页游标');
+      seen.add(cursor);
+      const next = await fetchPage(path, { cursor, limit: '100' });
+      rows.push(...next.items.map(recordOf));
+      cursor = next.nextCursor;
+    }
+    return { rows, complete: true, error: '' };
+  } catch (reason) {
+    return {
+      rows,
+      complete: false,
+      error: reason instanceof Error ? reason.message : '目录读取失败',
+    };
+  }
+}

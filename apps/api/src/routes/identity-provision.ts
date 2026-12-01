@@ -1,4 +1,4 @@
-import type { AuthorizationContext } from '@kingturf/domain';
+import { DomainError, type AuthorizationContext } from '@kingturf/domain';
 import type { ApiDependencies } from '../app.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
 
@@ -33,8 +33,11 @@ export function identityProvisionRoutes(
       },
       validate: (request, match) => {
         const body = p.objectBody(request.body);
-        p.allow(body, ['login', 'password']);
+        p.allow(body, ['login', 'password', 'createOnly']);
+        if (body.createOnly !== undefined && body.createOnly !== true)
+          throw new DomainError('invalid_request', 'createOnly must be true');
         return {
+          createOnly: body.createOnly === true,
           employeeId: p.uuid(match.params[0], 'employeeId'),
           login: p.string(body.login, 'login'),
           password: p.secret(body.password, 'password'),
@@ -47,6 +50,7 @@ export function identityProvisionRoutes(
           input.login,
           input.password,
           context.correlationId,
+          ...(input.createOnly ? [true] : []),
         );
         return { statusCode: 204, body: {} };
       },

@@ -16,6 +16,7 @@
     "source-nested-authorization.spec.ts",
     "p1-demo.spec.ts",
     "governance-settings.spec.ts",
+    "governance-people.spec.ts",
     "fixtures/**/*.ts"
   ]
 }

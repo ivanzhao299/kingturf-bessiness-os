@@ -41,7 +41,13 @@ export const consolePorts = (controller: GovernanceController, route: AppRoute):
     normalizePage(controller.views.find((item) => item.path === path)?.value ?? null),
   fetchPage: (path, params) => controller.fetchPage(path, params),
   fetchRecord: (path, params) => controller.fetchPage<ConsoleRow>(path, params),
-  submit: (path, payload, method) => controller.submit(path, payload, method),
+  submit: (path, payload, method) =>
+    controller.submit(
+      path,
+      payload,
+      method,
+      route !== 'governance/organization' && route !== 'governance/identity',
+    ),
 });
 
 // 与 identity-actions.ts 同口径的权限门（legacy authorization:manage 全放行）。

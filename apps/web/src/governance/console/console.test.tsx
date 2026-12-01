@@ -49,7 +49,18 @@ const portsFor = (
       return value as { items: readonly unknown[]; nextCursor: string | null };
     return { items: [], nextCursor: null };
   },
-  fetchPage: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+  fetchPage: vi.fn((path: string, args?: Readonly<Record<string, string | undefined>>) => {
+    const rows = views[path];
+    return Promise.resolve({
+      items: Array.isArray(rows)
+        ? rows.filter(
+            (row: Record<string, unknown>) =>
+              !args?.employeeId || row.employeeId === args.employeeId,
+          )
+        : [],
+      nextCursor: null,
+    });
+  }),
   fetchRecord: vi.fn().mockResolvedValue({}),
   submit: vi.fn().mockResolvedValue(undefined),
   ...overrides,
@@ -81,7 +92,8 @@ const profileRow = {
   identityId: 'i-1',
   identityActive: true,
   employeeActive: true,
-  activeSessionCount: '2',
+  activeSessionCount: 2,
+  identityVersion: 1,
   roles: [{ id: 'r-1', code: 'KT_SALES', name: '销售' }],
   capabilities: ['customer:read', 'quote:read'],
   directScopes: [{ capability: 'customer:read', scope: 'TEAM' }],
@@ -97,7 +109,7 @@ describe('UI-M2 身份与授权控制台', () => {
     );
     expect(host.textContent).toContain('王小明');
     expect(host.textContent).toContain('wang');
-    expect(host.textContent).toContain('在职');
+    expect(host.textContent).toContain('已启用');
     expect(host.textContent).toContain('2');
     expect(host.querySelector('.data-table table')).not.toBeNull();
     expect(host.textContent).not.toContain('组织架构');
@@ -157,12 +169,22 @@ describe('UI-M2 身份与授权控制台', () => {
     const ports = portsFor(
       'governance/identity',
       {
-        '/api/v1/user-access-profiles': [profileRow],
+        '/api/v1/user-access-profiles': [{ ...profileRow, identityId: null, loginName: null }],
         '/api/v1/roles': [{ id: 'r-1', code: 'KT_SALES', name: '销售' }],
       },
       ['identity:manage'],
+      {
+        fetchPage: vi
+          .fn()
+          .mockResolvedValueOnce({ items: [{ ...profileRow, identityId: null }], nextCursor: null })
+          .mockResolvedValue({ items: [{ ...profileRow, identityId: null }], nextCursor: null }),
+      },
     );
     const host = mount(IdentityConsolePage, ports);
+    const status = element(host.querySelector('[aria-label="账号状态"]'));
+    status.value = 'unprovisioned';
+    status.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
     element(host.querySelector('[data-testid="kt-identity-open"]')).click();
     await flush();
     element(host.querySelector('[data-testid="kt-identity-action-provision"]')).click();
@@ -174,7 +196,7 @@ describe('UI-M2 身份与授权控制台', () => {
     const ports = portsFor(
       'governance/identity',
       {
-        '/api/v1/user-access-profiles': [profileRow],
+        '/api/v1/user-access-profiles': [{ ...profileRow, identityId: null, loginName: null }],
       },
       ['identity:manage'],
       {
@@ -182,13 +204,21 @@ describe('UI-M2 身份与授权控制台', () => {
           .fn()
           .mockRejectedValueOnce(new Error('Internal server error'))
           .mockResolvedValue(undefined),
-        fetchPage: vi.fn().mockResolvedValue({
-          items: [{ ...profileRow, loginName: 'new-login' }],
-          nextCursor: null,
-        }),
+        fetchPage: vi
+          .fn()
+          .mockResolvedValueOnce({ items: [{ ...profileRow, identityId: null }], nextCursor: null })
+          .mockResolvedValueOnce({ items: [{ ...profileRow, identityId: null }], nextCursor: null })
+          .mockResolvedValue({
+            items: [{ ...profileRow, loginName: 'new-login' }],
+            nextCursor: null,
+          }),
       },
     );
     const host = mount(IdentityConsolePage, ports);
+    const status = element(host.querySelector('[aria-label="账号状态"]'));
+    status.value = 'unprovisioned';
+    status.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
     element(host.querySelector('[data-testid="kt-identity-open"]')).click();
     await flush();
     element(host.querySelector('[data-testid="kt-identity-action-provision"]')).click();
@@ -200,11 +230,11 @@ describe('UI-M2 身份与授权控制台', () => {
     expect(form.querySelector('[role="alert"]')?.textContent).toBe(
       '服务器处理请求时出错，请稍后重试',
     );
-    expect(ports.fetchPage).not.toHaveBeenCalled();
+    expect(ports.fetchPage).toHaveBeenCalledTimes(2);
     await submitForm(form);
     expect(ports.submit).toHaveBeenLastCalledWith(
       '/api/v1/employees/e-1/identity',
-      { login: 'new-login', password: 'a-local-test-password' },
+      { login: 'new-login', password: 'a-local-test-password', createOnly: true },
       'PUT',
     );
     expect(host.querySelector('[data-testid="kt-identity-summary"]')?.textContent).toContain(
@@ -215,14 +245,20 @@ describe('UI-M2 身份与授权控制台', () => {
     );
   });
 
-  it('继续加载携带 cursor（分页契约）', async () => {
-    const ports = portsFor('governance/identity', {
-      '/api/v1/user-access-profiles': { items: [profileRow], nextCursor: 'c-1' },
+  it('下一页携带已应用的查询条件与游标', async () => {
+    const page = { items: [profileRow], nextCursor: 'c-1' };
+    const ports = portsFor('governance/identity', { '/api/v1/user-access-profiles': page }, [], {
+      fetchPage: vi.fn().mockResolvedValue(page),
     });
     const host = mount(IdentityConsolePage, ports);
-    element(host.querySelector('.data-table-footer button')).click();
     await flush();
-    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/user-access-profiles', { cursor: 'c-1' });
+    element(host.querySelector('[data-testid="kt-directory-next"]')).click();
+    await flush();
+    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/user-access-profiles', {
+      status: 'accounts',
+      limit: '25',
+      cursor: 'c-1',
+    });
   });
 });
 
@@ -294,7 +330,10 @@ describe('UI-M2 组织与员工控制台', () => {
       ),
     ).click();
     await flush();
-    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/employees', { organization: 'org-2' });
+    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/employees', {
+      organization: 'org-2',
+      limit: '25',
+    });
   });
 
   it('更新员工带 version 乐观锁；版本未知提示刷新且不发请求', async () => {

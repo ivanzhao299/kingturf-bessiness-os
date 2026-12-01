@@ -77,6 +77,7 @@ export class GovernanceController {
     path: string,
     payload: Record<string, unknown>,
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
+    refreshViews = true,
   ): Promise<void> {
     const setting =
       path === '/api/v1/tenant-settings' || path === '/api/v1/tenant-settings/publish';
@@ -88,8 +89,8 @@ export class GovernanceController {
       headers: { 'idempotency-key': key },
       body: JSON.stringify(payload),
     });
-    if (setting) {
-      this.pendingSettings.delete(intent);
+    if (setting) this.pendingSettings.delete(intent);
+    if (setting || !refreshViews) {
       this.message = '操作已完成';
       return;
     }

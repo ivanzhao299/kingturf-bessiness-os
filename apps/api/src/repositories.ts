@@ -1,3 +1,5 @@
+import { peopleConditions, peopleOrder } from './people-filter.ts';
+import type { PeopleFilter } from '@kingturf/domain';
 import type {
   AuditEvent,
   AuditSink,
@@ -228,25 +230,22 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
     scopes: readonly DataScope[],
     actorId: string,
     anchors: readonly ScopeAnchor[] = [],
-    filter: PageFilter = { limit: 50 },
+    filter: PeopleFilter = { limit: 50 },
     organizationId?: string,
   ): Promise<Page<EmployeeDto>> {
     // B2：消除 $n 重排 hack——谓词直接以 startParameter=2 生成。
     const scoped = this.#scoped(scopes, actorId, companyId, anchors, 2);
     const values: unknown[] = [companyId, ...scoped.values];
     // UI-M2：选中组织过滤（加性，参数化，DataScope 谓词原样叠加）。
+    const peopleFilterSql = peopleConditions(values, filter, false);
     const orgFilter = organizationId
       ? (values.push(organizationId), ` AND e.organization_id=$${String(values.length)}::uuid`)
       : '';
-    let keyset = '';
-    if (filter.cursor) {
-      values.push(filter.cursor);
-      keyset = ` AND (e.created_at,e.id)<(SELECT x.created_at,x.id FROM employees x WHERE x.company_id=$1 AND x.id=$${String(values.length)}::uuid)`;
-    }
+    const { order: peopleSortSql, keyset } = peopleOrder(filter, values);
     values.push(filter.limit + 1);
     const rows = (
       await this.db.query<EmployeeRow>(
-        `SELECT e.* FROM employees e WHERE e.company_id=$1 AND e.deleted_at IS NULL AND ${scoped.predicate}${orgFilter}${keyset} ORDER BY e.created_at DESC,e.id DESC LIMIT $${String(values.length)}`,
+        `SELECT e.* FROM employees e WHERE e.company_id=$1 AND e.deleted_at IS NULL AND ${scoped.predicate}${peopleFilterSql}${orgFilter}${keyset} ORDER BY ${peopleSortSql} LIMIT $${String(values.length)}`,
         values,
       )
     ).rows;
@@ -509,6 +508,7 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
   }
   public async provisionIdentity(
     input: Readonly<{
+      createOnly?: boolean;
       employeeId: string;
       companyId: string;
       login: string;
@@ -523,6 +523,13 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
         [input.employeeId, input.companyId],
       );
       if (!employee.rows[0]) throw new DomainError('not_found', 'Active employee not found');
+      if (input.createOnly) {
+        const existing = await tx.query('SELECT id FROM identities WHERE employee_id=$1', [
+          input.employeeId,
+        ]);
+        if (existing.rowCount)
+          throw new DomainError('conflict', 'An identity already exists for this employee');
+      }
       await tx.query(
         'INSERT INTO organization_memberships(organization_id,employee_id,active,created_by) VALUES($1,$2,true,$3) ON CONFLICT(organization_id,employee_id) DO UPDATE SET active=true',
         [input.companyId, input.employeeId, input.actorId],
@@ -599,13 +606,10 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
       (row) => row.id,
     );
   }
-  public async listUserAccessProfiles(companyId: string, filter: PageFilter = { limit: 50 }) {
+  public async listUserAccessProfiles(companyId: string, filter: PeopleFilter = { limit: 50 }) {
     const values: unknown[] = [companyId];
-    let keyset = '';
-    if (filter.cursor) {
-      values.push(filter.cursor);
-      keyset = ` AND (e.created_at,e.id)<(SELECT x.created_at,x.id FROM employees x WHERE x.company_id=$1 AND x.id=$2::uuid)`;
-    }
+    const peopleFilterSql = peopleConditions(values, filter, true);
+    const { order: peopleSortSql, keyset } = peopleOrder(filter, values);
     values.push(filter.limit + 1);
     const rows = await this.db.query<{
       employeeId: string;
@@ -616,6 +620,7 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
       identityId: string | null;
       loginName: string | null;
       identityActive: boolean | null;
+      identityVersion: number | null;
       passwordChangedAt: Date | null;
       activeSessionCount: string;
       roles: { id: string; code: string; name: string }[];
@@ -628,13 +633,13 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
       }[];
     }>(
       `SELECT e.id AS "employeeId",e.employee_number AS "employeeNumber",e.display_name AS "displayName",e.organization_id AS "organizationId",e.active AS "employeeActive",
-      i.id AS "identityId",i.login_name AS "loginName",i.active AS "identityActive",pc.changed_at AS "passwordChangedAt",
+      i.id AS "identityId",i.version AS "identityVersion",i.login_name AS "loginName",i.active AS "identityActive",pc.changed_at AS "passwordChangedAt",
       (SELECT count(*) FROM sessions s WHERE s.identity_id=i.id AND s.revoked_at IS NULL AND s.expires_at>now())::text AS "activeSessionCount",
       coalesce((SELECT jsonb_agg(jsonb_build_object('id',r.id,'code',r.code,'name',r.name) ORDER BY r.code) FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=e.company_id AND r.deleted_at IS NULL WHERE era.employee_id=e.id),'[]'::jsonb) AS roles,
       coalesce((SELECT jsonb_agg(DISTINCT p.capability ORDER BY p.capability) FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=e.company_id AND r.deleted_at IS NULL JOIN role_permission_grants g ON g.role_id=r.id JOIN permissions p ON p.id=g.permission_id WHERE era.employee_id=e.id),'[]'::jsonb) AS capabilities,
       coalesce((SELECT jsonb_agg(jsonb_build_object('permissionId',d.permission_id,'capability',p.capability,'scope',d.scope,'organizationId',d.scope_organization_id) ORDER BY p.capability,d.scope) FROM data_scope_grants d JOIN permissions p ON p.id=d.permission_id WHERE d.employee_id=e.id),'[]'::jsonb) AS "directScopes"
       FROM employees e LEFT JOIN identities i ON i.employee_id=e.id AND i.deleted_at IS NULL LEFT JOIN password_credentials pc ON pc.identity_id=i.id
-      WHERE e.company_id=$1 AND e.deleted_at IS NULL${keyset} ORDER BY e.created_at DESC,e.id DESC LIMIT $${String(values.length)}`,
+      WHERE e.company_id=$1 AND e.deleted_at IS NULL${peopleFilterSql}${keyset} ORDER BY ${peopleSortSql} LIMIT $${String(values.length)}`,
       values,
     );
     return pageEnvelope(
@@ -653,12 +658,15 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     revokeSessions: boolean,
     actor: { employeeId: string; companyId: string },
     correlationId: string,
+    expectedVersion?: number,
   ): Promise<void> {
     await this.db.transaction(async (tx) => {
       const result = await tx.query(
-        `UPDATE identities i SET active=$2,version=version+1,updated_at=now(),updated_by=$3 FROM employees e WHERE i.id=$1 AND e.id=i.employee_id AND e.company_id=$4 AND i.deleted_at IS NULL`,
-        [identityId, active, actor.employeeId, actor.companyId],
+        `UPDATE identities i SET active=$2,version=i.version+1,updated_at=now(),updated_by=$3 FROM employees e WHERE i.id=$1 AND e.id=i.employee_id AND e.company_id=$4 AND i.deleted_at IS NULL AND ($5::integer IS NULL OR i.version=$5)`,
+        [identityId, active, actor.employeeId, actor.companyId, expectedVersion ?? null],
       );
+      if (result.rowCount !== 1 && expectedVersion !== undefined)
+        throw new DomainError('conflict', 'Identity changed. Refresh and try again');
       if (result.rowCount !== 1) throw new DomainError('not_found', 'Login identity not found');
       if (revokeSessions || !active)
         await tx.query(
