@@ -2146,7 +2146,7 @@ export function buildApp(
             authorization: context,
             correlationId,
             authorize: () => {
-              authorizeOneOf(context, 'identity:manage', 'authorization:manage');
+              authorizeIdentityManagement(context);
             },
             parsers: { objectBody, allow, uuid, string, secret },
           }),
@@ -3135,13 +3135,18 @@ export function buildApp(
           const id = employeeMatch[1];
           if (request.method === 'GET' && !id) {
             const grant = authorizeQuery(context, 'employee:read');
+            const fields = context.permissions.get('employee:read')?.fields ?? null;
             return {
               statusCode: 200,
-              body: await dependencies.employees.list(
-                context.actor.companyId,
-                grant.scopes,
-                context.actor.employeeId,
-                grant.anchors,
+              body: projectEmployees(
+                await dependencies.employees.list(
+                  context.actor.companyId,
+                  grant.scopes,
+                  context.actor.employeeId,
+                  grant.anchors,
+                  peopleFilter(request.query, false, fields),
+                ),
+                fields,
               ),
             };
           }
@@ -3155,7 +3160,10 @@ export function buildApp(
               grant.anchors,
             );
             return found
-              ? { statusCode: 200, body: found }
+              ? {
+                  statusCode: 200,
+                  body: permittedDto(found, context.permissions.get('employee:read')?.fields ?? null),
+                }
               : error(404, 'not_found', 'Employee not found', correlationId);
           }
           if (request.method === 'POST' && !id) {
@@ -3229,9 +3237,6 @@ export function buildApp(
             repository: dependencies.authorization,
             authorization: context,
             correlationId,
-            authorizeOneOf: (preferred, fallback, fields) => {
-              authorizeOneOf(context, preferred, fallback, fields);
-            },
             unavailable: (message) => error(503, 'internal_error', message, correlationId),
             parsers: { objectBody, allow, uuid },
           }),
