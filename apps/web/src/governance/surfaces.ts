@@ -179,15 +179,20 @@ export const visibleGovernanceSurfaces = (permissions: ReadonlySet<string>) =>
   GOVERNANCE_SURFACES.filter(
     (surface) =>
       permissions.has(surface.readPermission) ||
+      (surface.id === 'organizations' && permissions.has('organization:create')) ||
       (surface.id === 'identity-access' &&
-        Object.values(identitySources).some((permission) => permissions.has(permission))),
+        (permissions.has('authorization:manage') ||
+          permissions.has('role:manage') ||
+          Object.values(identitySources).some((permission) => permissions.has(permission)))),
   ).map((surface) =>
-    surface.id === 'identity-access' && !permissions.has('authorization:read')
-      ? {
-          ...surface,
-          paths: surface.paths.filter((path) => permissions.has(identitySources[path] ?? '')),
-        }
-      : surface,
+    surface.id === 'organizations' && !permissions.has('organization:read')
+      ? { ...surface, paths: [] }
+      : surface.id === 'identity-access' && !permissions.has('authorization:read')
+        ? {
+            ...surface,
+            paths: surface.paths.filter((path) => permissions.has(identitySources[path] ?? '')),
+          }
+        : surface,
   );
 
 export const governanceSurfacesForRoute = (

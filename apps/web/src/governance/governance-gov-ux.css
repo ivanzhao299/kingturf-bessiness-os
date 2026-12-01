@@ -485,3 +485,21 @@ a.metric:focus-visible {
   color: var(--kt-color-text-muted);
   font-size: var(--kt-font-size-caption);
 }
+
+.gov-nav-heading {
+  display: block;
+  padding: 0.7rem 0.8rem 0.2rem;
+  color: var(--kt-color-text-muted, #bacdc5);
+  font-size: 0.75rem;
+}
+.mobile .gov-nav-heading,
+.sidebar-collapsed .gov-nav-heading {
+  display: none;
+}
+.governance-card > .gov-card-link {
+  display: block;
+  margin-block: 0.5rem;
+}
+.governance-object-actions {
+  margin-block: 0.5rem;
+}

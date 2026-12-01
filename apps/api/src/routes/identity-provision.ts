@@ -33,11 +33,24 @@ export function identityProvisionRoutes(
       },
       validate: (request, match) => {
         const body = p.objectBody(request.body);
-        p.allow(body, ['login', 'password', 'createOnly']);
+        p.allow(body, ['login', 'password', 'createOnly', 'expectedIdentityVersion']);
         if (body.createOnly !== undefined && body.createOnly !== true)
           throw new DomainError('invalid_request', 'createOnly must be true');
+        const version = body.expectedIdentityVersion;
+        if (
+          version !== undefined &&
+          (typeof version !== 'number' ||
+            !Number.isSafeInteger(version) ||
+            version < 1 ||
+            body.createOnly === true)
+        )
+          throw new DomainError(
+            'invalid_request',
+            'expectedIdentityVersion must identify an existing version',
+          );
         return {
           createOnly: body.createOnly === true,
+          version,
           employeeId: p.uuid(match.params[0], 'employeeId'),
           login: p.string(body.login, 'login'),
           password: p.secret(body.password, 'password'),
@@ -50,7 +63,11 @@ export function identityProvisionRoutes(
           input.login,
           input.password,
           context.correlationId,
-          ...(input.createOnly ? [true] : []),
+          ...(input.version !== undefined
+            ? ([false, input.version] as const)
+            : input.createOnly
+              ? ([true] as const)
+              : []),
         );
         return { statusCode: 204, body: {} };
       },

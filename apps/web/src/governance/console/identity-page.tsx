@@ -1,3 +1,4 @@
+import { ObjectCommands, readDirectory } from './object-commands';
 import { useEffect, useState } from 'preact/hooks';
 import { loadCompleteDirectory } from './paged-source';
 import { peopleDirectory, DirectoryToolbar, type Directory } from './people-directory';
@@ -36,6 +37,8 @@ type ProfileRow = Readonly<Record<string, unknown>>;
 
 // UI-M2（G5 拆分）：列定义与渲染视图为纯展示职责，独立于状态工厂。
 type IdentityState = Readonly<{
+  ports: ConsolePorts;
+  refresh: () => Promise<void>;
   profiles: { readonly items: readonly unknown[]; readonly nextCursor: string | null };
   directory: Directory;
   availableRoles: readonly ProfileRow[];
@@ -163,6 +166,13 @@ const IdentityView = (state: IdentityState) => (
         }
       >
         <IdentitySummary row={state.selected} />
+        <ObjectCommands
+          key={textOf(state.selected.employeeId)}
+          ports={state.ports}
+          target={state.selected}
+          kind="employee"
+          refresh={state.refresh}
+        />
         <p>
           已有能力：
           {Array.isArray(state.selected.capabilities)
@@ -260,7 +270,14 @@ function RoleDirectory({
   rows,
   error,
   ports,
-}: Readonly<{ rows: readonly ProfileRow[]; error: string; ports: ConsolePorts }>) {
+  refreshRoles,
+}: Readonly<{
+  refreshRoles: () => Promise<void>;
+  rows: readonly ProfileRow[];
+  error: string;
+  ports: ConsolePorts;
+}>) {
+  const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<ProfileRow | null>(null);
   const [items, setItems] = useState<readonly ProfileRow[]>([]);
@@ -269,6 +286,7 @@ function RoleDirectory({
     if (!selected) return;
     let current = true;
     async function load(path: string) {
+      if (revision) return readDirectory(ports, path);
       const message = ports.viewError(path);
       if (message) throw new Error(message);
       const source = await loadCompleteDirectory(ports.fetchPage, path, ports.initialView(path));
@@ -288,7 +306,7 @@ function RoleDirectory({
       .then(([grants, permissions]) => {
         if (!current) return;
         const matches = grants
-          .filter((grant) => grant.roleId === selected?.id)
+          .filter((grant) => grant.roleId === selected.id)
           .map((grant) => ({
             ...grant,
             capability:
@@ -304,9 +322,17 @@ function RoleDirectory({
     return () => {
       current = false;
     };
-  }, [ports, selected]);
+  }, [ports, selected, revision]);
+  if (!ports.loaded('/api/v1/roles'))
+    return (
+      <section>
+        <ObjectCommands kind="role" ports={ports} refresh={refreshRoles} />
+        <p>此岗位需要角色读取权限才能查看或维护已创建的角色。</p>
+      </section>
+    );
   return (
     <section>
+      <ObjectCommands kind="role" ports={ports} refresh={refreshRoles} />
       <label>
         查询角色{' '}
         <input
@@ -354,6 +380,16 @@ function RoleDirectory({
           }}
         >
           {status && <p role="status">{status}</p>}
+          <ObjectCommands
+            key={textOf(selected.id)}
+            kind="role"
+            ports={ports}
+            target={selected}
+            refresh={() => {
+              setRevision((v) => v + 1);
+              return Promise.resolve();
+            }}
+          />
           {items.map((grant) => (
             <p>
               {textOf(grant.capability)} ·{' '}
@@ -478,6 +514,8 @@ export function IdentityConsolePage(ports: ConsolePorts) {
 
   const AccountView = () =>
     IdentityView({
+      ports,
+      refresh,
       profiles: profiles.value,
       directory,
       availableRoles: roleCatalog.value,
@@ -542,7 +580,17 @@ export function IdentityConsolePage(ports: ConsolePorts) {
         </nav>
       )}
       {roleTab.value ? (
-        <RoleDirectory ports={ports} rows={roleCatalog.value} error={roleError.value} />
+        <RoleDirectory
+          ports={ports}
+          rows={roleCatalog.value}
+          error={roleError.value}
+          refreshRoles={async () => {
+            if (ports.loaded('/api/v1/roles')) {
+              roleCatalog.value = await readDirectory(ports, '/api/v1/roles');
+              mergeRoles(roles, roleCatalog.value);
+            }
+          }}
+        />
       ) : (
         <AccountView />
       )}

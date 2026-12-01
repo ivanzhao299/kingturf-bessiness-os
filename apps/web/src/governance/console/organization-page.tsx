@@ -1,5 +1,6 @@
+import { ObjectCommands, readDirectory } from './object-commands';
 import { peopleDirectory, DirectoryToolbar, type Directory } from './people-directory';
-import { signal } from '@preact/signals';
+import { signal, type Signal } from '@preact/signals';
 import {
   ActionBar,
   ConfirmDialog,
@@ -33,6 +34,8 @@ type Row = Readonly<Record<string, unknown>>;
 
 // UI-M2（G5 拆分）：列定义与渲染视图为纯展示职责，独立于状态工厂。
 type OrgState = Readonly<{
+  orgCommands: preact.VNode;
+  mayReadEmployee: boolean;
   directory: Directory;
   detail: Row | null;
   openDetail: (row: Row) => void;
@@ -213,6 +216,7 @@ const OrgView = (state: OrgState) => {
         </aside>
       )}
       <div class="console-split-main">
+        {state.orgCommands}
         <ConsoleNotice message={state.notice} />
         {state.mayCreate ? (
           <ActionBar label="员工操作">
@@ -227,19 +231,23 @@ const OrgView = (state: OrgState) => {
             <FocusAnchor token={String(state.action === 'create')} />
           </ActionBar>
         ) : null}
-        <DirectoryToolbar directory={state.directory} />
-        {state.orgHint && <p class="console-hint">{state.orgHint}</p>}
-        <DataTable
-          columns={orgColumns(state)}
-          rows={rows}
-          rowId={(row) => textOf(row.id, textOf(row.employeeNumber, 'row'))}
-          caption={
-            state.selectedOrg === undefined ? '员工清单（全部）' : '员工清单（按选中组织过滤）'
-          }
-          {...(state.loadError === '' ? {} : { error: state.loadError })}
-          emptyTitle="该组织暂无员工"
-          emptyDescription="调整组织筛选或先创建员工档案"
-        />
+        {state.mayReadEmployee && (
+          <>
+            <DirectoryToolbar directory={state.directory} />
+            {state.orgHint && <p class="console-hint">{state.orgHint}</p>}
+            <DataTable
+              columns={orgColumns(state)}
+              rows={rows}
+              rowId={(row) => textOf(row.id, textOf(row.employeeNumber, 'row'))}
+              caption={
+                state.selectedOrg === undefined ? '员工清单（全部）' : '员工清单（按选中组织过滤）'
+              }
+              {...(state.loadError === '' ? {} : { error: state.loadError })}
+              emptyTitle="该组织暂无员工"
+              emptyDescription="调整组织筛选或先创建员工档案"
+            />
+          </>
+        )}
         {state.detail && !state.action && (
           <DetailDrawer
             title={'员工详情 · ' + textOf(state.detail.displayName)}
@@ -360,6 +368,32 @@ const OrgView = (state: OrgState) => {
   );
 };
 
+function organizationCommands(
+  ports: ConsolePorts,
+  rows: Signal<readonly Row[]>,
+  id: string | undefined,
+) {
+  const target = rows.value.find((row) => row.id === id);
+  return (
+    <>
+      {!ports.permissions.has('organization:read') &&
+        ports.permissions.has('organization:create') && (
+          <p>此岗位需要组织读取权限才能查看或维护已创建的组织。</p>
+        )}
+      <ObjectCommands
+        key={id ?? 'root'}
+        ports={ports}
+        kind="organization"
+        {...(target ? { target } : {})}
+        refresh={async () => {
+          if (ports.loaded('/api/v1/organizations'))
+            rows.value = await readDirectory(ports, '/api/v1/organizations');
+        }}
+      />
+    </>
+  );
+}
+
 export function OrganizationConsolePage(ports: ConsolePorts) {
   const firstOrgPage = ports.initialView('/api/v1/organizations');
   const organizations = signal<readonly Row[]>(firstOrgPage.items.map(recordOf));
@@ -400,7 +434,8 @@ export function OrganizationConsolePage(ports: ConsolePorts) {
       organizations.value = source.rows;
       if (!source.complete) orgHint.value = source.error || '组织目录未读尽';
     }
-    await refreshHeadcount(ports.initialView('/api/v1/employees'));
+    if (ports.permissions.has('employee:read'))
+      await refreshHeadcount(ports.initialView('/api/v1/employees'));
   }
   if (ports.loaded('/api/v1/organizations')) void loadTree();
   const collapseNode = (id: string, next: boolean): void => {
@@ -411,6 +446,10 @@ export function OrganizationConsolePage(ports: ConsolePorts) {
   };
 
   const fetchByOrg = async (organization: string | undefined) => {
+    if (!ports.permissions.has('employee:read')) {
+      selectedOrg.value = organization;
+      return;
+    }
     await directory.apply({ organization: organization ?? '' });
     selectedOrg.value = directory.criteria.value.organization;
   };
@@ -478,6 +517,8 @@ export function OrganizationConsolePage(ports: ConsolePorts) {
     OrgView({
       directory,
       detail: detail.value,
+      mayReadEmployee: ports.permissions.has('employee:read'),
+      orgCommands: organizationCommands(ports, organizations, selectedOrg.value),
       dirty: () => {
         dirty = true;
       },

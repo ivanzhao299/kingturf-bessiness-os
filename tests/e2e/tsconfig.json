@@ -18,6 +18,7 @@
     "governance-settings.spec.ts",
     "governance-people.spec.ts",
     "governance-reads.spec.ts",
+    "governance-navigation.spec.ts",
     "fixtures/**/*.ts"
   ]
 }

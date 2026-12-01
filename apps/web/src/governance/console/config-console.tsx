@@ -293,6 +293,15 @@ function createTable(path: string, ports: ConsolePorts) {
       if (request === generation) busy.value = false;
     }
   }
+  if (
+    path === '/api/v1/notifications' &&
+    typeof globalThis.location !== 'undefined' &&
+    globalThis.location.hash === '#/governance/notifications?unread=true'
+  ) {
+    unread.value = true;
+    rows.value = [];
+    void read(false);
+  }
   return { rows, cursor, error, busy, query, unread, at, read, retry: () => read(retryMore) };
 }
 

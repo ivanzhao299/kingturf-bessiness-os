@@ -514,6 +514,7 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
   public async provisionIdentity(
     input: Readonly<{
       createOnly?: boolean;
+      expectedIdentityVersion?: number;
       employeeId: string;
       companyId: string;
       login: string;
@@ -528,6 +529,17 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
         [input.employeeId, input.companyId],
       );
       if (!employee.rows[0]) throw new DomainError('not_found', 'Active employee not found');
+      if (input.expectedIdentityVersion !== undefined) {
+        const identity = await tx.query(
+          'SELECT id FROM identities WHERE employee_id=$1 AND version=$2 AND login_name=$3 AND deleted_at IS NULL FOR UPDATE',
+          [input.employeeId, input.expectedIdentityVersion, input.login],
+        );
+        if (!identity.rowCount)
+          throw new DomainError(
+            'conflict',
+            'Identity changed. Refresh before resetting credentials',
+          );
+      }
       if (input.createOnly) {
         const existing = await tx.query('SELECT id FROM identities WHERE employee_id=$1', [
           input.employeeId,
@@ -805,7 +817,7 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
           fields: string[] | null;
           scopes: DataScope[];
         }>(
-          `SELECT g.role_id AS "roleId",g.permission_id AS "permissionId",g.field_allowlist AS fields,g.data_scopes AS scopes FROM role_permission_grants g JOIN roles r ON r.id=g.role_id WHERE r.organization_id=$1 AND r.deleted_at IS NULL${keyset} ORDER BY g.created_at DESC,g.role_id DESC,g.permission_id DESC LIMIT $${String(values.length)}`,
+          `SELECT g.role_id AS "roleId",g.permission_id AS "permissionId",g.field_allowlist AS fields,g.data_scopes::text[] AS scopes FROM role_permission_grants g JOIN roles r ON r.id=g.role_id WHERE r.organization_id=$1 AND r.deleted_at IS NULL${keyset} ORDER BY g.created_at DESC,g.role_id DESC,g.permission_id DESC LIMIT $${String(values.length)}`,
           values,
         )
       ).rows,

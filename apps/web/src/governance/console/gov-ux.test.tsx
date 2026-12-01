@@ -873,21 +873,15 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       replaceRouteView: () => undefined,
     })(controller) as unknown as TestElement;
     expect(workspace.getAttribute('data-route-view')).toBe('governance');
-    // 异常卡片按既有优先级排最前（audit → workflow → identity → master-data）。
     const links = workspace.querySelectorAll('a.gov-card-link');
     expect(links.map((link) => (link as TestElement).getAttribute('href'))).toEqual([
-      '#/governance/audit',
-      '#/governance/workflow',
       '#/governance/identity',
       '#/governance/master-data',
+      '#/governance/workflow',
+      '#/governance/audit',
     ]);
-    expect(el(links[0])?.getAttribute('aria-label')).toBe('进入审计中心');
-    const anomalies = workspace.querySelectorAll('[data-testid="kt-gov-card-anomaly"]');
-    expect(anomalies.map((node) => node.textContent)).toEqual(['1 个异常']);
-    // vanilla 指标基线保持（同源模型）：四项指标文本不变。
-    const strongs = workspace.querySelectorAll('.governance-metrics strong');
-    expect(strongs.map((node) => node.textContent)).toEqual(['4', '3', '1', '3 / 1']);
-    expect(workspace.textContent).toContain('下一步：');
+    expect(workspace.textContent).toContain('业务配置');
+    expect(workspace.textContent).not.toContain('业务记录');
   });
 
   it('Preact 仪表盘：异常提示条可点击跳到对应子页；指标卡四项口径与顺序不变，可钻取的为链接', () => {
@@ -955,6 +949,6 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       replaceRouteView: () => undefined,
     })(controller) as unknown as TestElement;
     await flush();
-    expect(workspace.querySelector('.governance-metrics article')).not.toBeNull();
+    expect(workspace.querySelector('a.gov-card-link')).not.toBeNull();
   });
 });
