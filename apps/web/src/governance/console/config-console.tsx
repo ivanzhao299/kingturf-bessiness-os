@@ -4,7 +4,6 @@ import {
   ConfirmDialog,
   DataTable,
   DetailDrawer,
-  EmptyState,
   FormSection,
   type DataTableColumn,
   type FormSectionField,
@@ -23,11 +22,14 @@ import type { VersionSpec } from './version-model';
 // GOV-UX ④：版本侧栏内增加「版本对比」（上一版本 vs 当前版本并排差异高亮）；
 // 页面 spec 声明 versions 来源，未声明的页面（通知/业务对象）不出现该区。
 type Row = Readonly<Record<string, unknown>>;
+const displayField = (v: unknown): string =>
+  v == null ? '—' : typeof v === 'string' ? v : JSON.stringify(v);
 
 export type ConfigActionSubmit = Readonly<{
   path: string;
   payload: Record<string, unknown>;
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  target?: string;
 }>;
 
 export type ConfigActionCtx = Readonly<{
@@ -103,91 +105,321 @@ const ConfigActionBar = (
   </ActionBar>
 );
 
+function commandReceipt(action: string, submit: ConfigActionSubmit, result: Row): string {
+  if (action === 'allocate') {
+    if (typeof result.value !== 'string' || !result.value)
+      throw new Error('签号回执缺少正式编号，请核对审计');
+    return '已签发 ' + result.value + ' · ' + (submit.target ?? '');
+  }
+  if (typeof result.decision !== 'boolean' || !Array.isArray(result.trace))
+    throw new Error('规则回执缺少判定或轨迹，请核对审计');
+  const verdict = result.decision ? '通过' : '不通过';
+  return `${submit.target ?? ''} · 判定${verdict} · 输入 ${JSON.stringify(submit.payload.input)} · 计算轨迹 ${JSON.stringify(result.trace)}`;
+}
+function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
+  const activeAction = signal<ConfigActionSpec | null>(null);
+  const actionError = signal('');
+  const notice = signal('');
+  const confirm = signal<{
+    action: ConfigActionSpec;
+    target: string;
+    settle: (answer: boolean) => void;
+  } | null>(null);
+  const selectedId = signal<string | null>(null);
+  const compare = createVersionCompare(spec.versions, ports);
+  const detail = signal<Row | null>(null);
+  const detailError = signal('');
+  let detailRequest = 0;
+  const tables = new Map(
+    [spec.entity, ...(spec.extraEntities ?? [])].map((entity) => [
+      entity.path,
+      createTable(entity.path, ports),
+    ]),
+  );
+  const tableFor = (path: string) => {
+    const table = tables.get(path);
+    if (!table) throw new Error('数据源未注册');
+    return table;
+  };
+  const rowsOf = (path: string) => tables.get(path)?.rows.value ?? [];
+  const hintFor = (path: string): string | undefined =>
+    ports.loaded(path) ? undefined : `该数据源未加载（通常缺少对应读取权限），无法提供选择项`;
+  const ctx: ConfigActionCtx = {
+    rowsOf,
+    hintFor,
+    jsonField: jsonParseField,
+    versionOf: (path, id) => {
+      const found = rowsOf(path).find((row) => String(row.id) === id);
+      return typeof found?.version === 'number' ? found.version : undefined;
+    },
+  };
+
+  const refresh = async (path?: string) => {
+    await Promise.all(
+      [...tables].filter(([key]) => !path || key === path).map(([, table]) => table.read(false)),
+    );
+  };
+  async function openRow(row: Row) {
+    selectedId.value = spec.entity.rowId(row);
+    detail.value = null;
+    detailError.value = '';
+    notice.value = '';
+    compare.open(row);
+    const request = ++detailRequest;
+    if (!['governance/system', 'governance/notifications'].includes(spec.route)) return;
+    try {
+      const result = await ports.fetchRecord(spec.entity.path + '/' + textOf(row.id));
+      if (request === detailRequest) detail.value = result;
+    } catch (reason) {
+      if (request === detailRequest) detailError.value = failureMessage(reason, '详情读取失败');
+    }
+  }
+  function closeDetail() {
+    ++detailRequest;
+    detail.value = null;
+    detailError.value = '';
+    selectedId.value = null;
+    compare.clear();
+  }
+  async function markNotification(row: Row) {
+    const path = spec.entity.path + '/' + textOf(row.id) + '/' + (row.readAt ? 'unread' : 'read');
+    try {
+      await ports.submit(path, {}, 'PUT');
+      closeDetail();
+      notice.value = '已更新通知状态';
+      await refresh(spec.entity.path);
+    } catch (error) {
+      detailError.value = failureMessage(error, '更新失败，请重试');
+    }
+  }
+  const runAction = async (
+    action: ConfigActionSpec,
+    values: Readonly<Record<string, string>>,
+  ): Promise<void> => {
+    actionError.value = '';
+    let submit: ConfigActionSubmit;
+    try {
+      submit = action.resolve(values, ctx);
+    } catch (error) {
+      actionError.value = failureMessage(error, '输入无法解析');
+      return;
+    }
+    if (action.confirmation) {
+      const accepted = await new Promise<boolean>((settle) => {
+        confirm.value = { action, target: submit.target ?? '', settle };
+      });
+      if (!accepted) return;
+    }
+    try {
+      if (action.id === 'allocate' || action.id === 'evaluate') {
+        if (!ports.command) throw new Error('无法读取操作回执');
+        const result = recordOf(await ports.command(submit.path, submit.payload, submit.method));
+        notice.value = commandReceipt(action.id, submit, result);
+      } else {
+        await ports.submit(submit.path, submit.payload, submit.method);
+        notice.value = `${action.submitLabel}成功`;
+      }
+    } catch (error) {
+      actionError.value = failureMessage(error, '配置操作失败');
+      return;
+    }
+    if (activeAction.value === action) activeAction.value = null;
+    await refresh(action.id === 'preference' ? '/api/v1/notification-preferences' : undefined);
+  };
+  const settleConfirm = (answer: boolean): void => {
+    const request = confirm.value;
+    confirm.value = null;
+    request?.settle(answer);
+  };
+
+  return {
+    selectedId,
+    compare,
+    detail,
+    detailError,
+    closeDetail,
+    markNotification,
+    notice,
+    activeAction,
+    actionError,
+    confirm,
+    runAction,
+    settleConfirm,
+    tableFor,
+    rowsOf,
+    ctx,
+    openRow,
+  };
+}
+function createTable(path: string, ports: ConsolePorts) {
+  const initial = ports.initialView(path);
+  const rows = signal(initial.items.map(recordOf));
+  const cursor = signal(initial.nextCursor);
+  const error = signal(ports.viewError(path) ?? '');
+  const busy = signal(false);
+  const query = signal('');
+  const at = signal('');
+  const unread = signal(false);
+  let applied: Record<string, string> = {};
+  let generation = 0;
+  let retryMore = false;
+  async function read(more: boolean) {
+    if (more && (!cursor.value || busy.value)) return;
+    const request = ++generation;
+    const filters = more
+      ? applied
+      : {
+          ...(query.value.trim() ? { q: query.value.trim() } : {}),
+          ...(at.value ? { at: new Date(at.value).toISOString() } : {}),
+          ...(unread.value ? { unread: 'true' } : {}),
+        };
+    busy.value = true;
+    try {
+      const page = await ports.fetchPage(path, {
+        ...filters,
+        ...(more && cursor.value ? { cursor: cursor.value } : {}),
+      });
+      if (request !== generation) return;
+      if (!more) applied = filters;
+      rows.value = [...(more ? rows.value : []), ...page.items.map(recordOf)];
+      cursor.value = page.nextCursor;
+      error.value = '';
+    } catch (reason) {
+      if (request === generation) {
+        error.value = failureMessage(reason, '读取失败，请重试');
+        retryMore = more;
+      }
+    } finally {
+      if (request === generation) busy.value = false;
+    }
+  }
+  const environment: { location?: Pick<Location, 'hash'> } = globalThis;
+  if (
+    path === '/api/v1/notifications' &&
+    environment.location?.hash === '#/governance/notifications?unread=true'
+  ) {
+    unread.value = true;
+    rows.value = [];
+    void read(false);
+  }
+  return { rows, cursor, error, busy, query, unread, at, read, retry: () => read(retryMore) };
+}
+
+function ConfigTable({
+  entity,
+  table,
+  open,
+}: Readonly<{
+  entity: ConfigEntitySpec;
+  table: ReturnType<typeof createTable>;
+  open?: (row: Row) => void;
+}>) {
+  const searchable = !entity.path.endsWith('notification-preferences');
+  return (
+    <section>
+      {searchable && (
+        <form
+          class="console-filters"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void table.read(false);
+          }}
+        >
+          <label>
+            搜索{entity.caption.split('（')[0]}
+            <input
+              type="search"
+              maxLength={200}
+              value={table.query.value}
+              onInput={(e) => {
+                table.query.value = e.currentTarget.value;
+              }}
+            />
+          </label>
+          {entity.path.includes('/master-data/') && (
+            <label>
+              生效时点
+              <input
+                type="datetime-local"
+                value={table.at.value}
+                onInput={(e) => {
+                  table.at.value = e.currentTarget.value;
+                }}
+              />
+            </label>
+          )}
+          {entity.path.endsWith('/notifications') && (
+            <label>
+              <input
+                type="checkbox"
+                checked={table.unread.value}
+                onChange={(e) => {
+                  table.unread.value = e.currentTarget.checked;
+                  void table.read(false);
+                }}
+              />
+              仅未读
+            </label>
+          )}
+          <button class="secondary compact" type="submit">
+            查询
+          </button>
+        </form>
+      )}
+      {table.error.value && (
+        <button
+          class="secondary compact"
+          type="button"
+          onClick={() => {
+            void table.retry();
+          }}
+        >
+          重试读取
+        </button>
+      )}
+      <DataTable
+        columns={open ? [...entity.columns, openColumn(open)] : entity.columns}
+        rows={table.rows.value}
+        rowId={entity.rowId}
+        caption={entity.caption}
+        emptyTitle="无匹配记录"
+        emptyDescription="调整查询条件后重试"
+        {...(table.error.value ? { error: table.error.value } : {})}
+        pagination={{
+          loadedCount: table.rows.value.length,
+          hasMore: Boolean(table.cursor.value),
+          loading: table.busy.value,
+          onLoadMore: () => {
+            void table.read(true);
+          },
+        }}
+      />
+    </section>
+  );
+}
+
 export function ConfigConsolePage(spec: ConfigPageSpec) {
   return (ports: ConsolePorts): preact.ComponentType => {
-    const activeAction = signal<ConfigActionSpec | null>(null);
-    const actionError = signal('');
-    const readError = signal('');
-    const notice = signal('');
-    const confirm = signal<{ action: ConfigActionSpec; settle: (answer: boolean) => void } | null>(
-      null,
-    );
-    const refreshQueue = signal(0);
-    const selectedId = signal<string | null>(null);
-    const compare = createVersionCompare(spec.versions, ports);
-    const Appendix = spec.appendix?.(ports);
-
-    const cache = new Map<string, readonly Row[]>();
-    const rowsOf = (path: string): readonly Row[] => {
-      const cached = cache.get(path);
-      if (cached) return cached;
-      const rows = ports.initialView(path).items.map(recordOf);
-      cache.set(path, rows);
-      return rows;
-    };
-    const hintFor = (path: string): string | undefined =>
-      ports.loaded(path) ? undefined : `该数据源未加载（通常缺少对应读取权限），无法提供选择项`;
-    const ctx: ConfigActionCtx = {
+    const {
+      selectedId,
+      compare,
+      detail,
+      detailError,
+      closeDetail,
+      markNotification,
+      notice,
+      activeAction,
+      actionError,
+      confirm,
+      runAction,
+      settleConfirm,
+      tableFor,
       rowsOf,
-      hintFor,
-      jsonField: jsonParseField,
-      versionOf: (path, id) => {
-        const found = rowsOf(path).find((row) => String(row.id) === id);
-        return typeof found?.version === 'number' ? found.version : undefined;
-      },
-    };
-
-    const refresh = async (): Promise<void> => {
-      const paths = [spec.entity.path, ...(spec.extraEntities ?? []).map((item) => item.path)];
-      await Promise.all(
-        paths.map((path) =>
-          ports.fetchPage(path).then((page) => cache.set(path, page.items.map(recordOf))),
-        ),
-      );
-      refreshQueue.value += 1;
-    };
-
-    const runAction = async (
-      action: ConfigActionSpec,
-      values: Readonly<Record<string, string>>,
-    ): Promise<void> => {
-      actionError.value = '';
-      let submit: ConfigActionSubmit;
-      try {
-        submit = action.resolve(values, ctx);
-      } catch (error) {
-        actionError.value = failureMessage(error, '输入无法解析');
-        return;
-      }
-      if (action.confirmation) {
-        const accepted = await new Promise<boolean>((settle) => {
-          confirm.value = { action, settle };
-        });
-        if (!accepted) return;
-      }
-      try {
-        await ports.submit(submit.path, submit.payload, submit.method);
-      } catch (error) {
-        actionError.value = failureMessage(error, '配置操作失败');
-        return;
-      }
-      if (activeAction.value === action) activeAction.value = null;
-      notice.value = `${action.submitLabel}成功`;
-      try {
-        await refresh();
-        readError.value = '';
-      } catch (error) {
-        readError.value = failureMessage(error, '已提交，配置列表刷新失败');
-      }
-    };
-    const settleConfirm = (answer: boolean): void => {
-      const request = confirm.value;
-      confirm.value = null;
-      request?.settle(answer);
-    };
-
+      ctx,
+      openRow,
+    } = createConfigState(spec, ports);
+    const Appendix = spec.appendix?.(ports);
     const View = () => {
-      void refreshQueue.value;
       const rows = rowsOf(spec.entity.path);
       const selected = rows.find((row) => spec.entity.rowId(row) === selectedId.value) ?? null;
       const action = activeAction.value;
@@ -197,11 +429,6 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
       return (
         <div class="console-page" data-testid={spec.pageTestId}>
           {selected === null ? <ConsoleNotice message={notice.value} /> : null}
-          {readError.value !== '' ? (
-            <p class="console-error" role="alert">
-              {readError.value}
-            </p>
-          ) : null}
           {allowed.length > 0 ? (
             <ConfigActionBar
               allowed={allowed}
@@ -213,34 +440,38 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
               }}
             />
           ) : null}
-          <DataTable
-            columns={[
-              ...spec.entity.columns,
-              openColumn((row) => {
-                selectedId.value = spec.entity.rowId(row);
-                notice.value = '';
-                compare.open(row);
-              }),
-            ]}
-            rows={rows}
-            rowId={spec.entity.rowId}
-            caption={spec.entity.caption}
-            emptyTitle={`暂无${spec.title}`}
-            emptyDescription="创建第一条记录后会出现在这里"
+          <ConfigTable
+            entity={spec.entity}
+            table={tableFor(spec.entity.path)}
+            open={(row) => {
+              void openRow(row);
+            }}
           />
           {selected ? (
             <DetailDrawer
-              title={`${spec.title} · 当前版本`}
+              title={`${spec.title} · ${textOf(selected.code, textOf(selected.title, textOf(selected.step_key, '详情')))}`}
               footer={<ConsoleNotice message={notice.value} />}
-              onClose={() => {
-                selectedId.value = null;
-                compare.clear();
-              }}
+              onClose={closeDetail}
             >
+              {detailError.value && (
+                <p role="alert">
+                  {detailError.value}{' '}
+                  <button
+                    class="secondary compact"
+                    type="button"
+                    onClick={() => {
+                      void openRow(selected);
+                    }}
+                  >
+                    重试详情
+                  </button>
+                </p>
+              )}
               <div class="console-summary" data-testid="kt-cfg-version-sidebar">
                 {spec.entity.summaryKeys.map((key) => (
                   <p>
-                    <span class="console-label">{key}</span> {textOf(selected[key], '—')}
+                    <span class="console-label">{key}</span>{' '}
+                    {displayField((detail.value ?? selected)[key])}
                   </p>
                 ))}
                 <p>
@@ -248,6 +479,21 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
                   {typeof selected.version === 'number' ? `v${String(selected.version)}` : '—'}
                 </p>
               </div>
+              {detail.value && spec.route === 'governance/system' && (
+                <pre>{JSON.stringify(detail.value, null, 2)}</pre>
+              )}
+              {spec.route === 'governance/notifications' && (
+                <button
+                  class="secondary compact"
+                  type="button"
+                  onClick={() => {
+                    void markNotification(selected);
+                  }}
+                >
+                  {selected.readAt ? '标为未读' : '标为已读'}
+                </button>
+              )}
+              {spec.route === 'governance/numbering' && <NumberPreview row={selected} />}
               {comparison ? <VersionCompare view={comparison} /> : null}
             </DetailDrawer>
           ) : null}
@@ -266,7 +512,9 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
           {confirmation ? (
             <ConfirmDialog
               title={confirmation.action.title}
-              message={confirmation.action.description}
+              message={[confirmation.target, confirmation.action.description]
+                .filter(Boolean)
+                .join(' · ')}
               confirmLabel={confirmation.action.submitLabel}
               destructive={confirmation.action.confirmation === 'destructive'}
               onCancel={() => {
@@ -278,24 +526,37 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
             />
           ) : null}
           {(spec.extraEntities ?? []).map((entity) => (
-            <DataTable
-              columns={entity.columns}
-              rows={rowsOf(entity.path)}
-              rowId={entity.rowId}
-              caption={entity.caption}
-              emptyTitle={`暂无${entity.caption}`}
-              emptyDescription=""
-            />
+            <ConfigTable key={entity.path} entity={entity} table={tableFor(entity.path)} />
           ))}
           {Appendix ? <Appendix /> : null}
-          {rows.length === 0 && allowed.length === 0 ? (
-            <EmptyState title={`暂无${spec.title}`} description="当前账号无管理权限时仅可查看" />
-          ) : null}
         </div>
       );
     };
     return View;
   };
+}
+
+function NumberPreview({ row }: Readonly<{ row: Row }>) {
+  const version = Array.isArray(row.versions)
+    ? row.versions
+        .map(recordOf)
+        .filter((v) => v.status === 'PUBLISHED')
+        .at(-1)
+    : undefined;
+  if (!version) return <p>尚无已发布编号格式</p>;
+  const initial =
+    typeof version.starting_value === 'number'
+      ? String(version.starting_value)
+      : textOf(version.starting_value, '1');
+  const sample =
+    textOf(version.prefix) +
+    initial.padStart(Number(version.padding), '0') +
+    textOf(version.suffix);
+  return (
+    <p data-testid="kt-number-preview">
+      格式示例（不占号） <strong>{sample}</strong>
+    </p>
+  );
 }
 
 // 行级「查看」列（版本侧栏入口；六页共用）。

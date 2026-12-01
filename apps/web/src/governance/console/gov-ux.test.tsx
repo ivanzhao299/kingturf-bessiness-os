@@ -74,7 +74,18 @@ const portsFor = (
       return value as { items: readonly unknown[]; nextCursor: string | null };
     return { items: [], nextCursor: null };
   },
-  fetchPage: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+  fetchPage: vi.fn((path: string, args?: Readonly<Record<string, string | undefined>>) => {
+    const rows = views[path];
+    return Promise.resolve({
+      items: Array.isArray(rows)
+        ? rows.filter(
+            (row: Record<string, unknown>) =>
+              !args?.employeeId || row.employeeId === args.employeeId,
+          )
+        : [],
+      nextCursor: null,
+    });
+  }),
   fetchRecord: vi.fn().mockResolvedValue({}),
   submit: vi.fn().mockResolvedValue(undefined),
   ...overrides,
@@ -309,14 +320,17 @@ describe('GOV-UX ② 组织架构图', () => {
       q(host, '[data-testid="kt-org-node"][data-id="org-2"] [data-testid="kt-org-select"]'),
     ).click();
     await flush();
-    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/employees', { organization: 'org-2' });
+    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/employees', {
+      organization: 'org-2',
+      limit: '25',
+    });
     expect(
       q(host, '[data-testid="kt-org-node"][data-id="org-2"]')?.getAttribute('aria-selected'),
     ).toBe('true');
     expect(host.textContent).toContain('右侧列表已按选中组织过滤');
     element(q(host, '[data-testid="kt-org-all"]')).click();
     await flush();
-    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/employees', {});
+    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/employees', { limit: '25' });
     expect(
       q(host, '[data-testid="kt-org-node"][data-id="org-2"]')?.getAttribute('aria-selected'),
     ).toBe('false');
@@ -652,7 +666,10 @@ describe('GOV-UX ① 用户 360 抽屉角色矩阵（按角色）', () => {
       { employeeId: 'e-1', roleId: 'r-2' },
       'POST',
     );
-    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/user-access-profiles');
+    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/user-access-profiles', {
+      status: 'accounts',
+      limit: '25',
+    });
     expect(q(host, '[data-testid="kt-identity-action-assign"]')).toBeNull();
     expect(q(host, '[data-testid="kt-identity-action-revoke"]')).toBeNull();
     expect(q(host, '[data-testid="kt-identity-summary"]')).not.toBeNull();
@@ -694,13 +711,13 @@ describe('GOV-UX ① 用户 360 抽屉角色矩阵（按角色）', () => {
         .fn()
         .mockRejectedValue(new Error('Role assignment violates segregation of duties')),
     });
-    cell(host, { 'data-employee': 'e-3', 'data-role': 'r-2' })?.click();
+    cell(host, { 'data-employee': 'e-1', 'data-role': 'r-2' })?.click();
     await flush();
     expect(q(host, '[data-testid="kt-matrix-error"]')?.textContent).toBe(
       '分配该角色会违反职责分离规则',
     );
     expect(
-      cell(host, { 'data-employee': 'e-3', 'data-role': 'r-2' })?.getAttribute('aria-checked'),
+      cell(host, { 'data-employee': 'e-1', 'data-role': 'r-2' })?.getAttribute('aria-checked'),
     ).toBe('false');
   });
 
@@ -728,7 +745,7 @@ describe('GOV-UX ① 用户 360 抽屉角色矩阵（按角色）', () => {
     query.value = '';
     query.dispatchEvent(new Event('input', { bubbles: true }));
     await flush();
-    expect(host.querySelectorAll('[data-testid="kt-matrix-role"] tbody tr').length).toBe(3);
+    expect(host.querySelectorAll('[data-testid="kt-matrix-role"] tbody tr').length).toBe(1);
     element(q(host, '[data-testid="kt-matrix-focus"]')).click();
     await flush();
     const focused = host.querySelectorAll('[data-testid="kt-matrix-role"] tbody tr');
@@ -765,7 +782,12 @@ describe('GOV-UX ① 用户 360 抽屉角色矩阵（按权限点）', () => {
     const { host, ports } = await openMatrix();
     element(q(host, '[data-testid="kt-matrix-lens-permission"]')).click();
     await flush();
-    const shared = mark(host, { 'data-employee': 'e-3', 'data-capability': 'customer:read' });
+    const other = mount(IdentityConsolePage, matrixPorts());
+    element(other.querySelectorAll('[data-testid="kt-identity-open"]')[2]).click();
+    await flush();
+    element(q(other, '[data-testid="kt-matrix-lens-permission"]')).click();
+    await flush();
+    const shared = mark(other, { 'data-employee': 'e-3', 'data-capability': 'customer:read' });
     expect(shared?.getAttribute('title')).toContain('KT_OPS');
     shared?.click();
     await flush();
@@ -851,21 +873,15 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       replaceRouteView: () => undefined,
     })(controller) as unknown as TestElement;
     expect(workspace.getAttribute('data-route-view')).toBe('governance');
-    // 异常卡片按既有优先级排最前（audit → workflow → identity → master-data）。
     const links = workspace.querySelectorAll('a.gov-card-link');
     expect(links.map((link) => (link as TestElement).getAttribute('href'))).toEqual([
-      '#/governance/audit',
-      '#/governance/workflow',
       '#/governance/identity',
       '#/governance/master-data',
+      '#/governance/workflow',
+      '#/governance/audit',
     ]);
-    expect(el(links[0])?.getAttribute('aria-label')).toBe('进入审计中心');
-    const anomalies = workspace.querySelectorAll('[data-testid="kt-gov-card-anomaly"]');
-    expect(anomalies.map((node) => node.textContent)).toEqual(['1 个异常']);
-    // vanilla 指标基线保持（同源模型）：四项指标文本不变。
-    const strongs = workspace.querySelectorAll('.governance-metrics strong');
-    expect(strongs.map((node) => node.textContent)).toEqual(['4', '3', '1', '3 / 1']);
-    expect(workspace.textContent).toContain('下一步：');
+    expect(workspace.textContent).toContain('业务配置');
+    expect(workspace.textContent).not.toContain('业务记录');
   });
 
   it('Preact 仪表盘：异常提示条可点击跳到对应子页；指标卡四项口径与顺序不变，可钻取的为链接', () => {
@@ -933,6 +949,6 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       replaceRouteView: () => undefined,
     })(controller) as unknown as TestElement;
     await flush();
-    expect(workspace.querySelector('.governance-metrics article')).not.toBeNull();
+    expect(workspace.querySelector('a.gov-card-link')).not.toBeNull();
   });
 });

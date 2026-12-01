@@ -401,6 +401,12 @@ def main():
             require_registry(rows, args.expected_before, suffixes)
             emit('registry-precheck', {'count': len(rows)})
 
+            if ('0082_tenant_setting_publish_receipt.sql' in suffixes
+                    and any(row['name'] == '0074_tenant_settings.sql' for row in rows)):
+                step = 'setting-publication-precheck'
+                ro.check_publication_receipts(session)
+                emit(step, {'duplicate_groups': 0})
+
             step = 'recovery-point'
             stamp = utcnow().strftime('%Y%m%dT%H%M%SZ')
             dump, sidecar = dump_paths(args.prod_root / '.release-backups', stamp)

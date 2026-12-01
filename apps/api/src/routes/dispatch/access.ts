@@ -43,9 +43,6 @@ export function* accessAttempts(scope: RouteDispatchContext): RouteAttempts {
         repository: dependencies.authorization,
         authorization: context,
         correlationId,
-        authorizeOneOf: (preferred, fallback, fields) => {
-          authorizeOneOf(context, preferred, fallback, fields);
-        },
         unavailable: (message) => error(503, 'internal_error', message, correlationId),
         parsers: { objectBody, allow, uuid },
       }),

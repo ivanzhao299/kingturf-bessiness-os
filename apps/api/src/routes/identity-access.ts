@@ -3,21 +3,15 @@ import {
   type AuthorizationContext,
   type AuthorizationRepository,
 } from '@kingturf/domain';
-import type { PermissionKey } from '@kingturf/types';
 import type { ApiResponse } from '../app.ts';
-import { permittedDto } from '../app-values.ts';
+import { permittedDto, version } from '../app-values.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
-import { parsePageFilter } from '../pagination.ts';
+import { peopleFilter, authorizeIdentityManagement } from '../people-filter.ts';
 
 type IdentityAccessContext = Readonly<{
   repository: AuthorizationRepository | undefined;
   authorization: AuthorizationContext;
   correlationId: string;
-  authorizeOneOf: (
-    preferred: PermissionKey,
-    fallback: PermissionKey,
-    fields?: readonly string[],
-  ) => void;
   unavailable: (message: string) => ApiResponse;
   parsers: Readonly<{
     objectBody: (body: unknown) => Record<string, unknown>;
@@ -31,6 +25,7 @@ type IdentityStateInput =
       kind: 'ready';
       identityId: string;
       active: boolean;
+      expectedVersion?: number;
       revokeSessions: boolean;
       setIdentityActive: NonNullable<AuthorizationRepository['setIdentityActive']>;
     }>;
@@ -44,22 +39,32 @@ export function identityAccessRoutes(context: IdentityAccessContext): readonly R
       // Profiles GET deliberately ignores the body and requests no field authorization.
       validate: null,
       handler: async (request) => {
-        context.authorizeOneOf('identity:read', 'authorization:read');
+        const capability = context.authorization.permissions.has('identity:read')
+          ? 'identity:read'
+          : 'authorization:read';
+        const grant = context.authorization.permissions.get(capability);
+        if (!grant?.scopes.some((scope) => scope === 'COMPANY' || scope === 'GROUP'))
+          throw new DomainError('forbidden', 'Permission denied');
         const repository = context.repository;
         if (!repository?.listUserAccessProfiles)
           return context.unavailable('User access profile repository is unavailable');
+        const filter = peopleFilter(request.query, true, grant.fields);
         const page = await repository.listUserAccessProfiles(
           context.authorization.actor.companyId,
-          parsePageFilter(request.query),
+          filter,
         );
         // A2-F2: profiles honor the identity:read field allowlist — a narrow grant
         // sees only the projected intersection instead of the full identity
         // picture; an unfielded identity:read grant keeps the current field set.
-        const fields = context.authorization.permissions.get('identity:read')?.fields ?? null;
+        const fields = grant.fields;
         if (!fields) return { statusCode: 200, body: page };
         return {
           statusCode: 200,
-          body: { ...page, items: page.items.map((item) => permittedDto(item, fields)) },
+          body: {
+            ...page,
+            readableFields: fields,
+            items: page.items.map((item) => permittedDto(item, fields)),
+          },
         };
       },
     }),
@@ -71,8 +76,11 @@ export function identityAccessRoutes(context: IdentityAccessContext): readonly R
       },
       validate: (request, match): IdentityStateInput => {
         const body = p.objectBody(request.body);
-        p.allow(body, ['active', 'revokeSessions']);
-        context.authorizeOneOf('identity:manage', 'authorization:manage', Object.keys(body));
+        p.allow(body, ['active', 'revokeSessions', 'expectedVersion']);
+        authorizeIdentityManagement(
+          context.authorization,
+          Object.keys(body).filter((key) => key !== 'expectedVersion'),
+        );
         if (
           typeof body.active !== 'boolean' ||
           (body.revokeSessions !== undefined && typeof body.revokeSessions !== 'boolean')
@@ -89,6 +97,9 @@ export function identityAccessRoutes(context: IdentityAccessContext): readonly R
           kind: 'ready',
           identityId: p.uuid(match.params[0], 'identityId'),
           active: body.active,
+          ...(body.expectedVersion === undefined
+            ? {}
+            : { expectedVersion: version(body.expectedVersion) }),
           revokeSessions: body.revokeSessions === true,
           // Capture the available method with its original repository receiver.
           setIdentityActive: repository.setIdentityActive.bind(repository),
@@ -102,6 +113,7 @@ export function identityAccessRoutes(context: IdentityAccessContext): readonly R
           input.revokeSessions,
           context.authorization.actor,
           context.correlationId,
+          ...(input.expectedVersion === undefined ? [] : [input.expectedVersion]),
         );
         return { statusCode: 204, body: {} };
       },

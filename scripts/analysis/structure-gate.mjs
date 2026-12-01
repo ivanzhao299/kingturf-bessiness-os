@@ -201,6 +201,9 @@ const GATED_LIST_RE = /^(timelineAllowed|allowed)\.\w+$/;
 const TRUSTED_ENUM_INDEXES = new Set(['definitions[view]']);
 // ⑧ 代码内枚举/别名/表名/占位符串：精确字符串 Set
 const SQL_ENUM_NAMES = new Set([
+  // Directory filters bind each input. Ordering selects one of three fixed employee columns.
+  'peopleFilterSql',
+  'peopleSortSql',
   // U3-COM-3（主协调已批分域迁移）：报价视图 SELECT 提取为模块常量供三处复用
   //（listCommercialView/listQuotePage/findQuoteRevision），SQL 字节与提取前逐字一致。
   'QUOTES_VIEW_SELECT',

@@ -1,7 +1,7 @@
 // D5（ADR-0013）：租户设置端点——GET 目录/当前值/历史；PUT 写 DRAFT（幂等键必须）；
 // POST 发布（单向 DRAFT→PUBLISHED，幂等键必须）。授权 default-deny 经新 capability。
 import type { ApiDependencies } from '../app.ts';
-import { idempotency, objectBody, allow, string } from '../app-values.ts';
+import { idempotency, objectBody, allow, string, version } from '../app-values.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
 
 type Repository = NonNullable<ApiDependencies['tenantSettings']>;
@@ -66,8 +66,9 @@ export function tenantSettingPublishRoutes(
       match: (pathname) => (pathname === '/api/v1/tenant-settings/publish' ? { params: [] } : null),
       validate: (request) => {
         const body = objectBody(request.body);
-        allow(body, ['key']);
+        allow(body, ['key', 'expectedVersion']);
         return {
+          expectedVersion: version(body.expectedVersion),
           repository: context.repository,
           tenantId: context.tenantId,
           key: string(body.key, 'key'),

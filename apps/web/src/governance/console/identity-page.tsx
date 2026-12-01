@@ -1,3 +1,7 @@
+import { ObjectCommands, readDirectory } from './object-commands';
+import { useEffect, useState } from 'preact/hooks';
+import { loadCompleteDirectory } from './paged-source';
+import { peopleDirectory, DirectoryToolbar, type Directory } from './people-directory';
 import { signal } from '@preact/signals';
 import {
   ActionBar,
@@ -33,8 +37,11 @@ type ProfileRow = Readonly<Record<string, unknown>>;
 
 // UI-M2（G5 拆分）：列定义与渲染视图为纯展示职责，独立于状态工厂。
 type IdentityState = Readonly<{
+  ports: ConsolePorts;
+  refresh: () => Promise<void>;
   profiles: { readonly items: readonly unknown[]; readonly nextCursor: string | null };
-  loadingMore: boolean;
+  directory: Directory;
+  availableRoles: readonly ProfileRow[];
   loadError: string;
   rows: readonly ProfileRow[];
   selected: ProfileRow | null;
@@ -47,7 +54,6 @@ type IdentityState = Readonly<{
   open: (employeeId: string | null) => void;
   openForm: (form: 'state' | 'provision') => void;
   close: () => void;
-  loadMore: () => void;
   runAction: (
     path: string,
     payload: Record<string, unknown>,
@@ -59,18 +65,19 @@ const identityColumns = (state: IdentityState): readonly DataTableColumn<Profile
   {
     key: 'employee',
     header: '员工',
-    sortable: true,
     field: (row) => `${textOf(row.displayName)}（${textOf(row.employeeNumber)}）`,
   },
   { key: 'login', header: '登录名', field: (row) => textOf(row.loginName, '—') },
   {
     key: 'state',
-    header: '状态',
+    header: '账号状态',
     field: (row) => (row.identityActive === true ? 'active' : row.identityId ? 'disabled' : 'none'),
     render: (row) =>
-      row.identityId ? (
+      !Object.hasOwn(row, 'identityId') ? (
+        '—'
+      ) : row.identityId ? (
         <StatusBadge tone={row.identityActive === true ? 'success' : 'neutral'}>
-          {row.identityActive === true ? '在职' : '已停用'}
+          {row.identityActive === true ? '已启用' : '已停用'}
         </StatusBadge>
       ) : (
         <StatusBadge tone="info">未开通</StatusBadge>
@@ -79,24 +86,29 @@ const identityColumns = (state: IdentityState): readonly DataTableColumn<Profile
   {
     key: 'roles',
     header: '角色数',
-    sortable: true,
-    field: (row) => (Array.isArray(row.roles) ? row.roles.length : 0),
+    field: (row) => (Array.isArray(row.roles) ? row.roles.length : '—'),
   },
-  { key: 'sessions', header: '活跃会话', field: (row) => textOf(row.activeSessionCount, '0') },
+  {
+    key: 'sessions',
+    header: '活跃会话',
+    field: (row) =>
+      typeof row.activeSessionCount === 'number' ? String(row.activeSessionCount) : '—',
+  },
   {
     key: 'actions',
     header: '操作',
-    field: () => '查看',
+    field: () => '访问详情',
     render: (row) => (
       <button
         type="button"
         class="secondary compact"
+        disabled={typeof row.employeeId !== 'string'}
         data-testid="kt-identity-open"
         onClick={() => {
           state.open(typeof row.employeeId === 'string' ? row.employeeId : null);
         }}
       >
-        查看
+        访问详情
       </button>
     ),
   },
@@ -104,17 +116,12 @@ const identityColumns = (state: IdentityState): readonly DataTableColumn<Profile
 
 const IdentityView = (state: IdentityState) => (
   <div class="console-page" data-testid="kt-identity-page">
+    <DirectoryToolbar directory={state.directory} identity roles={state.availableRoles} />
     <DataTable
       columns={identityColumns(state)}
       rows={state.rows}
       rowId={(row) => textOf(row.employeeId, textOf(row.employeeNumber, 'row'))}
-      caption="用户主列表（按员工聚合身份、角色与授权）"
-      pagination={{
-        loadedCount: state.profiles.items.length,
-        hasMore: state.profiles.nextCursor !== null,
-        loading: state.loadingMore,
-        onLoadMore: state.loadMore,
-      }}
+      caption="账号与授权目录"
       {...(state.loadError === '' ? {} : { error: state.loadError })}
       emptyTitle="暂无用户档案"
       emptyDescription="开通身份后用户会出现在这里"
@@ -126,7 +133,9 @@ const IdentityView = (state: IdentityState) => (
         onClose={state.close}
         footer={
           <ActionBar label="用户行级操作">
-            {state.identityManage ? (
+            {state.identityManage &&
+            typeof state.selected.identityId === 'string' &&
+            typeof state.selected.identityVersion === 'number' ? (
               <button
                 type="button"
                 class="secondary"
@@ -138,7 +147,9 @@ const IdentityView = (state: IdentityState) => (
                 账号启停与下线
               </button>
             ) : null}
-            {state.identityManage ? (
+            {state.identityManage &&
+            state.selected.identityId === null &&
+            state.selected.employeeActive === true ? (
               <button
                 type="button"
                 class="secondary"
@@ -155,6 +166,30 @@ const IdentityView = (state: IdentityState) => (
         }
       >
         <IdentitySummary row={state.selected} />
+        <ObjectCommands
+          key={textOf(state.selected.employeeId)}
+          ports={state.ports}
+          target={state.selected}
+          kind="employee"
+          refresh={state.refresh}
+        />
+        <p>
+          已有能力：
+          {Array.isArray(state.selected.capabilities)
+            ? state.selected.capabilities.join('、') || '无'
+            : '—'}
+        </p>
+        <p>
+          直接数据范围：
+          {Array.isArray(state.selected.directScopes)
+            ? state.selected.directScopes
+                .map(recordOf)
+                .map((scope) =>
+                  [scope.capability, scope.scope, scope.organizationId].filter(Boolean).join(' · '),
+                )
+                .join('、') || '无'
+            : '—'}
+        </p>
         <IdentityMatrix {...state.matrix} />
         {state.activeForm === 'state' && typeof state.selected.identityId === 'string' ? (
           <IdentityStateForm
@@ -231,11 +266,170 @@ const matrixView = (
   onTogglePermission: matrix.togglePermission,
 });
 
+function RoleDirectory({
+  rows,
+  error,
+  ports,
+  refreshRoles,
+}: Readonly<{
+  refreshRoles: () => Promise<void>;
+  rows: readonly ProfileRow[];
+  error: string;
+  ports: ConsolePorts;
+}>) {
+  const [revision, setRevision] = useState(0);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<ProfileRow | null>(null);
+  const [items, setItems] = useState<readonly ProfileRow[]>([]);
+  const [status, setStatus] = useState('');
+  useEffect(() => {
+    if (!selected) return;
+    let current = true;
+    async function load(path: string) {
+      if (revision) return readDirectory(ports, path);
+      const message = ports.viewError(path);
+      if (message) throw new Error(message);
+      const source = await loadCompleteDirectory(ports.fetchPage, path, ports.initialView(path));
+      if (!source.complete) throw new Error(source.error);
+      return source.rows;
+    }
+    setItems([]);
+    if (!ports.loaded('/api/v1/grants')) {
+      setStatus('当前岗位无法查看角色授权');
+      return;
+    }
+    setStatus('正在读取授权');
+    void Promise.all([
+      load('/api/v1/grants'),
+      ports.loaded('/api/v1/permissions') ? load('/api/v1/permissions') : Promise.resolve([]),
+    ])
+      .then(([grants, permissions]) => {
+        if (!current) return;
+        const matches = grants
+          .filter((grant) => grant.roleId === selected.id)
+          .map((grant) => ({
+            ...grant,
+            capability:
+              permissions.find((p) => p.id === grant.permissionId)?.capability ??
+              grant.permissionId,
+          }));
+        setItems(matches);
+        setStatus(matches.length ? '' : '此角色暂无授权');
+      })
+      .catch((reason: unknown) => {
+        if (current) setStatus(failureMessage(reason, '授权读取失败'));
+      });
+    return () => {
+      current = false;
+    };
+  }, [ports, selected, revision]);
+  if (!ports.loaded('/api/v1/roles'))
+    return (
+      <section>
+        <ObjectCommands kind="role" ports={ports} refresh={refreshRoles} />
+        <p>此岗位需要角色读取权限才能查看或维护已创建的角色。</p>
+      </section>
+    );
+  return (
+    <section>
+      <ObjectCommands kind="role" ports={ports} refresh={refreshRoles} />
+      <label>
+        查询角色{' '}
+        <input
+          type="search"
+          value={query}
+          onInput={(e) => {
+            setQuery(e.currentTarget.value);
+          }}
+        />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <DataTable
+        caption="角色目录"
+        rows={rows.filter((row) =>
+          [row.name, row.code].some((v) =>
+            textOf(v).toLowerCase().includes(query.trim().toLowerCase()),
+          ),
+        )}
+        rowId={(row) => textOf(row.id)}
+        columns={[
+          { key: 'code', header: '角色编码', field: (row) => textOf(row.code) },
+          { key: 'name', header: '角色名称', field: (row) => textOf(row.name) },
+          {
+            key: 'access',
+            header: '操作',
+            field: () => '角色权限',
+            render: (row) => (
+              <button
+                class="secondary compact"
+                type="button"
+                onClick={() => {
+                  setSelected(row);
+                }}
+              >
+                角色权限
+              </button>
+            ),
+          },
+        ]}
+      />
+      {selected && (
+        <DetailDrawer
+          title={'角色权限 · ' + textOf(selected.name)}
+          onClose={() => {
+            setSelected(null);
+          }}
+        >
+          {status && <p role="status">{status}</p>}
+          <ObjectCommands
+            key={textOf(selected.id)}
+            kind="role"
+            ports={ports}
+            target={selected}
+            refresh={() => {
+              setRevision((v) => v + 1);
+              return Promise.resolve();
+            }}
+          />
+          {items.map((grant) => (
+            <p>
+              {textOf(grant.capability)} ·{' '}
+              {Array.isArray(grant.scopes) ? grant.scopes.join('、') : '—'} ·{' '}
+              {Array.isArray(grant.fields) ? '可读字段：' + grant.fields.join('、') : '全部字段'}
+            </p>
+          ))}
+        </DetailDrawer>
+      )}
+    </section>
+  );
+}
+
 export function IdentityConsolePage(ports: ConsolePorts) {
-  const initialProfiles = ports.initialView('/api/v1/user-access-profiles');
+  const profilePath = '/api/v1/user-access-profiles';
+  const rawView = recordOf(ports.views().find((view) => view.path === profilePath)?.value);
   const roles = ports.initialView('/api/v1/roles').items.map(recordOf);
-  const profiles = signal({ items: initialProfiles.items, nextCursor: initialProfiles.nextCursor });
-  const loadingMore = signal(false);
+  const readable = rawView.readableFields;
+  const directory = peopleDirectory(
+    ports,
+    '/api/v1/user-access-profiles',
+    Array.isArray(readable) && !readable.includes('identityId') ? '' : 'accounts',
+  );
+  const profiles = directory.page;
+  const mayReadProfiles =
+    ports.permissions.has('authorization:read') || ports.permissions.has('identity:read');
+  const roleTab = signal(!mayReadProfiles);
+  const roleCatalog = signal<readonly ProfileRow[]>(roles);
+  const roleError = signal(ports.viewError('/api/v1/roles') ?? '');
+  if (ports.loaded('/api/v1/roles') && ports.initialView('/api/v1/roles').nextCursor) {
+    void loadCompleteDirectory(
+      ports.fetchPage,
+      '/api/v1/roles',
+      ports.initialView('/api/v1/roles'),
+    ).then((result) => {
+      roleCatalog.value = result.rows;
+      roleError.value = result.error;
+    });
+  }
   const loadError = signal('');
   const selectedId = signal<string | null>(null);
   const activeForm = signal<null | 'state' | 'provision'>(null);
@@ -247,42 +441,51 @@ export function IdentityConsolePage(ports: ConsolePorts) {
   const assignmentManage = mayManageAssignments(ports.permissions);
 
   const rows = () => profiles.value.items.map(recordOf);
-  const selected = () => rows().find((row) => row.employeeId === selectedId.value) ?? null;
+  const detail = signal<ProfileRow | null>(null);
+  let readGeneration = 0;
+  const selected = () =>
+    detail.value ?? rows().find((row) => row.employeeId === selectedId.value) ?? null;
+  const readDetail = async (id: string) => {
+    const generation = ++readGeneration;
+    try {
+      const result = await ports.fetchPage(profilePath, { employeeId: id, limit: '1' });
+      if (generation !== readGeneration || selectedId.value !== id) return;
+      const row = result.items.map(recordOf).find((item) => item.employeeId === id);
+      if (row) detail.value = row;
+      else {
+        selectedId.value = null;
+        detail.value = null;
+        loadError.value = '此账号已不可见，请重新查询';
+      }
+    } catch (reason) {
+      if (generation === readGeneration && selectedId.value === id)
+        loadError.value = failureMessage(reason, '访问详情读取失败');
+    }
+  };
 
   const refresh = async (): Promise<void> => {
     try {
-      const [freshProfiles, freshRoles] = await Promise.all([
-        ports.fetchPage('/api/v1/user-access-profiles'),
-        ports.fetchPage('/api/v1/roles'),
-      ]);
-      profiles.value = { items: freshProfiles.items, nextCursor: freshProfiles.nextCursor };
+      await directory.refresh();
+      if (selectedId.value) await readDetail(selectedId.value);
+      if (ports.loaded('/api/v1/roles')) {
+        const fresh = await ports.fetchPage('/api/v1/roles');
+        mergeRoles(roles, fresh.items);
+      }
       loadError.value = '';
-      mergeRoles(roles, freshRoles.items);
     } catch (error) {
       loadError.value = error instanceof Error ? error.message : '用户访问档案加载失败';
     }
   };
-  const matrix = createMatrixState(ports, rows, () => roles, refresh, notice);
-
-  const loadMore = (): void => {
-    const cursor = profiles.value.nextCursor;
-    if (cursor === null || loadingMore.value) return;
-    loadingMore.value = true;
-    void ports
-      .fetchPage('/api/v1/user-access-profiles', { cursor })
-      .then((fetched) => {
-        profiles.value = {
-          items: [...profiles.value.items, ...fetched.items],
-          nextCursor: fetched.nextCursor,
-        };
-      })
-      .catch((error: unknown) => {
-        loadError.value = error instanceof Error ? error.message : '继续加载失败';
-      })
-      .finally(() => {
-        loadingMore.value = false;
-      });
-  };
+  const matrix = createMatrixState(
+    ports,
+    () => {
+      const row = selected();
+      return row ? [row] : [];
+    },
+    () => roles,
+    refresh,
+    notice,
+  );
 
   const runAction: ActionSubmit = async (path, payload, method) => {
     const form = activeForm.value;
@@ -296,6 +499,7 @@ export function IdentityConsolePage(ports: ConsolePorts) {
       stateConfirm.value = null;
       if (!accepted) return;
     }
+    if (selectedId.value !== employeeId || activeForm.value !== form) return;
     const failure = form === 'state' ? '账号状态更新失败' : '开通登录账号失败';
     try {
       await ports.submit(path, payload, method);
@@ -309,10 +513,13 @@ export function IdentityConsolePage(ports: ConsolePorts) {
     await refresh();
   };
 
-  const Page = () =>
+  const AccountView = () =>
     IdentityView({
+      ports,
+      refresh,
       profiles: profiles.value,
-      loadingMore: loadingMore.value,
+      directory,
+      availableRoles: roleCatalog.value,
       loadError: loadError.value,
       rows: rows(),
       selected: selected(),
@@ -323,7 +530,10 @@ export function IdentityConsolePage(ports: ConsolePorts) {
       identityManage,
       matrix: matrixView(matrix, assignmentManage, selectedId.value),
       open: (employeeId) => {
+        ++readGeneration;
+        detail.value = null;
         selectedId.value = employeeId;
+        if (employeeId) void readDetail(employeeId);
         activeForm.value = null;
         actionError.value = '';
         notice.value = '';
@@ -337,11 +547,58 @@ export function IdentityConsolePage(ports: ConsolePorts) {
         matrix.error.value = '';
       },
       close: () => {
+        ++readGeneration;
+        detail.value = null;
+        stateConfirm.value?.settle(false);
         selectedId.value = null;
       },
-      loadMore,
       runAction,
     });
+  const Page = () => (
+    <>
+      {ports.loaded('/api/v1/roles') && (
+        <nav class="action-bar" aria-label="访问管理目录">
+          {mayReadProfiles && (
+            <button
+              class="secondary compact"
+              type="button"
+              aria-pressed={!roleTab.value}
+              onClick={() => {
+                roleTab.value = false;
+              }}
+            >
+              登录账号
+            </button>
+          )}
+          <button
+            class="secondary compact"
+            type="button"
+            aria-pressed={roleTab.value}
+            onClick={() => {
+              roleTab.value = true;
+            }}
+          >
+            角色与权限
+          </button>
+        </nav>
+      )}
+      {roleTab.value ? (
+        <RoleDirectory
+          ports={ports}
+          rows={roleCatalog.value}
+          error={roleError.value}
+          refreshRoles={async () => {
+            if (ports.loaded('/api/v1/roles')) {
+              roleCatalog.value = await readDirectory(ports, '/api/v1/roles');
+              mergeRoles(roles, roleCatalog.value);
+            }
+          }}
+        />
+      ) : (
+        <AccountView />
+      )}
+    </>
+  );
   return Page;
 }
 
@@ -351,15 +608,16 @@ const IdentitySummary = ({ row }: Readonly<{ row: ProfileRow }>) => (
       <span class="console-label">登录名</span> {textOf(row.loginName, '—')}
       <span class="console-label">员工状态</span>
       <StatusBadge tone={row.employeeActive === true ? 'success' : 'neutral'}>
-        {row.employeeActive === true ? '在职' : '离职'}
+        {typeof row.employeeActive !== 'boolean' ? '不可见' : row.employeeActive ? '在职' : '停用'}
       </StatusBadge>
     </p>
     <p>
-      <span class="console-label">活跃会话</span> {textOf(row.activeSessionCount, '0')}
+      <span class="console-label">活跃会话</span>{' '}
+      {typeof row.activeSessionCount === 'number' ? String(row.activeSessionCount) : '—'}
       <span class="console-label">能力</span>
-      {Array.isArray(row.capabilities) ? String(row.capabilities.length) : '0'} 项
+      {Array.isArray(row.capabilities) ? String(row.capabilities.length) : '—'} 项
       <span class="console-label">数据范围</span>
-      {Array.isArray(row.directScopes) ? String(row.directScopes.length) : '0'} 项
+      {Array.isArray(row.directScopes) ? String(row.directScopes.length) : '—'} 项
     </p>
     <div class="console-chips" data-testid="kt-identity-roles">
       {(Array.isArray(row.roles) ? row.roles : []).map((role) => {
@@ -389,6 +647,7 @@ const IdentityStateForm = ({
     {
       name: 'active',
       label: '账号状态',
+      value: String(row.identityActive === true),
       type: 'select',
       required: true,
       options: [
@@ -399,6 +658,7 @@ const IdentityStateForm = ({
     {
       name: 'revokeSessions',
       label: '强制撤销活动会话',
+      value: 'false',
       type: 'select',
       required: true,
       options: [
@@ -419,6 +679,7 @@ const IdentityStateForm = ({
           onSubmit(
             `/api/v1/identities/${String(row.identityId)}/state`,
             {
+              expectedVersion: row.identityVersion,
               active: values.active === 'true',
               revokeSessions: values.revokeSessions === 'true',
             },
@@ -457,7 +718,7 @@ const ProvisionForm = ({
         onSubmit={(values) =>
           onSubmit(
             `/api/v1/employees/${String(row.employeeId)}/identity`,
-            { login: values.login, password: values.password },
+            { login: values.login, password: values.password, createOnly: true },
             'PUT',
           )
         }

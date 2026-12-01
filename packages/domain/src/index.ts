@@ -175,6 +175,15 @@ export function validateBusinessObjectSchema(value: unknown): BusinessObjectSche
 export type Actor = Readonly<{ employeeId: Identifier; companyId: Identifier }>;
 // B2（TD-API-003）：治理列表统一 cursor 分页契约（limit 1-100 默认 50 + opaque cursor）。
 export type ListPageFilter = Readonly<{ limit: number; cursor?: string }>;
+export type PeopleFilter = ListPageFilter &
+  Readonly<{
+    q?: string;
+    sort?: 'name' | 'number';
+    searchFields?: readonly string[];
+    employeeId?: Identifier;
+    status?: 'accounts' | 'active' | 'inactive' | 'unprovisioned';
+    role?: Identifier;
+  }>;
 export type ListPage<T> = Readonly<{ items: readonly T[]; nextCursor: string | null }>;
 export type AuthorizationContext = Readonly<{
   actor: Actor;
@@ -681,7 +690,7 @@ export type EmployeeRepository = {
     scopes: readonly DataScope[],
     actorId: Identifier,
     anchors?: readonly ScopeAnchor[],
-    filter?: ListPageFilter,
+    filter?: PeopleFilter,
     // UI-M2（governance/organization 左树右表）：可选组织过滤，DataScope 谓词原样叠加。
     organizationId?: Identifier,
   ): Promise<ListPage<EmployeeDto>>;
@@ -988,6 +997,7 @@ export type UserAccessProfileRecord = Readonly<{
   identityId: Identifier | null;
   loginName: string | null;
   identityActive: boolean | null;
+  identityVersion?: number | null;
   passwordChangedAt: string | null;
   activeSessionCount: number;
   roles: readonly Readonly<{ id: Identifier; code: string; name: string }>[];
@@ -1066,7 +1076,7 @@ export type AuthorizationRepository = {
   revokeScope(id: Identifier, actor: Actor, correlationId: string): Promise<void>;
   listUserAccessProfiles?(
     companyId: Identifier,
-    filter?: ListPageFilter,
+    filter?: PeopleFilter,
   ): Promise<ListPage<UserAccessProfileRecord>>;
   setIdentityActive?(
     identityId: Identifier,
@@ -1074,5 +1084,6 @@ export type AuthorizationRepository = {
     revokeSessions: boolean,
     actor: Actor,
     correlationId: string,
+    expectedVersion?: number,
   ): Promise<void>;
 };

@@ -1,6 +1,6 @@
 import type { ApiDependencies } from '../app.ts';
 import { defineRoute, type RouteDefinition, type RouteMatch } from './types.ts';
-import { parsePageFilter, type PageFilter } from '../pagination.ts';
+import { parseSearchPage, type PageFilter } from '../pagination.ts';
 
 type Workflows = NonNullable<ApiDependencies['workflows']>;
 type StartArgs = Parameters<Workflows['start']>;
@@ -95,7 +95,7 @@ export function workflowRuntimeTaskListRoutes(context: ListContext): readonly Ro
       match: (pathname) => (pathname === '/api/v1/workflow-tasks' ? { params: [] } : null),
       validate: (request): ListInput => ({
         actor: context.actor,
-        filter: parsePageFilter(request.query),
+        filter: parseSearchPage(request.query),
       }),
       handler: async (_request, _match, input) => ({
         statusCode: 200,

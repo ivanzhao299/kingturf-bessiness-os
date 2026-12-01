@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertTestDatabaseTarget, Database, migrate } from '@kingturf/database';
 import type { DataScope, PermissionKey } from '@kingturf/types';
 import { hashSessionToken } from '../src/security.js';
+import { registerGovernanceAuthorizationCases } from './fixtures/governance-authorization-cases.js';
 import { releasedOrderFixture } from './fixtures/released-order-http.js';
 
 const connection = process.env.DATABASE_URL;
@@ -277,6 +278,23 @@ describe('real HTTP source scopes and nested legal authorization', () => {
     await mkdir(directory, { recursive: true });
     await writeFile(`${directory}/authz-ui-fixtures.json`, JSON.stringify(uiEvidence));
   });
+
+  // The external Source evidence producer owns a frozen 19-case contract.
+  // Ordinary API runs additionally verify governance against this live HTTP/PG fixture.
+  if (!externalOwner)
+    registerGovernanceAuthorizationCases(() => ({
+      db,
+      origin,
+      company,
+      teamA,
+      owner,
+      outsider,
+      companyGrant,
+      selfGrant,
+      user,
+      grants,
+      response,
+    }));
 
   it('authorizes company sources and nested legal evidence on a genuinely released order', async () => {
     const result = await aggregate(reviewer);

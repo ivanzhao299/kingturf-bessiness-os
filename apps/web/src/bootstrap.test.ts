@@ -1097,6 +1097,7 @@ it('registers governance sub-routes from per-surface visibility unions (B1)', ()
   expect(governanceRoutesOf(['business-object:read', 'event:operate'])).toEqual([
     'governance',
     'governance/system',
+    'governance/events',
   ]);
   expect(governanceRoutesOf(['customer:read'])).toEqual([]);
   // 路由器整段字符串匹配：多段 hash 直接成为合法 AppRoute，未知段回落 overview。
@@ -1126,12 +1127,12 @@ it('renders only governance actions granted to the authenticated role', () => {
     { path: '/api/v1/audit-events', value: { items: [] } },
   ];
   const workspace = governanceWorkspace(controller) as unknown as RenderedElement;
-  expect(workspace.textContent).toContain('更新组织');
+  expect(workspace.textContent).not.toContain('更新组织');
   expect(workspace.textContent).not.toContain('新建组织');
   expect(workspace.textContent).not.toContain('新建员工');
   expect(workspace.textContent).toContain('审计中心');
-  expect(workspace.textContent).toContain('审计事件 · 0 条');
-  expect(workspace.textContent).toContain('下一步：');
+  expect(workspace.textContent).toContain('审计与运行');
+  expect(workspace.textContent).toContain('人员与访问');
 });
 
 it('binds the governance request adapter to the captured session context', async () => {
@@ -1186,9 +1187,8 @@ it('exposes governed identity provisioning, role assignment, and role removal to
     { path: '/api/v1/scope-grants', value: [] },
   ];
   const workspace = governanceWorkspace(controller) as unknown as RenderedElement;
-  expect(workspace.textContent).toContain('配置登录账号');
-  expect(workspace.textContent).toContain('分配角色');
-  expect(workspace.textContent).toContain('撤销角色');
+  expect(workspace.textContent).toContain('身份与授权');
+  expect(workspace.textContent).not.toContain('分配角色');
 });
 
 it('renders atomic IAM administration without the legacy broad management capability', () => {
@@ -1219,11 +1219,9 @@ it('renders atomic IAM administration without the legacy broad management capabi
     { path: '/api/v1/scope-grants', value: [] },
   ];
   const workspace = governanceWorkspace(controller) as unknown as RenderedElement;
-  expect(workspace.textContent).toContain('用户访问档案 · 0 条');
-  expect(workspace.textContent).toContain('账号启停与下线');
-  expect(workspace.textContent).toContain('撤销角色能力');
-  expect(workspace.textContent).toContain('配置用户数据范围');
-  expect(workspace.textContent).toContain('撤销用户数据范围');
+  expect(workspace.textContent).toContain('人员与访问');
+  expect(workspace.textContent).toContain('组织与员工');
+  expect(workspace.textContent).not.toContain('撤销用户数据范围');
 });
 
 it('renders one governance sub-page per route with only its domain surfaces (B1)', () => {
@@ -1263,7 +1261,7 @@ it('renders one governance sub-page per route with only its domain surfaces (B1)
   // 概览卡片墙保持原样（兼容策略）。
   const overview = governanceWorkspace(controller) as unknown as RenderedElement;
   expect(overview.getAttribute('data-route-view')).toBe('governance');
-  expect(overview.textContent).toContain('下一步：');
+  expect(overview.textContent).toContain('人员与访问');
 });
 
 it('renders full domain lists on sub-pages instead of the eight-row preview (B1)', () => {

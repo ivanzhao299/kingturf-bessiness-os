@@ -61,6 +61,8 @@ export type CredentialStore = {
   ): Promise<void>;
   provisionIdentity(
     input: Readonly<{
+      createOnly?: boolean;
+      expectedIdentityVersion?: number;
       employeeId: string;
       companyId: string;
       login: string;
@@ -302,6 +304,8 @@ export class AuthenticationService {
     login: string,
     password: string,
     correlationId: string,
+    createOnly = false,
+    expectedIdentityVersion?: number,
   ): Promise<void> {
     const normalizedLogin = login.trim().toLocaleLowerCase('en-US');
     if (!/^[a-z0-9][a-z0-9._-]{2,63}$/u.test(normalizedLogin))
@@ -311,6 +315,8 @@ export class AuthenticationService {
     if (isCommonPassword(password))
       throw new DomainError('invalid_request', 'Password must not be a common password');
     await this.store.provisionIdentity({
+      ...(createOnly ? { createOnly: true } : {}),
+      ...(expectedIdentityVersion !== undefined ? { expectedIdentityVersion } : {}),
       employeeId,
       companyId: context.actor.companyId,
       login: normalizedLogin,

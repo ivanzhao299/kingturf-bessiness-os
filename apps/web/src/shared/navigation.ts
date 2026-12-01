@@ -42,6 +42,9 @@ export type AppRoute =
   | 'governance/rules'
   | 'governance/workflow'
   | 'governance/notifications'
+  | 'governance/tasks'
+  | 'governance/events'
+  | 'governance/settings'
   | 'governance/system'
   | 'ui-kit';
 
@@ -87,9 +90,12 @@ export const APP_ROUTE_LABELS: Readonly<Record<AppRoute, string>> = {
   'governance/master-data': '主数据',
   'governance/numbering': '编号规则',
   'governance/rules': '业务规则',
-  'governance/workflow': '工作流与待办',
-  'governance/notifications': '通知中心',
-  'governance/system': '业务对象与事件',
+  'governance/workflow': '流程定义',
+  'governance/notifications': '我的通知',
+  'governance/tasks': '我的待办',
+  'governance/events': '事件运行',
+  'governance/settings': '租户参数',
+  'governance/system': '业务对象',
   'ui-kit': 'UI 组件基座',
 };
 const APP_ROUTE_DESCRIPTIONS: Readonly<Record<AppRoute, string>> = {
@@ -134,9 +140,12 @@ const APP_ROUTE_DESCRIPTIONS: Readonly<Record<AppRoute, string>> = {
   'governance/master-data': '业务分类、条目与生效版本',
   'governance/numbering': '业务编号、版本与分配规则',
   'governance/rules': '规则版本、发布与试算',
-  'governance/workflow': '流程定义与审批待办',
+  'governance/workflow': '流程版本与实例启动',
   'governance/notifications': '消息通知与个人偏好',
-  'governance/system': '业务对象定义与事件运行状态',
+  'governance/tasks': '我可处理的审批任务',
+  'governance/events': '事件投递状态计数',
+  'governance/settings': '参数草稿与发布历史',
+  'governance/system': '业务对象定义与版本',
   'ui-kit': '组件原语演示与视觉验收（ADR-0014/U1）',
 };
 
@@ -147,9 +156,12 @@ const APP_ROUTES = new Set<AppRoute>(Object.keys(APP_ROUTE_LABELS) as AppRoute[]
 export function appRouteFromHash(hash: string): AppRoute {
   const fragment = hash.replace(/^#\/?/u, '');
   const candidate = (
-    ['procurement/rfqs?', 'procurement/inventory?', 'material-planning?'].some((prefix) =>
-      fragment.startsWith(prefix),
-    )
+    [
+      'procurement/rfqs?',
+      'procurement/inventory?',
+      'material-planning?',
+      'governance/notifications?',
+    ].some((prefix) => fragment.startsWith(prefix))
       ? fragment.split('?')[0]
       : fragment
   ) as AppRoute;
@@ -186,8 +198,18 @@ export function installAppNavigation(shell: HTMLElement): void {
     ),
   );
   const fallbackRoute = availableRoutes.values().next().value;
-  const allowedRoute = (requested: AppRoute): AppRoute | undefined =>
-    availableRoutes.has(requested) ? requested : fallbackRoute;
+  const allowedRoute = (requested: AppRoute) => {
+    if (availableRoutes.has(requested)) return requested;
+    if (requested === 'governance/workflow' && availableRoutes.has('governance/tasks'))
+      return 'governance/tasks';
+    if (requested === 'governance/system')
+      return (
+        (['governance/settings', 'governance/events'] as const).find((r) =>
+          availableRoutes.has(r),
+        ) ?? fallbackRoute
+      );
+    return fallbackRoute;
+  };
   const apply = (route: AppRoute) => {
     for (const item of Array.from(shell.querySelectorAll<HTMLElement>('[data-app-route]'))) {
       const active = item.dataset.appRoute === route;

@@ -52,6 +52,8 @@ export function appendGovernanceIdentityState(
           controller.submit(
             `/api/v1/identities/${requiredValue(values.identityId, '登录账号')}/state`,
             {
+              expectedVersion: profiles.find((profile) => profile.identityId === values.identityId)
+                ?.identityVersion,
               active: values.active === 'true',
               revokeSessions: values.revokeSessions === 'true',
             },

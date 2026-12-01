@@ -24,7 +24,7 @@ ro = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ro)
 MIGRATIONS = ROOT / 'packages/database/migrations'
 REAL_FILES = sorted(MIGRATIONS.glob('[0-9][0-9][0-9][0-9]*.sql'))
-assert len(REAL_FILES) == 81, 'candidate migration set must have exactly 81 files'
+assert len(REAL_FILES) == 82, 'candidate migration set must have exactly 82 files'
 
 # Drills without a host psql client reach PostgreSQL through `docker exec`. The
 # container follows DATABASE_URL so the Python side and the Node reference migrator
@@ -180,7 +180,7 @@ class ControlledUpgradeDrill(Drill):
         session = self.make_db('phase12c_drill_upgrade')
         state = self.run_execute(session)
         self.assertEqual(state['verdict'], 'COMPLETED')
-        self.assertEqual(len(self.registry_names(session)), 81)
+        self.assertEqual(len(self.registry_names(session)), 82)
         admin = admin_session()
         try:
             admin.query('DROP DATABASE IF EXISTS phase12c_drill_reference')
@@ -200,6 +200,31 @@ class ControlledUpgradeDrill(Drill):
             admin.query('DROP DATABASE IF EXISTS phase12c_drill_reference')
             admin.close()
         self.assertEqual([{'name': row['name'], 'checksum': row['checksum']} for row in ro.read_registry(session)], reference)
+
+    def test_0082_refuses_duplicate_historical_receipts_without_mutating_history(self):
+        session = self.make_db('phase12c_drill_receipts')
+        previous = self.base / 'legacy'
+        previous.mkdir()
+        for path in REAL_FILES[:81]:
+            shutil.copy(path, previous / path.name)
+        self.run_execute(session, previous)
+        session.query("""WITH company AS (
+            INSERT INTO organizations(code,name,organization_type) VALUES('DRILL','Drill','COMPANY') RETURNING id
+        ), department AS (
+            INSERT INTO organizations(owner_organization_id,parent_id,code,name,organization_type)
+            SELECT id,id,'DRILL-TEAM','Drill team','TEAM' FROM company RETURNING id,owner_organization_id
+        ), employee AS (
+            INSERT INTO employees(company_id,organization_id,employee_number,display_name,normalized_email)
+            SELECT owner_organization_id,id,'DRILL','Drill','drill@example.invalid' FROM department RETURNING id,company_id
+        ) INSERT INTO tenant_setting_versions(tenant_id,key,version,value,status,idempotency_key,publish_idempotency_key,created_by)
+        SELECT company_id,'ux.loginNoticeText',n,'{}','PUBLISHED','draft-'||n,'same-receipt',id
+        FROM employee CROSS JOIN generate_series(1,2) n""")
+        with self.assertRaisesRegex(RuntimeError, 'duplicate setting publication receipts'):
+            ro.check_publication_receipts(session)
+        with self.assertRaisesRegex(RuntimeError, 'duplicate setting publication receipts'):
+            self.run_execute(session, state_name='state82')
+        self.assertEqual(len(self.registry_names(session)), 81)
+        self.assertEqual(session.query('SELECT count(*) FROM tenant_setting_versions'), ['2'])
 
     def test_classification_matrix_on_real_registries(self):
         session = self.make_db('phase12c_drill_classify')

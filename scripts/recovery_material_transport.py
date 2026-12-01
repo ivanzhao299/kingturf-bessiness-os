@@ -145,8 +145,10 @@ def tree_manifest(root, sha):
     prefix = 'packages/database/migrations/'
     names = git(root, 'ls-tree', '-r', '--name-only', sha, '--', prefix).decode().splitlines()
     files = [name for name in names if name.endswith('.sql')]
-    require(len(files) == 81 and all(SQL.fullmatch(name.removeprefix(prefix)) for name in files),
-            'recovery requires the complete 81-SQL manifest')
+    names = [name.removeprefix(prefix) for name in files]
+    require(len(names) in (81, 82) and all(SQL.fullmatch(name) and name.startswith(f'{index:04d}_')
+            for index, name in enumerate(names, 1)) and (len(names) == 81 or names[-1] == '0082_tenant_setting_publish_receipt.sql'),
+            'recovery requires a complete supported SQL manifest')
     return {name.removeprefix(prefix): hashlib.sha256(git(root, 'show', sha+':'+name)).hexdigest() for name in files}
 
 
@@ -362,7 +364,7 @@ def download_approved(source, target):
 def transport_plan(control, candidate_root, candidate, approval, out, *, fixed_control=None):
     orchestrator = module(fixed_control or control, 'release_orchestrator')
     manifest = orchestrator.read_manifest(Path(candidate_root)/'packages/database/migrations')
-    require(len(manifest) == 81 and manifest == tree_manifest(control, candidate), 'target manifest must equal all 81 B Git SQL files')
+    require(manifest == tree_manifest(control, candidate), 'target manifest must equal all B Git SQL files')
     suffix = approval.get('approved_suffix')
     require(isinstance(suffix, list) and suffix and sorted(suffix) == sorted(manifest)[-len(suffix):], 'approved migrations must be the exact target suffix')
     registry = [{'name': name, 'checksum': value} for name, value in sorted(manifest.items()) if name not in suffix]

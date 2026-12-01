@@ -92,7 +92,7 @@ class RecoveryTransportTest(unittest.TestCase):
         local_git(repo, 'config', 'user.email', 'fixture@example.invalid')
         (repo/'scripts').mkdir()
         for name in tm.CONTROL_FILES:
-            source = ROOT if name in ('recovery_material_transport.py', 'stage_recovery_material.py') else DEPENDENCY
+            source = ROOT if name in ('recovery_material_transport.py', 'stage_recovery_material.py', 'oci_image_transport.py') else DEPENDENCY
             shutil.copyfile(source/'scripts'/name, repo/'scripts'/name)
         shutil.copyfile(ROOT/'scripts/prepare_release_bundle.sh', repo/'scripts/prepare_release_bundle.sh')
         migrations = repo/'packages/database/migrations'
@@ -564,9 +564,22 @@ else:
             with self.assertRaisesRegex(RuntimeError, 'downloaded artifact bytes'):
                 tm.download_approved(self.source, self.root/'bad.zip')
 
+    def test_complete_82_manifest_accepts_only_the_approved_suffix_and_contiguous_set(self):
+        migrations = self.repo/'packages/database/migrations'
+        suffix = migrations/'0082_tenant_setting_publish_receipt.sql'
+        suffix.write_text('SELECT 82;')
+        candidate = commit(self.repo, 'synthetic 82nd migration')
+        manifest = tm.tree_manifest(self.repo, candidate)
+        self.assertEqual(len(manifest), 82)
+        self.assertEqual(manifest[suffix.name], tm.digest(suffix))
+        (migrations/'0001_synthetic.sql').rename(migrations/'0002_duplicate.sql')
+        broken = commit(self.repo, 'same count with a missing migration')
+        with self.assertRaisesRegex(RuntimeError, 'complete supported SQL manifest'):
+            tm.tree_manifest(self.repo, broken)
+
     def test_actual_b_sql_bytes_must_match_the_approved_git_target(self):
         (self.repo/'packages/database/migrations/0001_synthetic.sql').write_text('SELECT 999;\n')
-        with self.assertRaisesRegex(RuntimeError, 'target manifest must equal all 81 B Git SQL files'):
+        with self.assertRaisesRegex(RuntimeError, 'target manifest must equal all B Git SQL files'):
             self.prepare()
 
     def test_raw_tar_bundle_provenance_report_and_metadata_tampering_blocks(self):

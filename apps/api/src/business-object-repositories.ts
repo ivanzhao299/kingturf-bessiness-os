@@ -236,6 +236,10 @@ export class PostgresBusinessObjectRepository {
       values.push(filter.cursor);
       keyset = ` AND (code,id)>(SELECT x.code,x.id FROM business_object_definitions x WHERE x.tenant_id=$1 AND x.id=$2::uuid)`;
     }
+    if (filter.q) {
+      values.push(filter.q);
+      keyset += ` AND strpos(lower(concat_ws(' ',code,name)),lower($${String(values.length)}::text))>0`;
+    }
     values.push(filter.limit + 1);
     const rows = (
       await this.db.query<BusinessObjectDefinitionRow>(

@@ -1,5 +1,4 @@
 import type { AppRoute } from '../shared/navigation';
-import { hasPermissionPrefix } from '../shared/permission-prefix';
 export type GovernanceSurface = Readonly<{
   id: string;
   title: string;
@@ -95,7 +94,25 @@ export const GOVERNANCE_SURFACES: readonly GovernanceSurface[] = [
     readPermission: 'workflow:read',
     managePermission: 'workflow:create',
     route: 'governance/workflow',
-    paths: ['/api/v1/workflows', '/api/v1/workflow-tasks'],
+    paths: ['/api/v1/workflows'],
+    disposition: 'USER_FACING',
+  },
+  {
+    id: 'tasks',
+    title: '我的待办',
+    description: '本人可处理的任务',
+    readPermission: 'workflow:decide',
+    route: 'governance/tasks',
+    paths: ['/api/v1/workflow-tasks'],
+    disposition: 'USER_FACING',
+  },
+  {
+    id: 'tenant-settings',
+    title: '租户参数',
+    description: '参数草稿与发布记录',
+    readPermission: 'tenant-setting:read',
+    route: 'governance/settings',
+    paths: ['/api/v1/tenant-settings'],
     disposition: 'USER_FACING',
   },
   {
@@ -127,7 +144,7 @@ export const GOVERNANCE_SURFACES: readonly GovernanceSurface[] = [
     title: '事件运行状态',
     description: '事件积压、失败与运行状态',
     readPermission: 'event:operate',
-    route: 'governance/system',
+    route: 'governance/events',
     paths: ['/api/v1/operations/events'],
     disposition: 'SUPPORTING',
   },
@@ -144,21 +161,38 @@ export const GOVERNANCE_ROUTE_ORDER: readonly AppRoute[] = [
   'governance/workflow',
   'governance/notifications',
   'governance/system',
+  'governance/tasks',
+  'governance/settings',
+  'governance/events',
 ];
+
+const identitySources: Readonly<Record<string, string>> = {
+  '/api/v1/user-access-profiles': 'identity:read',
+  '/api/v1/roles': 'role:read',
+  '/api/v1/permissions': 'permission:read',
+  '/api/v1/grants': 'role:read',
+  '/api/v1/assignments': 'role-assignment:read',
+  '/api/v1/scope-grants': 'data-scope:read',
+};
 
 export const visibleGovernanceSurfaces = (permissions: ReadonlySet<string>) =>
   GOVERNANCE_SURFACES.filter(
     (surface) =>
       permissions.has(surface.readPermission) ||
+      (surface.id === 'organizations' && permissions.has('organization:create')) ||
       (surface.id === 'identity-access' &&
-        hasPermissionPrefix(permissions, [
-          'identity:',
-          'role:',
-          'permission:',
-          'role-assignment:',
-          'data-scope:',
-        ])) ||
-      (surface.managePermission !== undefined && permissions.has(surface.managePermission)),
+        (permissions.has('authorization:manage') ||
+          permissions.has('role:manage') ||
+          Object.values(identitySources).some((permission) => permissions.has(permission)))),
+  ).map((surface) =>
+    surface.id === 'organizations' && !permissions.has('organization:read')
+      ? { ...surface, paths: [] }
+      : surface.id === 'identity-access' && !permissions.has('authorization:read')
+        ? {
+            ...surface,
+            paths: surface.paths.filter((path) => permissions.has(identitySources[path] ?? '')),
+          }
+        : surface,
   );
 
 export const governanceSurfacesForRoute = (
@@ -175,7 +209,7 @@ export const withUiKitRoute = (
 // 概览路由 + 可见 surface 覆盖的子路由（菜单与路由注册的并集来源）。
 export const governanceRoutes = (permissions: ReadonlySet<string>): readonly AppRoute[] => {
   const surfaces = visibleGovernanceSurfaces(permissions);
-  if (surfaces.length === 0) return [];
+  if (surfaces.length === 0) return permissions.has('authorization:manage') ? ['governance'] : [];
   return [
     'governance',
     ...GOVERNANCE_ROUTE_ORDER.filter((route) =>

@@ -249,13 +249,13 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
       },
     );
   it('B2 pagination forwards the parsed page filter in list attempts (TD-API-003)', () => {
-    for (const file of ['organizations.ts', 'employees.ts']) {
-      const source = readFileSync(
-        new URL('../src/routes/dispatch/' + file, import.meta.url),
-        'utf8',
-      );
-      expect(source).toMatch(/\.list\([^)]*parsePageFilter\(request\.query\)/u);
-    }
+    expect(parse('../src/routes/dispatch/organizations.ts').text).toMatch(
+      /\.list\([^)]*parsePageFilter\(request\.query\)/u,
+    );
+    expect(parse('../src/routes/dispatch/employees.ts').text).toMatch(
+      /\.list\([^)]*peopleFilter\(request\.query, false, fields\)/u,
+    );
+    expect(parse('../src/people-filter.ts').text).toContain('const page = parsePageFilter(query)');
   });
 });
 

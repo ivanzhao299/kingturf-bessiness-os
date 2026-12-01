@@ -10,7 +10,7 @@ function fixture(allowed = true) {
   const context = {
     actor: { employeeId: 'actor', companyId: 'company' },
     permissions: new Map(
-      allowed ? [['authorization:manage', { scopes: ['SELF'], fields: null }]] : [],
+      allowed ? [['authorization:manage', { scopes: ['COMPANY'], fields: null }]] : [],
     ),
   };
   const provisionIdentity = vi.fn().mockResolvedValue(undefined);
@@ -120,7 +120,7 @@ describe('identity provisioning inline contract', () => {
   it('A2-F4①: allows identity:manage holders without authorization:manage', async () => {
     const context = {
       actor: { employeeId: 'actor', companyId: 'company' },
-      permissions: new Map([['identity:manage', { scopes: ['SELF'], fields: null }]]),
+      permissions: new Map([['identity:manage', { scopes: ['COMPANY'], fields: null }]]),
     };
     const provisionIdentity = vi.fn().mockResolvedValue(undefined);
     const app = buildApp({

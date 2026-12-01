@@ -1,3 +1,4 @@
+import { managementGroups } from '../governance/menu';
 import { el } from '../dom';
 import { businessHeadingDateFormatter } from '../shared/business-date';
 import { parseSidebarCollapsed } from '../shared/register-view-parser';
@@ -86,19 +87,21 @@ function appendNavGroups(navGroup: NavGroupBuilder): void {
     ['quality', '质量检验', 'quality-inspection'],
     ['delivery', '发货与签收', 'shipments'],
   ]);
+  navGroup('我的工作', 'governance', [
+    ['governance', '我的待办', 'governance/tasks'],
+    ['governance', '我的通知', 'governance/notifications'],
+  ]);
   navGroup('系统管理', 'governance', [
     ['governance', '治理概览', 'governance'],
-    ['governance', '身份与授权', 'governance/identity'],
-    ['governance', '组织与员工', 'governance/organization'],
-    ['governance', '审计中心', 'governance/audit'],
-    ['operations', '主数据', 'governance/master-data'],
-    ['operations', '编号规则', 'governance/numbering'],
-    ['operations', '业务规则', 'governance/rules'],
-    ['operations', '工作流与待办', 'governance/workflow'],
-    ['governance', '通知中心', 'governance/notifications'],
-    ['operations', '业务对象与事件', 'governance/system'],
-    ['operations', 'UI 组件基座', 'ui-kit'],
+    ...managementGroups.flatMap((group) =>
+      group.routes.map((route): [NavIconName, string, AppRoute] => [
+        'governance',
+        APP_ROUTE_LABELS[route],
+        route,
+      ]),
+    ),
   ]);
+  navGroup('开发工具', 'operations', [['operations', '组件基座', 'ui-kit']]);
 }
 
 export function createShellSidebar(
@@ -219,7 +222,13 @@ export function createShellSidebar(
       group.classList.toggle('open', open);
       parent.setAttribute('aria-expanded', String(open));
     });
+    let previousGroup = '';
     for (const [icon, label, route] of visibleItems) {
+      const category = managementGroups.find((group) => group.routes.includes(route))?.title;
+      if (title === '系统管理' && category && category !== previousGroup) {
+        children.append(el('strong', 'gov-nav-heading', category));
+        previousGroup = category;
+      }
       const item = el('button', `nav-item${currentRoute === route ? ' active' : ''}`);
       item.title = label;
       item.setAttribute('data-app-route', route);

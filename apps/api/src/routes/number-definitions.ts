@@ -1,6 +1,6 @@
 import type { ApiDependencies } from '../app.ts';
 import { defineRoute, type RouteDefinition, type RouteMatch } from './types.ts';
-import { parsePageFilter, type PageFilter } from '../pagination.ts';
+import { parseSearchPage, type PageFilter } from '../pagination.ts';
 
 type Numbers = NonNullable<ApiDependencies['numbers']>;
 type ListArgs = Parameters<Numbers['list']>;
@@ -63,7 +63,7 @@ export function numberDefinitionListRoutes(context: ListContext): readonly Route
       match: (pathname) => (pathname === '/api/v1/number-definitions' ? { params: [] } : null),
       validate: (request): ListInput => ({
         companyId: context.actor.companyId,
-        filter: parsePageFilter(request.query),
+        filter: parseSearchPage(request.query),
       }),
       handler: async (_request, _match, input) => ({
         statusCode: 200,

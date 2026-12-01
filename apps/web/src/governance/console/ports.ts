@@ -24,6 +24,11 @@ export type ConsolePorts = Readonly<{
   ) => Promise<ConsolePageData>;
   /** 单记录读取（GOV-UX ④：主数据条目按生效时点取历史版本 GET …/entries/{id}?at=）。 */
   fetchRecord: (path: string, params?: Readonly<Record<string, string>>) => Promise<ConsoleRow>;
+  command?: (
+    path: string,
+    payload: Record<string, unknown>,
+    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  ) => Promise<unknown>;
   submit: (
     path: string,
     payload: Record<string, unknown>,
@@ -39,9 +44,11 @@ export const consolePorts = (controller: GovernanceController, route: AppRoute):
   viewError: (path) => controller.views.find((item) => item.path === path)?.error,
   initialView: (path) =>
     normalizePage(controller.views.find((item) => item.path === path)?.value ?? null),
-  fetchPage: (path, params) => controller.fetchPage(path, params),
+  fetchPage: async (path, params) =>
+    normalizePage(await controller.fetchPage<unknown>(path, params)),
   fetchRecord: (path, params) => controller.fetchPage<ConsoleRow>(path, params),
-  submit: (path, payload, method) => controller.submit(path, payload, method),
+  command: (path, payload, method) => controller.command(path, payload, method),
+  submit: (path, payload, method) => controller.submit(path, payload, method, false),
 });
 
 // 与 identity-actions.ts 同口径的权限门（legacy authorization:manage 全放行）。

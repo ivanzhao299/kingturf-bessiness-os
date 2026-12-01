@@ -34,8 +34,8 @@ describe('production startup migration gate', () => {
     const files = readdirSync(migrations)
       .filter((name) => /^\d+.*\.sql$/u.test(name))
       .sort();
-    if (files.length !== 81)
-      throw new Error(`expected 81 candidate migrations, found ${String(files.length)}`);
+    if (files.length !== 82)
+      throw new Error(`expected 82 candidate migrations, found ${String(files.length)}`);
     const filtered = mkdtempSync(join(tmpdir(), 'kingturf-startup-gate-'));
     for (const name of files.slice(0, 70))
       copyFileSync(join(migrations, name), join(filtered, name));
@@ -68,6 +68,7 @@ describe('production startup migration gate', () => {
       '0079_bom_requires_published_components.sql',
       '0080_po_draft_cancel.sql',
       '0081_po_mrp_proposal_reference.sql',
+      '0082_tenant_setting_publish_receipt.sql',
     ]);
   });
 

@@ -22,17 +22,19 @@ const surfacesForGovernanceRoute = (
 ): readonly GovernanceSurface[] =>
   route === 'governance'
     ? visibleGovernanceSurfaces(permissions)
+        .filter((s) => s.id === 'tasks' || s.id === 'notifications')
+        .map((s) =>
+          s.id === 'notifications' ? { ...s, paths: ['/api/v1/notifications/unread-count'] } : s,
+        )
     : governanceSurfacesForRoute(visibleGovernanceSurfaces(permissions), route);
 
-// B1 初始加载范围：深链子路由只拉所需面；概览/其它路由保持全量并行（兼容策略）。
+// B1 初始加载范围：深链子路由只拉所需面；概览仅读取个人待办与通知计数。
 export const governanceInitialSurfaces = (
   permissions: ReadonlySet<string>,
   hash: string,
 ): readonly GovernanceSurface[] => {
   const route = appRouteFromHash(hash);
-  return isGovernanceRoute(route)
-    ? surfacesForGovernanceRoute(permissions, route)
-    : visibleGovernanceSurfaces(permissions);
+  return isGovernanceRoute(route) ? surfacesForGovernanceRoute(permissions, route) : [];
 };
 
 // 进入治理路由时按需补拉未加载的 surface，并原位重建该路由的视图元素。
@@ -50,10 +52,19 @@ export function installGovernanceRouteLoading(
     const missing = surfacesForGovernanceRoute(controller.permissions, route).filter(
       (surface) => !loaded(surface),
     );
-    if (missing.length === 0) return;
-    await controller.load(missing);
+    if (route === 'governance')
+      await controller.load(surfacesForGovernanceRoute(controller.permissions, route));
+    else if (missing.length) await controller.load(missing);
+    if (appRouteFromHash(globalThis.location.hash) !== route) return;
     const host = globalThis.document.querySelector<HTMLElement>(`[data-route-view="${route}"]`);
-    if (host) ports.replaceRouteView(host, rebuild(route));
+    if (
+      host &&
+      (missing.length ||
+        route === 'governance' ||
+        route === 'governance/notifications' ||
+        host.dataset.governanceMounted !== 'true')
+    )
+      ports.replaceRouteView(host, rebuild(route));
   };
   const onHashChange = (): void => {
     const route = appRouteFromHash(globalThis.location.hash);

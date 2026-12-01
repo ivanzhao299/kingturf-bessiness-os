@@ -1,3 +1,4 @@
+import { TenantSettingsAppendix } from './tenant-settings-appendix';
 // UI-M2 governance 控制台白盒行为测试（按域重写政策：三页 Preact 化后的行为面；
 // 旧卡片墙 DOM 断言已随域重写更新——经第四/五次人裁授权，见程序计划 §5/§8.2）。
 // 测试 DOM=零依赖 double（test/fixtures/preact-dom.ts，与 packages/ui 同源）。
@@ -49,7 +50,18 @@ const portsFor = (
       return value as { items: readonly unknown[]; nextCursor: string | null };
     return { items: [], nextCursor: null };
   },
-  fetchPage: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+  fetchPage: vi.fn((path: string, args?: Readonly<Record<string, string | undefined>>) => {
+    const rows = views[path];
+    return Promise.resolve({
+      items: Array.isArray(rows)
+        ? rows.filter(
+            (row: Record<string, unknown>) =>
+              !args?.employeeId || row.employeeId === args.employeeId,
+          )
+        : [],
+      nextCursor: null,
+    });
+  }),
   fetchRecord: vi.fn().mockResolvedValue({}),
   submit: vi.fn().mockResolvedValue(undefined),
   ...overrides,
@@ -81,7 +93,8 @@ const profileRow = {
   identityId: 'i-1',
   identityActive: true,
   employeeActive: true,
-  activeSessionCount: '2',
+  activeSessionCount: 2,
+  identityVersion: 1,
   roles: [{ id: 'r-1', code: 'KT_SALES', name: '销售' }],
   capabilities: ['customer:read', 'quote:read'],
   directScopes: [{ capability: 'customer:read', scope: 'TEAM' }],
@@ -97,7 +110,7 @@ describe('UI-M2 身份与授权控制台', () => {
     );
     expect(host.textContent).toContain('王小明');
     expect(host.textContent).toContain('wang');
-    expect(host.textContent).toContain('在职');
+    expect(host.textContent).toContain('已启用');
     expect(host.textContent).toContain('2');
     expect(host.querySelector('.data-table table')).not.toBeNull();
     expect(host.textContent).not.toContain('组织架构');
@@ -157,12 +170,22 @@ describe('UI-M2 身份与授权控制台', () => {
     const ports = portsFor(
       'governance/identity',
       {
-        '/api/v1/user-access-profiles': [profileRow],
+        '/api/v1/user-access-profiles': [{ ...profileRow, identityId: null, loginName: null }],
         '/api/v1/roles': [{ id: 'r-1', code: 'KT_SALES', name: '销售' }],
       },
       ['identity:manage'],
+      {
+        fetchPage: vi
+          .fn()
+          .mockResolvedValueOnce({ items: [{ ...profileRow, identityId: null }], nextCursor: null })
+          .mockResolvedValue({ items: [{ ...profileRow, identityId: null }], nextCursor: null }),
+      },
     );
     const host = mount(IdentityConsolePage, ports);
+    const status = element(host.querySelector('[aria-label="账号状态"]'));
+    status.value = 'unprovisioned';
+    status.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
     element(host.querySelector('[data-testid="kt-identity-open"]')).click();
     await flush();
     element(host.querySelector('[data-testid="kt-identity-action-provision"]')).click();
@@ -174,7 +197,7 @@ describe('UI-M2 身份与授权控制台', () => {
     const ports = portsFor(
       'governance/identity',
       {
-        '/api/v1/user-access-profiles': [profileRow],
+        '/api/v1/user-access-profiles': [{ ...profileRow, identityId: null, loginName: null }],
       },
       ['identity:manage'],
       {
@@ -182,13 +205,21 @@ describe('UI-M2 身份与授权控制台', () => {
           .fn()
           .mockRejectedValueOnce(new Error('Internal server error'))
           .mockResolvedValue(undefined),
-        fetchPage: vi.fn().mockResolvedValue({
-          items: [{ ...profileRow, loginName: 'new-login' }],
-          nextCursor: null,
-        }),
+        fetchPage: vi
+          .fn()
+          .mockResolvedValueOnce({ items: [{ ...profileRow, identityId: null }], nextCursor: null })
+          .mockResolvedValueOnce({ items: [{ ...profileRow, identityId: null }], nextCursor: null })
+          .mockResolvedValue({
+            items: [{ ...profileRow, loginName: 'new-login' }],
+            nextCursor: null,
+          }),
       },
     );
     const host = mount(IdentityConsolePage, ports);
+    const status = element(host.querySelector('[aria-label="账号状态"]'));
+    status.value = 'unprovisioned';
+    status.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
     element(host.querySelector('[data-testid="kt-identity-open"]')).click();
     await flush();
     element(host.querySelector('[data-testid="kt-identity-action-provision"]')).click();
@@ -200,11 +231,11 @@ describe('UI-M2 身份与授权控制台', () => {
     expect(form.querySelector('[role="alert"]')?.textContent).toBe(
       '服务器处理请求时出错，请稍后重试',
     );
-    expect(ports.fetchPage).not.toHaveBeenCalled();
+    expect(ports.fetchPage).toHaveBeenCalledTimes(2);
     await submitForm(form);
     expect(ports.submit).toHaveBeenLastCalledWith(
       '/api/v1/employees/e-1/identity',
-      { login: 'new-login', password: 'a-local-test-password' },
+      { login: 'new-login', password: 'a-local-test-password', createOnly: true },
       'PUT',
     );
     expect(host.querySelector('[data-testid="kt-identity-summary"]')?.textContent).toContain(
@@ -215,14 +246,20 @@ describe('UI-M2 身份与授权控制台', () => {
     );
   });
 
-  it('继续加载携带 cursor（分页契约）', async () => {
-    const ports = portsFor('governance/identity', {
-      '/api/v1/user-access-profiles': { items: [profileRow], nextCursor: 'c-1' },
+  it('下一页携带已应用的查询条件与游标', async () => {
+    const page = { items: [profileRow], nextCursor: 'c-1' };
+    const ports = portsFor('governance/identity', { '/api/v1/user-access-profiles': page }, [], {
+      fetchPage: vi.fn().mockResolvedValue(page),
     });
     const host = mount(IdentityConsolePage, ports);
-    element(host.querySelector('.data-table-footer button')).click();
     await flush();
-    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/user-access-profiles', { cursor: 'c-1' });
+    element(host.querySelector('[data-testid="kt-directory-next"]')).click();
+    await flush();
+    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/user-access-profiles', {
+      status: 'accounts',
+      limit: '25',
+      cursor: 'c-1',
+    });
   });
 });
 
@@ -294,7 +331,10 @@ describe('UI-M2 组织与员工控制台', () => {
       ),
     ).click();
     await flush();
-    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/employees', { organization: 'org-2' });
+    expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/employees', {
+      organization: 'org-2',
+      limit: '25',
+    });
   });
 
   it('更新员工带 version 乐观锁；版本未知提示刷新且不发请求', async () => {
@@ -354,7 +394,7 @@ describe('UI-M2 审计控制台', () => {
     await flush();
     expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/audit-events', {
       query: 'login',
-      from: '2026-11-01',
+      from: new Date('2026-11-01T00:00:00').toISOString(),
     });
   });
 
@@ -480,14 +520,30 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
   it('rules：发布动作命中 /rules/{id}/publish（显式 ports.submit 断言）', async () => {
     const ports = cfgPorts(
       'governance/rules',
-      { '/api/v1/rules': [{ id: 'ru-1', code: 'CREDIT_HOLD', status: 'DRAFT', version: 2 }] },
+      {
+        '/api/v1/rules': [
+          {
+            id: 'ru-1',
+            code: 'CREDIT_HOLD',
+            versions: [{ id: 'v2', version: 2, status: 'DRAFT' }],
+            version: 2,
+          },
+        ],
+      },
       ['rule:read', 'rule:update'],
     );
     (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
       Promise.resolve(
         path === '/api/v1/rules'
           ? {
-              items: [{ id: 'ru-1', code: 'CREDIT_HOLD', status: 'DRAFT', version: 2 }],
+              items: [
+                {
+                  id: 'ru-1',
+                  code: 'CREDIT_HOLD',
+                  versions: [{ id: 'v2', version: 2, status: 'DRAFT' }],
+                  version: 2,
+                },
+              ],
               nextCursor: null,
             }
           : { items: [], nextCursor: null },
@@ -499,13 +555,8 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     element(host.querySelector('[data-testid="kt-cfg-action-publish"]')).click();
     await flush();
     const select = element(host.querySelector('[data-testid="kt-cfg-form-publish"] select'));
-    select.value = 'ru-1';
+    select.value = 'v2';
     select.dispatchEvent(new Event('input', { bubbles: true }));
-    const version = element(
-      host.querySelector('[data-testid="kt-cfg-form-publish"] [type="number"]'),
-    );
-    version.value = '2';
-    version.dispatchEvent(new Event('input', { bubbles: true }));
     await flush();
     element(
       host.querySelector('[data-testid="kt-cfg-form-publish"] button[type="submit"]'),
@@ -531,15 +582,19 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
       ['business-object:read', 'tenant-setting:read', 'tenant-setting:manage'],
     );
     const tenantItem = {
-      key: 'security.password.minLength',
+      key: 'fixture.activePolicy',
       label: '密码最小长度',
-      description: '首登改密消费',
+      description: '已接入测试消费方',
+      consumer: 'ACTIVE',
       valueType: 'integer',
       default: 12,
       value: 12,
       publishedVersion: null,
-      draftVersion: null,
-      history: [{ version: 1, value: 12, status: 'PUBLISHED', publishedAt: '2026-11-18' }],
+      draftVersion: 2,
+      history: [
+        { version: 2, value: 14, status: 'DRAFT', publishedAt: null },
+        { version: 1, value: 12, status: 'PUBLISHED', publishedAt: '2026-11-18' },
+      ],
     };
     (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
       Promise.resolve(
@@ -550,8 +605,20 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     );
     const spec = configConsoleFor('governance/system');
     if (!spec) throw new Error('system spec');
-    const host = mount((p) => spec(p), ports);
-    expect(host.textContent).toContain('报价单');
+    const objects = mount((p) => spec(p), ports);
+    expect(objects.textContent).toContain('报价单');
+    const reserved = mount(TenantSettingsAppendix, {
+      ...ports,
+      fetchPage: () =>
+        Promise.resolve({
+          items: [{ ...tenantItem, key: 'security.password.minLength', consumer: 'RESERVED' }],
+          nextCursor: null,
+        }),
+    });
+    await flush();
+    expect(reserved.textContent).toContain('预留参数');
+    expect(reserved.querySelector('[data-testid="kt-tenant-setting-publish"]')).toBeNull();
+    const host = mount(TenantSettingsAppendix, ports);
     await flush();
     await flush();
     expect(host.textContent).toContain('密码最小长度');
@@ -593,7 +660,7 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     await flush();
     expect(ports.submit).toHaveBeenLastCalledWith(
       '/api/v1/tenant-settings/publish',
-      { key: tenantItem.key },
+      { key: tenantItem.key, expectedVersion: 2 },
       'POST',
     );
     expect(appendix.querySelector('[role="status"]')?.textContent).toBe('已发布「密码最小长度」');

@@ -1,6 +1,6 @@
 import type { ApiDependencies, ApiResponse } from '../app.ts';
 import { defineRoute, type RouteDefinition, type RouteMatch } from './types.ts';
-import { parsePageFilter, type PageFilter } from '../pagination.ts';
+import { parseSearchPage, type PageFilter } from '../pagination.ts';
 
 type MasterData = NonNullable<ApiDependencies['masterData']>;
 type CreateArgs = Parameters<MasterData['createEntry']>;
@@ -102,7 +102,7 @@ export function masterEntryListRoutes(context: ListContext): readonly RouteDefin
           ? context.uuid(request.query.categoryId, 'categoryId')
           : null,
         at: request.query?.at ? context.parseEffectiveTimestamp(request.query.at) : new Date(),
-        filter: parsePageFilter(request.query),
+        filter: parseSearchPage(request.query),
       }),
       handler: async (_request, _match, input) => ({
         statusCode: 200,

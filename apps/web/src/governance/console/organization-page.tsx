@@ -1,9 +1,11 @@
-import { signal } from '@preact/signals';
+import { ObjectCommands, readDirectory } from './object-commands';
+import { peopleDirectory, DirectoryToolbar, type Directory } from './people-directory';
+import { signal, type Signal } from '@preact/signals';
 import {
   ActionBar,
   ConfirmDialog,
   DataTable,
-  EmptyState,
+  DetailDrawer,
   FormSection,
   StatusBadge,
   type DataTableColumn,
@@ -21,7 +23,7 @@ import {
   type OrgHeadcount,
   type OrgNode,
 } from './org-chart-model';
-import { loadPagedSource } from './paged-source';
+import { loadCompleteDirectory, loadPagedSource } from './paged-source';
 
 // UI-M2 组织与员工页：左树（organizations）右表（employees）；选中组织经
 // GET /api/v1/employees?organization=<uuid> 服务端过滤（UI-M2 批 1 加性契约）。
@@ -32,11 +34,16 @@ type Row = Readonly<Record<string, unknown>>;
 
 // UI-M2（G5 拆分）：列定义与渲染视图为纯展示职责，独立于状态工厂。
 type OrgState = Readonly<{
+  orgCommands: preact.VNode;
+  mayReadEmployee: boolean;
+  directory: Directory;
+  detail: Row | null;
+  openDetail: (row: Row) => void;
+  close: () => void;
   organizations: readonly Row[];
   tree: readonly OrgNode[];
   selectedOrg: string | undefined;
   employees: { readonly items: readonly unknown[]; readonly nextCursor: string | null };
-  loadingMore: boolean;
   loadError: string;
   action: 'create' | 'update' | null;
   actionError: string;
@@ -52,27 +59,22 @@ type OrgState = Readonly<{
   selectOrg: (id: string | undefined) => void;
   openCreate: () => void;
   openUpdate: (row: Row) => void;
-  loadMore: () => void;
   createSubmit: (
     path: string,
     payload: Record<string, unknown>,
     method: 'POST' | 'PATCH',
   ) => Promise<void>;
-  updateSubmit: (
-    path: string,
-    payload: Record<string, unknown>,
-    method: 'POST' | 'PATCH',
-  ) => Promise<void>;
+  updateSubmit: (target: Row, payload: Record<string, unknown>) => Promise<void>;
+  dirty: () => void;
 }>;
 
 const orgColumns = (state: OrgState): readonly DataTableColumn<Row>[] => [
   {
     key: 'employeeNumber',
     header: '员工编号',
-    sortable: true,
     field: (row) => textOf(row.employeeNumber),
   },
-  { key: 'displayName', header: '姓名', sortable: true, field: (row) => textOf(row.displayName) },
+  { key: 'displayName', header: '姓名', field: (row) => textOf(row.displayName) },
   { key: 'email', header: '邮箱', field: (row) => textOf(row.email, '—') },
   {
     key: 'active',
@@ -80,8 +82,30 @@ const orgColumns = (state: OrgState): readonly DataTableColumn<Row>[] => [
     field: (row) => (row.active === true ? 'active' : 'inactive'),
     render: (row) => (
       <StatusBadge tone={row.active === true ? 'success' : 'neutral'}>
-        {row.active === true ? '在职' : '停用'}
+        {typeof row.active !== 'boolean' ? '不可见' : row.active ? '在职' : '停用'}
       </StatusBadge>
+    ),
+  },
+  {
+    key: 'organization',
+    header: '所属组织',
+    field: (row) =>
+      textOf(state.organizations.find((org) => org.id === row.organizationId)?.name, '—'),
+  },
+  {
+    key: 'detail',
+    header: '档案',
+    field: () => '员工详情',
+    render: (row) => (
+      <button
+        type="button"
+        class="secondary compact"
+        onClick={() => {
+          state.openDetail(row);
+        }}
+      >
+        员工详情
+      </button>
     ),
   },
   ...(state.mayUpdate
@@ -100,7 +124,7 @@ const orgColumns = (state: OrgState): readonly DataTableColumn<Row>[] => [
                   state.openUpdate(row);
                 }}
               >
-                更新
+                编辑员工
               </button>
               <FocusAnchor
                 token={String(state.action === 'update' && state.updateTarget?.id === row.id)}
@@ -112,66 +136,87 @@ const orgColumns = (state: OrgState): readonly DataTableColumn<Row>[] => [
     : []),
 ];
 
+const createEmployeeFields = (state: OrgState): readonly FormSectionField[] => [
+  {
+    name: 'organizationId',
+    label: '所属组织',
+    type: 'select',
+    required: true,
+    ...(state.orgHint ? { hint: state.orgHint } : {}),
+    options: state.organizations.map((org) => ({
+      value: String(org.id),
+      label: `${textOf(org.code)} · ${textOf(org.name)}`,
+    })),
+  },
+  { name: 'employeeNumber', label: '员工编号', required: true },
+  { name: 'displayName', label: '员工姓名', required: true },
+  { name: 'email', label: '登录邮箱', type: 'email', required: true },
+];
+const updateEmployeeFields = (state: OrgState, target: Row): readonly FormSectionField[] => [
+  ...(typeof target.email === 'string'
+    ? [{ name: 'email', label: '邮箱', type: 'email' as const, value: target.email }]
+    : []),
+  ...(typeof target.organizationId === 'string' && state.organizations.length
+    ? [
+        {
+          name: 'organizationId',
+          label: '所属组织',
+          type: 'select' as const,
+          value: target.organizationId,
+          options: state.organizations.map((o) => ({
+            value: textOf(o.id),
+            label: textOf(o.name),
+          })),
+        },
+      ]
+    : []),
+  {
+    name: 'displayName',
+    label: '显示名称',
+    required: true,
+    ...(typeof target.displayName === 'string' ? { value: target.displayName } : {}),
+  },
+  {
+    name: 'active',
+    label: '任职状态',
+    value: String(target.active === true),
+    type: 'select',
+    required: true,
+    options: [
+      { value: 'true', label: '有效' },
+      { value: 'false', label: '停用' },
+    ],
+  },
+];
 const OrgView = (state: OrgState) => {
   const target = state.updateTarget;
-  const createFields: readonly FormSectionField[] = [
-    {
-      name: 'organizationId',
-      label: '所属组织',
-      type: 'select',
-      required: true,
-      ...(state.orgHint ? { hint: state.orgHint } : {}),
-      options: state.organizations.map((org) => ({
-        value: String(org.id),
-        label: `${textOf(org.code)} · ${textOf(org.name)}`,
-      })),
-    },
-    { name: 'employeeNumber', label: '员工编号', required: true },
-    { name: 'displayName', label: '员工姓名', required: true },
-    { name: 'email', label: '登录邮箱', type: 'email', required: true },
-  ];
-  const updateFields: readonly FormSectionField[] = [
-    {
-      name: 'displayName',
-      label: '显示名称',
-      required: true,
-      ...(target && typeof target.displayName === 'string' ? { value: target.displayName } : {}),
-    },
-    {
-      name: 'active',
-      label: '账号状态',
-      type: 'select',
-      required: true,
-      options: [
-        { value: 'true', label: '有效' },
-        { value: 'false', label: '停用' },
-      ],
-    },
-  ];
   const rows = state.employees.items.map(recordOf);
   return (
     <div class="console-page console-split" data-testid="kt-org-page">
-      <aside class="console-split-tree" data-testid="kt-org-tree">
-        <h3>组织架构</h3>
-        <OrgChart
-          tree={state.tree}
-          counts={state.headcount.byOrg}
-          total={state.headcount.total}
-          selected={state.selectedOrg}
-          collapsed={state.collapsed}
-          onCollapse={state.collapseNode}
-          onSelect={state.selectOrg}
-        />
-        <p class="console-hint" data-testid="kt-org-count-hint">
-          {state.headcount.hint}
-        </p>
-        <p class="console-hint">
-          {state.selectedOrg === undefined
-            ? '未选择组织时展示全部有权限的员工'
-            : '右侧列表已按选中组织过滤'}
-        </p>
-      </aside>
+      {state.organizations.length > 0 && (
+        <aside class="console-split-tree" data-testid="kt-org-tree">
+          <h3>组织架构</h3>
+          <OrgChart
+            tree={state.tree}
+            counts={state.headcount.byOrg}
+            total={state.headcount.total}
+            selected={state.selectedOrg}
+            collapsed={state.collapsed}
+            onCollapse={state.collapseNode}
+            onSelect={state.selectOrg}
+          />
+          <p class="console-hint" data-testid="kt-org-count-hint">
+            {state.headcount.hint}
+          </p>
+          <p class="console-hint">
+            {state.selectedOrg === undefined
+              ? '未选择组织时展示全部有权限的员工'
+              : '右侧列表已按选中组织过滤'}
+          </p>
+        </aside>
+      )}
       <div class="console-split-main">
+        {state.orgCommands}
         <ConsoleNotice message={state.notice} />
         {state.mayCreate ? (
           <ActionBar label="员工操作">
@@ -186,33 +231,76 @@ const OrgView = (state: OrgState) => {
             <FocusAnchor token={String(state.action === 'create')} />
           </ActionBar>
         ) : null}
-        {state.organizations.length === 0 ? (
-          <EmptyState title="暂无组织" description="需要 organization:read 权限才能构建组织树" />
-        ) : (
-          <DataTable
-            columns={orgColumns(state)}
-            rows={rows}
-            rowId={(row) => textOf(row.id, textOf(row.employeeNumber, 'row'))}
-            caption={
-              state.selectedOrg === undefined ? '员工清单（全部）' : '员工清单（按选中组织过滤）'
-            }
-            pagination={{
-              loadedCount: rows.length,
-              hasMore: state.employees.nextCursor !== null,
-              loading: state.loadingMore,
-              onLoadMore: state.loadMore,
-            }}
-            {...(state.loadError === '' ? {} : { error: state.loadError })}
-            emptyTitle="该组织暂无员工"
-            emptyDescription="调整组织筛选或先创建员工档案"
-          />
+        {state.mayReadEmployee && (
+          <>
+            <DirectoryToolbar directory={state.directory} />
+            {state.orgHint && <p class="console-hint">{state.orgHint}</p>}
+            <DataTable
+              columns={orgColumns(state)}
+              rows={rows}
+              rowId={(row) => textOf(row.id, textOf(row.employeeNumber, 'row'))}
+              caption={
+                state.selectedOrg === undefined ? '员工清单（全部）' : '员工清单（按选中组织过滤）'
+              }
+              {...(state.loadError === '' ? {} : { error: state.loadError })}
+              emptyTitle="该组织暂无员工"
+              emptyDescription="调整组织筛选或先创建员工档案"
+            />
+          </>
+        )}
+        {state.detail && !state.action && (
+          <DetailDrawer
+            title={'员工详情 · ' + textOf(state.detail.displayName)}
+            onClose={state.close}
+          >
+            <dl>
+              {[
+                ['工号', 'employeeNumber'],
+                ['姓名', 'displayName'],
+                ['邮箱', 'email'],
+              ].map(([label, field]) => (
+                <div>
+                  <dt>{label}</dt>
+                  <dd>{textOf(state.detail?.[field ?? ''], '—')}</dd>
+                </div>
+              ))}
+              <dt>所属组织</dt>
+              <dd>
+                {textOf(
+                  state.organizations.find((org) => org.id === state.detail?.organizationId)?.name,
+                  '—',
+                )}
+              </dd>
+              <dt>版本</dt>
+              <dd>{typeof state.detail.version === 'number' ? state.detail.version : '—'}</dd>
+              <dt>任职状态</dt>
+              <dd>
+                {typeof state.detail.active !== 'boolean'
+                  ? '不可见'
+                  : state.detail.active
+                    ? '在职'
+                    : '停用'}
+              </dd>
+            </dl>
+            {state.mayUpdate && (
+              <button
+                class="secondary compact"
+                type="button"
+                onClick={() => {
+                  if (state.detail) state.openUpdate(state.detail);
+                }}
+              >
+                编辑员工
+              </button>
+            )}
+          </DetailDrawer>
         )}
         {state.action === 'create' ? (
           <div data-testid="kt-org-form-create">
             <FormSection
               title="新建员工"
               description="员工必须归属当前公司下的有效组织；账号和角色在后续授权步骤配置。"
-              fields={createFields}
+              fields={createEmployeeFields(state)}
               submitLabel="创建员工"
               error={state.actionError}
               onSubmit={(values) =>
@@ -231,25 +319,40 @@ const OrgView = (state: OrgState) => {
           </div>
         ) : null}
         {state.action === 'update' && target ? (
-          <div data-testid="kt-org-form-update">
-            <FormSection
-              title={`更新员工 · ${textOf(target.employeeNumber, '')}`}
-              description="更新显示名称或有效状态；字段权限和数据范围仍由服务器强制执行。"
-              fields={updateFields}
-              submitLabel="保存员工变更"
-              error={state.actionError}
-              onSubmit={(values) =>
-                state.updateSubmit(
-                  `/api/v1/employees/${String(target.id)}`,
-                  {
-                    displayName: values.displayName,
-                    active: values.active === 'true',
-                  },
-                  'PATCH',
-                )
-              }
-            />
-          </div>
+          <DetailDrawer
+            key={String(target.id)}
+            title={'编辑员工 · ' + textOf(target.displayName)}
+            onClose={state.close}
+          >
+            <div data-testid="kt-org-form-update" onInputCapture={state.dirty}>
+              <FormSection
+                title={`更新员工 · ${textOf(target.employeeNumber, '')}`}
+                description="更新显示名称或有效状态；字段权限和数据范围仍由服务器强制执行。"
+                fields={updateEmployeeFields(state, target).filter((field) =>
+                  Object.hasOwn(target, field.name),
+                )}
+                submitLabel="保存员工变更"
+                error={state.actionError}
+                onSubmit={(values) =>
+                  state.updateSubmit(target, {
+                    ...(values.displayName !== undefined &&
+                    values.displayName !== target.displayName
+                      ? { displayName: values.displayName }
+                      : {}),
+                    ...(values.active !== undefined && values.active !== String(target.active)
+                      ? { active: values.active === 'true' }
+                      : {}),
+                    ...(values.email !== undefined && values.email !== target.email
+                      ? { email: values.email }
+                      : {}),
+                    ...(values.organizationId && values.organizationId !== target.organizationId
+                      ? { organizationId: values.organizationId }
+                      : {}),
+                  })
+                }
+              />
+            </div>
+          </DetailDrawer>
         ) : null}
         {state.disableConfirm ? (
           <ConfirmDialog
@@ -266,11 +369,40 @@ const OrgView = (state: OrgState) => {
   );
 };
 
+function organizationCommands(
+  ports: ConsolePorts,
+  rows: Signal<readonly Row[]>,
+  id: string | undefined,
+) {
+  const target = rows.value.find((row) => row.id === id);
+  return (
+    <>
+      {!ports.permissions.has('organization:read') &&
+        ports.permissions.has('organization:create') && (
+          <p>此岗位需要组织读取权限才能查看或维护已创建的组织。</p>
+        )}
+      <ObjectCommands
+        key={id ?? 'root'}
+        ports={ports}
+        kind="organization"
+        {...(target ? { target } : {})}
+        refresh={async () => {
+          if (ports.loaded('/api/v1/organizations'))
+            rows.value = await readDirectory(ports, '/api/v1/organizations');
+        }}
+      />
+    </>
+  );
+}
+
 export function OrganizationConsolePage(ports: ConsolePorts) {
-  const organizations = ports.initialView('/api/v1/organizations').items.map(recordOf);
-  const employees = signal(ports.initialView('/api/v1/employees'));
+  const firstOrgPage = ports.initialView('/api/v1/organizations');
+  const organizations = signal<readonly Row[]>(firstOrgPage.items.map(recordOf));
+  const directory = peopleDirectory(ports, '/api/v1/employees');
+  const detail = signal<Row | null>(null);
+  let detailRequest = 0;
+  const employees = directory.page;
   const selectedOrg = signal<string | undefined>(undefined);
-  const loadingMore = signal(false);
   const loadError = signal('');
   const action = signal<null | 'create' | 'update'>(null);
   const actionError = signal('');
@@ -279,21 +411,34 @@ export function OrganizationConsolePage(ports: ConsolePorts) {
   const updateTarget = signal<Row | null>(null);
   const collapsed = signal<ReadonlySet<string>>(new Set());
   const headcount = signal<OrgHeadcount>(orgHeadcountLoading());
-  const tree = buildOrgTree(organizations);
+  const tree = () => buildOrgTree(organizations.value);
   const mayCreate = ports.permissions.has('employee:create');
   const mayUpdate = ports.permissions.has('employee:update');
-  const orgHint = organizations.length
-    ? undefined
-    : '需要 organization:read 权限才能选择组织（请向权限管理员申请）';
-
+  const orgHint = signal(
+    ports.viewError('/api/v1/organizations') ??
+      (ports.loaded('/api/v1/organizations') ? '' : '组织目录不可见，仍可查询员工'),
+  );
   // GOV-UX ②：人数徽章按 cursor 分页读尽可见员工后统计（首屏已拉的第一页直接复用）。
   let countRequest = 0;
   const refreshHeadcount = async (firstPage: typeof employees.value): Promise<void> => {
     const request = ++countRequest;
     const source = await loadPagedSource(ports.fetchPage, '/api/v1/employees', firstPage);
-    if (request === countRequest) headcount.value = headcountOf(tree, source);
+    if (request === countRequest) headcount.value = headcountOf(tree(), source);
   };
-  void refreshHeadcount(employees.value);
+  async function loadTree() {
+    if (firstOrgPage.nextCursor) {
+      const source = await loadCompleteDirectory(
+        ports.fetchPage,
+        '/api/v1/organizations',
+        firstOrgPage,
+      );
+      organizations.value = source.rows;
+      if (!source.complete) orgHint.value = source.error || '组织目录未读尽';
+    }
+    if (ports.permissions.has('employee:read'))
+      await refreshHeadcount(ports.initialView('/api/v1/employees'));
+  }
+  if (ports.loaded('/api/v1/organizations')) void loadTree();
   const collapseNode = (id: string, next: boolean): void => {
     const current = new Set(collapsed.value);
     if (next) current.add(id);
@@ -301,41 +446,13 @@ export function OrganizationConsolePage(ports: ConsolePorts) {
     collapsed.value = current;
   };
 
-  let listRequest = 0;
-  const fetchByOrg = async (organization: string | undefined): Promise<void> => {
-    selectedOrg.value = organization;
-    const request = ++listRequest;
-    try {
-      const fetched = await ports.fetchPage(
-        '/api/v1/employees',
-        organization ? { organization } : {},
-      );
-      if (request !== listRequest) return;
-      employees.value = fetched;
-      loadError.value = '';
-    } catch (error) {
-      if (request === listRequest) loadError.value = failureMessage(error, '员工清单加载失败');
+  const fetchByOrg = async (organization: string | undefined) => {
+    if (!ports.permissions.has('employee:read')) {
+      selectedOrg.value = organization;
+      return;
     }
-  };
-
-  const loadMore = (): void => {
-    const cursor = employees.value.nextCursor;
-    if (cursor === null || loadingMore.value) return;
-    loadingMore.value = true;
-    void ports
-      .fetchPage('/api/v1/employees', {
-        ...(selectedOrg.value ? { organization: selectedOrg.value } : {}),
-        cursor,
-      })
-      .then((fetched) => {
-        employees.value = {
-          items: [...employees.value.items, ...fetched.items],
-          nextCursor: fetched.nextCursor,
-        };
-      })
-      .finally(() => {
-        loadingMore.value = false;
-      });
+    await directory.apply({ organization: organization ?? '' });
+    selectedOrg.value = directory.criteria.value.organization;
   };
 
   const runEmployeeAction = async (
@@ -356,46 +473,85 @@ export function OrganizationConsolePage(ports: ConsolePorts) {
     if (action.value === current && updateTarget.value === target) action.value = null;
     const name = textOf(payload.displayName);
     notice.value = method === 'POST' ? `已创建员工「${name}」` : `已更新员工「${name}」`;
-    const organization = selectedOrg.value;
-    await fetchByOrg(organization);
-    try {
-      const firstPage =
-        organization === undefined && loadError.value === '' && selectedOrg.value === undefined
-          ? employees.value
-          : await ports.fetchPage('/api/v1/employees');
-      await refreshHeadcount(firstPage);
-    } catch (error) {
-      loadError.value = failureMessage(error, '员工人数刷新失败');
+    detail.value = null;
+    await directory.refresh();
+    if (ports.loaded('/api/v1/organizations')) {
+      try {
+        await refreshHeadcount(await ports.fetchPage('/api/v1/employees'));
+      } catch (reason) {
+        loadError.value = failureMessage(reason, '员工人数刷新失败');
+      }
     }
   };
 
-  const updateSubmit = async (
-    path: string,
-    payload: Record<string, unknown>,
-    method: 'POST' | 'PATCH',
-  ): Promise<void> => {
-    const version = updateTarget.value?.version;
+  let dirty = false;
+  const discard = () => !dirty || globalThis.confirm('放弃当前员工尚未保存的修改？');
+  const updateSubmit = async (target: Row, payload: Record<string, unknown>): Promise<void> => {
+    if (target !== updateTarget.value) return;
+    if (!Object.keys(payload).length) {
+      notice.value = '员工资料没有变更';
+      dirty = false;
+      action.value = null;
+      return;
+    }
+    const version = target.version;
     if (typeof version !== 'number') {
       actionError.value = '记录版本未知，请刷新后重试';
       return;
     }
-    if (payload.active === false && updateTarget.value?.active !== false) {
+    if (payload.active === false && target.active !== false) {
       const accepted = await new Promise<boolean>((settle) => {
         disableConfirm.value = { settle };
       });
       disableConfirm.value = null;
-      if (!accepted) return;
+      if (!accepted || target !== updateTarget.value) return;
     }
-    await runEmployeeAction(path, { ...payload, version }, method);
+    await runEmployeeAction(
+      '/api/v1/employees/' + textOf(target.id),
+      { ...payload, version },
+      'PATCH',
+    );
+    if (action.value === null) dirty = false;
   };
 
   const Page = () =>
     OrgView({
-      organizations,
-      tree,
+      directory,
+      detail: detail.value,
+      mayReadEmployee: ports.permissions.has('employee:read'),
+      orgCommands: organizationCommands(ports, organizations, selectedOrg.value),
+      dirty: () => {
+        dirty = true;
+      },
+      close: () => {
+        if (!discard()) return;
+        dirty = false;
+        ++detailRequest;
+        detail.value = null;
+        action.value = null;
+        updateTarget.value = null;
+        disableConfirm.value?.settle(false);
+      },
+      openDetail: (row) => {
+        if (!discard()) return;
+        dirty = false;
+        const request = ++detailRequest;
+        detail.value = null;
+        action.value = null;
+        void ports
+          .fetchRecord('/api/v1/employees/' + textOf(row.id))
+          .then((result) => {
+            if (request === detailRequest) detail.value = result;
+          })
+          .catch((reason: unknown) => {
+            if (request === detailRequest)
+              loadError.value = failureMessage(reason, '员工详情读取失败');
+          });
+      },
+      organizations: organizations.value,
+      tree: tree(),
       selectedOrg: selectedOrg.value,
       employees: employees.value,
-      loadingMore: loadingMore.value,
       loadError: loadError.value,
       action: action.value,
       actionError: actionError.value,
@@ -404,7 +560,7 @@ export function OrganizationConsolePage(ports: ConsolePorts) {
       updateTarget: updateTarget.value,
       mayCreate,
       mayUpdate,
-      orgHint,
+      orgHint: orgHint.value || undefined,
       headcount: headcount.value,
       collapsed: collapsed.value,
       collapseNode,
@@ -412,18 +568,24 @@ export function OrganizationConsolePage(ports: ConsolePorts) {
         void fetchByOrg(id);
       },
       openCreate: () => {
+        if (!discard()) return;
+        dirty = false;
         updateTarget.value = null;
         action.value = 'create';
         actionError.value = '';
         notice.value = '';
       },
       openUpdate: (row) => {
+        if (!discard()) return;
+        dirty = false;
+        ++detailRequest;
+        detail.value = null;
+        disableConfirm.value?.settle(false);
         updateTarget.value = row;
         action.value = 'update';
         actionError.value = '';
         notice.value = '';
       },
-      loadMore,
       createSubmit: (path, payload, method) => runEmployeeAction(path, payload, method),
       updateSubmit,
     });

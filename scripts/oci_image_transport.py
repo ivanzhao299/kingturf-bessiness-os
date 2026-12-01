@@ -22,6 +22,14 @@ def require(ok, reason):
         raise RuntimeError(reason)
 
 
+def complete_migration_set(names):
+    names = sorted(names)
+    return (len(names) in (81, 82)
+            and all(re.fullmatch(f'{index:04d}_[a-z0-9_]+[.]sql', name)
+                    for index, name in enumerate(names, 1))
+            and (len(names) == 81 or names[-1] == '0082_tenant_setting_publish_receipt.sql'))
+
+
 def checksum(path):
     with Path(path).open('rb') as stream:
         return 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()

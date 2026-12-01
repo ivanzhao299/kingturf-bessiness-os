@@ -1,5 +1,5 @@
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
-import { parsePageFilter } from '../pagination.ts';
+import { parseSearchPage } from '../pagination.ts';
 import type { ErrorCode, PermissionKey } from '@kingturf/types';
 import type { AuthorizedQuery } from '../policy.ts';
 import type { ApiDependencies, ApiRequest, ApiResponse } from '../app.ts';
@@ -251,7 +251,7 @@ function notificationRoutes(
           body: await notifications.list(
             context.authorization.actor,
             request.query?.unread === 'true',
-            parsePageFilter(request.query),
+            parseSearchPage(request.query),
           ),
         };
       },
@@ -512,7 +512,7 @@ function businessObjectRoutes(
           statusCode: 200,
           body: await objects.list(
             context.authorization.actor.companyId,
-            parsePageFilter(request.query),
+            parseSearchPage(request.query),
           ),
         };
       },

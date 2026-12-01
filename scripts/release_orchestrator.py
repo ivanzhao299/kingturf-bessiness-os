@@ -56,6 +56,11 @@ def migration_checksum(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def check_publication_receipts(session):
+    duplicates = session.query("SELECT count(*) FROM (SELECT 1 FROM tenant_setting_versions WHERE publish_idempotency_key IS NOT NULL GROUP BY tenant_id, key, publish_idempotency_key HAVING count(*) > 1) duplicate_keys")
+    require(duplicates == ['0'], 'DATA_PRECONDITION_MISMATCH: duplicate setting publication receipts')
+
+
 def read_manifest(directory):
     base = Path(directory)
     files = sorted(base.glob('[0-9][0-9][0-9][0-9]*.sql'))
@@ -566,6 +571,9 @@ def run_stages(plan, evidence_dir, session, migrations_dir, state_dir, now=None,
             record('data_preconditions_live', 'skipped: zero-registry bootstrap')
         base = Path(migrations_dir)
         for item in pending:
+            if item['name'] == '0082_tenant_setting_publish_receipt.sql':
+                check_publication_receipts(session)
+                record('setting_publish_receipt_precheck', 'duplicate publication keys = 0')
             path = base / item['name']
             require(path.is_file(), f'approved migration file missing: {item["name"]}')
             # Read once; hash and execute the SAME bytes so no swap between

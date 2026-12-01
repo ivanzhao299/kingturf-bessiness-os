@@ -9,6 +9,7 @@ type SettingItem = Readonly<{
   key: string;
   label: string;
   description: string;
+  consumer?: 'RESERVED' | 'ACTIVE';
   valueType: 'integer' | 'string';
   minimum?: number;
   maximum?: number;
@@ -61,7 +62,7 @@ function createEditButton(context: SectionContext, item: SettingItem): HTMLEleme
   edit.addEventListener('click', () => {
     context.openAction(
       `修改参数：${item.label}`,
-      '保存仅创建新草稿；发布后立即生效且不可撤回，纠错需发布新版本。',
+      '保存将创建草稿。发布后版本冻结，纠错需创建新版本。',
       [settingField(item)],
       async (values) => {
         const raw = values.value ?? '';
@@ -79,15 +80,16 @@ function createEditButton(context: SectionContext, item: SettingItem): HTMLEleme
 
 function createPublishButton(context: SectionContext, item: SettingItem): HTMLElement {
   const publish = el('button', 'secondary compact', '发布该参数');
+  publish.disabled = item.draftVersion === null;
   publish.addEventListener('click', () => {
     context.openAction(
       `发布参数：${item.label}`,
-      '发布为单向动作：版本冻结、立即生效并写入审计；发布后不可修改或删除。',
+      `确认发布 v${String(item.draftVersion)}，值为「${String(item.history.find((v) => v.version === item.draftVersion)?.value ?? '')}」。发布记录将写入审计。`,
       [],
       async () => {
         await context.controller.submit(
           '/api/v1/tenant-settings/publish',
-          { key: item.key },
+          { key: item.key, expectedVersion: item.draftVersion },
           'POST',
         );
       },
@@ -127,8 +129,17 @@ export function createTenantSettingsSection(context: SectionContext): HTMLElemen
       if (item.draftVersion !== null)
         meta.append(el('span', 'status-badge warning', `待发布草稿 v${String(item.draftVersion)}`));
       const actions = el('div', 'governance-actions');
-      if (mayManage)
-        actions.append(createEditButton(context, item), createPublishButton(context, item));
+      if (mayManage) {
+        actions.append(createEditButton(context, item));
+        if (item.consumer === 'ACTIVE') actions.append(createPublishButton(context, item));
+      }
+      meta.append(
+        el(
+          'small',
+          'muted',
+          item.consumer === 'ACTIVE' ? '已接入业务' : '预留参数 · 暂无业务消费方',
+        ),
+      );
       row.append(meta, actions);
       const history = el('details', 'governance-source');
       const list = item.history

@@ -209,6 +209,10 @@ export class PostgresNotificationRepository {
       values.push(filter.cursor);
       keyset = ` AND (r.created_at,n.id)<(SELECT x.created_at,x.notification_id FROM notification_recipients x WHERE x.tenant_id=$1 AND x.employee_id=$2 AND x.notification_id=$4::uuid)`;
     }
+    if (filter.q) {
+      values.push(filter.q);
+      keyset += ` AND strpos(lower(concat_ws(' ',n.title,n.kind,n.message)),lower($${String(values.length)}::text))>0`;
+    }
     values.push(filter.limit + 1);
     const rows = (
       await this.db.query<NotificationReadRow>(

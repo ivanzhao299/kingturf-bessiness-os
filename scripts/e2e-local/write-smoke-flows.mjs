@@ -229,8 +229,8 @@ export async function customerFlow(t) {
 
   await t.must('添加联系人：补齐联系方式后保存，出现联系人卡片，联系人计数 0 → 1', async (e) => {
     await fill(page, 'title', '采购经理');
-    await fill(page, 'email', 'zhang.gong@example.test');
-    await fill(page, 'phone', '+8613800000001');
+    await fill(page, 'email', `zhang.gong.${world.stamp}@example.test`);
+    await fill(page, 'phone', `+861${String(parseInt(world.stamp, 36)).slice(-10)}`);
     const response = await t.write(
       submit(page, '保存联系人', post(/\/api\/v1\/customers\/[^/]+\/contacts$/u)),
     );
@@ -450,7 +450,10 @@ export async function procurementFlow(t) {
       e.visibleError = await visibleError(page);
       if (response?.ok !== true) await t.shot();
       await closeDrawer(page);
-      e.row = response?.ok === true ? await waitRow(page, 'kt-rfq-open', '已取消') : null;
+      e.row =
+        response?.ok === true
+          ? await waitRowMatch(page, 'kt-rfq-open', rfqNumber, /已取消/u)
+          : null;
       if (e.visibleError !== '' && !hasCjk(e.visibleError))
         t.reproduce(DEFECTS.unlocalizedError, '关闭询价失败提示');
       return response?.ok === true && (e.row ?? '').includes(rfqNumber);
@@ -498,6 +501,7 @@ export async function procurementFlow(t) {
       const response = await t.write(issueOrder());
       e.request = brief(response);
       e.blocked = response?.blocked;
+      if (response?.ok) await drawer(page).waitFor({ state: 'hidden' });
       return response?.sent === true;
     },
   );
