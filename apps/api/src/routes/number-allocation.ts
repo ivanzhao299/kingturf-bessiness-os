@@ -39,16 +39,21 @@ export function numberAllocationRoutes(context: AllocationContext): readonly Rou
             : {}),
         };
       },
-      handler: async (_request, _match, input) => ({
-        statusCode: 201,
-        body: await context.repository.allocate(
-          input.id,
-          input.key,
-          context.actor,
-          context.correlationId,
-          ...(input.expectedVersionId ? ([undefined, input.expectedVersionId] as const) : []),
-        ),
-      }),
+      handler: async (_request, _match, input) => {
+        const options: [at?: Date | undefined, expectedVersionId?: string] = input.expectedVersionId
+          ? [undefined, input.expectedVersionId]
+          : [];
+        return {
+          statusCode: 201,
+          body: await context.repository.allocate(
+            input.id,
+            input.key,
+            context.actor,
+            context.correlationId,
+            ...options,
+          ),
+        };
+      },
     }),
   ];
 }

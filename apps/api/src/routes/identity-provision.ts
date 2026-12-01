@@ -57,17 +57,15 @@ export function identityProvisionRoutes(
         };
       },
       handler: async (_request, _match, input) => {
+        const options: [createOnly?: boolean, expectedVersion?: number] =
+          input.version !== undefined ? [false, input.version] : input.createOnly ? [true] : [];
         await context.auth.provisionIdentity(
           context.authorization,
           input.employeeId,
           input.login,
           input.password,
           context.correlationId,
-          ...(input.version !== undefined
-            ? ([false, input.version] as const)
-            : input.createOnly
-              ? ([true] as const)
-              : []),
+          ...options,
         );
         return { statusCode: 204, body: {} };
       },
