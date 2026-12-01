@@ -29,6 +29,7 @@ import {
   SessionRequestError,
 } from './middleware/session-carrier.ts';
 import { authorizeQuery } from './policy.ts';
+import { authorizeIdentityManagement, peopleFilter } from './people-filter.ts';
 import { auditReadRoutes } from './routes/audit-reads.ts';
 import { numberAllocationRoutes } from './routes/number-allocation.ts';
 import { ruleEvaluationRoutes } from './routes/rule-evaluation.ts';
@@ -556,6 +557,13 @@ type RiskTaskRepository = Pick<
   NonNullable<ApiDependencies['risks']>,
   'transitionTask' | 'canReadResult'
 >;
+
+function projectEmployees<T extends Record<string, unknown>>(
+  page: { items: readonly T[]; nextCursor: string | null },
+  fields: readonly string[] | null,
+) {
+  return fields ? { ...page, items: page.items.map((row) => permittedDto(row, fields)) } : page;
+}
 
 export function buildApp(
   dependencies?: ApiDependencies,
