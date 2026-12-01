@@ -77,6 +77,17 @@ type VersionRow = {
   published_at: Date | null;
 };
 
+async function lockSetting(tx: SqlClient, tenantId: string, key: string): Promise<void> {
+  await tx.query(
+    'INSERT INTO tenant_settings(tenant_id,key) VALUES($1,$2) ON CONFLICT(tenant_id,key) DO NOTHING',
+    [tenantId, key],
+  );
+  await tx.query('SELECT key FROM tenant_settings WHERE tenant_id=$1 AND key=$2 FOR UPDATE', [
+    tenantId,
+    key,
+  ]);
+}
+
 export class PostgresTenantSettingsRepository {
   private readonly audit = new TransactionalAuditWriter();
   public constructor(private readonly db: Database) {}
@@ -92,7 +103,7 @@ export class PostgresTenantSettingsRepository {
       const versions = rows.filter((row) => row.key === definition.key);
       const published = versions.filter((row) => row.status === 'PUBLISHED');
       const current = published[0];
-      const draft = versions.find((row) => row.status === 'DRAFT');
+      const draft = versions[0]?.status === 'DRAFT' ? versions[0] : undefined;
       return {
         key: definition.key,
         label: definition.label,
@@ -127,21 +138,22 @@ export class PostgresTenantSettingsRepository {
     }>,
   ): Promise<TenantSettingVersionView> {
     const value = validateTenantSettingValue(input.key, input.value);
-    definitionOf(input.key);
     return this.db.transaction(async (tx) => {
+      await lockSetting(tx, input.tenantId, input.key);
       const replay = (
         await tx.query<VersionRow>(
           'SELECT version,value,status,published_at FROM tenant_setting_versions WHERE tenant_id=$1 AND key=$2 AND idempotency_key=$3',
           [input.tenantId, input.key, input.idempotencyKey],
         )
       ).rows[0];
-      if (replay)
-        return {
-          version: replay.version,
-          value: replay.value,
-          status: replay.status,
-          publishedAt: replay.published_at?.toISOString() ?? null,
-        };
+      if (replay) {
+        if (replay.value !== value)
+          throw new DomainError(
+            'conflict',
+            'Draft request key already belongs to a different value',
+          );
+        return { version: replay.version, value: replay.value, status: 'DRAFT', publishedAt: null };
+      }
       const next = (
         await tx.query<{ version: number }>(
           'SELECT coalesce(max(version),0)+1 version FROM tenant_setting_versions WHERE tenant_id=$1 AND key=$2',
@@ -188,6 +200,7 @@ export class PostgresTenantSettingsRepository {
     input: Readonly<{
       tenantId: string;
       key: string;
+      expectedVersion: number;
       idempotencyKey: string;
       actor: Actor;
       correlationId: string;
@@ -195,38 +208,47 @@ export class PostgresTenantSettingsRepository {
   ): Promise<TenantSettingVersionView> {
     definitionOf(input.key);
     return this.db.transaction(async (tx) => {
+      await lockSetting(tx, input.tenantId, input.key);
+      const receipt = (
+        await tx.query<VersionRow>(
+          'SELECT version,value,status,published_at FROM tenant_setting_versions WHERE tenant_id=$1 AND key=$2 AND publish_idempotency_key=$3',
+          [input.tenantId, input.key, input.idempotencyKey],
+        )
+      ).rows[0];
+      if (receipt) {
+        if (receipt.version !== input.expectedVersion)
+          throw new DomainError(
+            'conflict',
+            'Publish request key already belongs to a different version',
+          );
+        return {
+          version: receipt.version,
+          value: receipt.value,
+          status: receipt.status,
+          publishedAt: receipt.published_at?.toISOString() ?? null,
+        };
+      }
       const latest = (
-        await tx.query<VersionRow & { id: string; publish_idempotency_key: string | null }>(
-          'SELECT id,version,value,status,published_at,publish_idempotency_key FROM tenant_setting_versions WHERE tenant_id=$1 AND key=$2 ORDER BY version DESC LIMIT 1',
+        await tx.query<{ id: string; version: number; status: string }>(
+          'SELECT id,version,status FROM tenant_setting_versions WHERE tenant_id=$1 AND key=$2 ORDER BY version DESC LIMIT 1',
           [input.tenantId, input.key],
         )
       ).rows[0];
       if (!latest) throw new DomainError('not_found', 'Tenant setting has no versions');
-      if (latest.status === 'PUBLISHED') {
-        if (latest.publish_idempotency_key !== input.idempotencyKey)
-          throw new DomainError('conflict', 'Latest tenant setting version is already published');
-        return {
-          version: latest.version,
-          value: latest.value,
-          status: latest.status,
-          publishedAt: latest.published_at?.toISOString() ?? null,
-        };
-      }
-      await tx.query(
-        "UPDATE tenant_setting_versions SET status='PUBLISHED',published_at=now(),publish_idempotency_key=$3 WHERE id=$1 AND tenant_id=$2",
-        [latest.id, input.tenantId, input.idempotencyKey],
-      );
+      if (latest.version !== input.expectedVersion)
+        throw new DomainError('conflict', 'Draft version changed. Refresh before publishing');
+      if (latest.status !== 'DRAFT')
+        throw new DomainError('conflict', 'Latest tenant setting version is already published');
       const stored = (
         await tx.query<VersionRow>(
-          'SELECT version,value,status,published_at FROM tenant_setting_versions WHERE id=$1 AND tenant_id=$2',
-          [latest.id, input.tenantId],
+          "UPDATE tenant_setting_versions SET status='PUBLISHED',published_at=now(),publish_idempotency_key=$2 WHERE id=$1 AND status='DRAFT' RETURNING version,value,status,published_at",
+          [latest.id, input.idempotencyKey],
         )
       ).rows[0];
       if (!stored)
         throw new DomainError('conflict', 'Published tenant setting could not be read back');
       await tx.query(
-        `INSERT INTO tenant_settings(tenant_id,key,current_version_id) VALUES($1,$2,$3)
-         ON CONFLICT(tenant_id,key) DO UPDATE SET current_version_id=EXCLUDED.current_version_id,updated_at=now()`,
+        'UPDATE tenant_settings SET current_version_id=$3,updated_at=now() WHERE tenant_id=$1 AND key=$2',
         [input.tenantId, input.key, latest.id],
       );
       await this.audit.write(tx, {

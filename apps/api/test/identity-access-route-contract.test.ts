@@ -14,7 +14,7 @@ const items = [{ id: 'fixed-profile' }];
 // B2（TD-API-003）：治理列表统一返回 { items, nextCursor } 分页信封。
 const profilesPage = { items, nextCursor: null };
 type Grant = NonNullable<ReturnType<AuthorizationContext['permissions']['get']>>;
-const grant: Grant = { scopes: ['SELF'], fields: null };
+const grant: Grant = { scopes: ['COMPANY'], fields: null };
 function fixture(
   permissions: readonly (readonly [PermissionKey, Grant])[] = [
     ['identity:read', grant],
@@ -124,7 +124,7 @@ describe('profiles inline contract', () => {
     expect(f.listUserAccessProfiles).not.toHaveBeenCalled();
   });
   it('does not introduce field checks for GET profiles', async () => {
-    const f = fixture([['identity:read', { scopes: ['SELF'], fields: [] }]]);
+    const f = fixture([['identity:read', { scopes: ['COMPANY'], fields: [] }]]);
     expect((await f.dispatch('GET', profilesPath, { extra: true })).statusCode).toBe(200);
     expect(f.listUserAccessProfiles).toHaveBeenCalledExactlyOnceWith(actor.companyId, {
       limit: 50,
@@ -133,11 +133,33 @@ describe('profiles inline contract', () => {
   // A2-F2: a narrow identity:read grant sees only the projected intersection —
   // loginName and the rest of the identity picture stay hidden.
   it('projects profiles to the identity:read field allowlist', async () => {
-    const f = fixture([['identity:read', { scopes: ['SELF'], fields: ['displayName'] }]]);
+    const f = fixture([['identity:read', { scopes: ['COMPANY'], fields: ['displayName'] }]]);
     const response = await f.dispatch('GET', profilesPath);
     expect(response.statusCode).toBe(200);
     // permittedDto always keeps `id`; displayName is not in the grant's allowlist.
     expect(response.body).toEqual({ items: [{ id: 'fixed-profile' }], nextCursor: null });
+  });
+  it.each(['identity:read', 'authorization:read'] as const)(
+    'honors the selected %s grant',
+    async (capability) => {
+      const f = fixture([[capability, { scopes: ['COMPANY'], fields: ['displayName'] }]]);
+      f.listUserAccessProfiles.mockResolvedValueOnce({
+        items: [{ displayName: 'Test', loginName: 'hidden' }],
+        nextCursor: null,
+      });
+      expect((await f.dispatch('GET', profilesPath)).body).toEqual({
+        items: [{ displayName: 'Test' }],
+        nextCursor: null,
+      });
+    },
+  );
+  it('requires company delegation even when the legacy grant is broader', async () => {
+    const f = fixture([
+      ['identity:read', { scopes: ['SELF'], fields: null }],
+      ['authorization:read', grant],
+    ]);
+    expect(await f.dispatch('GET', profilesPath)).toEqual(denied);
+    expect(f.listUserAccessProfiles).not.toHaveBeenCalled();
   });
   it('keeps the current field set when identity:read is unfielded or absent', async () => {
     const unfielded = fixture([['identity:read', grant]]);

@@ -74,6 +74,7 @@ describe('tenant settings on real PostgreSQL (D5)', () => {
     });
     expect(draft).toMatchObject({ version: 1, value: 16, status: 'DRAFT' });
     const published = await repository.publish({
+      expectedVersion: 1,
       tenantId: company,
       key: 'security.password.minLength',
       idempotencyKey: 'ts-pub-1',
@@ -120,6 +121,7 @@ describe('tenant settings on real PostgreSQL (D5)', () => {
     });
     expect(replay).toEqual(first);
     const publishFirst = await repository.publish({
+      expectedVersion: 1,
       tenantId: company,
       key: 'ux.loginNoticeText',
       idempotencyKey: 'ts-pub-notice',
@@ -127,6 +129,7 @@ describe('tenant settings on real PostgreSQL (D5)', () => {
       correlationId: randomUUID(),
     });
     const publishReplay = await repository.publish({
+      expectedVersion: 1,
       tenantId: company,
       key: 'ux.loginNoticeText',
       idempotencyKey: 'ts-pub-notice',
@@ -141,6 +144,7 @@ describe('tenant settings on real PostgreSQL (D5)', () => {
     expect(Number(versions.rows[0]?.count)).toBe(1);
     await expect(
       repository.publish({
+        expectedVersion: 1,
         tenantId: company,
         key: 'ux.loginNoticeText',
         idempotencyKey: 'ts-pub-other',
@@ -166,6 +170,7 @@ describe('tenant settings on real PostgreSQL (D5)', () => {
       ),
     ).rejects.toThrow(/append-only/u);
     await repository.publish({
+      expectedVersion: 1,
       tenantId: company,
       key: 'security.password.historyCount',
       idempotencyKey: 'ts-pub-hist',
@@ -210,6 +215,47 @@ describe('tenant settings on real PostgreSQL (D5)', () => {
     expect(updated?.value).toBe(16);
     expect(updated?.draftVersion).toBe(2);
     expect(updated?.publishedVersion).toBe(1);
+  });
+
+  it('serializes draft creation and binds publish replays to the confirmed version', async () => {
+    const key = 'ux.loginNoticeText';
+    const base = { tenantId: company, key, actor, correlationId: randomUUID() };
+    const write = { ...base, value: '并发公告', idempotencyKey: 'draft-concurrent' };
+    const [first, replay] = await Promise.all([repository.put(write), repository.put(write)]);
+    expect(first).toEqual(replay);
+    const publish = {
+      ...base,
+      expectedVersion: first.version,
+      idempotencyKey: 'publish-concurrent',
+    };
+    const [receipt, duplicate] = await Promise.all([
+      repository.publish(publish),
+      repository.publish(publish),
+    ]);
+    expect(duplicate).toEqual(receipt);
+    const next = await repository.put({ ...write, value: '下一版', idempotencyKey: 'next-draft' });
+    expect(await repository.publish(publish)).toEqual(receipt);
+    expect(await repository.put(write)).toEqual(first);
+    await expect(repository.put({ ...write, value: 'other' })).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    await expect(
+      repository.publish({ ...publish, expectedVersion: next.version }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    await expect(repository.publish({ ...publish, idempotencyKey: 'stale' })).rejects.toMatchObject(
+      { code: 'conflict' },
+    );
+    const state = (await repository.list(company)).find((item) => item.key === key);
+    expect(state).toMatchObject({
+      value: first.value,
+      publishedVersion: first.version,
+      draftVersion: next.version,
+    });
+    const audit = await db.query<{ count: string }>(
+      'SELECT count(*)::text count FROM audit_events WHERE correlation_id=$1',
+      [base.correlationId],
+    );
+    expect(audit.rows[0]?.count).toBe('3');
   });
 
   it('isolates tenants', async () => {

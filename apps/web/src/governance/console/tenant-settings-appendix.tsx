@@ -105,7 +105,11 @@ export function TenantSettingsAppendix(ports: ConsolePorts): preact.ComponentTyp
     pending.value = null;
     publishing.value = true;
     try {
-      await ports.submit('/api/v1/tenant-settings/publish', { key: item.key }, 'POST');
+      await ports.submit(
+        '/api/v1/tenant-settings/publish',
+        { key: item.key, expectedVersion: item.draftVersion },
+        'POST',
+      );
       editKey.value = null;
       notice.value = `已发布「${item.label}」`;
       await reload();
@@ -160,7 +164,7 @@ export function TenantSettingsAppendix(ports: ConsolePorts): preact.ComponentTyp
                 type="button"
                 class="secondary compact"
                 data-testid="kt-tenant-setting-publish"
-                disabled={publishing.value}
+                disabled={publishing.value || item.draftVersion === null}
                 onClick={() => {
                   publishError.value = null;
                   notice.value = '';
@@ -180,7 +184,7 @@ export function TenantSettingsAppendix(ports: ConsolePorts): preact.ComponentTyp
           {editKey.value === item.key ? (
             <FormSection
               title={`修改参数：${item.label}`}
-              description="保存仅创建新草稿；发布后立即生效且不可撤回，纠错需发布新版本。"
+              description="保存将创建草稿。发布后版本冻结，纠错需创建新版本。"
               fields={[settingField(item)]}
               submitLabel="保存草稿"
               error={draftError.value}
@@ -236,7 +240,7 @@ const PublishConfirm = ({
 }>) => (
   <ConfirmDialog
     title={`发布参数 · ${item.label}`}
-    message="发布后立即生效，无法撤回。需要纠正时请发布新版本。"
+    message={`确认发布 v${String(item.draftVersion)}，值为「${String(item.history.find((v) => v.version === item.draftVersion)?.value ?? '')}」。发布记录将写入审计。`}
     confirmLabel="确认发布"
     destructive
     onCancel={onCancel}

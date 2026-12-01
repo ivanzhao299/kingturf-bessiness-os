@@ -85,7 +85,7 @@ describe('tenant settings routes (D5)', () => {
     const published = await manager.dispatch({
       method: 'POST',
       pathname: '/api/v1/tenant-settings/publish',
-      body: { key: 'security.password.minLength' },
+      body: { key: 'security.password.minLength', expectedVersion: 1 },
       headers: { 'idempotency-key': 'idem-pub-1' },
     });
     expect(published.statusCode).toBe(200);
@@ -108,6 +108,13 @@ describe('tenant settings routes (D5)', () => {
       headers: { 'idempotency-key': 'idem-2' },
     });
     expect(extra.statusCode).toBe(400);
+    const legacy = await f.dispatch({
+      method: 'POST',
+      pathname: '/api/v1/tenant-settings/publish',
+      body: { key: 'security.password.minLength' },
+      headers: { 'idempotency-key': 'legacy' },
+    });
+    expect(legacy.statusCode).toBe(400);
     const publishExtra = await f.dispatch({
       method: 'POST',
       pathname: '/api/v1/tenant-settings/publish',

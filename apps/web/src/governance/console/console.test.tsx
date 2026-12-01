@@ -538,8 +538,11 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
       default: 12,
       value: 12,
       publishedVersion: null,
-      draftVersion: null,
-      history: [{ version: 1, value: 12, status: 'PUBLISHED', publishedAt: '2026-11-18' }],
+      draftVersion: 2,
+      history: [
+        { version: 2, value: 14, status: 'DRAFT', publishedAt: null },
+        { version: 1, value: 12, status: 'PUBLISHED', publishedAt: '2026-11-18' },
+      ],
     };
     (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
       Promise.resolve(
@@ -593,7 +596,7 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     await flush();
     expect(ports.submit).toHaveBeenLastCalledWith(
       '/api/v1/tenant-settings/publish',
-      { key: tenantItem.key },
+      { key: tenantItem.key, expectedVersion: 2 },
       'POST',
     );
     expect(appendix.querySelector('[role="status"]')?.textContent).toBe('已发布「密码最小长度」');

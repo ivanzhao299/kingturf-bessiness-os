@@ -11,6 +11,7 @@ export type GovernanceView = Readonly<{
 export class GovernanceController {
   public views: readonly GovernanceView[] = [];
   public message = '';
+  private readonly pendingSettings = new Map<string, string>();
   public constructor(
     public readonly permissions: ReadonlySet<string>,
     private readonly context: SessionContext,
@@ -77,11 +78,21 @@ export class GovernanceController {
     payload: Record<string, unknown>,
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
   ): Promise<void> {
+    const setting =
+      path === '/api/v1/tenant-settings' || path === '/api/v1/tenant-settings/publish';
+    const intent = JSON.stringify([method, path, payload]);
+    const key = (setting ? this.pendingSettings.get(intent) : undefined) ?? requestId();
+    if (setting) this.pendingSettings.set(intent, key);
     await json<unknown>(path, this.context, {
       method,
-      headers: { 'idempotency-key': requestId() },
+      headers: { 'idempotency-key': key },
       body: JSON.stringify(payload),
     });
+    if (setting) {
+      this.pendingSettings.delete(intent);
+      this.message = '操作已完成';
+      return;
+    }
     this.message = '操作已完成并重新读取服务器状态';
     await this.load();
   }

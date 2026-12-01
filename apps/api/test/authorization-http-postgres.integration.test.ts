@@ -278,6 +278,27 @@ describe('real HTTP source scopes and nested legal authorization', () => {
     await writeFile(`${directory}/authz-ui-fixtures.json`, JSON.stringify(uiEvidence));
   });
 
+  it('projects company identity profiles using the selected capability', async () => {
+    const reader = await user(company, teamA);
+    for (const capability of ['authorization:read', 'identity:read'] as const) {
+      await grants(reader, { [capability]: { scopes: ['COMPANY'], fields: ['displayName'] } });
+      const result = await response('/user-access-profiles', reader.token);
+      expect(result.status).toBe(200);
+      const page = (await result.json()) as { items: Record<string, unknown>[] };
+      expect(page.items.length).toBeGreaterThan(0);
+      for (const row of page.items) expect(Object.keys(row)).toEqual(['displayName']);
+    }
+    await grants(reader, {
+      'authorization:read': companyGrant,
+      'identity:read': { scopes: ['COMPANY'], fields: ['employeeId'] },
+    });
+    const result = await response('/user-access-profiles', reader.token);
+    const page = (await result.json()) as { items: { employeeId: string }[] };
+    expect(page.items.map((item) => item.employeeId)).toContain(reader.employeeId);
+    expect(page.items.map((item) => item.employeeId)).not.toContain(outsider.employeeId);
+    for (const row of page.items) expect(Object.keys(row)).toEqual(['employeeId']);
+  });
+
   it('authorizes company sources and nested legal evidence on a genuinely released order', async () => {
     const result = await aggregate(reviewer);
     uiEvidence.authorized = result;
