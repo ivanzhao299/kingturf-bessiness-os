@@ -2,7 +2,11 @@ import type { ApiDependencies } from '../app.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
 
 type AllocateArgs = Parameters<NonNullable<ApiDependencies['numbers']>['allocate']>;
-type AllocationInput = Readonly<{ id: AllocateArgs[0]; key: AllocateArgs[1] }>;
+type AllocationInput = Readonly<{
+  id: AllocateArgs[0];
+  key: AllocateArgs[1];
+  expectedVersionId?: string;
+}>;
 type AllocationContext = Readonly<{
   repository: Pick<NonNullable<ApiDependencies['numbers']>, 'allocate'>;
   actor: AllocateArgs[2];
@@ -22,7 +26,18 @@ export function numberAllocationRoutes(context: AllocationContext): readonly Rou
       validate: (request, match): AllocationInput => {
         const key = request.headers?.['idempotency-key'];
         if (!key) context.keyRequired();
-        return { id: context.uuid(match.params[0], 'definitionId'), key };
+        const body = request.body;
+        const version =
+          body && typeof body === 'object' && 'expectedVersionId' in body
+            ? body.expectedVersionId
+            : undefined;
+        return {
+          id: context.uuid(match.params[0], 'definitionId'),
+          key,
+          ...(version !== undefined
+            ? { expectedVersionId: context.uuid(version, 'expectedVersionId') }
+            : {}),
+        };
       },
       handler: async (_request, _match, input) => ({
         statusCode: 201,
@@ -31,6 +46,7 @@ export function numberAllocationRoutes(context: AllocationContext): readonly Rou
           input.key,
           context.actor,
           context.correlationId,
+          ...(input.expectedVersionId ? ([undefined, input.expectedVersionId] as const) : []),
         ),
       }),
     }),

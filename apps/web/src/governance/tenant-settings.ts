@@ -9,6 +9,7 @@ type SettingItem = Readonly<{
   key: string;
   label: string;
   description: string;
+  consumer?: 'RESERVED' | 'ACTIVE';
   valueType: 'integer' | 'string';
   minimum?: number;
   maximum?: number;
@@ -128,8 +129,17 @@ export function createTenantSettingsSection(context: SectionContext): HTMLElemen
       if (item.draftVersion !== null)
         meta.append(el('span', 'status-badge warning', `待发布草稿 v${String(item.draftVersion)}`));
       const actions = el('div', 'governance-actions');
-      if (mayManage)
-        actions.append(createEditButton(context, item), createPublishButton(context, item));
+      if (mayManage) {
+        actions.append(createEditButton(context, item));
+        if (item.consumer === 'ACTIVE') actions.append(createPublishButton(context, item));
+      }
+      meta.append(
+        el(
+          'small',
+          'muted',
+          item.consumer === 'ACTIVE' ? '已接入业务' : '预留参数 · 暂无业务消费方',
+        ),
+      );
       row.append(meta, actions);
       const history = el('details', 'governance-source');
       const list = item.history

@@ -11,7 +11,7 @@ export type GovernanceView = Readonly<{
 export class GovernanceController {
   public views: readonly GovernanceView[] = [];
   public message = '';
-  private readonly pendingSettings = new Map<string, string>();
+  private readonly pendingCommands = new Map<string, string>();
   public constructor(
     public readonly permissions: ReadonlySet<string>,
     private readonly context: SessionContext,
@@ -79,22 +79,30 @@ export class GovernanceController {
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
     refreshViews = true,
   ): Promise<void> {
-    const setting =
-      path === '/api/v1/tenant-settings' || path === '/api/v1/tenant-settings/publish';
-    const intent = JSON.stringify([method, path, payload]);
-    const key = (setting ? this.pendingSettings.get(intent) : undefined) ?? requestId();
-    if (setting) this.pendingSettings.set(intent, key);
-    await json<unknown>(path, this.context, {
+    await this.command(path, payload, method);
+    if (!refreshViews || path.startsWith('/api/v1/tenant-settings')) return;
+    this.message = '操作已完成并重新读取服务器状态';
+    await this.load();
+  }
+  public async command(
+    path: string,
+    payload: Record<string, unknown>,
+    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  ): Promise<unknown> {
+    const replayable =
+      path === '/api/v1/tenant-settings' ||
+      path === '/api/v1/tenant-settings/publish' ||
+      /^\/api\/v1\/(number-definitions|rules)\/[^/]+\/(allocate|evaluate)$/u.test(path);
+    const intent = replayable ? JSON.stringify([method, path, payload]) : '';
+    const key = this.pendingCommands.get(intent) ?? requestId();
+    if (replayable) this.pendingCommands.set(intent, key);
+    const result = await json<unknown>(path, this.context, {
       method,
       headers: { 'idempotency-key': key },
       body: JSON.stringify(payload),
     });
-    if (setting) this.pendingSettings.delete(intent);
-    if (setting || !refreshViews) {
-      this.message = '操作已完成';
-      return;
-    }
-    this.message = '操作已完成并重新读取服务器状态';
-    await this.load();
+    if (replayable) this.pendingCommands.delete(intent);
+    this.message = '操作已完成';
+    return result;
   }
 }

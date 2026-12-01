@@ -181,6 +181,72 @@ const masterDataActions: readonly ConfigActionSpec[] = [
   },
 ];
 
+type VersionTarget = Readonly<{ id: string; version: number; versionId: string; label: string }>;
+const versionTargets = (
+  ctx: Parameters<ConfigActionSpec['fields']>[0],
+  path: string,
+  status: string,
+): VersionTarget[] =>
+  ctx.rowsOf(path).flatMap((row) => {
+    const versions = versionsOf(row).filter((v) => v.status === status);
+    const available = status === 'PUBLISHED' ? versions.slice(-1) : versions;
+    return available.flatMap((v) =>
+      typeof v.id === 'string' && typeof v.version === 'number'
+        ? [
+            {
+              id: textOf(row.id),
+              version: v.version,
+              versionId: v.id,
+              label: textOf(row.code) + ' · v' + String(v.version),
+            },
+          ]
+        : [],
+    );
+  });
+
+const versionField = (
+  ctx: Parameters<ConfigActionSpec['fields']>[0],
+  path: string,
+  status: string,
+): FormSectionField => ({
+  name: 'target',
+  label: status === 'DRAFT' ? '待发布草稿' : '已发布版本',
+  type: 'select',
+  required: true,
+  options: versionTargets(ctx, path, status).map((v) => ({ value: v.versionId, label: v.label })),
+});
+const resolveTarget = (
+  ctx: Parameters<ConfigActionSpec['fields']>[0],
+  path: string,
+  status: string,
+  id: string | undefined,
+) => {
+  const target = versionTargets(ctx, path, status).find((v) => v.versionId === id);
+  if (!target) throw new Error('目标版本已变化，请重新选择');
+  return target;
+};
+
+function publishAction(path: string, label: string, permission: string): ConfigActionSpec {
+  return {
+    id: 'publish',
+    label,
+    title: label,
+    permission,
+    description: '确认后发布所选草稿版本，原版本记录保留。',
+    submitLabel: label,
+    confirmation: true,
+    fields: (ctx) => [versionField(ctx, path, 'DRAFT')],
+    resolve: (values, ctx) => {
+      const t = resolveTarget(ctx, path, 'DRAFT', values.target);
+      return {
+        path: path + '/' + t.id + '/publish',
+        payload: { version: t.version },
+        method: 'POST',
+        target: t.label,
+      };
+    },
+  };
+}
 const numberingActions: readonly ConfigActionSpec[] = [
   {
     id: 'create',
@@ -210,47 +276,25 @@ const numberingActions: readonly ConfigActionSpec[] = [
       method: 'POST',
     }),
   },
-  {
-    id: 'publish',
-    label: '发布编号版本',
-    permission: 'number:update',
-    title: '发布编号版本',
-    description: '发布后的编号格式不可修改；后续调整必须创建新版本。',
-    submitLabel: '发布编号版本',
-    confirmation: true,
-    fields: (ctx) => [
-      chooser('definitionId', '编号规则')(
-        '/api/v1/number-definitions',
-        (row) =>
-          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
-      )(ctx),
-      { name: 'version', label: '待发布版本', type: 'number', required: true },
-    ],
-    resolve: (values) => ({
-      path: `/api/v1/number-definitions/${values.definitionId ?? ''}/publish`,
-      payload: { version: Number(values.version) },
-      method: 'POST',
-    }),
-  },
+  publishAction('/api/v1/number-definitions', '发布编号版本', 'number:update'),
   {
     id: 'allocate',
-    label: '分配测试编号',
+    label: '正式签号',
+    title: '正式签号',
     permission: 'number:allocate',
-    title: '分配受控编号',
-    description: '每次提交使用独立幂等键，返回值由服务器序列化生成。',
-    submitLabel: '分配编号',
-    fields: (ctx) => [
-      chooser('definitionId', '编号规则')(
-        '/api/v1/number-definitions',
-        (row) =>
-          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
-      )(ctx),
-    ],
-    resolve: (values) => ({
-      path: `/api/v1/number-definitions/${values.definitionId ?? ''}/allocate`,
-      payload: {},
-      method: 'POST',
-    }),
+    description: '将推进序列并永久占用一个编号。',
+    submitLabel: '确认签号',
+    confirmation: true,
+    fields: (ctx) => [versionField(ctx, '/api/v1/number-definitions', 'PUBLISHED')],
+    resolve: (values, ctx) => {
+      const t = resolveTarget(ctx, '/api/v1/number-definitions', 'PUBLISHED', values.target);
+      return {
+        path: '/api/v1/number-definitions/' + t.id + '/allocate',
+        payload: { expectedVersionId: t.versionId },
+        method: 'POST',
+        target: t.label,
+      };
+    },
   },
 ];
 
@@ -280,48 +324,27 @@ const ruleActions: readonly ConfigActionSpec[] = [
       method: 'POST',
     }),
   },
-  {
-    id: 'publish',
-    label: '发布业务规则',
-    permission: 'rule:update',
-    title: '发布业务规则',
-    description: '已发布规则不可修改，试算和业务执行始终引用冻结版本。',
-    submitLabel: '发布业务规则',
-    confirmation: true,
-    fields: (ctx) => [
-      chooser('ruleId', '业务规则')(
-        '/api/v1/rules',
-        (row) =>
-          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
-      )(ctx),
-      { name: 'version', label: '待发布版本', type: 'number', required: true },
-    ],
-    resolve: (values) => ({
-      path: `/api/v1/rules/${values.ruleId ?? ''}/publish`,
-      payload: { version: Number(values.version) },
-      method: 'POST',
-    }),
-  },
+  publishAction('/api/v1/rules', '发布业务规则', 'rule:update'),
   {
     id: 'evaluate',
     label: '试算业务规则',
     permission: 'rule:evaluate',
     title: '试算业务规则',
-    description: '试算返回决策、输入哈希和逐步计算轨迹。',
+    description: '按所选已发布版本计算并保存判定记录。',
     submitLabel: '试算业务规则',
     fields: (ctx) => [
-      chooser('ruleId', '业务规则')(
-        '/api/v1/rules',
-        (row) =>
-          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
-      )(ctx),
+      versionField(ctx, '/api/v1/rules', 'PUBLISHED'),
       { name: 'input', label: '输入数据（高级配置）', type: 'textarea', required: true },
     ],
-    resolve: (values, ctx) => ({
-      path: `/api/v1/rules/${values.ruleId ?? ''}/evaluate`,
-      payload: { input: ctx.jsonField(values.input, '输入数据') },
-      method: 'POST',
-    }),
+    resolve: (values, ctx) => {
+      const t = resolveTarget(ctx, '/api/v1/rules', 'PUBLISHED', values.target);
+      return {
+        path: '/api/v1/rules/' + t.id + '/evaluate',
+        payload: { input: ctx.jsonField(values.input, '输入数据'), expectedVersionId: t.versionId },
+        method: 'POST',
+        target: t.label,
+      };
+    },
   },
 ];
 
@@ -343,28 +366,7 @@ const workflowActions: readonly ConfigActionSpec[] = [
       method: 'POST',
     }),
   },
-  {
-    id: 'publish',
-    label: '发布工作流',
-    permission: 'workflow:update',
-    title: '发布工作流',
-    description: '发布后启动的实例固定引用该流程版本。',
-    submitLabel: '发布工作流',
-    confirmation: true,
-    fields: (ctx) => [
-      chooser('workflowId', '工作流')(
-        '/api/v1/workflows',
-        (row) =>
-          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
-      )(ctx),
-      { name: 'version', label: '待发布版本', type: 'number', required: true },
-    ],
-    resolve: (values) => ({
-      path: `/api/v1/workflows/${values.workflowId ?? ''}/publish`,
-      payload: { version: Number(values.version) },
-      method: 'POST',
-    }),
-  },
+  publishAction('/api/v1/workflows', '发布工作流版本', 'workflow:update'),
   {
     id: 'start',
     label: '启动工作流实例',

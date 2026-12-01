@@ -303,6 +303,36 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
       actor,
       randomUUID(),
     );
+    await repo.publish(definition.id, 2, actor, randomUUID());
+    expect(
+      await repo.allocate(
+        definition.id,
+        'stable',
+        actor,
+        randomUUID(),
+        new Date(),
+        first.definitionVersionId,
+      ),
+    ).toEqual(first);
+    await expect(
+      repo.allocate(
+        definition.id,
+        'another',
+        actor,
+        randomUUID(),
+        new Date(),
+        first.definitionVersionId,
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    // Pre-MVP receipts were unique only within each version.
+    await db.query(
+      `INSERT INTO issued_numbers(tenant_id,definition_version_id,period_key,sequence_value,rendered_value,requester_id,idempotency_key,correlation_id)
+      SELECT tenant_id,id,'NEVER',999,'historical-V2', $2,'stable',$3 FROM number_definition_versions WHERE definition_id=$1 AND version=2`,
+      [definition.id, actor.employeeId, randomUUID()],
+    );
+    await expect(repo.allocate(definition.id, 'stable', actor, randomUUID())).rejects.toMatchObject(
+      { code: 'conflict' },
+    );
     await expect(
       db.query(
         "UPDATE number_definition_versions SET prefix='X' WHERE definition_id=$1 AND version=1",
@@ -337,7 +367,10 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
     ]);
     expect((await repo.list(otherCompany)).items).toEqual([]);
     const first = await repo.evaluate(definition.id, { flag: true }, 'same', actor, randomUUID());
-    const retry = await repo.evaluate(definition.id, { flag: false }, 'same', actor, randomUUID());
+    await expect(
+      repo.evaluate(definition.id, { flag: false }, 'same', actor, randomUUID()),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    const retry = await repo.evaluate(definition.id, { flag: true }, 'same', actor, randomUUID());
     expect(retry).toEqual(first);
     expect(
       (
@@ -352,6 +385,20 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
       actor,
       randomUUID(),
     );
+    await repo.publish(definition.id, 2, actor, randomUUID());
+    expect(
+      await repo.evaluate(
+        definition.id,
+        { flag: true },
+        'same',
+        actor,
+        randomUUID(),
+        first.ruleVersionId,
+      ),
+    ).toEqual(first);
+    await expect(
+      repo.evaluate(definition.id, { flag: true }, 'new', actor, randomUUID(), first.ruleVersionId),
+    ).rejects.toMatchObject({ code: 'conflict' });
     await expect(
       db.query(
         "UPDATE rule_definition_versions SET required_inputs='{}' WHERE definition_id=$1 AND version=1",

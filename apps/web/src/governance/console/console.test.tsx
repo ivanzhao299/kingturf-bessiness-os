@@ -520,14 +520,30 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
   it('rules：发布动作命中 /rules/{id}/publish（显式 ports.submit 断言）', async () => {
     const ports = cfgPorts(
       'governance/rules',
-      { '/api/v1/rules': [{ id: 'ru-1', code: 'CREDIT_HOLD', status: 'DRAFT', version: 2 }] },
+      {
+        '/api/v1/rules': [
+          {
+            id: 'ru-1',
+            code: 'CREDIT_HOLD',
+            versions: [{ id: 'v2', version: 2, status: 'DRAFT' }],
+            version: 2,
+          },
+        ],
+      },
       ['rule:read', 'rule:update'],
     );
     (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
       Promise.resolve(
         path === '/api/v1/rules'
           ? {
-              items: [{ id: 'ru-1', code: 'CREDIT_HOLD', status: 'DRAFT', version: 2 }],
+              items: [
+                {
+                  id: 'ru-1',
+                  code: 'CREDIT_HOLD',
+                  versions: [{ id: 'v2', version: 2, status: 'DRAFT' }],
+                  version: 2,
+                },
+              ],
               nextCursor: null,
             }
           : { items: [], nextCursor: null },
@@ -539,13 +555,8 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     element(host.querySelector('[data-testid="kt-cfg-action-publish"]')).click();
     await flush();
     const select = element(host.querySelector('[data-testid="kt-cfg-form-publish"] select'));
-    select.value = 'ru-1';
+    select.value = 'v2';
     select.dispatchEvent(new Event('input', { bubbles: true }));
-    const version = element(
-      host.querySelector('[data-testid="kt-cfg-form-publish"] [type="number"]'),
-    );
-    version.value = '2';
-    version.dispatchEvent(new Event('input', { bubbles: true }));
     await flush();
     element(
       host.querySelector('[data-testid="kt-cfg-form-publish"] button[type="submit"]'),
@@ -571,9 +582,10 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
       ['business-object:read', 'tenant-setting:read', 'tenant-setting:manage'],
     );
     const tenantItem = {
-      key: 'security.password.minLength',
+      key: 'fixture.activePolicy',
       label: '密码最小长度',
-      description: '首登改密消费',
+      description: '已接入测试消费方',
+      consumer: 'ACTIVE',
       valueType: 'integer',
       default: 12,
       value: 12,
@@ -595,6 +607,17 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     if (!spec) throw new Error('system spec');
     const objects = mount((p) => spec(p), ports);
     expect(objects.textContent).toContain('报价单');
+    const reserved = mount(TenantSettingsAppendix, {
+      ...ports,
+      fetchPage: () =>
+        Promise.resolve({
+          items: [{ ...tenantItem, key: 'security.password.minLength', consumer: 'RESERVED' }],
+          nextCursor: null,
+        }),
+    });
+    await flush();
+    expect(reserved.textContent).toContain('预留参数');
+    expect(reserved.querySelector('[data-testid="kt-tenant-setting-publish"]')).toBeNull();
     const host = mount(TenantSettingsAppendix, ports);
     await flush();
     await flush();

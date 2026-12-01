@@ -29,6 +29,7 @@ export type ConfigActionSubmit = Readonly<{
   path: string;
   payload: Record<string, unknown>;
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  target?: string;
 }>;
 
 export type ConfigActionCtx = Readonly<{
@@ -104,13 +105,26 @@ const ConfigActionBar = (
   </ActionBar>
 );
 
+function commandReceipt(action: string, submit: ConfigActionSubmit, result: Row): string {
+  if (action === 'allocate') {
+    if (typeof result.value !== 'string' || !result.value)
+      throw new Error('签号回执缺少正式编号，请核对审计');
+    return '已签发 ' + result.value + ' · ' + (submit.target ?? '');
+  }
+  if (typeof result.decision !== 'boolean' || !Array.isArray(result.trace))
+    throw new Error('规则回执缺少判定或轨迹，请核对审计');
+  const verdict = result.decision ? '通过' : '不通过';
+  return `${submit.target ?? ''} · 判定${verdict} · 输入 ${JSON.stringify(submit.payload.input)} · 计算轨迹 ${JSON.stringify(result.trace)}`;
+}
 function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
   const activeAction = signal<ConfigActionSpec | null>(null);
   const actionError = signal('');
   const notice = signal('');
-  const confirm = signal<{ action: ConfigActionSpec; settle: (answer: boolean) => void } | null>(
-    null,
-  );
+  const confirm = signal<{
+    action: ConfigActionSpec;
+    target: string;
+    settle: (answer: boolean) => void;
+  } | null>(null);
   const selectedId = signal<string | null>(null);
   const compare = createVersionCompare(spec.versions, ports);
   const detail = signal<Row | null>(null);
@@ -192,18 +206,24 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
     }
     if (action.confirmation) {
       const accepted = await new Promise<boolean>((settle) => {
-        confirm.value = { action, settle };
+        confirm.value = { action, target: submit.target ?? '', settle };
       });
       if (!accepted) return;
     }
     try {
-      await ports.submit(submit.path, submit.payload, submit.method);
+      if (action.id === 'allocate' || action.id === 'evaluate') {
+        if (!ports.command) throw new Error('无法读取操作回执');
+        const result = recordOf(await ports.command(submit.path, submit.payload, submit.method));
+        notice.value = commandReceipt(action.id, submit, result);
+      } else {
+        await ports.submit(submit.path, submit.payload, submit.method);
+        notice.value = `${action.submitLabel}成功`;
+      }
     } catch (error) {
       actionError.value = failureMessage(error, '配置操作失败');
       return;
     }
     if (activeAction.value === action) activeAction.value = null;
-    notice.value = `${action.submitLabel}成功`;
     await refresh(action.id === 'preference' ? '/api/v1/notification-preferences' : undefined);
   };
   const settleConfirm = (answer: boolean): void => {
@@ -459,6 +479,7 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
                   {selected.readAt ? '标为未读' : '标为已读'}
                 </button>
               )}
+              {spec.route === 'governance/numbering' && <NumberPreview row={selected} />}
               {comparison ? <VersionCompare view={comparison} /> : null}
             </DetailDrawer>
           ) : null}
@@ -477,7 +498,9 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
           {confirmation ? (
             <ConfirmDialog
               title={confirmation.action.title}
-              message={confirmation.action.description}
+              message={[confirmation.target, confirmation.action.description]
+                .filter(Boolean)
+                .join(' · ')}
               confirmLabel={confirmation.action.submitLabel}
               destructive={confirmation.action.confirmation === 'destructive'}
               onCancel={() => {
@@ -497,6 +520,29 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
     };
     return View;
   };
+}
+
+function NumberPreview({ row }: Readonly<{ row: Row }>) {
+  const version = Array.isArray(row.versions)
+    ? row.versions
+        .map(recordOf)
+        .filter((v) => v.status === 'PUBLISHED')
+        .at(-1)
+    : undefined;
+  if (!version) return <p>尚无已发布编号格式</p>;
+  const initial =
+    typeof version.starting_value === 'number'
+      ? String(version.starting_value)
+      : textOf(version.starting_value, '1');
+  const sample =
+    textOf(version.prefix) +
+    initial.padStart(Number(version.padding), '0') +
+    textOf(version.suffix);
+  return (
+    <p data-testid="kt-number-preview">
+      格式示例（不占号） <strong>{sample}</strong>
+    </p>
+  );
 }
 
 // 行级「查看」列（版本侧栏入口；六页共用）。

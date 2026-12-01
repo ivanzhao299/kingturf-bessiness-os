@@ -656,10 +656,55 @@ export class PostgresNumberRepository {
     actor: Actor,
     correlationId: string,
     now = new Date(),
+    expectedVersionId?: string,
   ): Promise<NumberAllocationDto> {
     if (!idempotencyKey || idempotencyKey.length > 200)
       throw new DomainError('invalid_request', 'A bounded idempotency key is required');
     return this.db.transaction(async (tx) => {
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        `number:${actor.companyId}:${idempotencyKey}`,
+      ]);
+      const receipts = (
+        await tx.query<{
+          definition_id: string;
+          id: string;
+          definition_version_id: string;
+          period_key: string;
+          sequence_value: string;
+          rendered_value: string;
+          requester_id: string;
+          correlation_id: string;
+          issued_at: Date;
+        }>(
+          'SELECT receipt.*,v.definition_id FROM issued_numbers receipt JOIN number_definition_versions v ON v.id=receipt.definition_version_id AND v.tenant_id=receipt.tenant_id WHERE receipt.tenant_id=$1 AND receipt.idempotency_key=$2 LIMIT 2',
+          [actor.companyId, idempotencyKey],
+        )
+      ).rows;
+      if (receipts.length > 1)
+        throw new DomainError(
+          'conflict',
+          'Historical receipts share this key; review the recorded commands',
+        );
+      const existing = receipts[0];
+      if (
+        existing &&
+        (existing.requester_id !== actor.employeeId ||
+          existing.definition_id !== definitionId ||
+          (expectedVersionId !== undefined && existing.definition_version_id !== expectedVersionId))
+      )
+        throw new DomainError('conflict', 'Idempotency key belongs to another command');
+      if (existing)
+        return {
+          id: existing.id,
+          definitionVersionId: existing.definition_version_id,
+          period: existing.period_key,
+          sequence: Number(existing.sequence_value),
+          value: existing.rendered_value,
+          requesterId: existing.requester_id,
+          correlationId: existing.correlation_id,
+          issuedAt: existing.issued_at.toISOString(),
+        };
+
       const v = (
         await tx.query<{
           id: string;
@@ -675,32 +720,11 @@ export class PostgresNumberRepository {
         )
       ).rows[0];
       if (!v) throw new DomainError('not_found', 'Published number definition not found');
-      const existing = (
-        await tx.query<{
-          id: string;
-          definition_version_id: string;
-          period_key: string;
-          sequence_value: string;
-          rendered_value: string;
-          requester_id: string;
-          correlation_id: string;
-          issued_at: Date;
-        }>(
-          'SELECT * FROM issued_numbers WHERE tenant_id=$1 AND definition_version_id=$2 AND idempotency_key=$3',
-          [actor.companyId, v.id, idempotencyKey],
-        )
-      ).rows[0];
-      if (existing)
-        return {
-          id: existing.id,
-          definitionVersionId: existing.definition_version_id,
-          period: existing.period_key,
-          sequence: Number(existing.sequence_value),
-          value: existing.rendered_value,
-          requesterId: existing.requester_id,
-          correlationId: existing.correlation_id,
-          issuedAt: existing.issued_at.toISOString(),
-        };
+      if (expectedVersionId !== undefined && v.id !== expectedVersionId)
+        throw new DomainError(
+          'conflict',
+          'The published version changed. Refresh and confirm again',
+        );
       const key = period(v.reset, now);
       const counter = (
         await tx.query<{ sequence_value: string }>(
@@ -879,22 +903,20 @@ export class PostgresRuleRepository {
     idempotencyKey: string,
     actor: Actor,
     correlationId: string,
+    expectedVersionId?: string,
   ): Promise<RuleEvaluationDto> {
     if (!idempotencyKey || idempotencyKey.length > 200)
       throw new DomainError('invalid_request', 'A bounded idempotency key is required');
     return this.db.transaction(async (tx) => {
-      const version = (
-        await tx.query<{ id: string; ast: unknown; required_inputs: string[] }>(
-          "SELECT v.id,v.ast,v.required_inputs FROM rule_definition_versions v JOIN rule_definitions d ON d.id=v.definition_id AND d.tenant_id=v.tenant_id WHERE d.id=$1 AND d.tenant_id=$2 AND d.deleted_at IS NULL AND v.status='PUBLISHED' ORDER BY v.version DESC LIMIT 1",
-          [definitionId, actor.companyId],
-        )
-      ).rows[0];
-      if (!version) throw new DomainError('not_found', 'Published rule not found');
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
-        `rule:${actor.companyId}:${version.id}:${idempotencyKey}`,
+        `rule:${actor.companyId}:${idempotencyKey}`,
       ]);
-      const existing = (
+      const normalized = canonicalJson(input);
+      const hash = createHash('sha256').update(normalized).digest('hex');
+      const receipts = (
         await tx.query<{
+          definition_id: string;
+          actor_id: string;
           id: string;
           rule_version_id: string;
           input_hash: string;
@@ -903,10 +925,24 @@ export class PostgresRuleRepository {
           evaluated_at: Date;
           correlation_id: string;
         }>(
-          'SELECT id,rule_version_id,input_hash,decision,trace,evaluated_at,correlation_id FROM rule_evaluations WHERE tenant_id=$1 AND rule_version_id=$2 AND idempotency_key=$3',
-          [actor.companyId, version.id, idempotencyKey],
+          'SELECT receipt.*,v.definition_id FROM rule_evaluations receipt JOIN rule_definition_versions v ON v.id=receipt.rule_version_id AND v.tenant_id=receipt.tenant_id WHERE receipt.tenant_id=$1 AND receipt.idempotency_key=$2 LIMIT 2',
+          [actor.companyId, idempotencyKey],
         )
-      ).rows[0];
+      ).rows;
+      if (receipts.length > 1)
+        throw new DomainError(
+          'conflict',
+          'Historical receipts share this key; review the recorded commands',
+        );
+      const existing = receipts[0];
+      if (
+        existing &&
+        (existing.actor_id !== actor.employeeId ||
+          existing.definition_id !== definitionId ||
+          (expectedVersionId !== undefined && existing.rule_version_id !== expectedVersionId) ||
+          existing.input_hash !== hash)
+      )
+        throw new DomainError('conflict', 'Idempotency key belongs to another command');
       if (existing)
         return {
           id: existing.id,
@@ -917,8 +953,19 @@ export class PostgresRuleRepository {
           evaluatedAt: existing.evaluated_at.toISOString(),
           correlationId: existing.correlation_id,
         };
-      const normalized = canonicalJson(input);
-      const hash = createHash('sha256').update(normalized).digest('hex');
+
+      const version = (
+        await tx.query<{ id: string; ast: unknown; required_inputs: string[] }>(
+          "SELECT v.id,v.ast,v.required_inputs FROM rule_definition_versions v JOIN rule_definitions d ON d.id=v.definition_id AND d.tenant_id=v.tenant_id WHERE d.id=$1 AND d.tenant_id=$2 AND d.deleted_at IS NULL AND v.status='PUBLISHED' ORDER BY v.version DESC LIMIT 1",
+          [definitionId, actor.companyId],
+        )
+      ).rows[0];
+      if (!version) throw new DomainError('not_found', 'Published rule not found');
+      if (expectedVersionId !== undefined && version.id !== expectedVersionId)
+        throw new DomainError(
+          'conflict',
+          'The published version changed. Refresh and confirm again',
+        );
       const result = version.required_inputs.every((path) => hasInputPath(input, path))
         ? evaluateRule(validateRuleExpression(version.ast), input)
         : { decision: false, trace: [{ op: 'default-deny', result: false }] };

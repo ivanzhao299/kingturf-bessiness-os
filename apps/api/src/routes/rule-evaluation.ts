@@ -6,6 +6,7 @@ type EvaluationInput = Readonly<{
   id: EvaluateArgs[0];
   input: EvaluateArgs[1];
   key: EvaluateArgs[2];
+  expectedVersionId?: string;
 }>;
 type EvaluationContext = Readonly<{
   repository: Pick<NonNullable<ApiDependencies['rules']>, 'evaluate'>;
@@ -29,11 +30,14 @@ export function ruleEvaluationRoutes(context: EvaluationContext): readonly Route
         const key = request.headers?.['idempotency-key'];
         if (!key) context.keyRequired();
         const b = context.objectBody(request.body);
-        context.allow(b, ['input']);
+        context.allow(b, ['input', 'expectedVersionId']);
         return {
           id: context.uuid(match.params[0], 'ruleId'),
           input: context.objectBody(b.input) as EvaluateArgs[1],
           key,
+          ...(b.expectedVersionId !== undefined
+            ? { expectedVersionId: context.uuid(b.expectedVersionId, 'expectedVersionId') }
+            : {}),
         };
       },
       handler: async (_request, _match, input) => ({
@@ -44,6 +48,7 @@ export function ruleEvaluationRoutes(context: EvaluationContext): readonly Route
           input.key,
           context.actor,
           context.correlationId,
+          ...(input.expectedVersionId ? [input.expectedVersionId] : []),
         ),
       }),
     }),

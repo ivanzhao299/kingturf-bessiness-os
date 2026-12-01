@@ -143,6 +143,7 @@ export type TenantSettingDefinition = Readonly<{
   key: string;
   label: string;
   description: string;
+  consumer: 'RESERVED' | 'ACTIVE';
   valueType: 'integer' | 'string';
   minimum?: number;
   maximum?: number;
@@ -153,7 +154,8 @@ export const TENANT_SETTING_DEFINITIONS: readonly TenantSettingDefinition[] = [
   {
     key: 'security.password.minLength',
     label: '密码最小长度',
-    description: '供凭证首登改密等策略读取；未设置时使用默认 12。',
+    description: '预留给密码长度策略，当前登录与改密流程没有接入。',
+    consumer: 'RESERVED',
     valueType: 'integer',
     minimum: 8,
     maximum: 128,
@@ -163,6 +165,7 @@ export const TENANT_SETTING_DEFINITIONS: readonly TenantSettingDefinition[] = [
     key: 'security.password.historyCount',
     label: '密码历史次数',
     description: '为后续密码策略批次预留的存储位；当前无消费方。',
+    consumer: 'RESERVED',
     valueType: 'integer',
     minimum: 0,
     maximum: 24,
@@ -171,7 +174,8 @@ export const TENANT_SETTING_DEFINITIONS: readonly TenantSettingDefinition[] = [
   {
     key: 'ux.loginNoticeText',
     label: '登录横幅文本',
-    description: '登录页公告横幅；留空（默认）不显示。',
+    description: '预留给登录公告，当前登录页面没有接入。',
+    consumer: 'RESERVED',
     valueType: 'string',
     maxLength: 500,
     default: '',

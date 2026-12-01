@@ -58,6 +58,7 @@ export type TenantSettingStateView = Readonly<{
   key: string;
   label: string;
   description: string;
+  consumer: 'RESERVED' | 'ACTIVE';
   valueType: 'integer' | 'string';
   minimum?: number;
   maximum?: number;
@@ -108,6 +109,7 @@ export class PostgresTenantSettingsRepository {
         key: definition.key,
         label: definition.label,
         description: definition.description,
+        consumer: definition.consumer,
         valueType: definition.valueType,
         ...(definition.minimum !== undefined ? { minimum: definition.minimum } : {}),
         ...(definition.maximum !== undefined ? { maximum: definition.maximum } : {}),

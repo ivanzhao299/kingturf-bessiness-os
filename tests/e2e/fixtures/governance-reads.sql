@@ -11,7 +11,11 @@ defs AS (INSERT INTO rule_definitions(tenant_id,code,version,created_by)
  SELECT actor.company_id,'GOV-RULE-'||lpad(n::text,3,'0'),2,actor.id FROM actor,generate_series(1,51)n RETURNING *)
 INSERT INTO rule_definition_versions(tenant_id,definition_id,version,status,ast,required_inputs,created_by,published_at)
  SELECT d.tenant_id,d.id,n,CASE WHEN n=1 THEN 'PUBLISHED' ELSE 'DRAFT' END::definition_status,
- '{"op":"input","path":"flag"}',ARRAY['flag'],d.created_by,CASE WHEN n=1 THEN now() END FROM defs d,generate_series(1,2)n;
+ '{"op":"eq","left":{"op":"input","path":"flag"},"right":{"op":"literal","value":true}}',ARRAY['flag'],d.created_by,CASE WHEN n=1 THEN now() END FROM defs d,generate_series(1,2)n;
+WITH actor AS (SELECT e.* FROM employees e JOIN identities i ON i.employee_id=e.id WHERE i.login_name='admin'),
+def AS (INSERT INTO number_definitions(tenant_id,code,created_by) SELECT company_id,'GOV-ISSUE',id FROM actor RETURNING *)
+INSERT INTO number_definition_versions(tenant_id,definition_id,version,status,prefix,suffix,padding,starting_value,increment_by,reset,created_by,published_at)
+ SELECT tenant_id,id,1,'PUBLISHED','GOV-','','4',1,1,'NEVER',created_by,now() FROM def;
 WITH actor AS (SELECT e.* FROM employees e JOIN identities i ON i.employee_id=e.id WHERE i.login_name='admin'),
 def AS (INSERT INTO workflow_definitions(tenant_id,code,created_by) SELECT company_id,'GOV-APPROVAL',id FROM actor RETURNING *),
 ver AS (INSERT INTO workflow_definition_versions(tenant_id,definition_id,version,status,spec,created_by,published_at)

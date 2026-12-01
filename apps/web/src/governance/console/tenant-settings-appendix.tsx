@@ -12,6 +12,7 @@ type SettingItem = Readonly<{
   key: string;
   label: string;
   description: string;
+  consumer?: 'RESERVED' | 'ACTIVE';
   valueType: 'integer' | 'string';
   minimum?: number;
   maximum?: number;
@@ -40,6 +41,9 @@ const settingField = (item: SettingItem): FormSectionField =>
     ? {
         name: 'value',
         label: item.label,
+        value: String(
+          item.history.find((v) => v.version === item.draftVersion)?.value ?? item.value,
+        ),
         type: 'number',
         required: true,
         ...(item.minimum !== undefined ? { min: item.minimum } : {}),
@@ -48,6 +52,9 @@ const settingField = (item: SettingItem): FormSectionField =>
     : {
         name: 'value',
         label: item.label,
+        value: String(
+          item.history.find((v) => v.version === item.draftVersion)?.value ?? item.value,
+        ),
         type: 'textarea',
         required: true,
         ...(item.maxLength !== undefined
@@ -136,7 +143,8 @@ export function TenantSettingsAppendix(ports: ConsolePorts): preact.ComponentTyp
       {items.value.map((item) => (
         <div class="console-chip" data-testid={`kt-tenant-setting-${item.key}`}>
           <div>
-            <strong>{item.label}</strong>
+            <strong>{item.label}</strong>{' '}
+            <small>{item.consumer === 'ACTIVE' ? '已接入业务' : '预留参数 · 暂无业务消费方'}</small>
             <small class="console-hint">
               {item.key} · {item.description}
             </small>
@@ -160,19 +168,21 @@ export function TenantSettingsAppendix(ports: ConsolePorts): preact.ComponentTyp
               >
                 修改参数
               </button>
-              <button
-                type="button"
-                class="secondary compact"
-                data-testid="kt-tenant-setting-publish"
-                disabled={publishing.value || item.draftVersion === null}
-                onClick={() => {
-                  publishError.value = null;
-                  notice.value = '';
-                  pending.value = item;
-                }}
-              >
-                发布该参数
-              </button>
+              {item.consumer === 'ACTIVE' && (
+                <button
+                  type="button"
+                  class="secondary compact"
+                  data-testid="kt-tenant-setting-publish"
+                  disabled={publishing.value || item.draftVersion === null}
+                  onClick={() => {
+                    publishError.value = null;
+                    notice.value = '';
+                    pending.value = item;
+                  }}
+                >
+                  发布该参数
+                </button>
+              )}
               <FocusAnchor token={String(editKey.value === item.key)} />
               {publishError.value?.key === item.key ? (
                 <p class="console-error" role="alert">
