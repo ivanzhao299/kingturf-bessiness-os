@@ -1,0 +1,19 @@
+{
+  "approved_at_utc": "2026-12-01T05:12:40.592936+00:00",
+  "approved_suffix": ["0082_tenant_setting_publish_receipt.sql"],
+  "approver": "codex (delegated system administration release)",
+  "compatible_recovery": {
+    "api_digest": "sha256:56704aaa88be8c2200ff2895275252de0cae926ded5ee3a36f7f4098638548db",
+    "legacy_business_sha": "9404d668e9344c70b03d632e34fc5c2d3b18ed2e",
+    "recovery_bundle_sha256": "a059cb9ea239f37a5cd3e781d4c1f6c84fd4fd00f078ab39a99249eef2d67d05",
+    "recovery_main_sha": "c04c9826b59e62dc284b11a4211abdc6ed5bf396",
+    "recovery_release_sha": "1940ae1b5c71eacc02bf967e3a0ba37df8aeb1b5",
+    "report_sha256": "fb64b2febb5f0739f0c98a787639c5f8813f7bf22875d8b21aa46e91377f67b6",
+    "target_manifest_sha256": "f7f866dde57a22c36302ab45d525ab3a03f9645e2419a522746a269e3cab58cd",
+    "web_digest": "sha256:f01b49af8306a28bcb5acb18dda9fe7ad0ed5e5e77aa1afc502aef588111a7b7"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "69d811509beae7d01bd7dc6a3d8dd0bbfa66476b",
+  "transport_source_sha256": "52b9762a61bf8a5f87772806f8d495785cd4cbc14ba342c88cac2d188f1a0774",
+  "window_end_utc": "2026-12-01T13:12:40.592936+00:00"
+}
