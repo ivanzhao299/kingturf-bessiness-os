@@ -60,6 +60,8 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole('heading', { name: title })).toBeVisible();
     expect(reads).not.toContain('/api/v1/user-access-profiles');
     expect(reads).not.toContain('/api/v1/rules');
+    await page.getByRole('link', { name: '进入组织与员工', exact: true }).click();
+    await expect(page.getByTestId('kt-org-page')).toBeVisible();
     for (const name of routes) {
       await page.goto('/#/governance/' + name);
       await expect(page.locator('[data-route-view="governance/' + name + '"]')).toBeVisible();
