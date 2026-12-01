@@ -1,6 +1,6 @@
 # docs/index.md（全部文档索引）
 
-[全系统审查与 MVP 改造提案](tasks/all-modules-mvp-review-2026-12-01.md) 覆盖全部 48 个路由、岗位写链、行业参照、优先问题、分批实施与业务裁定。[独立审查与本轮验收](evidence/all-modules-review-2026-12-01.md) 可按代理和路由核对。
+[全系统 MVP 最终设计方案](tasks/all-modules-mvp-review-2026-12-01.md) 覆盖全部 48 个路由。第二轮上下游复核明确 10 份交接合同、两种付款放行路径、7 组验收样单与 8 项业务裁定。[独立审查与本轮验收](evidence/all-modules-review-2026-12-01.md) 可按代理和路由核对。
 
 [系统管理模块审查与 MVP 改造提案](tasks/system-admin-mvp-review-2026-12-01.md) 收录身份与员工双列表的人工复核、205 条合成数据的浏览器走查、全治理域后端复核、逐页改造与分批验收条件。
 

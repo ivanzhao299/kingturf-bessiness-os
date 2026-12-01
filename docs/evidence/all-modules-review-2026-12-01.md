@@ -1,6 +1,6 @@
 # 全系统独立审查与隔离验收记录
 
-日期 2026-12-01，源代码为远端 main 的 `b23435eafe0197329a0c44d439aac8925828531b`。以下是本轮实际运行结果，配套[完整版提案](../tasks/all-modules-mvp-review-2026-12-01.md)。从已发布的 `69d8115` 到本基线，Git 差异只含文档与发布回执。走查使用已有 production 构建，47 个应用文件逐个 SHA-256 与上一轮已验收清单一致，构建目录额外含 Vite 内部 manifest。浏览器、API、PostgreSQL 均在本地隔离环境，账号和业务数据为合成数据。
+日期 2026-12-01，源代码为远端 main 的 `b23435eafe0197329a0c44d439aac8925828531b`。第一至四节是首轮实际运行结果，第五节另记第二轮上下游专项，配套[完整版提案](../tasks/all-modules-mvp-review-2026-12-01.md)。从已发布的 `69d8115` 到本基线，Git 差异只含文档与发布回执。走查使用已有 production 构建，47 个应用文件逐个 SHA-256 与上一轮已验收清单一致，构建目录额外含 Vite 内部 manifest。浏览器、API、PostgreSQL 均在本地隔离环境，账号和业务数据为合成数据。
 
 ## 一、独立审查组
 
@@ -89,3 +89,22 @@
 ## 四、范围和来源
 
 本轮未进行生产故障注入、生产写入、外部监控盘点、完整历史时点重算、全岗位写测试、真人 UAT 或全站 WCAG 稽核。上轮系统管理 0082 实际发布及恢复的依据来自[独立的系统管理回执](system-admin-mvp.md)。本次结论仅归属明确列出的构建、测试与源码范围。
+
+## 五、上下游专项复核与本轮实测
+
+本轮重新获取 origin/main，仍为 `b23435eafe0197329a0c44d439aac8925828531b`，待复核初稿为 `6b179f8`。主协调在同一项目工作目录新派五个独立只读子代理。下表供从主线程的子代理活动定位原审查。此前 48×2 的走查、P1 11/11 和桌面 32 个写步骤均属于首轮，未当作本轮跨岗新验收。
+
+| 本轮子代理             | 复核上下游                                   | 进入终稿的修改                                                                                                                                                                 |
+| ---------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/root/sales_chain`    | 官网转化、客户归属、技术批准、政策和报价     | J01–J03 拆出可重放转化、旧商机补链、需求准入状态差异，补标准报价员的报价来源和政策执行契约。终审区分条件审批与编制/审批/签发三岗；主协调进一步核实页面只对 APPROVED 显示签发。 |
+| `/root/supply_chain`   | 订单行、MRP、采购、工单、库存、发运门禁      | J04–J08 补行分配、建议类型及可转量、手工工单边界和不可普通豁免的门禁；二审要求兼容现有需求唯一键，处理部分收货后的短交。                                                       |
+| `/root/finance_chain`  | 预付放行顺序、FIFO 归属、贷项、催收与佣金    | J07/J09、T4/T6 分开预付和赊销、客户净余额和订单累计开票；二审补结构化付款计划、明确按 accountingPeriod 汇总计提。                                                              |
+| `/root/platform_chain` | 通用流程与领域审批、文件签署、附件、出站事件 | J03/J10 区分商业签署证据、文件签署、排队回执、实际送达和附件对象授权。二审核对这些边界与现行装配。                                                                             |
+| `/root/journey_audit`  | 同一对象跨页移交、原子岗位和浏览器验收       | J03/J06 记录选项不联动、合同/订单岗依赖商机全集、检验来源自由输入；T1–T7 要求换岗后凭同一真实回执继续。终审补转化单事务、并发及晚失败判据，区分成功记录和拒绝审计。            |
+
+**主协调独立运行的证据**
+
+1. **七个现有 PostgreSQL 集成文件共 33/33。** risk 9、shipment 8、commission 8、mrp-source 3、commercial 2、qtc 2、collection 1。走项目的隔离 PG 测试入口直接运行这七个文件。覆盖现行正负合同，例如自动核销、独立放行审批、来源校验和风险事件；没有把未来的订单行分配或定向核销计为通过。[核销测试](../../apps/api/test/qtc-postgres.integration.test.ts) · [MRP 测试](../../apps/api/test/mrp-source-postgres.integration.test.ts) · [发运测试](../../apps/api/test/shipment-postgres.integration.test.ts)
+2. **贷项联动用正常仓储命令实测。** 在随机 schema 依次运行现行 82 条迁移，建一租户、团队、员工和客户。调用 postAr 创建同一客户两笔 CNY 单据（到期日均为 2025-06-01，发票 100、贷项 30，均无 salesOrderId）；intakePayment 登记 40，reconcile 按 paymentId 执行。余额视图回读发票 60.000000、贷项 30.000000。summarizeAr 实际得到 openCount=2、outstandingAmount=90.000000、overdueCount=2、overdueAmount=90.000000。以该贷项开放项 ID 调用 createCase，仓储成功返回催收案件 ID。测试结束回收该 schema。目标净应收 30 是方案的独立期望；发运对关联订单贷项的影响属于 SQL 静态发现，待用 T6 另验。[测试夹具范式](../../apps/api/test/collection-postgres.integration.test.ts#L73) · [汇总](../../apps/api/src/qtc-read-repositories.ts#L137) · [发运门禁](../../packages/database/migrations/0051_shipment_sales_order_source_compatibility.sql#L11)
+3. **默认岗位模板在真库只读核对。** 对 atomic_role_template_permissions 与 permissions 按角色和 capability 联查。报价编制员具有 quote:create 和 sales-policy:read，缺 ctr:read、sales-policy:evaluate；合同专员具有 contract:revise、订单专员具有 sales-order:create，均缺 opportunity:read。发运申请员具有 shipment:request，缺订单、生产和追溯读权；投诉登记员具有 complaint:create，缺 customer:read。结论是模板授权和当前前端读取依赖不闭合。未用这五岗逐一重跑浏览器；用户自行组合的角色以实际 grants 为准。[模板定义](../../packages/database/migrations/0046_atomic_business_role_catalog.sql#L67) · [报价提交](../../apps/web/src/commercial/console/quote-console.tsx#L439) · [商机加载](../../apps/web/src/commercial/store/load-opportunities.ts#L7)
+4. **方案验收与发布范围。** J01–J10 是拟实施的交接合同，T1–T7 是交付判据。首轮管理员浏览器、既有 33 例和两项专项量测均不能替代同一张新单的跨岗实跑。未验证真实用户、生产发送渠道、正式财务结账或生产发货。方案中的目标接口与状态仍需在实施批次验收。
