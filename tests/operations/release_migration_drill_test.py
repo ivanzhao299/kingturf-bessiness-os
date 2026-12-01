@@ -210,9 +210,12 @@ class ControlledUpgradeDrill(Drill):
         self.run_execute(session, previous)
         session.query("""WITH company AS (
             INSERT INTO organizations(code,name,organization_type) VALUES('DRILL','Drill','COMPANY') RETURNING id
+        ), department AS (
+            INSERT INTO organizations(owner_organization_id,parent_id,code,name,organization_type)
+            SELECT id,id,'DRILL-TEAM','Drill team','TEAM' FROM company RETURNING id,owner_organization_id
         ), employee AS (
             INSERT INTO employees(company_id,organization_id,employee_number,display_name,normalized_email)
-            SELECT id,id,'DRILL','Drill','drill@example.invalid' FROM company RETURNING id,company_id
+            SELECT owner_organization_id,id,'DRILL','Drill','drill@example.invalid' FROM department RETURNING id,company_id
         ) INSERT INTO tenant_setting_versions(tenant_id,key,version,value,status,idempotency_key,publish_idempotency_key,created_by)
         SELECT company_id,'ux.loginNoticeText',n,'{}','PUBLISHED','draft-'||n,'same-receipt',id
         FROM employee CROSS JOIN generate_series(1,2) n""")
