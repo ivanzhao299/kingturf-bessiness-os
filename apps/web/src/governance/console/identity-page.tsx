@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { loadCompleteDirectory } from './paged-source';
 import { peopleDirectory, DirectoryToolbar, type Directory } from './people-directory';
 import { signal } from '@preact/signals';
@@ -256,8 +256,55 @@ const matrixView = (
   onTogglePermission: matrix.togglePermission,
 });
 
-function RoleDirectory({ rows, error }: Readonly<{ rows: readonly ProfileRow[]; error: string }>) {
+function RoleDirectory({
+  rows,
+  error,
+  ports,
+}: Readonly<{ rows: readonly ProfileRow[]; error: string; ports: ConsolePorts }>) {
   const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<ProfileRow | null>(null);
+  const [items, setItems] = useState<readonly ProfileRow[]>([]);
+  const [status, setStatus] = useState('');
+  useEffect(() => {
+    if (!selected) return;
+    let current = true;
+    async function load(path: string) {
+      const message = ports.viewError(path);
+      if (message) throw new Error(message);
+      const source = await loadCompleteDirectory(ports.fetchPage, path, ports.initialView(path));
+      if (!source.complete) throw new Error(source.error);
+      return source.rows;
+    }
+    setItems([]);
+    if (!ports.loaded('/api/v1/grants')) {
+      setStatus('当前岗位无法查看角色授权');
+      return;
+    }
+    setStatus('正在读取授权');
+    void Promise.all([
+      load('/api/v1/grants'),
+      ports.loaded('/api/v1/permissions') ? load('/api/v1/permissions') : Promise.resolve([]),
+    ])
+      .then(([grants, permissions]) => {
+        if (!current) return;
+        const matches = grants
+          .filter((grant) => grant.roleId === selected?.id)
+          .map((grant) => ({
+            ...grant,
+            capability:
+              permissions.find((p) => p.id === grant.permissionId)?.capability ??
+              grant.permissionId,
+          }));
+        setItems(matches);
+        setStatus(matches.length ? '' : '此角色暂无授权');
+      })
+      .catch((reason: unknown) => {
+        if (current) setStatus(failureMessage(reason, '授权读取失败'));
+      });
+    return () => {
+      current = false;
+    };
+  }, [ports, selected]);
   return (
     <section>
       <label>
@@ -282,8 +329,40 @@ function RoleDirectory({ rows, error }: Readonly<{ rows: readonly ProfileRow[]; 
         columns={[
           { key: 'code', header: '角色编码', field: (row) => textOf(row.code) },
           { key: 'name', header: '角色名称', field: (row) => textOf(row.name) },
+          {
+            key: 'access',
+            header: '操作',
+            field: () => '角色权限',
+            render: (row) => (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelected(row);
+                }}
+              >
+                角色权限
+              </button>
+            ),
+          },
         ]}
       />
+      {selected && (
+        <DetailDrawer
+          title={'角色权限 · ' + textOf(selected.name)}
+          onClose={() => {
+            setSelected(null);
+          }}
+        >
+          {status && <p role="status">{status}</p>}
+          {items.map((grant) => (
+            <p>
+              {textOf(grant.capability)} ·{' '}
+              {Array.isArray(grant.scopes) ? grant.scopes.join('、') : '—'} ·{' '}
+              {Array.isArray(grant.fields) ? '可读字段：' + grant.fields.join('、') : '全部字段'}
+            </p>
+          ))}
+        </DetailDrawer>
+      )}
     </section>
   );
 }
@@ -463,7 +542,7 @@ export function IdentityConsolePage(ports: ConsolePorts) {
         </nav>
       )}
       {roleTab.value ? (
-        <RoleDirectory rows={roleCatalog.value} error={roleError.value} />
+        <RoleDirectory ports={ports} rows={roleCatalog.value} error={roleError.value} />
       ) : (
         <AccountView />
       )}

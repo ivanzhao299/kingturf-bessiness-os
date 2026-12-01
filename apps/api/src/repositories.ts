@@ -233,6 +233,11 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
     filter: PeopleFilter = { limit: 50 },
     organizationId?: string,
   ): Promise<Page<EmployeeDto>> {
+    if (filter.cursor && !(await this.findById(filter.cursor, companyId, scopes, actorId, anchors)))
+      throw new DomainError(
+        'invalid_request',
+        'Directory cursor is unavailable. Restart the query',
+      );
     // B2：消除 $n 重排 hack——谓词直接以 startParameter=2 生成。
     const scoped = this.#scoped(scopes, actorId, companyId, anchors, 2);
     const values: unknown[] = [companyId, ...scoped.values];
@@ -607,6 +612,17 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     );
   }
   public async listUserAccessProfiles(companyId: string, filter: PeopleFilter = { limit: 50 }) {
+    if (filter.cursor) {
+      const anchor = await this.db.query(
+        'SELECT id FROM employees WHERE id=$1 AND company_id=$2 AND deleted_at IS NULL',
+        [filter.cursor, companyId],
+      );
+      if (!anchor.rowCount)
+        throw new DomainError(
+          'invalid_request',
+          'Directory cursor is unavailable. Restart the query',
+        );
+    }
     const values: unknown[] = [companyId];
     const peopleFilterSql = peopleConditions(values, filter, true);
     const { order: peopleSortSql, keyset } = peopleOrder(filter, values);

@@ -12,7 +12,9 @@ export function peopleDirectory(ports: ConsolePorts, path: string, initialStatus
   const size = signal('25');
   const draft = signal('');
   let generation = 0;
+  let requested = { filters: criteria.value, limit: size.value, history: cursors.value };
   async function read(history: readonly (string | undefined)[], filters: Criteria, limit: string) {
+    requested = { filters, limit, history };
     const request = ++generation;
     busy.value = true;
     error.value = '';
@@ -34,9 +36,9 @@ export function peopleDirectory(ports: ConsolePorts, path: string, initialStatus
       if (request === generation) busy.value = false;
     }
   }
-  function apply(patch: Criteria, limit = size.value) {
+  function apply(patch: Criteria, limit = requested.limit) {
     const next = Object.fromEntries(
-      Object.entries({ ...criteria.value, ...patch }).filter(([, value]) => value !== ''),
+      Object.entries({ ...requested.filters, ...patch }).filter(([, value]) => value !== ''),
     );
     return read([undefined], next, limit);
   }
@@ -59,6 +61,7 @@ export function peopleDirectory(ports: ConsolePorts, path: string, initialStatus
     size,
     cursors,
     apply,
+    retry: () => read(requested.history, requested.filters, requested.limit),
     refresh: () => read(cursors.value, criteria.value, size.value),
     next: () => {
       const token = page.value.nextCursor;
@@ -194,7 +197,7 @@ export function DirectoryToolbar({
           <button
             type="button"
             onClick={() => {
-              void d.refresh();
+              void d.retry();
             }}
           >
             重试
