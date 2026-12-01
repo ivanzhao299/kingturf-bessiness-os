@@ -1,14 +1,13 @@
 import type { DataTableColumn, FormSectionField } from '@kingturf/ui';
 import { StatusBadge } from '@kingturf/ui';
 import { ConfigConsolePage, type ConfigActionSpec, type ConfigPageSpec } from './config-console';
-import { TenantSettingsAppendix } from './tenant-settings-appendix';
 import {
   NUMBERING_VERSION_FIELDS,
   RULE_VERSION_FIELDS,
   WORKFLOW_VERSION_FIELDS,
   MASTER_ENTRY_VERSION_SPEC,
 } from './config-versions';
-import { textOf } from './ports';
+import { recordOf, textOf } from './ports';
 
 // UI-M2b：六配置页 spec——动作端点/字段/权限/敏感词自 *-actions.ts 逐项守恒迁移
 //（提交文案保持原文，FormSection 按 shared/forms 同一敏感词正则判定二次确认）。
@@ -52,6 +51,20 @@ const codeNameColumns = (nameKey = 'name'): readonly DataTableColumn<Row>[] => [
 
 const idOf = (row: Row): string => textOf(row.id, 'row');
 
+const versionsOf = (row: Row) =>
+  Array.isArray(row.versions)
+    ? row.versions.map(recordOf).filter((v) => typeof v.version === 'number')
+    : [];
+const versionColumn = (status: string, header: string): DataTableColumn<Row> => ({
+  key: status,
+  header,
+  field: (row) => {
+    const version = versionsOf(row)
+      .filter((v) => v.status === status)
+      .at(-1);
+    return version ? 'v' + String(version.version) : '—';
+  },
+});
 const masterDataActions: readonly ConfigActionSpec[] = [
   {
     id: 'category',
@@ -208,7 +221,8 @@ const numberingActions: readonly ConfigActionSpec[] = [
     fields: (ctx) => [
       chooser('definitionId', '编号规则')(
         '/api/v1/number-definitions',
-        (row) => `${textOf(row.code)} · v${textOf(row.version, '0')}`,
+        (row) =>
+          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
       )(ctx),
       { name: 'version', label: '待发布版本', type: 'number', required: true },
     ],
@@ -228,7 +242,8 @@ const numberingActions: readonly ConfigActionSpec[] = [
     fields: (ctx) => [
       chooser('definitionId', '编号规则')(
         '/api/v1/number-definitions',
-        (row) => `${textOf(row.code)} · v${textOf(row.version, '0')}`,
+        (row) =>
+          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
       )(ctx),
     ],
     resolve: (values) => ({
@@ -276,7 +291,8 @@ const ruleActions: readonly ConfigActionSpec[] = [
     fields: (ctx) => [
       chooser('ruleId', '业务规则')(
         '/api/v1/rules',
-        (row) => `${textOf(row.code)} · v${textOf(row.version, '0')}`,
+        (row) =>
+          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
       )(ctx),
       { name: 'version', label: '待发布版本', type: 'number', required: true },
     ],
@@ -296,7 +312,8 @@ const ruleActions: readonly ConfigActionSpec[] = [
     fields: (ctx) => [
       chooser('ruleId', '业务规则')(
         '/api/v1/rules',
-        (row) => `${textOf(row.code)} · v${textOf(row.version, '0')}`,
+        (row) =>
+          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
       )(ctx),
       { name: 'input', label: '输入数据（高级配置）', type: 'textarea', required: true },
     ],
@@ -337,7 +354,8 @@ const workflowActions: readonly ConfigActionSpec[] = [
     fields: (ctx) => [
       chooser('workflowId', '工作流')(
         '/api/v1/workflows',
-        (row) => `${textOf(row.code)} · v${textOf(row.version, '0')}`,
+        (row) =>
+          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
       )(ctx),
       { name: 'version', label: '待发布版本', type: 'number', required: true },
     ],
@@ -357,7 +375,8 @@ const workflowActions: readonly ConfigActionSpec[] = [
     fields: (ctx) => [
       chooser('workflowId', '工作流')(
         '/api/v1/workflows',
-        (row) => `${textOf(row.code)} · v${textOf(row.version, '0')}`,
+        (row) =>
+          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
       )(ctx),
       { name: 'subjectType', label: '业务对象类型', required: true },
       { name: 'subjectId', label: '业务对象编号', required: true },
@@ -379,7 +398,8 @@ const workflowActions: readonly ConfigActionSpec[] = [
     fields: (ctx) => [
       chooser('taskId', '待办任务')(
         '/api/v1/workflow-tasks',
-        (row) => `${textOf(row.stepKey, '待办')} · ${textOf(row.state, '待处理')}`,
+        (row) =>
+          `${textOf(row.step_key, '待办')} · ${textOf(row.subject_type)} · ${textOf(row.subject_id)}`,
       )(ctx),
       {
         name: 'decision',
@@ -401,8 +421,8 @@ const workflowActions: readonly ConfigActionSpec[] = [
         path: `/api/v1/workflow-tasks/${values.taskId ?? ''}/decisions`,
         payload: {
           decision: values.decision,
-          comment: values.comment ?? '',
-          expectedVersion: typeof task?.version === 'number' ? task.version : 0,
+          comment: values.comment?.trim() ? values.comment.trim() : null,
+          version: task?.version,
         },
         method: 'POST',
       };
@@ -418,15 +438,16 @@ const notificationActions: readonly ConfigActionSpec[] = [
     title: '更新通知偏好',
     description: '仅调整当前账号的通知通道，使用版本号防止并发覆盖。',
     submitLabel: '保存通知偏好',
-    fields: (ctx) => [
+    fields: () => [
       {
         name: 'channel',
         label: '通知通道',
         type: 'select',
         required: true,
-        options: ctx
-          .rowsOf('/api/v1/notification-preferences')
-          .map((row) => ({ value: textOf(row.channel), label: textOf(row.channel) })),
+        options: ['IN_APP', 'EMAIL', 'SMS', 'PUSH'].map((channel) => ({
+          value: channel,
+          label: channel,
+        })),
       },
       {
         name: 'enabled',
@@ -491,11 +512,11 @@ export const MASTER_DATA_PAGE: ConfigPageSpec = {
     columns: [
       { key: 'code', header: '条目编码', sortable: true, field: (row) => textOf(row.code) },
       { key: 'label', header: '显示名称', field: (row) => textOf(row.label) },
-      { key: 'effectiveFrom', header: '生效时间', field: (row) => textOf(row.effectiveFrom) },
-      stateBadge('status', '状态', ['ACTIVE', 'PUBLISHED']),
+      { key: 'effectiveFrom', header: '生效时间', field: (row) => textOf(row.effective_from) },
+      { key: 'effective_to', header: '失效时间', field: (r) => textOf(r.effective_to, '长期') },
     ],
     rowId: idOf,
-    summaryKeys: ['code', 'label', 'effectiveFrom'],
+    summaryKeys: ['code', 'label', 'effective_from', 'effective_to', 'value'],
   },
   extraEntities: [
     {
@@ -520,12 +541,22 @@ export const NUMBERING_PAGE: ConfigPageSpec = {
     caption: '编号规则（版本 + 序列参数）',
     columns: [
       { key: 'code', header: '规则编码', sortable: true, field: (row) => textOf(row.code) },
-      { key: 'prefix', header: '前缀', field: (row) => textOf(row.prefix) },
-      { key: 'padding', header: '位数', field: (row) => textOf(row.padding) },
-      { key: 'currentValue', header: '当前值', field: (row) => textOf(row.currentValue) },
+      versionColumn('PUBLISHED', '已发布版'),
+      versionColumn('DRAFT', '待发布版'),
+      {
+        key: 'prefix',
+        header: '发布版前缀',
+        field: (row) =>
+          textOf(
+            versionsOf(row)
+              .filter((v) => v.status === 'PUBLISHED')
+              .at(-1)?.prefix,
+            '—',
+          ),
+      },
     ],
     rowId: idOf,
-    summaryKeys: ['code', 'prefix'],
+    summaryKeys: ['code'],
   },
   actions: numberingActions,
   versions: { fields: NUMBERING_VERSION_FIELDS },
@@ -540,11 +571,11 @@ export const RULES_PAGE: ConfigPageSpec = {
     caption: '业务规则（草稿 / 已发布版本）',
     columns: [
       { key: 'code', header: '规则编码', sortable: true, field: (row) => textOf(row.code) },
-      stateBadge('status', '状态', ['PUBLISHED']),
-      { key: 'version', header: '版本', field: (row) => textOf(row.version) },
+      versionColumn('PUBLISHED', '已发布版'),
+      versionColumn('DRAFT', '待发布版'),
     ],
     rowId: idOf,
-    summaryKeys: ['code', 'status'],
+    summaryKeys: ['code'],
   },
   actions: ruleActions,
   versions: { fields: RULE_VERSION_FIELDS },
@@ -559,29 +590,34 @@ export const WORKFLOW_PAGE: ConfigPageSpec = {
     caption: '流程定义（结构化规范 + 版本）',
     columns: [
       { key: 'code', header: '工作流编码', sortable: true, field: (row) => textOf(row.code) },
-      stateBadge('status', '状态', ['PUBLISHED']),
-      { key: 'version', header: '版本', field: (row) => textOf(row.version) },
+      versionColumn('PUBLISHED', '已发布版'),
+      versionColumn('DRAFT', '待发布版'),
     ],
     rowId: idOf,
-    summaryKeys: ['code', 'status'],
+    summaryKeys: ['code'],
   },
-  extraEntities: [
-    {
-      path: '/api/v1/workflow-tasks',
-      caption: '审批待办',
-      columns: [
-        { key: 'stepKey', header: '步骤', field: (row) => textOf(row.stepKey) },
-        stateBadge('state', '状态', ['COMPLETED']),
-        { key: 'subjectId', header: '对象', field: (row) => textOf(row.subjectId) },
-      ],
-      rowId: idOf,
-      summaryKeys: ['stepKey', 'state'],
-    },
-  ],
-  actions: workflowActions,
+  actions: workflowActions.filter((a) => a.id !== 'decide'),
   versions: { fields: WORKFLOW_VERSION_FIELDS },
 };
 
+export const TASKS_PAGE: ConfigPageSpec = {
+  route: 'governance/tasks',
+  pageTestId: 'kt-cfg-tasks',
+  title: '待办任务',
+  entity: {
+    path: '/api/v1/workflow-tasks',
+    caption: '本人或所属角色的审批任务',
+    rowId: idOf,
+    summaryKeys: ['step_key', 'status', 'subject_type', 'subject_id', 'instance_id'],
+    columns: [
+      { key: 'step_key', header: '步骤', field: (row) => textOf(row.step_key) },
+      stateBadge('status', '状态', ['OPEN']),
+      { key: 'subject_type', header: '业务对象', field: (row) => textOf(row.subject_type) },
+      { key: 'subject_id', header: '对象编号', field: (row) => textOf(row.subject_id) },
+    ],
+  },
+  actions: workflowActions.filter((a) => a.id === 'decide'),
+};
 export const NOTIFICATIONS_PAGE: ConfigPageSpec = {
   route: 'governance/notifications',
   pageTestId: 'kt-cfg-notifications',
@@ -590,12 +626,13 @@ export const NOTIFICATIONS_PAGE: ConfigPageSpec = {
     path: '/api/v1/notifications',
     caption: '通知记录',
     columns: [
-      { key: 'channel', header: '通道', field: (row) => textOf(row.channel) },
-      { key: 'subject', header: '主题', field: (row) => textOf(row.subject) },
+      { key: 'title', header: '标题', field: (r) => textOf(r.title) },
+      { key: 'kind', header: '类型', field: (r) => textOf(r.kind) },
+      { key: 'readAt', header: '状态', field: (r) => (r.readAt ? '已读' : '未读') },
       { key: 'createdAt', header: '时间', field: (row) => textOf(row.createdAt) },
     ],
     rowId: idOf,
-    summaryKeys: ['channel', 'subject'],
+    summaryKeys: ['title', 'kind', 'message', 'readAt', 'createdAt'],
   },
   extraEntities: [
     {
@@ -603,7 +640,7 @@ export const NOTIFICATIONS_PAGE: ConfigPageSpec = {
       caption: '通知偏好（当前账号）',
       columns: [
         { key: 'channel', header: '通道', field: (row) => textOf(row.channel) },
-        stateBadge('enabled', '开关', []),
+        { key: 'enabled', header: '开关', field: (r) => (r.enabled ? '开启' : '关闭') },
       ],
       rowId: (row) => textOf(row.channel, 'row'),
       summaryKeys: ['channel'],
@@ -627,7 +664,6 @@ export const SYSTEM_PAGE: ConfigPageSpec = {
     summaryKeys: ['code', 'name'],
   },
   actions: registryActions,
-  appendix: (ports) => TenantSettingsAppendix(ports),
 };
 
 export const CONFIG_PAGE_BY_ROUTE: Readonly<Record<string, ConfigPageSpec>> = {
@@ -635,6 +671,7 @@ export const CONFIG_PAGE_BY_ROUTE: Readonly<Record<string, ConfigPageSpec>> = {
   [NUMBERING_PAGE.route]: NUMBERING_PAGE,
   [RULES_PAGE.route]: RULES_PAGE,
   [WORKFLOW_PAGE.route]: WORKFLOW_PAGE,
+  [TASKS_PAGE.route]: TASKS_PAGE,
   [NOTIFICATIONS_PAGE.route]: NOTIFICATIONS_PAGE,
   [SYSTEM_PAGE.route]: SYSTEM_PAGE,
 };

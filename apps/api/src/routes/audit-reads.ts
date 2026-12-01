@@ -1,3 +1,4 @@
+import { parsePageFilter } from '../pagination.ts';
 import { DomainError } from '@kingturf/domain';
 import type { AuthorizationContext } from '@kingturf/domain';
 import type { ApiDependencies, ApiResponse } from '../app.ts';
@@ -52,7 +53,7 @@ export function auditReadRoutes(context: AuditContext): readonly RouteDefinition
               : {}),
             ...(q.query ? { query: q.query } : {}),
             ...(q.cursor ? { cursor: context.uuid(q.cursor, 'cursor') } : {}),
-            ...(q.limit ? { limit: Number(q.limit) } : {}),
+            ...(q.limit !== undefined ? { limit: parsePageFilter(q).limit } : {}),
           },
         };
       },

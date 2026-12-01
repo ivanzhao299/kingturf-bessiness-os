@@ -88,6 +88,37 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
     await admin.close();
   });
 
+  it('returns each scoped audit event once across tied timestamps and rejects a missing anchor', async () => {
+    const action = 'governance.query.acceptance';
+    await db.query(
+      `INSERT INTO audit_events(id,action,outcome,actor_id,organization_id,correlation_id,occurred_at,metadata)
+      SELECT md5('fixture-'||i)::uuid,$1,'SUCCESS',$2,$3,gen_random_uuid(),timestamptz '2026-11-01 09:00:00Z' + ((i%17)*interval '1 microsecond'),'{}'
+      FROM generate_series(1,113) i`,
+      [action, requester, company],
+    );
+    const expected = await db.query<{ id: string }>(
+      'SELECT id FROM audit_events WHERE organization_id=$1 AND action=$2 ORDER BY occurred_at DESC,id DESC',
+      [company, action],
+    );
+    const repo = new PostgresAuditRepository(db);
+    const list = (cursor?: string) =>
+      repo.list(
+        company,
+        { action, limit: 50, ...(cursor ? { cursor } : {}) },
+        ['COMPANY'],
+        requester,
+        [],
+      );
+    const a = await list();
+    const b = await list(a.nextCursor ?? undefined);
+    const c = await list(b.nextCursor ?? undefined);
+    expect(c.nextCursor).toBeNull();
+    expect([...a.items, ...b.items, ...c.items].map((row) => row.id)).toEqual(
+      expected.rows.map((row) => row.id),
+    );
+    await expect(list(randomUUID())).rejects.toMatchObject({ code: 'invalid_request' });
+  });
+
   it('versions, reads by effective time, logically deletes entries, and audits atomically', async () => {
     const repo = new PostgresMasterDataRepository(db),
       firstEffective = '2025-01-01T00:00:00.000Z',

@@ -96,7 +96,10 @@ function appendNavGroups(navGroup: NavGroupBuilder): void {
     ['operations', '业务规则', 'governance/rules'],
     ['operations', '工作流与待办', 'governance/workflow'],
     ['governance', '通知中心', 'governance/notifications'],
-    ['operations', '业务对象与事件', 'governance/system'],
+    ['operations', '业务对象', 'governance/system'],
+    ['operations', '租户参数', 'governance/settings'],
+    ['operations', '事件运行', 'governance/events'],
+    ['governance', '我的待办', 'governance/tasks'],
     ['operations', 'UI 组件基座', 'ui-kit'],
   ]);
 }

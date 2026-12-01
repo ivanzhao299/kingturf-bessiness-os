@@ -1097,6 +1097,7 @@ it('registers governance sub-routes from per-surface visibility unions (B1)', ()
   expect(governanceRoutesOf(['business-object:read', 'event:operate'])).toEqual([
     'governance',
     'governance/system',
+    'governance/events',
   ]);
   expect(governanceRoutesOf(['customer:read'])).toEqual([]);
   // 路由器整段字符串匹配：多段 hash 直接成为合法 AppRoute，未知段回落 overview。

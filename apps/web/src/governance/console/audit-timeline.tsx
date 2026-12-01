@@ -61,7 +61,10 @@ export const groupAuditByDay = (
 const outcomeOf = (row: ConsoleRow): 'SUCCESS' | 'FAILURE' =>
   row.outcome === 'SUCCESS' ? 'SUCCESS' : 'FAILURE';
 
-const TimelineItem = ({ row }: Readonly<{ row: ConsoleRow }>) => {
+const TimelineItem = ({
+  row,
+  onOpen,
+}: Readonly<{ row: ConsoleRow; onOpen?: (row: ConsoleRow) => void }>) => {
   const outcome = outcomeOf(row);
   return (
     <li class="audit-timeline-item" data-outcome={outcome} data-testid="kt-audit-event">
@@ -78,6 +81,16 @@ const TimelineItem = ({ row }: Readonly<{ row: ConsoleRow }>) => {
       <span class="audit-timeline-meta">
         人员 {textOf(row.actorId, '—')} · 关联 {textOf(row.correlationId, '—')}
       </span>
+      {onOpen && (
+        <button
+          type="button"
+          onClick={() => {
+            onOpen(row);
+          }}
+        >
+          事件详情
+        </button>
+      )}
     </li>
   );
 };
@@ -89,6 +102,7 @@ export type TimelineProps = Readonly<{
   loading: boolean;
   error: string;
   onLoadMore: () => void;
+  onOpen?: (row: ConsoleRow) => void;
 }>;
 
 // 时间线三态与分页页脚沿用 DataTable 的 class 语义（data-table-error/loading/footer），
@@ -121,7 +135,11 @@ export const AuditTimeline = (props: TimelineProps) => (
         </h3>
         <ol class="audit-timeline-list">
           {group.items.map((row, index) => (
-            <TimelineItem key={`${group.key}-${String(index)}`} row={row} />
+            <TimelineItem
+              key={`${group.key}-${String(index)}`}
+              row={row}
+              {...(props.onOpen ? { onOpen: props.onOpen } : {})}
+            />
           ))}
         </ol>
       </section>

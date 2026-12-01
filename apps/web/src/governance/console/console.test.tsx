@@ -1,3 +1,4 @@
+import { TenantSettingsAppendix } from './tenant-settings-appendix';
 // UI-M2 governance 控制台白盒行为测试（按域重写政策：三页 Preact 化后的行为面；
 // 旧卡片墙 DOM 断言已随域重写更新——经第四/五次人裁授权，见程序计划 §5/§8.2）。
 // 测试 DOM=零依赖 double（test/fixtures/preact-dom.ts，与 packages/ui 同源）。
@@ -393,7 +394,7 @@ describe('UI-M2 审计控制台', () => {
     await flush();
     expect(ports.fetchPage).toHaveBeenCalledWith('/api/v1/audit-events', {
       query: 'login',
-      from: '2026-11-01',
+      from: new Date('2026-11-01T00:00:00').toISOString(),
     });
   });
 
@@ -592,8 +593,9 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     );
     const spec = configConsoleFor('governance/system');
     if (!spec) throw new Error('system spec');
-    const host = mount((p) => spec(p), ports);
-    expect(host.textContent).toContain('报价单');
+    const objects = mount((p) => spec(p), ports);
+    expect(objects.textContent).toContain('报价单');
+    const host = mount(TenantSettingsAppendix, ports);
     await flush();
     await flush();
     expect(host.textContent).toContain('密码最小长度');

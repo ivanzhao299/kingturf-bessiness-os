@@ -213,7 +213,7 @@ describe('old inline audit read contracts', () => {
         from: 'not a date',
         to: ' raw to ',
         cursor: second,
-        limit: '2.5',
+        limit: '25',
         ignored: 'bad',
       },
     });
@@ -227,7 +227,7 @@ describe('old inline audit read contracts', () => {
       from: 'not a date',
       to: ' raw to ',
       cursor: second,
-      limit: 2.5,
+      limit: 25,
     });
     expect(Object.keys(filter ?? {})).toEqual([
       'actorId',
@@ -288,25 +288,16 @@ describe('old inline audit read contracts', () => {
     );
     noCalls(f);
   });
-  it.each([
-    { raw: '0', value: 0 },
-    { raw: ' ', value: 0 },
-    { raw: '-2', value: -2 },
-    { raw: '2.5', value: 2.5 },
-    { raw: '0x10', value: 16 },
-    { raw: '1e3', value: 1000 },
-    { raw: 'Infinity', value: Infinity },
-    { raw: '-Infinity', value: -Infinity },
-    { raw: 'NaN', value: NaN },
-    { raw: 'null', value: NaN },
-    { raw: 'bad', value: NaN },
-  ])('forwards Number(limit=$raw) without HTTP bounds', async ({ raw, value }) => {
-    const f = fixture();
-    expect(await f.dispatch(base, { query: { limit: raw } })).toEqual(response(200, listed));
-    const filter = f.repository.list.mock.calls[0]?.[1];
-    expect(filter).toEqual({ limit: value });
-    expect(Object.hasOwn(filter ?? {}, 'limit')).toBe(true);
-  });
+  it.each(['0', ' ', '-2', '2.5', '1e3', 'Infinity', '-Infinity', 'NaN', 'null', 'bad', '101'])(
+    'rejects an out-of-range or noninteger limit %s',
+    async (limit) => {
+      const f = fixture();
+      expect(await f.dispatch(base, { query: { limit } })).toEqual(
+        error(400, 'invalid_request', 'limit must be an integer between 1 and 100'),
+      );
+      noCalls(f);
+    },
+  );
   it('treats runtime null query as empty via original nullish fallback', async () => {
     const f = fixture();
     await f.dispatch(base, { query: null as unknown as NonNullable<ApiRequest['query']> });

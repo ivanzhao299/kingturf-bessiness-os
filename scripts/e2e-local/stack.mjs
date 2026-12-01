@@ -98,8 +98,7 @@ export function knownSecrets(credentials) {
     admin,
     encoded,
     decoded,
-    credentials?.admin?.password,
-    credentials?.approver?.password,
+    ...Object.values(credentials ?? {}).map((account) => account.password),
   ].filter(Boolean);
 }
 
@@ -422,6 +421,11 @@ export async function runPlaywright(context, credentials, options = {}, args = [
     KINGTURF_BASE_URL: `http://127.0.0.1:${context.webPort}`,
     KINGTURF_ADMIN_LOGIN: credentials.admin.login,
     KINGTURF_ADMIN_PASSWORD: credentials.admin.password,
+    ...Object.fromEntries(
+      ['tasks', 'events', 'settings', 'notices', 'field']
+        .filter((key) => credentials[key])
+        .map((key) => ['KINGTURF_GOV_' + key.toUpperCase(), credentials[key].password]),
+    ),
     KINGTURF_APPROVER_LOGIN: credentials.approver.login,
     KINGTURF_APPROVER_PASSWORD: credentials.approver.password,
     E2E_LOCAL_RESULTS: join(context.out, 'results'),

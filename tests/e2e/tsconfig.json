@@ -17,6 +17,7 @@
     "p1-demo.spec.ts",
     "governance-settings.spec.ts",
     "governance-people.spec.ts",
+    "governance-reads.spec.ts",
     "fixtures/**/*.ts"
   ]
 }

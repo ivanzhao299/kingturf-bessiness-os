@@ -1,6 +1,6 @@
 import type { ApiDependencies } from '../app.ts';
 import { defineRoute, type RouteDefinition, type RouteMatch } from './types.ts';
-import { parsePageFilter, type PageFilter } from '../pagination.ts';
+import { parseSearchPage, type PageFilter } from '../pagination.ts';
 
 type Rules = NonNullable<ApiDependencies['rules']>;
 type ListArgs = Parameters<Rules['list']>;
@@ -67,7 +67,7 @@ export function ruleDefinitionListRoutes(context: ListContext): readonly RouteDe
       match: (pathname) => (pathname === '/api/v1/rules' ? { params: [] } : null),
       validate: (request): ListInput => ({
         companyId: context.actor.companyId,
-        filter: parsePageFilter(request.query),
+        filter: parseSearchPage(request.query),
       }),
       handler: async (_request, _match, input) => ({
         statusCode: 200,

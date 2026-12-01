@@ -1,6 +1,6 @@
 import type { ApiDependencies } from '../app.ts';
 import { defineRoute, type RouteDefinition, type RouteMatch } from './types.ts';
-import { parsePageFilter, type PageFilter } from '../pagination.ts';
+import { parseSearchPage, type PageFilter } from '../pagination.ts';
 
 type MasterData = NonNullable<ApiDependencies['masterData']>;
 type ListArgs = Parameters<MasterData['listCategories']>;
@@ -63,7 +63,7 @@ export function masterCategoryReadRoutes(context: ReadContext): readonly RouteDe
       validate: (request): ReadInput => ({
         companyId: context.actor.companyId,
         at: request.query?.at ? context.parseEffectiveTimestamp(request.query.at) : new Date(),
-        filter: parsePageFilter(request.query),
+        filter: parseSearchPage(request.query),
       }),
       handler: async (_request, _match, input) => ({
         statusCode: 200,

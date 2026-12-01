@@ -123,7 +123,22 @@ export class PostgresAuditRepository {
     if (filter.correlationId) add('correlation_id=', filter.correlationId);
     if (filter.from) add('occurred_at>=', filter.from);
     if (filter.to) add('occurred_at<', filter.to);
-    if (filter.cursor) add('id<', filter.cursor);
+    if (filter.cursor) {
+      // Keep PostgreSQL's microsecond timestamp precision when resolving the UUID anchor.
+      values.push(filter.cursor);
+      const position = '$' + String(values.length);
+      const anchor = await this.db.query(
+        'SELECT a.id FROM audit_events a WHERE ' + clauses.join(' AND ') + ' AND a.id=' + position,
+        values,
+      );
+      if (!anchor.rowCount)
+        throw new DomainError('invalid_request', 'Audit cursor is unavailable. Restart the query');
+      clauses.push(
+        '(a.occurred_at,a.id)<(SELECT x.occurred_at,x.id FROM audit_events x WHERE x.organization_id=$1 AND x.id=' +
+          position +
+          ')',
+      );
+    }
     const limit = Math.min(Math.max(filter.limit ?? 50, 1), 100);
     values.push(limit + 1);
     const rows = (
@@ -272,6 +287,10 @@ export class PostgresMasterDataRepository {
       values.push(filter.cursor);
       keyset = ` AND (c.code,c.id)>(SELECT x.code,x.id FROM master_categories x WHERE x.tenant_id=$1 AND x.id=$3::uuid)`;
     }
+    if (filter.q) {
+      values.push(filter.q);
+      keyset += ` AND strpos(lower(concat_ws(' ',c.code,v.name)),lower($${String(values.length)}::text))>0`;
+    }
     values.push(filter.limit + 1);
     return pageEnvelope(
       (
@@ -343,6 +362,10 @@ export class PostgresMasterDataRepository {
     if (filter.cursor) {
       values.push(filter.cursor);
       keyset = ` AND (e.code,e.id)>(SELECT x.code,x.id FROM master_entries x WHERE x.tenant_id=$1 AND x.id=$4::uuid)`;
+    }
+    if (filter.q) {
+      values.push(filter.q);
+      keyset += ` AND strpos(lower(concat_ws(' ',e.code,v.label)),lower($${String(values.length)}::text))>0`;
     }
     values.push(filter.limit + 1);
     return pageEnvelope(
@@ -484,6 +507,10 @@ export class PostgresNumberRepository {
     if (filter.cursor) {
       values.push(filter.cursor);
       keyset = ` AND (d.code,d.id)>(SELECT x.code,x.id FROM number_definitions x WHERE x.tenant_id=$1 AND x.id=$2::uuid)`;
+    }
+    if (filter.q) {
+      values.push(filter.q);
+      keyset += ` AND strpos(lower(d.code),lower($${String(values.length)}::text))>0`;
     }
     values.push(filter.limit + 1);
     const rows = (
@@ -738,6 +765,10 @@ export class PostgresRuleRepository {
       values.push(filter.cursor);
       keyset = ` AND (d.code,d.id)>(SELECT x.code,x.id FROM rule_definitions x WHERE x.tenant_id=$1 AND x.id=$2::uuid)`;
     }
+    if (filter.q) {
+      values.push(filter.q);
+      keyset += ` AND strpos(lower(d.code),lower($${String(values.length)}::text))>0`;
+    }
     values.push(filter.limit + 1);
     const rows = (
       await this.db.query<{ item: Record<string, unknown> }>(
@@ -941,6 +972,10 @@ export class PostgresWorkflowRepository {
     if (filter.cursor) {
       values.push(filter.cursor);
       keyset = ` AND (d.code,d.id)>(SELECT x.code,x.id FROM workflow_definitions x WHERE x.tenant_id=$1 AND x.id=$2::uuid)`;
+    }
+    if (filter.q) {
+      values.push(filter.q);
+      keyset += ` AND strpos(lower(d.code),lower($${String(values.length)}::text))>0`;
     }
     values.push(filter.limit + 1);
     const rows = (
@@ -1146,11 +1181,15 @@ export class PostgresWorkflowRepository {
       values.push(filter.cursor);
       keyset = ` AND (t.created_at,t.id)<(SELECT x.created_at,x.id FROM workflow_tasks x WHERE x.tenant_id=$1 AND x.id=$3::uuid)`;
     }
+    if (filter.q) {
+      values.push(filter.q);
+      keyset += ` AND strpos(lower(concat_ws(' ',t.step_key,w.subject_type,w.subject_id::text)),lower($${String(values.length)}::text))>0`;
+    }
     values.push(filter.limit + 1);
     return pageEnvelope(
       (
         await this.db.query<{ id: string }>(
-          `SELECT t.* FROM workflow_tasks t WHERE t.tenant_id=$1 AND t.status IN('OPEN','CLAIMED') AND (t.assigned_actor_id=$2 OR (t.assigned_role_code IS NOT NULL AND EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id WHERE era.employee_id=$2 AND r.organization_id=$1 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))${keyset} ORDER BY t.created_at DESC,t.id DESC LIMIT $${String(values.length)}`,
+          `SELECT t.*,w.subject_type,w.subject_id FROM workflow_tasks t JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.status IN('OPEN','CLAIMED') AND (t.assigned_actor_id=$2 OR (t.assigned_role_code IS NOT NULL AND EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id WHERE era.employee_id=$2 AND r.organization_id=$1 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))${keyset} ORDER BY t.created_at DESC,t.id DESC LIMIT $${String(values.length)}`,
           values,
         )
       ).rows,

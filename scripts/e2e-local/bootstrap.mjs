@@ -53,6 +53,26 @@ export async function bootstrapAccounts(connectionString) {
     for (const account of SYNTHETIC_ACCOUNTS) {
       accounts[account.key] = await seedUser(database, hasher, companyId, account);
     }
+    if (process.env.E2E_LOCAL_GOVERNANCE === '1') {
+      for (const [key, permissions] of Object.entries({
+        tasks: ['workflow:decide'],
+        events: ['event:operate'],
+        settings: ['tenant-setting:read'],
+        notices: ['notification:read', 'notification:manage'],
+        field: ['authorization:read'],
+      })) {
+        accounts[key] = await seedUser(database, hasher, companyId, {
+          login: 'gov.' + key,
+          displayName: '治理验收 ' + key,
+          permissions,
+        });
+        if (key === 'field')
+          await database.query(
+            "UPDATE role_permission_grants SET field_allowlist=ARRAY['id','employeeNumber'] WHERE role_id IN (SELECT a.role_id FROM employee_role_assignments a JOIN identities i ON i.employee_id=a.employee_id WHERE i.login_name=$1)",
+            [accounts[key].login],
+          );
+      }
+    }
     return { companyId, accounts };
   } finally {
     await database.close();
@@ -103,8 +123,8 @@ async function seedUser(database, hasher, companyId, account) {
     roleId,
   ]);
   const granted = await database.query(
-    "INSERT INTO role_permission_grants(role_id,permission_id,data_scopes) SELECT $1,id,ARRAY['COMPANY']::data_scope[] FROM permissions RETURNING 1",
-    [roleId],
+    "INSERT INTO role_permission_grants(role_id,permission_id,data_scopes) SELECT $1,id,ARRAY['COMPANY']::data_scope[] FROM permissions WHERE ($2::text[] IS NULL OR capability=ANY($2)) RETURNING 1",
+    [roleId, account.permissions ?? null],
   );
   return { login: account.login, password, permissions: granted.rowCount };
 }

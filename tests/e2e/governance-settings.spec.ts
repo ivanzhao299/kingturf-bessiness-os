@@ -18,7 +18,7 @@ for (const viewport of [
       page.getByRole('button', { name: '登录', exact: true }).click(),
     ]);
     await expect(page.getByPlaceholder('密码')).toHaveCount(0);
-    await page.goto('/#/governance/system');
+    await page.goto('/#/governance/settings');
     const row = page.getByTestId('kt-tenant-setting-ux.loginNoticeText');
     await row.getByRole('button', { name: '修改参数' }).click();
     const value = `验收公告 ${String(viewport.width)}`;

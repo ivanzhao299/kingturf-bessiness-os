@@ -1,5 +1,5 @@
 import { el } from '../../dom';
-import type { AppRoute } from '../../shared/navigation';
+import { appRouteFromHash, type AppRoute } from '../../shared/navigation';
 import type { GovernanceController } from '../controller';
 import { consolePorts } from './ports';
 
@@ -14,8 +14,10 @@ export const createGovernanceConsoleHost = (
   section.setAttribute('data-route-view', route);
   section.setAttribute('data-testid', `kt-console-${route.split('/')[1] ?? ''}`);
   void import('./mount').then(({ mountGovernanceConsole }) => {
-    if (section.isConnected && typeof globalThis.document === 'object')
+    if (section.isConnected && appRouteFromHash(globalThis.location.hash) === route) {
       mountGovernanceConsole(section, consolePorts(controller, route));
+      section.dataset.governanceMounted = 'true';
+    }
   });
   return section;
 };

@@ -42,6 +42,9 @@ export type AppRoute =
   | 'governance/rules'
   | 'governance/workflow'
   | 'governance/notifications'
+  | 'governance/tasks'
+  | 'governance/events'
+  | 'governance/settings'
   | 'governance/system'
   | 'ui-kit';
 
@@ -89,7 +92,10 @@ export const APP_ROUTE_LABELS: Readonly<Record<AppRoute, string>> = {
   'governance/rules': '业务规则',
   'governance/workflow': '工作流与待办',
   'governance/notifications': '通知中心',
-  'governance/system': '业务对象与事件',
+  'governance/tasks': '我的待办',
+  'governance/events': '事件运行',
+  'governance/settings': '租户参数',
+  'governance/system': '业务对象',
   'ui-kit': 'UI 组件基座',
 };
 const APP_ROUTE_DESCRIPTIONS: Readonly<Record<AppRoute, string>> = {
@@ -136,7 +142,10 @@ const APP_ROUTE_DESCRIPTIONS: Readonly<Record<AppRoute, string>> = {
   'governance/rules': '规则版本、发布与试算',
   'governance/workflow': '流程定义与审批待办',
   'governance/notifications': '消息通知与个人偏好',
-  'governance/system': '业务对象定义与事件运行状态',
+  'governance/tasks': '我可处理的审批任务',
+  'governance/events': '事件投递状态计数',
+  'governance/settings': '参数草稿与发布历史',
+  'governance/system': '业务对象定义与版本',
   'ui-kit': '组件原语演示与视觉验收（ADR-0014/U1）',
 };
 

@@ -30,9 +30,7 @@ export const governanceInitialSurfaces = (
   hash: string,
 ): readonly GovernanceSurface[] => {
   const route = appRouteFromHash(hash);
-  return isGovernanceRoute(route)
-    ? surfacesForGovernanceRoute(permissions, route)
-    : visibleGovernanceSurfaces(permissions);
+  return isGovernanceRoute(route) ? surfacesForGovernanceRoute(permissions, route) : [];
 };
 
 // 进入治理路由时按需补拉未加载的 surface，并原位重建该路由的视图元素。
@@ -50,10 +48,14 @@ export function installGovernanceRouteLoading(
     const missing = surfacesForGovernanceRoute(controller.permissions, route).filter(
       (surface) => !loaded(surface),
     );
-    if (missing.length === 0) return;
-    await controller.load(missing);
+    if (missing.length) await controller.load(missing);
+    if (appRouteFromHash(globalThis.location.hash) !== route) return;
     const host = globalThis.document.querySelector<HTMLElement>(`[data-route-view="${route}"]`);
-    if (host) ports.replaceRouteView(host, rebuild(route));
+    if (
+      host &&
+      (missing.length || (route !== 'governance' && host.dataset.governanceMounted !== 'true'))
+    )
+      ports.replaceRouteView(host, rebuild(route));
   };
   const onHashChange = (): void => {
     const route = appRouteFromHash(globalThis.location.hash);
