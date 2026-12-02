@@ -16,14 +16,18 @@ function appendContractHeading(
     const createContract = el('button', 'primary', '＋ 新建合同');
     createContract.addEventListener('click', () => {
       const choices = issuedQuotes.flatMap((item) => {
-        const opportunity = controller.opportunities.find((row) => row.id === item.opportunityId);
-        if (typeof opportunity?.customerId !== 'string') return [];
+        // The issued quote read model already carries the customer pinned to the
+        // quote. Contract specialists have quote:read but intentionally do not
+        // have opportunity:read, so deriving this from the full opportunity list
+        // made the authorized quote selector empty for that role.
+        const customerId = textValue(item.customerId, '');
+        if (!customerId) return [];
         return [
           {
             quoteRevisionId: textValue(item.id, ''),
             quoteSnapshotId: textValue(item.issuedSnapshotId, ''),
             quoteNumber: textValue(item.quoteNumber, '报价'),
-            customerId: opportunity.customerId,
+            customerId,
             opportunityId: textValue(item.opportunityId, ''),
             currency: textValue(item.currency, ''),
             total: textValue(item.total, ''),
@@ -84,9 +88,8 @@ function createContractCard(
     const quote = (controller.views.get('/api/v1/quotes') ?? []).find(
       (item) => item.id === contract.quote_revision_id,
     );
-    const opportunity = controller.opportunities.find((item) => item.id === quote?.opportunityId);
-    const customerId = opportunity?.customerId;
-    if (quote && typeof customerId === 'string') {
+    const customerId = quote ? textValue(quote.customerId, '') : '';
+    if (quote && customerId) {
       const supplement = el('button', 'secondary', '补录付款计划');
       supplement.addEventListener('click', () => {
         openContractPaymentPlanForm(

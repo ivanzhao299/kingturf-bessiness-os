@@ -128,6 +128,58 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
           'conflict',
           'MRP demand requires a published item version and a valid declared source',
         );
+      if (demand.sourceType === 'SALES_ORDER') {
+        const sourceLines = await tx.query<{
+          id: string;
+          base_quantity: string;
+          base_unit_code: string;
+        }>(
+          `SELECT id,base_quantity::text,base_unit_code
+             FROM sales_order_lines
+            WHERE tenant_id=$1 AND sales_order_id=$2 AND line_kind='PRODUCT'
+              AND item_version_id=$3 AND required_at=$4::date
+            ORDER BY line_number,id FOR UPDATE`,
+          [context.actor.companyId, demand.sourceId, demand.itemVersionId, demand.requiredAt],
+        );
+        const total = await tx.query<{ matches: boolean }>(
+          `SELECT coalesce(sum(base_quantity),0)=$3::numeric matches
+             FROM sales_order_lines
+            WHERE tenant_id=$1 AND sales_order_id=$2 AND line_kind='PRODUCT'
+              AND item_version_id=$4 AND required_at=$5::date`,
+          [
+            context.actor.companyId,
+            demand.sourceId,
+            demand.quantity,
+            demand.itemVersionId,
+            demand.requiredAt,
+          ],
+        );
+        if (total.rows[0]?.matches !== true)
+          throw new DomainError(
+            'conflict',
+            'Sales-order demand must match its exact product-line quantity',
+          );
+        for (const line of sourceLines.rows) {
+          await tx.query(
+            `INSERT INTO mrp_demand_line_allocations(
+               tenant_id,demand_signal_id,sales_order_line_id,base_quantity,base_unit_code,canonical_hash)
+             VALUES($1,$2,$3,$4,$5,$6)`,
+            [
+              context.actor.companyId,
+              row.id,
+              line.id,
+              line.base_quantity,
+              line.base_unit_code,
+              hash({
+                demandSignalId: row.id,
+                salesOrderLineId: line.id,
+                baseQuantity: line.base_quantity,
+                baseUnitCode: line.base_unit_code,
+              }),
+            ],
+          );
+        }
+      }
       const result = json({ id: row.id, canonicalHash: hash(demand), ...demand });
       await evidence(
         tx,

@@ -157,6 +157,7 @@ class CandidateRehearsalBindingTest(unittest.TestCase):
         self.assertEqual(report['workflowRunId'], '123456789')
         self.assertEqual(report['apiDigest'], self.args.api_digest)
         self.assertEqual(report['webDigest'], self.args.web_digest)
+        self.assertEqual(report['recovery']['releaseSha'], 'f' * 40)
         self.assertEqual(report['migrationPrefix']['candidateMigrationCount'], 96)
         self.assertTrue(report['runtime']['databaseDownAlertedAndRecovered'])
         self.assertGreater(len(report['evidenceSha256']), 1)
@@ -183,6 +184,18 @@ class CandidateRehearsalBindingTest(unittest.TestCase):
                     'recovery_main_sha': '9' * 40,
                     'api_digest': 'sha256:' + '3' * 64,
                     'web_digest': 'sha256:' + '4' * 64,
+                    'report_sha256': '0' * 64,
+                },
+            })),
+            ('identical B and R OCI pair', lambda: self.write('recovery/migration-recovery-approval.json', {
+                'release_sha': self.candidate,
+                'image_compatibility_mode': 'compatible_recovery',
+                'compatible_recovery': {
+                    'legacy_business_sha': self.candidate,
+                    'recovery_release_sha': 'f' * 40,
+                    'recovery_main_sha': '9' * 40,
+                    'api_digest': self.args.api_digest,
+                    'web_digest': self.args.web_digest,
                     'report_sha256': '0' * 64,
                 },
             })),

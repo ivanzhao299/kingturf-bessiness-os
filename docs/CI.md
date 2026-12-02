@@ -1,10 +1,20 @@
 # CI 配置决定
 
-**2026-12-02 当前入口。** 常规 CI 对 PR、main 推送及手动运行执行 quality；现行正式应用发布由 release.yml 手动触发。发布按候选迁移注册表动态计算，生产环境审批和串行发布锁由现行工作流承接。开发期 MVP 拟新增按包启用的双视口岗位验证、候选镜像完整验收与发布证据校验，实施责任与阶段见[CI 实施与发布放行](tasks/all-modules-mvp-implementation-2026-12-02.md#ci-实施与发布放行)。现行入口见[质量工作流](../.github/workflows/ci.yml)与[发布工作流](../.github/workflows/release.yml)。
+## 全系统 MVP 的质量与发布入口
+
+| 入口                   | 检查内容                                                                                                                                                                         | 放行条件                                                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| PR、main 推送与手动 CI | `quality` 在 PostgreSQL 17 上运行 `pnpm ci:local`。选择器按实际变更域从清单选岗位链。M0 使用合成管理员和只读账号；分批业务链取同一套锁定版本浏览器，在隔离库运行桌面和手机流程。 | 汇总检查核对受测提交、必需任务结论和旅程选择结果。受影响业务缺已启用的验收、报告缺失、任务跳过或失败均阻止通过。                            |
+| 手动应用发布           | 选择 main 历史中的候选 B，固定本次工作流控制版本 C。构建 API/Web 制品后，运行 M0、按视口分开的全套旅程和恢复材料核验。                                                           | 发布需有同次运行、同一候选和同一对 OCI 摘要的 7 × 2 项业务结果，兼容恢复版 R 的实测材料、生产环境审批及发布锁。完成情况以实际发布回执为准。 |
+| 数据迁移               | 从当前生产注册表识别已执行前缀，按候选源码与制品逐条比对，只执行批准的后缀。                                                                                                     | 迁移完成必须达到 `FULLY_MATCHED`。部署人员从本次清单读取条数；下文历史版本的计数只适用于相应发布。                                          |
+
+新测试按“真实岗位操作 → API 命令 → PostgreSQL 凭证/台账 → 下游岗位回读”取证。旧用例保留仍适用的不变量，功能替换时登记等价风险和新证据。分批启用依据、独立预期与生产放行口径见[分阶段实施方案](tasks/all-modules-mvp-implementation-2026-12-02.md#ci-实施与发布放行)。实现和运行进度见[实施与验收记录](evidence/all-modules-mvp-delivery-2026-12-02.md)、[旅程清单](../scripts/mvp-journey/manifest.json)、[质量工作流](../.github/workflows/ci.yml)和[发布工作流](../.github/workflows/release.yml)。
+
+GitHub 合并保护须由仓库管理员将 `quality` 和 `Required merged-tree quality and journey summary` 设为 main 必需检查，并在 PR 的测试合并提交上核对两个上下文。2026-12-02 检查时，仓库返回的 main 有效 rules 列表为空，当前账号只有推送权限。草稿 PR 的红灯应先修复再合并。
 
 历史记录：2026-11-19（A-F1）当时发布入口为 `recover-application-images.yml`（仅已FULLY_MATCHED的**74**-schema应用发布；迁移计数已于Wave2对齐74）；原 `deploy-production.yml` 文件已于 A-F1 删除（其封闭首步骤的历史描述见 git 历史），以下原部署盘点是历史。新入口保留精确候选与固定控制SHA、完整ci:local、production审批/并发锁；新增批准OCI字节传输、真实API/Web启动、只读schema全等、联合恢复演练及运行身份校验。见[当前生产契约](deployment/PRODUCTION_PARK_HOST.md)。源码CI和模拟传输不代替真实跨daemon及生产验收。
 
-Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成桌面打包或 Release 流水线。常规提交继续以 `pnpm ci:local` 为唯一完整门禁。
+Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成桌面打包或 Release 流水线。源码质量链的本地入口为 `pnpm ci:local`。
 
 > 依据已归档的 `docs/exec-plans/completed/harness-2026-10-21.md`（原 `docs/HARNESS-RULES.md`）§3（框架识别与条件式 CI）与附录 C 模板建立。
 > 本文档记录框架判定结论、现有 CI 盘点与后续 CI 相关决策，长期保留（§14.3）。
@@ -21,7 +31,7 @@ Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成�
 | `src-tauri/Cargo.toml` 依赖含 `tauri`                            | 不命中 | 全仓 `find -name 'Cargo.toml'`、`find -name '*.rs'` 零命中                            |
 | 任意 `package.json` 依赖含 `@tauri-apps/cli` / `@tauri-apps/api` | 不命中 | 根及全部 8 个子包 `package.json` 与 `pnpm-lock.yaml` 大小写不敏感 grep `tauri` 零命中 |
 
-- **实际技术形态**：
+- **框架判定时的技术栈快照**：
   - 前端 `apps/web`：Vite 7.3.6 构建的**无框架（vanilla TypeScript）SPA**，原生 DOM 操作，零 UI 库依赖
   - 后端 `apps/api`：Node.js 24 原生 `node:http` 服务器（`apps/api/src/server.ts`），无 express/fastify
   - 数据层：PostgreSQL 17 + 原生 `pg` 8.22.0 + 74 个手写 SQL 迁移（`packages/database/migrations/`）
@@ -59,6 +69,21 @@ Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成�
 - 部署链路文档（**仅 `workflow_dispatch` 指定 commit_sha → validate → verify → SSH → Docker → 探针；无 tag 触发、无 GitHub Release、无产物上传**）见 `docs/RELIABILITY.md`。
 
 ## 5. 变更历史
+
+## 6. Fastify 写接口限流（2026-12-02）
+
+`apps/api/src/routes/fastify/registry.ts` 注册的 `@fastify/rate-limit` 使用跨逐请求 Fastify 实例共享的 `ContactRateLimitStore`。对已认证写请求（POST/PUT/PATCH/DELETE）在 `preHandler` 阶段执行，超额返回 429，业务 handler 和仓储不会运行。默认键由租户、员工和固定业务操作组构成；路径参数不进入键，防止按对象 ID 绕过配额。普通 GET/HEAD/OPTIONS 不计入全局写额度。下面的限制均按 **60 秒窗口**计算：
+
+| 操作组 / 路由范围                                                    | 每租户、员工额度 | 说明                                                   |
+| -------------------------------------------------------------------- | ---------------: | ------------------------------------------------------ |
+| 报价策略评估 `/quotes/policy-evaluation`、对账 `/reconciliation-*`   |               10 | 高成本计算分别独立计数                                 |
+| MRP 计算 `/mrp-runs`                                                 |               30 | 与 MRP 策略、需求及建议操作分桶                        |
+| 报价写入 `/quotes`、银行收款 `/bank-payments`、物流发运 `/shipments` |               30 | 物流发运与仓库出库分桶；仓库出库属于下一行的默认额度组 |
+| 其它 Fastify 写接口                                                  |              120 | 包括仓库出库、CRM、采购、制造、质检、催收等固定操作组  |
+| 客户联系人路由                                                       |              120 | 显式规则；列表、详情、创建共用同一 actor 桶            |
+| 采购单短交关闭 `/purchase-orders/:orderId/lines/:lineId/short-close` |               30 | 显式 `groupId` 桶，与普通采购单写操作分开              |
+
+限流键使用经认证的 `companyId` 和 `employeeId`，再加受控操作组；门槛不信任请求体提供的租户或员工标识。`ContactRateLimitStore` 的计数 map 为进程共享、短窗口过期清理，适配每请求创建的 Fastify 路由组；多进程/多副本部署若要跨进程统一配额，需换集中式 store。验证记录：报价写入第 31 次为 429 且仓储调用数不再增加；相同 actor 的报价与报价策略评估分桶、不同 actor 独立；联系人列表与详情共用既有额度；采购短交额度仍独立。定向 Fastify 测试与实现证据登记在 `docs/evidence/all-modules-mvp-delivery-2026-12-02.md`。
 
 2026-11-26，不可变恢复报告格式口径（TD-GATE-008）：原manual报告与C内report.json必须原字节全等，不能由格式化重写后仅重算批准摘要。独立修复4f934cd仅在.prettierignore排除 `release-materials/compatible-recovery/*/report.json`；真实非报告canonical夹具旧退出1、新退出0，另五类文件仍受检查，六项边界符合预期且原字节不变。完整format:check通过；内容、来源、时序、原件与摘要绑定继续经既有材料门。见[集成验收§9.2](evidence/ux-wave-integration-2026-11-26.md#92-不可变恢复报告的格式门禁冲突)。
 

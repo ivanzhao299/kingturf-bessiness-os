@@ -509,6 +509,8 @@ describe('old workflow definition contracts', () => {
       'neighbor-key',
       actor,
       correlationId,
+      ['SELF'],
+      [],
     );
     expect(await f.dispatch(routes[0], { pathname: '/api/v1/workflow-tasks', body: null })).toEqual(
       response(200, { items: [{ id: 'task-neighbor' }], nextCursor: null }),
@@ -530,6 +532,8 @@ describe('old workflow definition contracts', () => {
       1,
       actor,
       correlationId,
+      ['SELF'],
+      [],
     );
     expect(f.repository.create).not.toHaveBeenCalled();
     expect(f.repository.createVersion).not.toHaveBeenCalled();

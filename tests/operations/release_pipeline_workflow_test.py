@@ -184,6 +184,17 @@ class ReleasePipelineContract(unittest.TestCase):
         self.assertLess(candidate_reverify, production_read)
         self.assertIn('--recovery-dir "$RUNNER_TEMP/approved-bundle/extracted/compatible-recovery"',
                       deploy['steps'][candidate_reverify]['run'])
+
+        verify_outputs = release['jobs']['verify']['outputs']
+        self.assertIn('steps.bind_candidate.outputs.report_sha256', verify_outputs['candidate_rehearsal_sha256'])
+        post = release['jobs']['post']
+        self.assertIn('verify', post['needs'])
+        self.assertEqual(sum('candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}'
+                             in step.get('with', {}).get('name', '') for step in post['steps']), 1)
+        post_run = '\n'.join(step.get('run', '') for step in post['steps'])
+        self.assertIn('candidateRehearsalSha256', post_run)
+        post_env = '\n'.join(str(step.get('env', {})) for step in post['steps'])
+        self.assertIn('CANDIDATE_REHEARSAL_SHA256', post_env)
         self.assertIn('candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}',
                       deploy['steps'][candidate_download]['with']['name'])
 

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
 import {
   signInAsRole,
@@ -54,6 +53,183 @@ async function write(page: JourneyRunContext['page'], path: string, body: Json, 
     headers: await headers(page, key),
     data: body,
   });
+  return {
+    response,
+    body: obj(await response.json().catch(() => ({}))),
+    requestId: response.headers()['x-correlation-id'] ?? '',
+  };
+}
+type UiField = Readonly<{ label: string; value: string; select?: boolean }>;
+async function uiFormPost(
+  page: JourneyRunContext['page'],
+  route: string,
+  pageTestId: string,
+  openTestId: string,
+  path: string,
+  fields: readonly UiField[],
+  submitLabel: string,
+) {
+  await page.goto(`${new URL(page.url()).origin}/#/${route}`);
+  await page.getByTestId(pageTestId).waitFor();
+  await page.getByTestId(openTestId).click();
+  for (const field of fields) {
+    const control = page.getByLabel(field.label, { exact: true });
+    if (field.select) await control.selectOption(field.value);
+    else await control.fill(field.value);
+  }
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === path,
+  );
+  await page.getByRole('button', { name: submitLabel, exact: true }).click();
+  const response = await responsePromise;
+  return {
+    response,
+    body: obj(await response.json().catch(() => ({}))),
+    requestId: response.headers()['x-correlation-id'] ?? '',
+  };
+}
+async function uiPostAr(
+  page: JourneyRunContext['page'],
+  orderId: string,
+  documentNumber: string,
+  amount: string,
+  dueAt: string,
+) {
+  return uiFormPost(
+    page,
+    'receivables',
+    'kt-ar-page',
+    'kt-ar-create',
+    '/api/v1/ar-open-items',
+    [
+      { label: '销售订单', value: orderId, select: true },
+      { label: '应收单据编号', value: documentNumber },
+      { label: '发票金额', value: amount },
+      { label: '到期日', value: dueAt },
+    ],
+    '确认过账',
+  );
+}
+async function uiReceivePayment(
+  page: JourneyRunContext['page'],
+  customerId: string,
+  currency: string,
+  amount: string,
+  receivedAt: string,
+  bankReference: string,
+) {
+  return uiFormPost(
+    page,
+    'payments',
+    'kt-payment-page',
+    'kt-payment-intake',
+    '/api/v1/bank-payments',
+    [
+      { label: '客户', value: customerId, select: true },
+      { label: '银行流水号', value: bankReference },
+      { label: '到账金额', value: amount },
+      { label: '币种', value: currency, select: true },
+      { label: '到账日期', value: receivedAt.slice(0, 10) },
+      { label: '付款方户名', value: 'MVP 合成付款方' },
+    ],
+    '保存收款',
+  );
+}
+async function uiReconcilePayment(page: JourneyRunContext['page'], bankReference: string) {
+  await page.goto(`${new URL(page.url()).origin}/#/payments`);
+  await page.getByTestId('kt-payment-page').waitFor();
+  await page.getByTestId('kt-payment-search').fill(bankReference);
+  await page.getByTestId('kt-payment-search-submit').click();
+  const paymentRow = page.getByRole('row').filter({ hasText: bankReference });
+  await expect(paymentRow).toBeVisible();
+  await paymentRow.getByTestId('kt-payment-open').click();
+  await page.getByTestId('kt-payment-detail').waitFor();
+  const previewResponsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/v1/reconciliation-previews',
+  );
+  await page.getByTestId('kt-payment-run').click();
+  const previewResponse = await previewResponsePromise;
+  expect(previewResponse.status()).toBe(200);
+  const previewBody = obj(await previewResponse.json());
+  const previewFingerprint = text(previewBody.previewFingerprint ?? previewBody.fingerprint);
+  expect(previewFingerprint).toMatch(/^[a-f0-9]{64}$/u);
+  await page.getByTestId('kt-payment-preview').waitFor();
+  const submit = page.locator('.form-section').getByRole('button', {
+    name: '确认运行核销',
+    exact: true,
+  });
+  await submit.click();
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/v1/reconciliation-runs',
+  );
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: '确认运行核销', exact: true })
+    .click();
+  const response = await responsePromise;
+  return {
+    response,
+    body: obj(await response.json().catch(() => ({}))),
+    requestId: response.headers()['x-correlation-id'] ?? '',
+    previewFingerprint,
+  };
+}
+async function uiRequestShipment(
+  page: JourneyRunContext['page'],
+  salesOrderLineId: string,
+  productionRollId: string,
+  requestNumber: string,
+  reason: string,
+) {
+  await page.goto(`${new URL(page.url()).origin}/#/shipments`);
+  await page.getByTestId('kt-shipment-create').waitFor();
+  await page.getByTestId('kt-shipment-create').click();
+  await page
+    .getByLabel('可履约来源', { exact: true })
+    .selectOption(`${salesOrderLineId}:${productionRollId}`);
+  await page.getByRole('button', { name: '继续填写放行申请', exact: true }).click();
+  await page.getByLabel('放行申请号', { exact: true }).fill(requestNumber);
+  await page.getByLabel('发货事由', { exact: true }).fill(reason);
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/v1/shipment-releases',
+  );
+  await page.getByRole('button', { name: '执行门禁检查', exact: true }).click();
+  const response = await responsePromise;
+  return {
+    response,
+    body: obj(await response.json().catch(() => ({}))),
+    requestId: response.headers()['x-correlation-id'] ?? '',
+  };
+}
+async function uiReleaseShipment(
+  page: JourneyRunContext['page'],
+  requestNumber: string,
+  reason: string,
+  evidenceReference: string,
+) {
+  await page.goto(`${new URL(page.url()).origin}/#/shipments`);
+  const row = page.getByRole('row').filter({ hasText: requestNumber });
+  await expect(row).toBeVisible();
+  await row.getByTestId('kt-shipment-open').click();
+  await page.getByRole('button', { name: '执行仓库放行', exact: true }).click();
+  await page.getByLabel('决定理由', { exact: true }).fill(reason);
+  await page.getByLabel('审批凭证编号', { exact: true }).fill(evidenceReference);
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      /^\/api\/v1\/shipment-releases\/[0-9a-f-]+\/release$/iu.test(
+        new URL(response.url()).pathname,
+      ),
+  );
+  await page.getByRole('button', { name: '确认仓库放行', exact: true }).click();
+  const response = await responsePromise;
   return {
     response,
     body: obj(await response.json().catch(() => ({}))),
@@ -257,19 +433,12 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     const newDue = new Date(Date.now() + 30 * 86400000).toISOString();
     await logout(page);
     await signInAsRole(page, 'KT_AR_ACCOUNTANT');
-    const oldInvoice = await write(
+    const oldInvoice = await uiPostAr(
       page,
-      '/api/v1/ar-open-items',
-      {
-        customerId: order.customer_id,
-        salesOrderId: secondOrderId,
-        documentNumber: fixture.legacyInvoiceNumber,
-        documentType: 'INVOICE',
-        currency: order.currency,
-        amount: targetInvoiceAmount.toFixed(6),
-        dueAt: oldDue,
-      },
-      `mvp-t4-${run}-${viewport.id}-old-invoice`,
+      secondOrderId,
+      fixture.legacyInvoiceNumber,
+      targetInvoiceAmount.toFixed(6),
+      oldDue.slice(0, 10),
     );
     expect(oldInvoice.response.status()).toBe(201);
     const oldOpenItemId = uuid(
@@ -278,19 +447,12 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
         data(oldInvoice.body).id,
       'legacy AR item id',
     );
-    const targetInvoice = await write(
+    const targetInvoice = await uiPostAr(
       page,
-      '/api/v1/ar-open-items',
-      {
-        customerId: order.customer_id,
-        salesOrderId: order.id,
-        documentNumber: fixture.targetInvoiceNumber,
-        documentType: 'INVOICE',
-        currency: order.currency,
-        amount: targetInvoiceAmount.toFixed(6),
-        dueAt: newDue,
-      },
-      `mvp-t4-${run}-${viewport.id}-target-invoice`,
+      order.id,
+      fixture.targetInvoiceNumber,
+      targetInvoiceAmount.toFixed(6),
+      newDue.slice(0, 10),
     );
     expect(targetInvoice.response.status()).toBe(201);
     const targetOpenItemId = uuid(
@@ -397,18 +559,13 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     expect(gateBeforeForeign.rows[0]!.gate.eligible).toBe(false);
     await signInAsRole(page, 'KT_CASHIER');
     const foreignCurrency = order.currency === 'CNY' ? 'USD' : 'CNY';
-    const foreign = await write(
+    const foreign = await uiReceivePayment(
       page,
-      '/api/v1/bank-payments',
-      {
-        customerId: order.customer_id,
-        currency: foreignCurrency,
-        amount: '100',
-        receivedAt: new Date().toISOString(),
-        bankReference: fixture.foreignCurrencyReference,
-        rawPayload: { fixture: 'MVP T4 cross-currency no-match' },
-      },
-      `mvp-t4-${run}-${viewport.id}-foreign`,
+      order.customer_id,
+      foreignCurrency,
+      '100',
+      new Date().toISOString(),
+      fixture.foreignCurrencyReference,
     );
     expect(foreign.response.status()).toBe(201);
     const foreignId = uuid(
@@ -417,22 +574,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     );
     await logout(page);
     await signInAsRole(page, 'KT_RECONCILIATION_ACCOUNTANT');
-    const foreignPreview = await write(
-      page,
-      '/api/v1/reconciliation-previews',
-      { paymentId: foreignId },
-      `preview-${randomUUID()}`,
-    );
-    expect(foreignPreview.response.status()).toBe(200);
-    const foreignFp = text(
-      data(foreignPreview.body).previewFingerprint ?? data(foreignPreview.body).fingerprint,
-    );
-    const foreignRun = await write(
-      page,
-      '/api/v1/reconciliation-runs',
-      { paymentId: foreignId, previewFingerprint: foreignFp },
-      `mvp-t4-${run}-${viewport.id}-foreign-run`,
-    );
+    const foreignRun = await uiReconcilePayment(page, fixture.foreignCurrencyReference);
     expect(foreignRun.response.status()).toBe(201);
     const foreignRunId = uuid(
       data(foreignRun.body).id ?? data(foreignRun.body).reconciliationRunId,
@@ -494,18 +636,14 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
 
     // First real cash payment has a stale-able preview; FIFO must settle the earlier old invoice only.
     await signInAsRole(page, 'KT_CASHIER');
-    const payment1 = await write(
+    const payment1Reference = `T4-PAY1-${run}-${viewport.id}`;
+    const payment1 = await uiReceivePayment(
       page,
-      '/api/v1/bank-payments',
-      {
-        customerId: order.customer_id,
-        currency: order.currency,
-        amount: targetInvoiceAmount.toFixed(6),
-        receivedAt: new Date().toISOString(),
-        bankReference: `T4-PAY1-${run}-${viewport.id}`,
-        rawPayload: { fixture: 'MVP T4 first receipt' },
-      },
-      `mvp-t4-${run}-${viewport.id}-payment-1`,
+      order.customer_id,
+      order.currency,
+      targetInvoiceAmount.toFixed(6),
+      new Date().toISOString(),
+      payment1Reference,
     );
     expect(payment1.response.status()).toBe(201);
     const payment1Id = uuid(
@@ -514,23 +652,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     );
     await logout(page);
     await signInAsRole(page, 'KT_RECONCILIATION_ACCOUNTANT');
-    const preview1 = await write(
-      page,
-      '/api/v1/reconciliation-previews',
-      { paymentId: payment1Id },
-      `preview-${randomUUID()}`,
-    );
-    expect(preview1.response.status()).toBe(200);
-    const fingerprint1 = text(
-      data(preview1.body).previewFingerprint ?? data(preview1.body).fingerprint,
-    );
-    expect(fingerprint1).toMatch(/^[a-f0-9]{64}$/u);
-    const run1 = await write(
-      page,
-      '/api/v1/reconciliation-runs',
-      { paymentId: payment1Id, previewFingerprint: fingerprint1 },
-      `mvp-t4-${run}-${viewport.id}-run-1`,
-    );
+    const run1 = await uiReconcilePayment(page, payment1Reference);
     expect(run1.response.status()).toBe(201);
     const run1Id = uuid(
       data(run1.body).id ?? data(run1.body).reconciliationRunId,
@@ -550,7 +672,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     const stale = await write(
       page,
       '/api/v1/reconciliation-runs',
-      { paymentId: payment1Id, previewFingerprint: fingerprint1 },
+      { paymentId: payment1Id, previewFingerprint: run1.previewFingerprint },
       `mvp-t4-${run}-${viewport.id}-stale`,
     );
     expect(stale.response.status()).toBe(409);
@@ -642,18 +764,14 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     await logout(page);
 
     await signInAsRole(page, 'KT_CASHIER');
-    const payment2 = await write(
+    const payment2Reference = `T4-PAY2-${run}-${viewport.id}`;
+    const payment2 = await uiReceivePayment(
       page,
-      '/api/v1/bank-payments',
-      {
-        customerId: order.customer_id,
-        currency: order.currency,
-        amount: targetInvoiceAmount.toFixed(6),
-        receivedAt: new Date().toISOString(),
-        bankReference: `T4-PAY2-${run}-${viewport.id}`,
-        rawPayload: { fixture: 'MVP T4 target receipt' },
-      },
-      `mvp-t4-${run}-${viewport.id}-payment-2`,
+      order.customer_id,
+      order.currency,
+      targetInvoiceAmount.toFixed(6),
+      new Date().toISOString(),
+      payment2Reference,
     );
     expect(payment2.response.status()).toBe(201);
     const payment2Id = uuid(
@@ -662,20 +780,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     );
     await logout(page);
     await signInAsRole(page, 'KT_RECONCILIATION_ACCOUNTANT');
-    const preview2 = await write(
-      page,
-      '/api/v1/reconciliation-previews',
-      { paymentId: payment2Id },
-      `preview-${randomUUID()}`,
-    );
-    expect(preview2.response.status()).toBe(200);
-    const fp2 = text(data(preview2.body).previewFingerprint ?? data(preview2.body).fingerprint);
-    const run2 = await write(
-      page,
-      '/api/v1/reconciliation-runs',
-      { paymentId: payment2Id, previewFingerprint: fp2 },
-      `mvp-t4-${run}-${viewport.id}-run-2`,
-    );
+    const run2 = await uiReconcilePayment(page, payment2Reference);
     expect(run2.response.status()).toBe(201);
     const run2Id = uuid(
       data(run2.body).id ?? data(run2.body).reconciliationRunId,
@@ -728,55 +833,31 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     const shipmentBalance = Number(order.total) - targetInvoiceAmount;
     expect(shipmentBalance).toBeGreaterThan(0);
     await signInAsRole(page, 'KT_AR_ACCOUNTANT');
-    const balanceInvoice = await write(
+    const balanceInvoice = await uiPostAr(
       page,
-      '/api/v1/ar-open-items',
-      {
-        customerId: order.customer_id,
-        salesOrderId: order.id,
-        documentNumber: `T4-BAL-${run}-${viewport.id}`,
-        documentType: 'INVOICE',
-        currency: order.currency,
-        amount: shipmentBalance.toFixed(6),
-        dueAt: new Date(Date.now() + 60 * 86400000).toISOString(),
-      },
-      `mvp-t4-${run}-${viewport.id}-balance-invoice`,
+      order.id,
+      `T4-BAL-${run}-${viewport.id}`,
+      shipmentBalance.toFixed(6),
+      new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10),
     );
     expect(balanceInvoice.response.status()).toBe(201);
     const balanceOpenItemId = uuid(data(balanceInvoice.body).id, 'shipment balance open item');
     await logout(page);
     await signInAsRole(page, 'KT_CASHIER');
-    const payment3 = await write(
+    const payment3Reference = `T4-PAY3-${run}-${viewport.id}`;
+    const payment3 = await uiReceivePayment(
       page,
-      '/api/v1/bank-payments',
-      {
-        customerId: order.customer_id,
-        currency: order.currency,
-        amount: shipmentBalance.toFixed(6),
-        receivedAt: new Date().toISOString(),
-        bankReference: `T4-PAY3-${run}-${viewport.id}`,
-        rawPayload: { fixture: 'MVP T4 signed shipment-stage balance' },
-      },
-      `mvp-t4-${run}-${viewport.id}-payment-3`,
+      order.customer_id,
+      order.currency,
+      shipmentBalance.toFixed(6),
+      new Date().toISOString(),
+      payment3Reference,
     );
     expect(payment3.response.status()).toBe(201);
     const payment3Id = uuid(data(payment3.body).id, 'shipment balance bank payment');
     await logout(page);
     await signInAsRole(page, 'KT_RECONCILIATION_ACCOUNTANT');
-    const preview3 = await write(
-      page,
-      '/api/v1/reconciliation-previews',
-      { paymentId: payment3Id },
-      `preview-${randomUUID()}`,
-    );
-    expect(preview3.response.status()).toBe(200);
-    const fp3 = text(data(preview3.body).previewFingerprint ?? data(preview3.body).fingerprint);
-    const run3 = await write(
-      page,
-      '/api/v1/reconciliation-runs',
-      { paymentId: payment3Id, previewFingerprint: fp3 },
-      `mvp-t4-${run}-${viewport.id}-run-3`,
-    );
+    const run3 = await uiReconcilePayment(page, payment3Reference);
     expect(run3.response.status()).toBe(201);
     const run3Id = uuid(data(run3.body).id, 'shipment balance reconciliation id');
     const shipmentGate = await db.query<{
@@ -836,17 +917,13 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     );
     await logout(page);
     await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
-    const request = await write(
+    const requestNumber = `T4-RELEASE-${run}-${viewport.id}`;
+    const request = await uiRequestShipment(
       page,
-      '/api/v1/shipment-releases',
-      {
-        requestNumber: `T4-RELEASE-${run}-${viewport.id}`,
-        salesOrderLineId: source.salesOrderLineId,
-        productionRollId: source.productionRollId,
-        reason: '目标订单预付款到账后申请放行',
-        idempotencyKey: `mvp-t4-${run}-${viewport.id}-release-request`,
-      },
-      `mvp-t4-${run}-${viewport.id}-release-request`,
+      source.salesOrderLineId,
+      source.productionRollId,
+      requestNumber,
+      '目标订单预付款到账后申请放行',
     );
     expect(request.response.status()).toBe(201);
     const requestId = uuid(
@@ -855,15 +932,11 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     );
     await logout(page);
     await signInAsRole(page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
-    const release = await write(
+    const release = await uiReleaseShipment(
       page,
-      `/api/v1/shipment-releases/${requestId}/release`,
-      {
-        reason: '订单自身已核销回款达到预付门槛',
-        evidence: { reconciliation: `T4-PAY-${run}-${viewport.id}` },
-        idempotencyKey: `mvp-t4-${run}-${viewport.id}-release`,
-      },
-      `mvp-t4-${run}-${viewport.id}-release`,
+      requestNumber,
+      '订单自身已核销回款达到预付门槛',
+      `T4-PAY-${run}-${viewport.id}`,
     );
     expect(release.response.status()).toBe(201);
     recordStep(
@@ -924,31 +997,23 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     expect(Number(creditSource.rows[0]!.gate.requiredAmount)).toBe(0);
     await logout(page);
     await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
-    const creditRequest = await write(
+    const creditRequestNumber = `T4-CREDIT-${run}-${viewport.id}`;
+    const creditRequest = await uiRequestShipment(
       page,
-      '/api/v1/shipment-releases',
-      {
-        requestNumber: `T4-CREDIT-${run}-${viewport.id}`,
-        salesOrderLineId: creditSource.rows[0]!.orderLineId,
-        productionRollId: creditSource.rows[0]!.rollId,
-        reason: '有效信用且签署计划订单释放门槛为零的赊销放行',
-        idempotencyKey: `mvp-t4-${run}-${viewport.id}-credit-request`,
-      },
-      `mvp-t4-${run}-${viewport.id}-credit-request`,
+      creditSource.rows[0]!.orderLineId,
+      creditSource.rows[0]!.rollId,
+      creditRequestNumber,
+      '有效信用且签署计划订单释放门槛为零的赊销放行',
     );
     expect(creditRequest.response.status()).toBe(201);
     const creditRequestId = uuid(data(creditRequest.body).id, 'credit-sale shipment request');
     await logout(page);
     await signInAsRole(page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
-    const creditRelease = await write(
+    const creditRelease = await uiReleaseShipment(
       page,
-      `/api/v1/shipment-releases/${creditRequestId}/release`,
-      {
-        reason: '赊销信用有效且订单释放累计门槛为零',
-        evidence: { creditDecision: 'APPROVED', paymentThreshold: '0' },
-        idempotencyKey: `mvp-t4-${run}-${viewport.id}-credit-release`,
-      },
-      `mvp-t4-${run}-${viewport.id}-credit-release`,
+      creditRequestNumber,
+      '赊销信用有效且订单释放累计门槛为零',
+      `credit-approved-${run}-${viewport.id}`,
     );
     expect(creditRelease.response.status()).toBe(201);
     recordStep(

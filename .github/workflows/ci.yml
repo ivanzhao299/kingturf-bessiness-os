@@ -129,6 +129,10 @@ jobs:
           cache: pnpm
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+      - name: Pull the browser image matching the locked Playwright version
+        run: |
+          image=$(node --input-type=module -e "import {resolveImage} from './scripts/e2e-local/stack.mjs'; console.log(resolveImage())")
+          docker pull "$image"
       - name: Run isolated M0 real browser suite and report verifier
         env:
           E2E_LOCAL_OUT: ${{ runner.temp }}/mvp-journey
@@ -184,6 +188,10 @@ jobs:
           cache: pnpm
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+      - name: Pull the browser image matching the locked Playwright version
+        run: |
+          image=$(node --input-type=module -e "import {resolveImage} from './scripts/e2e-local/stack.mjs'; console.log(resolveImage())")
+          docker pull "$image"
       - name: Run selected enabled journey batch on isolated PostgreSQL
         env:
           E2E_LOCAL_OUT: ${{ runner.temp }}/mvp-batches/${{ matrix.suite }}

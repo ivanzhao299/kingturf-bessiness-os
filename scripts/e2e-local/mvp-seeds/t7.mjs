@@ -8,17 +8,15 @@ const roleEmployee = (accounts, roleCode) =>
  * Supplies only the non-delivering email connector precondition for T7's real UI queue flow.
  * The local suite has no delivery worker and the secret reference is a symbolic, non-secret value.
  */
-export async function seedMvpJourneyFixture(database, { companyId, accounts, suiteId }) {
+export async function seedMvpJourneyFixture(database, { companyId, accounts, runId, suiteId }) {
   assert.equal(process.env.E2E_LOCAL_MVP_JOURNEYS, '1', 'T7 requires explicit opt-in');
-  assert.equal(suiteId, 'mvp-full', 'T7 is release-suite-only');
+  assert.ok(['mvp-full', 'mvp-t7-batch'].includes(suiteId), 'T7 requires the full journey prefix');
   assert.match(companyId, UUID);
   const databaseName = (await database.query('SELECT current_database() AS name')).rows[0]?.name;
-  const viewportId =
-    databaseName === 'kingturf_test_gov_mvp_desktop'
-      ? 'desktop'
-      : databaseName === 'kingturf_test_gov_mvp_mobile'
-        ? 'mobile'
-        : null;
+  const viewportMatch = /^kingturf_test_gov_mvp_(?:t7_[a-f0-9]{12}_)?(desktop|mobile)$/u.exec(
+    databaseName,
+  );
+  const viewportId = viewportMatch?.[1];
   assert.ok(viewportId, 'T7 requires an exact disposable viewport database');
   const orderOperatorId = roleEmployee(accounts, 'KT_ORDER_OPERATOR');
   const complaintCoordinatorEmployeeId = roleEmployee(accounts, 'KT_COMPLAINT_COORDINATOR');
@@ -42,6 +40,27 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, sui
   assert.match(capaOwnerEmployeeId ?? '', UUID, 'T7 requires the CAPA owner fixture');
   assert.match(revokeeEmployeeId ?? '', UUID, 'T7 requires the auditor fixture');
   assert.match(unaffectedEmployeeId ?? '', UUID, 'T7 requires the unaffected viewer fixture');
+
+  // The directory acceptance uses only disposable employees in this isolated T7 database.
+  const directoryPrefix = `MVP3B-${runId}-${viewportId}-`;
+  const existingDirectory = await database.query(
+    'SELECT count(*)::int AS count FROM employees WHERE company_id=$1 AND employee_number LIKE $2',
+    [companyId, `${directoryPrefix}%`],
+  );
+  const existingCount = Number(existingDirectory.rows[0]?.count ?? 0);
+  assert.ok(
+    existingCount === 0 || existingCount === 10000,
+    '3B directory fixture must be absent or complete',
+  );
+  if (existingCount === 0) {
+    await database.query(
+      `INSERT INTO employees(company_id,organization_id,employee_number,display_name,normalized_email)
+       SELECT $1,$2,$3 || lpad(n::text,5,'0'),$4 || lpad(n::text,5,'0'),
+              lower($3 || lpad(n::text,5,'0')) || '@kingturf.invalid'
+       FROM generate_series(1,10000) AS n`,
+      [companyId, companyId, directoryPrefix, 'MVP3B directory employee '],
+    );
+  }
 
   const existing = await database.query(
     'SELECT provider,status,secret_reference FROM business_document_connectors WHERE tenant_id=$1 AND connector=$2',
@@ -70,6 +89,7 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, sui
     [viewportId]: {
       companyId,
       viewportId,
+      directoryPrefix,
       revokeeEmployeeId,
       unaffectedEmployeeId,
       complaintCoordinatorEmployeeId,

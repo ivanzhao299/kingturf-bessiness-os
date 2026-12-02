@@ -31,6 +31,7 @@ function appendCommissionAccrual(
   );
   if (permissions.has('commission:accrue') && publishedPolicies.length && openPeriods.length) {
     const accrue = el('button', 'primary', '＋ 计算并计提佣金');
+    accrue.setAttribute('data-testid', 'kt-commission-accrue');
     accrue.addEventListener('click', () => {
       const orders = controller.views.get('/api/v1/sales-orders') ?? [];
       openForm(
@@ -106,6 +107,7 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
   const supplements = controller.views.get('/api/v1/commission-supplements') ?? [];
   if (permissions.has('commission:period-manage')) {
     const open = el('button', 'secondary', '＋ 开启佣金期间');
+    open.setAttribute('data-testid', 'kt-commission-period-open');
     open.addEventListener('click', () => {
       openForm(
         workspace,
@@ -164,6 +166,7 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
   );
   if (permissions.has('commission:accrue') && closed.length && open.length && published.length) {
     const request = el('button', 'secondary', '申请关期补计');
+    request.setAttribute('data-testid', 'kt-commission-supplement-request');
     request.addEventListener('click', () => {
       const orders = controller.views.get('/api/v1/sales-orders') ?? [];
       openForm(
@@ -278,6 +281,7 @@ export function appendCommissionView(context: FinanceRiskViewContext): void {
   const { workspace, controller } = context;
   const { recordText } = context.ports;
   const panel = el('section', 'qtc-workbench commission-workbench');
+  panel.setAttribute('data-testid', 'kt-commission-page');
   const percent = (value: string) => String(Number(value) / 100);
   const heading = el('div', 'pipeline-heading');
   const copy = el('div');

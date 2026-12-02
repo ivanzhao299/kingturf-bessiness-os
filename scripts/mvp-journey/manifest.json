@@ -770,6 +770,11 @@
               "actorRoles": ["KT_IAM_ADMIN"]
             },
             {
+              "id": "directory.depth-pages",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_IAM_ADMIN"]
+            },
+            {
               "id": "authorization.revoke",
               "outcomes": ["committed", "rejected"],
               "actorRoles": ["KT_IAM_ADMIN", "KT_SYSTEM_AUDITOR"]
@@ -4117,6 +4122,11 @@
             },
             {
               "id": "directory.search-page",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_IAM_ADMIN"]
+            },
+            {
+              "id": "directory.depth-pages",
               "outcomes": ["observed"],
               "actorRoles": ["KT_IAM_ADMIN"]
             },

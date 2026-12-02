@@ -14,6 +14,12 @@
 
 后续领域提交和候选验收集中在[集成草稿 PR #74](https://github.com/ivanzhao299/kingturf-bessiness-os/pull/74)。
 
+## API 限流与遗留失败修复（2026-12-02）
+
+Fastify 写接口由 registry 的全局 `@fastify/rate-limit` 在 `preHandler` 按租户、员工、固定业务操作组限流，窗口 60 秒：报价策略评估与对账各 10 次，MRP 运算 30 次，报价写、银行收款与发运各 30 次，其余写组 120 次。联系人路由沿用 120 次共享桶；采购短交关闭沿用独立 30 次桶。实际规则与多进程限制见 [CI 配置决定 §6](../CI.md#6-fastify-写接口限流2026-12-02)。验证包括报价第 31 次请求在仓储前被 429 拒绝、不同操作/员工额度隔离、联系人 list/detail 共享额度、采购短交独立额度，以及报价策略评估与 legacy 在合法金额、字段校验、授权和错误映射上的对照。
+
+另修复真 PostgreSQL CRM 转化用例误用非 UUID 关联 ID：数据库 `correlation_id` 列为 UUID，测试现使用生成的 UUID 并继续验证并发成功/冲突、幂等重放和审计关联。工作流运行时契约补齐 `workflow:start` 授权所得 SELF scopes 与过滤后的 anchors 参数断言，确保运行时仓储按授权范围校验 subject。验证回执：`crm-postgres.integration.test.ts` 真 PG 11/11；`workflow-definition-route-contract.test.ts` 112/112；限流/联系人/采购短交/报价策略评估及 legacy 对照 38/38；API typecheck 与本批 ESLint 通过。
+
 ## 独立预期如何与实际命令对账
 
 - T1 在两档视口分别创建客户、线索和商机。需审批与直签的报价分别保存政策评估和签发快照。主合同绑定实际签发版本，首期固定额为 40；订单包含同物料、同日期、基本量 4 和 6 的两个实物行。T2 按真实订单号读取这两行。

@@ -182,6 +182,18 @@ test('workflow wires unconditional report upload and an always-run aggregate che
     fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url)),
     'utf8',
   );
+  for (const [start, end, run] of [
+    ['  m0-browser:', '  journey-batches:', 'run: pnpm journey:smoke:governance'],
+    ['  journey-batches:', '  merge-tree-summary:', 'run: pnpm journey:batch:local'],
+  ]) {
+    const job = workflow.slice(workflow.indexOf(start), workflow.indexOf(end));
+    const install = job.indexOf('pnpm install --frozen-lockfile');
+    const resolveImage = job.indexOf('console.log(resolveImage())');
+    const pull = job.indexOf('docker pull "$image"');
+    assert.ok(
+      install >= 0 && install < resolveImage && resolveImage < pull && pull < job.indexOf(run),
+    );
+  }
   assert.match(workflow, /m0-browser:/u);
   assert.match(workflow, /journey:smoke:governance/u);
   assert.match(workflow, /merge-tree-summary:/u);
@@ -196,6 +208,23 @@ test('workflow wires unconditional report upload and an always-run aggregate che
     fileURLToPath(new URL('../../.github/workflows/release.yml', import.meta.url)),
     'utf8',
   );
+  for (const [start, end, installed, run] of [
+    ['  verify:', '  m4-viewport:', 'pnpm ci:local', 'run: pnpm journey:candidate-images'],
+    [
+      '  m4-viewport:',
+      '  m4-report:',
+      'pnpm install --frozen-lockfile',
+      'run: pnpm journey:candidate-images',
+    ],
+  ]) {
+    const job = release.slice(release.indexOf(start), release.indexOf(end));
+    const install = job.indexOf(installed);
+    const resolveImage = job.indexOf('console.log(resolveImage())');
+    const pull = job.indexOf('docker pull "$image"');
+    assert.ok(
+      install >= 0 && install < resolveImage && resolveImage < pull && pull < job.indexOf(run),
+    );
+  }
   assert.match(release, /journey:candidate-images/u);
   assert.match(release, /needs\.build\.outputs\.api_digest/u);
   assert.match(release, /needs\.build\.outputs\.web_digest/u);
@@ -308,8 +337,11 @@ test('workflow wires unconditional report upload and an always-run aggregate che
   );
   const postJob = release.slice(release.indexOf('  post:'));
   assert.match(postJob, /m4ReportSha256/iu);
+  assert.match(postJob, /candidateRehearsalSha256/iu);
+  assert.match(postJob, /compatibleRecoverySha/iu);
   assert.match(postJob, /release-verification-receipt-/u);
   assert.match(postJob, /M4_REPORT_SHA256/u);
+  assert.match(postJob, /CANDIDATE_REHEARSAL_SHA256/u);
   assert.match(reportJob, /controlSha/u, 'M4 sidecar must bind the immutable release control B');
   assert.match(deployJob, /--control-sha "\$RELEASE_CONTROL_SHA"/u);
   assert.doesNotMatch(

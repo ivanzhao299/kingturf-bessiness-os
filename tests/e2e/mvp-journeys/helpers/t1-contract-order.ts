@@ -73,6 +73,23 @@ function requiredRow<T>(rows: readonly T[], label: string): T {
   return value;
 }
 async function openRoute(page: Page, route: string): Promise<void> {
+  if (route === 'contracts') {
+    // The role dashboard exposes Contracts as a first-class workbench action.
+    // Use that user-facing entry point here; the grouped sidebar parent remains
+    // covered by navigation smoke, while this journey verifies the actual role
+    // destination and avoids an intermittent click stall on the group heading.
+    const dashboardEntry = page.getByRole('button', {
+      name: /合同管理.*进入工作台/u,
+    });
+    if (await dashboardEntry.isVisible()) {
+      await dashboardEntry.click();
+      await expect(page.locator(`[data-app-route="${route}"]`)).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      return;
+    }
+  }
   const group = page.locator(`[data-nav-routes~="${route}"]`);
   await expect(group).toBeAttached();
   await openNavigation(page);
@@ -165,7 +182,18 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
     await signInAsRole(page, 'KT_CONTRACT_SPECIALIST');
     await openRoute(page, 'contracts');
     await page.getByRole('button', { name: /新建合同/ }).click();
-    await page.getByLabel('已签发报价').selectOption(flow.approvedQuoteRevisionId);
+    const issuedQuoteSelect = page.getByLabel('已签发报价');
+    const issuedQuoteOptions = await issuedQuoteSelect.locator('option').evaluateAll((options) =>
+      options.map((option) => ({
+        value: (option as HTMLOptionElement).value,
+        label: option.textContent.trim(),
+      })),
+    );
+    expect(
+      issuedQuoteOptions.map((option) => option.value),
+      'the contract role must see the exact issued quote revision returned by T1',
+    ).toContain(flow.approvedQuoteRevisionId);
+    await issuedQuoteSelect.selectOption(flow.approvedQuoteRevisionId);
     await page.getByLabel('合同编号').fill(contractNumber);
     await page.getByLabel('付款说明').fill('按签署付款计划执行');
     await page.getByLabel('交付条款').fill('按订单约定交付');
@@ -174,7 +202,7 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
     const planStages = page.locator('.payment-plan-stage');
     await expect(planStages).toHaveCount(2);
     await planStages.nth(0).getByLabel('累计目标类型').selectOption('FIXED');
-    await planStages.nth(0).getByLabel('累计目标').fill('40');
+    await planStages.nth(0).getByLabel('累计目标', { exact: true }).fill('40');
     const createPath = '/api/v1/contracts';
     const createWait = writeResponse(page, 'POST', createPath);
     await page.getByRole('button', { name: '创建合同修订', exact: true }).click();
@@ -306,7 +334,7 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
     await signInAsRole(page, 'KT_CREDIT_APPROVER');
     await openRoute(page, 'credit-review');
     await page.getByTestId('kt-credit-set-limit').click();
-    await page.getByLabel('客户').selectOption(flow.customerId);
+    await page.locator('form.entity-form select[name="customerId"]').selectOption(flow.customerId);
     await page.getByLabel('信用额度').fill((Number(flow.quoteTotal) * 2 + 1).toFixed(2));
     await page.getByLabel('币种').selectOption(flow.currency);
     const now = new Date();

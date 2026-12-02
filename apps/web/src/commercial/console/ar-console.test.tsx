@@ -113,6 +113,27 @@ it('posts the legacy JSON bytes, shows a rejected attempt in the form, then relo
   expect(host.textContent).toContain('已过账应收单据 INV-2');
 });
 
+it('posts a selected credit note through the receivables form', async () => {
+  const submit = vi.fn<ArConsolePorts['submit']>().mockResolvedValue(null);
+  const host = await mount(portsFor({ submit }));
+  await click(byId(host, 'kt-ar-create'));
+  await enter(host, 'salesOrderId', order.id);
+  await enter(host, 'documentType', 'CREDIT_NOTE');
+  await enter(host, 'documentNumber', 'CN-1');
+  await enter(host, 'amount', '25.00');
+  await enter(host, 'dueAt', '2026-12-01');
+  await click(find(host, '.detail-drawer button[type="submit"]'));
+  expect(submit).toHaveBeenCalledWith('/api/v1/ar-open-items', {
+    customerId: 'customer-1',
+    salesOrderId: 'order-1',
+    documentNumber: 'CN-1',
+    documentType: 'CREDIT_NOTE',
+    currency: 'CNY',
+    amount: '25.00',
+    dueAt: '2026-12-01T23:59:59.000Z',
+  });
+});
+
 // TD-FIN-003：服务端的超额开票拒绝（409 + 中文）经既有错误通道逐字显示在表单提示区，抽屉保持
 // 打开、不触发写后刷新。表单本身不显示已开票 / 剩余可开票金额，数字只来自这句服务端提示。
 it('shows the server invoice-cap rejection verbatim and keeps the form open without reloading', async () => {

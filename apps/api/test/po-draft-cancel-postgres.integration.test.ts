@@ -435,6 +435,8 @@ describe('TD-PROC-015 cancelling a draft purchase order against real PostgreSQL'
     expect(await columns()).toEqual(before.columns);
     expect(await triggers()).toEqual(before.triggers);
     expect(await triggers()).toEqual([
+      'purchase_order_cancel_mrp_release',
+      'purchase_order_partial_receipt_cancel_guard',
       'purchase_order_update_guard',
       'zz_purchase_order_received_settlement_guard',
     ]);

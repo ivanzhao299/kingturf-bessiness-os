@@ -331,7 +331,7 @@ describe('production-orders fastify bridge track', () => {
     expect(calls).toEqual([
       {
         method: 'findProductionOrder',
-        args: [orderId, scopeContext, { materialRequirements: true }],
+        args: [orderId, scopeContext, { materialRequirements: true, salesOrderAllocations: false }],
       },
     ]);
     const missing = await dispatchFastifyRouteGroup(
@@ -373,7 +373,10 @@ describe('production-orders fastify bridge track', () => {
       read,
     );
     expect(response?.statusCode).toBe(200);
-    expect(calls[0]?.args[2]).toEqual({ materialRequirements: false });
+    expect(calls[0]?.args[2]).toEqual({
+      materialRequirements: false,
+      salesOrderAllocations: false,
+    });
   });
 
   it('GET 详情字段裁剪：未授权聚合键随顶层 allowlist 一并裁掉', async () => {

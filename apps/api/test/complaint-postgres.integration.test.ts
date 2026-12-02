@@ -619,15 +619,18 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
       ).rows[0],
     ).toEqual({ n: 1 });
   });
-  it('submits complaint registration, batch triage and investigation with a stable opaque command key over HTTP', async () => {
+  it('limits investigation state transitions to coordinators while preserving the assigned investigator', async () => {
     const http = await ownedHttpApi({ db, schema });
     try {
-      const user = await http.user(reporter, company);
-      await user.grant(
+      const coordinator = await http.user(reporter, company);
+      await coordinator.grant(
         ['complaint:create', 'complaint:read', 'complaint:triage', 'complaint:assign'],
         ['COMPANY'],
       );
+      const investigatorUser = await http.user(investigator, company);
+      await investigatorUser.grant(['complaint:read', 'ncr:read', 'ncr:manage'], ['COMPANY']);
       const write = async (
+        user: Awaited<ReturnType<typeof http.user>>,
         path: string,
         payload: Record<string, unknown>,
         keyName: 'idempotencyKey' | 'batchKey' = 'idempotencyKey',
@@ -640,7 +643,7 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
         });
         return user.request(path, 'POST', { ...payload, [keyName]: `CMP-${uuid.toUpperCase()}` });
       };
-      const created = await write('/api/v1/complaints', {
+      const created = await write(coordinator, '/api/v1/complaints', {
         complaintNumber: 'CMP-HTTP',
         customerId: customer,
         slaPolicyVersionId: policy,
@@ -656,11 +659,12 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
       expect(created.status).toBe(201);
       const createdRow = (await created.json()) as { id: string; state: string };
       expect(createdRow).toMatchObject({ state: 'REPORTED' });
-      const detail = await user.request(`/api/v1/complaints/${createdRow.id}`);
+      const detail = await coordinator.request(`/api/v1/complaints/${createdRow.id}`);
       expect(detail.status).toBe(200);
       const row = (await detail.json()) as { id: string; version: number; state: string };
       expect(row).toMatchObject({ id: createdRow.id, version: 1, state: 'REPORTED' });
       const assigned = await write(
+        coordinator,
         '/api/v1/complaints/batch-triage',
         {
           items: [
@@ -676,13 +680,55 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
       );
       expect(assigned.status).toBe(200);
       expect(await assigned.json()).toMatchObject({ succeeded: 1 });
-      const updated = await write(`/api/v1/complaints/${row.id}/investigate`, {
+      const afterAssignment = await db.query<{ state: string; assigned_to: string | null }>(
+        'SELECT state,assigned_to FROM customer_complaint_effective_states WHERE tenant_id=$1 AND complaint_id=$2',
+        [company, row.id],
+      );
+      expect(afterAssignment.rows).toEqual([{ state: 'TRIAGED', assigned_to: investigator }]);
+      const investigatorDenied = await investigatorUser.request(
+        `/api/v1/complaints/${row.id}/investigate`,
+        'POST',
+        {
+          expectedVersion: 2,
+          reason: 'The assignee cannot change coordination state without complaint:triage',
+          evidence: { reference: 'E-INVESTIGATOR-DENIED' },
+          idempotencyKey: `CMP-${randomUUID().toUpperCase()}`,
+        },
+      );
+      expect(investigatorDenied.status).toBe(403);
+      expect(await investigatorDenied.json()).toMatchObject({ error: { code: 'forbidden' } });
+      const deniedRequestId = investigatorDenied.headers.get('x-correlation-id');
+      expect(deniedRequestId).toMatch(/^[0-9a-f-]{36}$/iu);
+      const deniedReceipts = await db.query(
+        "SELECT id FROM audit_events WHERE action='complaint.investigating' AND target_id=$1 AND correlation_id=$2 AND outcome='SUCCESS'",
+        [row.id, deniedRequestId],
+      );
+      expect(deniedReceipts.rows).toEqual([]);
+      const unchanged = await db.query<{ state: string; assigned_to: string | null }>(
+        'SELECT state,assigned_to FROM customer_complaint_effective_states WHERE tenant_id=$1 AND complaint_id=$2',
+        [company, row.id],
+      );
+      expect(unchanged.rows).toEqual([{ state: 'TRIAGED', assigned_to: investigator }]);
+      const updated = await write(coordinator, `/api/v1/complaints/${row.id}/investigate`, {
         expectedVersion: 2,
-        reason: 'Investigation started',
-        evidence: { reference: 'E-INVESTIGATE' },
+        reason:
+          'Coordinator follows up the assigned investigator and starts the investigation phase',
+        evidence: { reference: 'E-COORDINATOR-INVESTIGATION-START' },
       });
       expect(updated.status).toBe(201);
       expect(await updated.json()).toMatchObject({ state: 'INVESTIGATING', version: 3 });
+      const coordinatorRequestId = updated.headers.get('x-correlation-id');
+      expect(coordinatorRequestId).toMatch(/^[0-9a-f-]{36}$/iu);
+      const coordinatorReceipt = await db.query<{ id: string }>(
+        "SELECT id FROM audit_events WHERE action='complaint.investigating' AND target_id=$1 AND correlation_id=$2 AND outcome='SUCCESS'",
+        [row.id, coordinatorRequestId],
+      );
+      expect(coordinatorReceipt.rows).toHaveLength(1);
+      const finalState = await db.query<{ state: string; assigned_to: string | null }>(
+        'SELECT state,assigned_to FROM customer_complaint_effective_states WHERE tenant_id=$1 AND complaint_id=$2',
+        [company, row.id],
+      );
+      expect(finalState.rows).toEqual([{ state: 'INVESTIGATING', assigned_to: investigator }]);
     } finally {
       await http.close();
     }

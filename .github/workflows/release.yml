@@ -127,6 +127,9 @@ jobs:
     needs: [validate, build]
     runs-on: ubuntu-latest
     timeout-minutes: 60 # Includes exact candidate-image migration and outage/recovery rehearsals.
+    outputs:
+      candidate_rehearsal_sha256: ${{ steps.bind_candidate.outputs.report_sha256 }}
+      candidate_recovery_sha: ${{ steps.bind_candidate.outputs.recovery_sha }}
     permissions:
       contents: read
       packages: read
@@ -171,6 +174,13 @@ jobs:
           node-version: 24.13.0 # A3-P3-11 (A-F1): pin across workflows
           cache: pnpm
       - run: pnpm ci:local
+      - name: Pull the Playwright runner image selected by the locked test package
+        run: |
+          set -euo pipefail
+          image="$(node --input-type=module -e 'import { resolveImage } from "./scripts/e2e-local/stack.mjs"; console.log(resolveImage())')"
+          [[ "$image" =~ ^mcr\.microsoft\.com/playwright:v[0-9.]+-noble$ ]]
+          docker pull "$image"
+          docker image inspect "$image" --format '{{.Id}}' | grep -Eq '^sha256:[a-f0-9]{64}$'
 
       - name: Checkout immutable release control
         uses: actions/checkout@v6
@@ -255,6 +265,7 @@ jobs:
             --require-compatible-recovery \
             --output "$RUNNER_TEMP/recovery-bundle"
       - name: Bind migration, runtime, and compatible R evidence to this B/R/C candidate run
+        id: bind_candidate
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
           PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
@@ -268,6 +279,13 @@ jobs:
             --run-id "$GITHUB_RUN_ID" --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
             --api-image-id "$API_IMAGE_ID" --prefix-sha "$PREFIX_SHA" \
             --output "$RUNNER_TEMP/release-rehearsals/release-binding.json"
+          python3 - "$RUNNER_TEMP/release-rehearsals/release-binding.json" >> "$GITHUB_OUTPUT" <<'PYTHON'
+          import hashlib,json,pathlib,sys
+          path=pathlib.Path(sys.argv[1])
+          report=json.loads(path.read_bytes())
+          print('report_sha256='+hashlib.sha256(path.read_bytes()).hexdigest())
+          print('recovery_sha='+report['recovery']['releaseSha'])
+          PYTHON
           python3 - "$RUNNER_TEMP/release-rehearsals/release-binding.json" >> "$GITHUB_STEP_SUMMARY" <<'PYTHON'
           import json,pathlib,sys
           report=json.loads(pathlib.Path(sys.argv[1]).read_bytes())
@@ -361,6 +379,13 @@ jobs:
           node-version: 24.13.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Pull the Playwright runner image selected by the locked test package
+        run: |
+          set -euo pipefail
+          image="$(node --input-type=module -e 'import { resolveImage } from "./scripts/e2e-local/stack.mjs"; console.log(resolveImage())')"
+          [[ "$image" =~ ^mcr\.microsoft\.com/playwright:v[0-9.]+-noble$ ]]
+          docker pull "$image"
+          docker image inspect "$image" --format '{{.Id}}' | grep -Eq '^sha256:[a-f0-9]{64}$'
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
@@ -720,6 +745,10 @@ jobs:
         with:
           name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/verified-m4
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-candidate-rehearsals
       - name: Write the release receipt bound to the verified M4 report
         env:
           RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
@@ -728,6 +757,8 @@ jobs:
           WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
           MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
           M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
+          CANDIDATE_REHEARSAL_SHA256: ${{ needs.verify.outputs.candidate_rehearsal_sha256 }}
+          CANDIDATE_RECOVERY_SHA: ${{ needs.verify.outputs.candidate_recovery_sha }}
           MIGRATION_SUMMARY: ${{ needs.deploy.outputs.migration_summary }}
         run: |
           python3 - <<'PYTHON'
@@ -744,7 +775,16 @@ jobs:
           expected={'commitSha':os.environ['RELEASE_SHA'],'runId':os.environ['MVP_JOURNEY_RUN_ID'],'apiDigest':os.environ['API_DIGEST'],'webDigest':os.environ['WEB_DIGEST']}
           assert report.get('candidate')==dict(expected,manifestSha256=report.get('candidate',{}).get('manifestSha256')), 'M4 report candidate identity mismatch in post receipt'
           assert report.get('suiteId')=='mvp-full' and len(report.get('journeys',[]))==14, 'M4 report is not the complete 14-case suite'
-          receipt={'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'workflowRunId':expected['runId'],'candidate':report['candidate'],'m4ReportSha256':report_sha256,'m4JourneyViewports':14,'migrationSummary':os.environ['MIGRATION_SUMMARY'],'deploymentEvidenceArtifact':'application-recovery-evidence'}
+          rehearsal_path=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-candidate-rehearsals/release-binding.json'
+          rehearsal_bytes=rehearsal_path.read_bytes()
+          rehearsal_sha256=hashlib.sha256(rehearsal_bytes).hexdigest()
+          assert rehearsal_sha256==os.environ['CANDIDATE_REHEARSAL_SHA256'], 'candidate rehearsal report SHA-256 mismatch'
+          rehearsal=json.loads(rehearsal_bytes)
+          assert rehearsal.get('verdict')=='PASS' and rehearsal.get('kind')=='isolated_release_candidate_rehearsals_v1', 'candidate rehearsal report failed'
+          assert rehearsal.get('controlSha')==os.environ['RELEASE_CONTROL_SHA'] and rehearsal.get('candidateSha')==os.environ['RELEASE_SHA'], 'candidate rehearsal B/C identity mismatch'
+          assert rehearsal.get('workflowRunId')==expected['runId'] and rehearsal.get('apiDigest')==os.environ['API_DIGEST'] and rehearsal.get('webDigest')==os.environ['WEB_DIGEST'], 'candidate rehearsal run/OCI identity mismatch'
+          assert rehearsal.get('recovery',{}).get('releaseSha')==os.environ['CANDIDATE_RECOVERY_SHA'], 'compatible R identity mismatch'
+          receipt={'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'workflowRunId':expected['runId'],'candidate':report['candidate'],'candidateRehearsalSha256':rehearsal_sha256,'compatibleRecoverySha':rehearsal['recovery']['releaseSha'],'migrationPrefix':rehearsal['migrationPrefix'],'runtimeRehearsal':rehearsal['runtime'],'m4ReportSha256':report_sha256,'m4JourneyViewports':14,'migrationSummary':os.environ['MIGRATION_SUMMARY'],'deploymentEvidenceArtifact':'application-recovery-evidence'}
           pathlib.Path('evidence/release-receipt.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
           PYTHON
       - name: Retain bound release receipt
@@ -761,6 +801,7 @@ jobs:
           WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
           MIGRATION_SUMMARY: ${{ needs.deploy.outputs.migration_summary }}
           M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
+          CANDIDATE_REHEARSAL_SHA256: ${{ needs.verify.outputs.candidate_rehearsal_sha256 }}
         # printf (not an unquoted heredoc): markdown backticks around the values
         # would otherwise be executed as command substitution by the shell.
         run: |
@@ -770,6 +811,7 @@ jobs:
             printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
             printf -- '- Migration: %s\n' "$MIGRATION_SUMMARY"
             printf -- '- Verified M4 report SHA-256: `%s` (14 cases, same workflow run)\n' "$M4_REPORT_SHA256"
+            printf -- '- Candidate migration/runtime report SHA-256: `%s` (B/R/C-bound)\n' "$CANDIDATE_REHEARSAL_SHA256"
             printf -- '- Release receipt: `release-verification-receipt-%s-%s` artifact\n' "$RELEASE_SHA" "$GITHUB_RUN_ID"
             printf -- '- Deployment evidence: application-recovery-evidence artifact (deployment.json / postcheck.json / runtime.json)\n'
           } >> "$GITHUB_STEP_SUMMARY"

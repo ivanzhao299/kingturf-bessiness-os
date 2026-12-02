@@ -158,6 +158,22 @@ class CompatibleRecoveryEvidenceTest(unittest.TestCase):
                     self.check()
                 self.binding[key] = original
 
+    def test_recovery_sha_must_differ_from_candidate_and_legacy(self):
+        original_r = self.binding['recovery_release_sha']
+        original_l = self.binding['legacy_business_sha']
+        # B and R cannot be the same build, even when L remains distinct.
+        self.binding['recovery_release_sha'] = self.plan['release_sha']
+        with self.assertRaisesRegex(RuntimeError, 'must differ from failed candidate B'):
+            ro.check_approval(self.approval, self.plan, self.now)
+
+        # The existing L != R guard remains independently enforced.
+        self.binding['recovery_release_sha'] = original_r
+        self.binding['legacy_business_sha'] = original_r
+        with self.assertRaisesRegex(RuntimeError, 'distinct R'):
+            ro.check_approval(self.approval, self.plan, self.now)
+        self.binding['recovery_release_sha'] = original_r
+        self.binding['legacy_business_sha'] = original_l
+
     def test_raw_recovery_bundle_tamper_is_rejected(self):
         with self.bundle.open('ab') as stream:
             stream.write(b'tampered')

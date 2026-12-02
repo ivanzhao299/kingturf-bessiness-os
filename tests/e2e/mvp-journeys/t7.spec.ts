@@ -10,6 +10,7 @@ import {
   runT7ReadQueuedReceipt,
 } from './helpers/t7-platform';
 import { runT7ComplaintQualitySteps } from './helpers/t7-quality';
+import { runT7DirectoryPagination } from './helpers/t7-directory-pagination';
 
 async function executeT7(journey: JourneyRunContext): Promise<void> {
   const quote = await runT7QuoteApproval(journey);
@@ -21,6 +22,7 @@ async function executeT7(journey: JourneyRunContext): Promise<void> {
   await runT7ArchiveDocument(journey, queued.documentId);
   await runT7ComplaintQualitySteps(journey, quote);
   await runT7DirectorySearchPage(journey);
+  await runT7DirectoryPagination(journey);
   await runT7AuthorizationRevoke(journey, queued.documentId);
   await runT7Logout(journey);
 }

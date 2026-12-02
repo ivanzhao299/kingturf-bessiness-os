@@ -160,6 +160,7 @@ def check_approval(evidence, plan, now):
         for key in ('legacy_business_sha', 'recovery_release_sha', 'recovery_main_sha'):
             require(isinstance(binding[key], str) and re.fullmatch(r'[0-9a-f]{40}', binding[key]), 'GATE_FAILED:release_approval: recovery source SHA malformed')
         require(binding['legacy_business_sha'] != binding['recovery_release_sha'], 'GATE_FAILED:release_approval: compatible recovery must identify a distinct R')
+        require(binding['recovery_release_sha'] != plan['release_sha'], 'GATE_FAILED:release_approval: recovery R must differ from failed candidate B')
         for key in ('api_digest', 'web_digest'):
             require(isinstance(binding[key], str) and re.fullmatch(r'sha256:[0-9a-f]{64}', binding[key]), 'GATE_FAILED:release_approval: recovery image digest malformed')
         for key in ('target_manifest_sha256', 'recovery_bundle_sha256', 'report_sha256'):

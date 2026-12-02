@@ -47,6 +47,7 @@ function fixtureFor(viewportId: string): Fixture {
   if (!fixture) throw new Error(`T7 quality fixture ${viewportId} is missing`);
   for (const [key, value] of Object.entries(fixture))
     if (key.endsWith('EmployeeId')) expect(value, `T7 fixture ${key}`).toMatch(uuidPattern);
+  expect(fixture.complaintCoordinatorEmployeeId).not.toBe(fixture.qualityInvestigatorEmployeeId);
   return fixture;
 }
 
@@ -280,7 +281,8 @@ export async function runT7ComplaintQualitySteps(
       ],
     );
 
-    await signInAsRole(page, 'KT_COMPLAINT_COORDINATOR');
+    const coordinator = await signInAsRole(page, 'KT_COMPLAINT_COORDINATOR');
+    expect(coordinator.employeeId).toBe(fixture.complaintCoordinatorEmployeeId);
     await openComplaints(page);
     const reportedRow = await searchComplaint(page, complaintNumber);
     await reportedRow.getByLabel(`选择投诉 ${complaintNumber}`).check();
@@ -327,13 +329,14 @@ export async function runT7ComplaintQualitySteps(
       ],
     );
 
-    await signInAsRole(page, 'KT_COMPLAINT_COORDINATOR');
+    const followUpCoordinator = await signInAsRole(page, 'KT_COMPLAINT_COORDINATOR');
+    expect(followUpCoordinator.employeeId).toBe(fixture.complaintCoordinatorEmployeeId);
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '开始调查', exact: true }).click();
     await page
       .getByLabel('处理说明', { exact: true })
-      .fill('质量调查员已接单，开始核查同批次生产和检验记录。');
+      .fill('协调员确认已分派调查负责人并开始跟进。');
     await page.getByLabel('证据编号', { exact: true }).fill(`T7-INV-${run}-${viewport.id}`);
     const investigated = await submitVisibleForm(
       page,
@@ -348,6 +351,15 @@ export async function runT7ComplaintQualitySteps(
       complaintId,
       investigateRequestId,
     );
+    const investigationState = await database.query<{ state: string; assigned_to: string }>(
+      `SELECT s.state,s.assigned_to
+       FROM customer_complaint_effective_states s
+       WHERE s.tenant_id=$1 AND s.complaint_id=$2`,
+      [fixture.companyId, complaintId],
+    );
+    expect(investigationState.rows).toEqual([
+      { state: 'INVESTIGATING', assigned_to: fixture.qualityInvestigatorEmployeeId },
+    ]);
     recordStep(
       'quality.investigate-complaint',
       [
@@ -365,10 +377,21 @@ export async function runT7ComplaintQualitySteps(
           'INVESTIGATING',
           String(object(await investigated.json()).state),
         ),
+        assertion(
+          'assigned_investigator_remains_responsible',
+          fixture.qualityInvestigatorEmployeeId,
+          investigationState.rows[0]?.assigned_to ?? '',
+        ),
+        assertion(
+          'coordinator_and_assignee_are_distinct',
+          true,
+          followUpCoordinator.employeeId !== investigationState.rows[0]?.assigned_to,
+        ),
       ],
     );
 
-    await signInAsRole(page, 'KT_QUALITY_INVESTIGATOR');
+    const investigatorSession = await signInAsRole(page, 'KT_QUALITY_INVESTIGATOR');
+    expect(investigatorSession.employeeId).toBe(fixture.qualityInvestigatorEmployeeId);
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '开立不合格报告', exact: true }).click();

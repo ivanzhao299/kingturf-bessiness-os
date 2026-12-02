@@ -437,7 +437,7 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
     }
   });
 
-  it('a partially received order cannot close before line quantities are settled, but can still be cancelled', async () => {
+  it('a partially received order cannot close before line quantities are settled or be cancelled', async () => {
     const { db } = state();
     const received = await newOrder('PO-TO-RECEIVED');
     const cancelled = await newOrder('PO-TO-CANCELLED');
@@ -458,11 +458,13 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
     const rest = await receive(received, 'GR-TO-RECEIVED-REST', '6');
     expect(rest.statusCode).toBe(201);
     expect(await statusOf(received.id)).toBe('RECEIVED');
-    expect(
-      (await db.query("UPDATE purchase_orders SET status='CANCELLED' WHERE id=$1", [cancelled.id]))
-        .rowCount,
-    ).toBe(1);
-    expect(await statusOf(cancelled.id)).toBe('CANCELLED');
+    await expect(
+      db.query("UPDATE purchase_orders SET status='CANCELLED' WHERE id=$1", [cancelled.id]),
+    ).rejects.toMatchObject({
+      code: 'P0001',
+      message: 'partially received purchase orders cannot be cancelled',
+    });
+    expect(await statusOf(cancelled.id)).toBe('PARTIALLY_RECEIVED');
   });
 
   it('over-receiving after a second partial delivery is refused and leaves nothing behind; the exact remainder then closes the order', async () => {
@@ -665,6 +667,8 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
       )
     ).rows.map((row) => row.tgname);
     expect(triggersBefore).toEqual([
+      'purchase_order_cancel_mrp_release',
+      'purchase_order_partial_receipt_cancel_guard',
       'purchase_order_update_guard',
       'zz_purchase_order_received_settlement_guard',
     ]);

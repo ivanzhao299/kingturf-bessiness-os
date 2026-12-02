@@ -431,7 +431,9 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
       if (key !== 'calculations' && key !== 'proposals')
         expect(detail?.[key], `root key ${key}`).toEqual(through(run[key]));
     expect(detail?.calculations).toEqual(through(run.calculations));
-    expect(detail?.proposals).toEqual(through(run.proposals));
+    expect(detail?.proposals).toEqual(
+      rows(through(run.proposals)).map((proposal) => ({ ...proposal, salesOrderAllocations: [] })),
+    );
     expect(Object.keys(detail ?? {}).sort()).toEqual(
       [
         ...Object.keys(run),
@@ -618,13 +620,16 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
     });
     expect(withoutOverride.items).toHaveLength(1);
     expect(withoutOverride.items[0]?.id).not.toBe(proposal.id);
+    const proposalQuantity = proposal.quantity;
+    if (typeof proposalQuantity !== 'number' && typeof proposalQuantity !== 'string')
+      throw new Error('Proposal quantity missing');
     const order = await production.create(
       {
         orderNumber: 'WO-MRP-1',
         itemVersionId: identifier(finishedGood),
         routingVersionId: identifier(routing),
         mrpProposalId: identifier(proposal),
-        plannedQuantity: '10',
+        plannedQuantity: String(proposalQuantity),
         plannedStartAt: '2026-02-01',
         plannedDueAt: '2026-02-05',
         sourceReference: 'MRP-RUN-B-PRODUCTION',
@@ -649,7 +654,7 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
         orderId: identifier(order),
         orderNumber: 'WO-MRP-1',
         state: 'RELEASED',
-        plannedQuantity: 10,
+        plannedQuantity: Number(proposalQuantity),
         plannedStartAt: '2026-02-01',
         plannedDueAt: '2026-02-05',
       },

@@ -835,7 +835,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
     def test_inputs_permissions_job_graph_and_production_approval_lock_stay_fixed(self):
         contracts = {
             'release-images.yml': ('5e0b2f229fee0c57c2cbab75adb7b04bcd384dd6c218119ec08a831ad6609bc7', [('publish', None)]),
-            'release.yml': ('774e121d4dd05c8f9a4939040e6729e24e37d4165c6127f65f9453b93e4d3e93', [('validate', None), ('build', 'validate'), ('verify', '[validate, build]'), ('deploy', '[validate, build, verify]'), ('post', '[validate, build, verify, deploy]')]),
+            'release.yml': ('774e121d4dd05c8f9a4939040e6729e24e37d4165c6127f65f9453b93e4d3e93', [('validate', None), ('build', 'validate'), ('verify', '[validate, build]'), ('m4-viewport', '[validate, build]'), ('m4-report', '[validate, build, verify, m4-viewport]'), ('deploy', '[validate, build, verify, m4-viewport, m4-report]'), ('post', '[validate, build, verify, m4-report, deploy]')]),
             'recover-application-images.yml': ('d9964a1daf3c8ee14644f13b8aa239f7716f2a47598af21c2eee0cceeb3cbd7c', [('validate', None), ('verify', 'validate'), ('deploy', '[validate, verify]')]),
             'release-rollback.yml': ('08194512bbc712db0e3ca8e26b2db5875bdb8e7bd231288c345b76a0c8b2aee0', [('validate', None), ('restore', 'validate'), ('deploy', '[validate, restore]')]),
         }
@@ -843,7 +843,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
             with self.subTest(workflow=name):
                 text = (ROOT/'.github/workflows'/name).read_text()
                 self.assertEqual(raw_hash(text.split('\njobs:', 1)[0].encode()), prefix)
-                sections = re.split(r'^  ([a-z_-]+):\n', text.split('\njobs:', 1)[1], flags=re.M)
+                sections = re.split(r'^  ([a-z0-9_-]+):\n', text.split('\njobs:', 1)[1], flags=re.M)
                 self.assertEqual(sections[1::2], [job for job, _ in graph])
                 for (job, needs), body in zip(graph, sections[2::2]):
                     match = re.search(r'^    needs: (.+)$', body, re.M)
@@ -874,12 +874,25 @@ class RecoveryWorkflowContract(unittest.TestCase):
         self.assertLess(release.index('Stage control and candidate migrations'), release.index('Stage approved recovery material'))
         self.assertLess(release.index('Stage approved recovery material'), release.index('Apply approved migrations'))
         self.assertIn('--require-compatible-recovery', release)
-        self.assertIn('MVP_JOURNEY_VIEWPORT: desktop', release)
-        self.assertIn('MVP_JOURNEY_VIEWPORT: mobile', release)
-        self.assertIn('Aggregate and verify both M4 viewport reports', release)
-        self.assertLess(release.index('Aggregate and verify both M4 viewport reports'),
-                        release.index('Prepare explicitly approved compatible recovery material'))
-        self.assertIn("needs: [validate, build, verify]", release.split('  deploy:', 1)[1])
+        for block_start, block_end, install_marker in (
+            ('  verify:', '  m4-viewport:', 'pnpm ci:local'),
+            ('  m4-viewport:', '  m4-report:', 'pnpm install --frozen-lockfile'),
+        ):
+            block = release.split(block_start, 1)[1].split(block_end, 1)[0]
+            install = block.index(install_marker)
+            resolve_image = block.index('console.log(resolveImage())')
+            pull = block.index('docker pull "$image"')
+            browser_run = block.index('run: pnpm journey:candidate-images')
+            self.assertLess(install, resolve_image)
+            self.assertLess(resolve_image, pull)
+            self.assertLess(pull, browser_run)
+            self.assertIn('docker image inspect "$image"', block)
+        self.assertIn('viewport: [desktop, mobile]', release)
+        self.assertIn('MVP_JOURNEY_VIEWPORT: ${{ matrix.viewport }}', release)
+        self.assertIn('Aggregate and verify exactly 14 M4 journey viewports', release)
+        self.assertIn("needs: [validate, build, verify, m4-viewport, m4-report]", release.split('  deploy:', 1)[1])
+        report_job = release.split('  m4-report:', 1)[1].split('\n  deploy:', 1)[0]
+        self.assertIn('needs: [validate, build, verify, m4-viewport]', report_job)
         readonly = release.split('      - name: Plan (read-only)', 1)[1].split('      - name: Stage control', 1)[0]
         self.assertNotIn('recovery_material', readonly)
         self.assertNotIn('rsync', readonly)

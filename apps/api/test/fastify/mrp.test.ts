@@ -534,7 +534,7 @@ describe('mrp fastify bridge track: run detail', () => {
       inventory: false,
       receipts: false,
       executions: false,
-      purchaseOrders: false,
+      purchaseOrders: true,
     });
     calls.length = 0;
     const partial = await dispatchFastifyRouteGroup(

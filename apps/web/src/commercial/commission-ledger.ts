@@ -15,6 +15,7 @@ export function createCommissionCard(
     ? commission.ledger.map((item) => recordValue(item))
     : [];
   const card = el('article', 'qtc-card commission-card');
+  card.setAttribute('data-testid', 'kt-commission-card');
   card.append(
     el(
       'p',
@@ -63,6 +64,7 @@ export function createCommissionCard(
       action === 'pay' || action === 'release' ? 'primary' : 'secondary',
       label,
     );
+    button.setAttribute('data-testid', `kt-commission-${action}`);
     button.addEventListener('click', () => {
       openForm(
         workspace,

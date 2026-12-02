@@ -378,7 +378,7 @@ describe('technical solution inline write contracts', () => {
       await f.dispatch(`/api/v1/opportunities/${ctrId}/quote-preparation-ctrs`, null, {
         method: 'GET',
       }),
-    ).toEqual(error(403, 'forbidden', 'The required capability is not granted'));
+    ).toEqual(denied);
     expect(f.repository.listQuotePreparationCtrs).not.toHaveBeenCalled();
   });
   it.each(operations)(

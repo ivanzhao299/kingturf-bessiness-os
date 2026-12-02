@@ -431,12 +431,13 @@ describe('JTF-P1-E01..E04 PostgreSQL acceptance', () => {
       expectedCloseDate: '2027-06-30',
       reason: 'Qualified sales lead converted to its primary opportunity',
     };
+    const conversionCorrelationIds = [randomUUID(), randomUUID()] as const;
     const attempts = await Promise.allSettled([
       crm.convertLead(
         qualified.id,
         input,
         actor,
-        'lead-convert-a',
+        conversionCorrelationIds[0],
         'convert-once-a',
         ['COMPANY'],
         [],
@@ -445,7 +446,7 @@ describe('JTF-P1-E01..E04 PostgreSQL acceptance', () => {
         qualified.id,
         input,
         actor,
-        'lead-convert-b',
+        conversionCorrelationIds[1],
         'convert-once-b',
         ['COMPANY'],
         [],
@@ -455,19 +456,30 @@ describe('JTF-P1-E01..E04 PostgreSQL acceptance', () => {
       (result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof crm.convertLead>>> =>
         result.status === 'fulfilled',
     );
-    expect(successes).toHaveLength(1);
+    expect(
+      successes,
+      attempts
+        .map((result) =>
+          result.status === 'fulfilled'
+            ? 'fulfilled'
+            : result.reason instanceof Error
+              ? result.reason.message
+              : typeof result.reason,
+        )
+        .join('; '),
+    ).toHaveLength(1);
     expect(attempts.filter((result) => result.status === 'rejected')).toHaveLength(1);
     const winner = attempts.findIndex((result) => result.status === 'fulfilled');
     const converted = successes[0]?.value;
     if (!converted) throw new Error('Concurrent lead conversion did not return a receipt');
-    const successfulCorrelationId = winner === 0 ? 'lead-convert-a' : 'lead-convert-b';
+    const successfulCorrelationId = conversionCorrelationIds[winner];
     const successfulIdempotencyKey = winner === 0 ? 'convert-once-a' : 'convert-once-b';
     const replayed = await Promise.all([
       crm.convertLead(
         qualified.id,
         input,
         actor,
-        'lead-convert-replay-a',
+        randomUUID(),
         successfulIdempotencyKey,
         ['COMPANY'],
         [],
@@ -476,7 +488,7 @@ describe('JTF-P1-E01..E04 PostgreSQL acceptance', () => {
         qualified.id,
         input,
         actor,
-        'lead-convert-replay-b',
+        randomUUID(),
         successfulIdempotencyKey,
         ['COMPANY'],
         [],

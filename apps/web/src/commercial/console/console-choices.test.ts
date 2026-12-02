@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CreditContractViewContext } from '../credit-contract-view-ports';
 import type { OperationsViewContext } from '../operations-view-ports';
 import { appendCreditConsole, appendLeadConsole } from '../console-entry';
+import { appendContractView } from '../contract-view';
+import { openContractPaymentPlanForm } from '../payment-plan-form';
 import { CrmController } from '../../crm/controller';
 import type { CrmApi, Employee } from '../../crm/types';
 import { CommercialController } from '../store/controller';
@@ -23,6 +25,7 @@ import type { SupplierConsolePorts } from './supplier-ports';
 import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
 
 vi.mock('./mount', () => ({ mountCommercialConsole: vi.fn() }));
+vi.mock('../payment-plan-form', () => ({ openContractPaymentPlanForm: vi.fn() }));
 
 type Row = Record<string, unknown>;
 type Views = Map<string, readonly Row[]>;
@@ -314,6 +317,50 @@ describe('宿主的表单选项随视图更新（TD-WF-007）', () => {
     };
     views.set(quotes, [issued, { ...issued, id: 'qr-2', status: 'DRAFT', issuedSnapshotId: null }]);
     expect(ports.issuedQuotes).toEqual([issued]);
+  });
+
+  it('合同岗位只读报价客户投影即可建合同，不依赖机会台账权限', () => {
+    const views: Views = new Map([
+      [
+        '/api/v1/quotes',
+        [
+          {
+            id: 'revision-1',
+            quoteNumber: 'Q-ISSUED',
+            status: 'ISSUED',
+            issuedSnapshotId: 'snapshot-1',
+            opportunityId: 'opportunity-1',
+            customerId: 'customer-1',
+            currency: 'CNY',
+            total: '1200.00',
+          },
+        ],
+      ],
+      ['/api/v1/contracts', []],
+    ]);
+    const { context, workspace } = contextFor(views);
+    // Contract specialist intentionally has no opportunity:read projection.
+    const contractContext = {
+      ...context,
+      controller: { ...context.controller, opportunities: [] },
+      permissions: new Set(['contract:revise']),
+    } as unknown as CreditContractViewContext;
+    appendContractView(contractContext);
+    const create = workspace.querySelector('button') as unknown as TestElement;
+    expect(create.textContent).toContain('新建合同');
+    create.click();
+    expect(openContractPaymentPlanForm).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(openContractPaymentPlanForm).mock.calls[0]?.[1]).toEqual([
+      {
+        quoteRevisionId: 'revision-1',
+        quoteSnapshotId: 'snapshot-1',
+        quoteNumber: 'Q-ISSUED',
+        customerId: 'customer-1',
+        opportunityId: 'opportunity-1',
+        currency: 'CNY',
+        total: '1200.00',
+      },
+    ]);
   });
 
   // WFC-1（写流程冒烟 WS-P2-04 的残余）：客户与员工清单的权威来源是 CRM 控制器，它在新建客户与每次

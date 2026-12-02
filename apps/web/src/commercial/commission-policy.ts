@@ -10,6 +10,7 @@ export function appendCommissionHeading(
   const { workspace, status, controller, permissions } = context;
   if (permissions.has('commission-policy:manage')) {
     const createPolicy = el('button', 'secondary', '新建佣金政策');
+    createPolicy.setAttribute('data-testid', 'kt-commission-policy-create');
     createPolicy.addEventListener('click', () => {
       openForm(
         workspace,

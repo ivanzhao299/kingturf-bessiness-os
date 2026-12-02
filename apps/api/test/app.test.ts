@@ -307,13 +307,13 @@ function dependencies(authContext: AuthorizationContext | null) {
     createOutput: productionOutput,
   } as unknown as PostgresProductionRepository;
   const shipmentList = vi.fn(() => Promise.resolve([{ id: targetId, state: 'READY' }]));
-  const shipmentRequest = vi.fn(() => Promise.resolve({ id: targetId, state: 'READY' }));
+  const shipmentRequestForRoll = vi.fn(() => Promise.resolve({ id: targetId, state: 'READY' }));
   const shipmentTransition = vi.fn(() => Promise.resolve({ id: targetId, state: 'RELEASED' }));
   const shipmentDispatch = vi.fn(() => Promise.resolve({ id: targetId, state: 'DISPATCHED' }));
   const shipmentTrack = vi.fn(() => Promise.resolve({ id: targetId, state: 'DELIVERED' }));
   const shipments = {
     list: shipmentList,
-    request: shipmentRequest,
+    requestForRoll: shipmentRequestForRoll,
     transition: shipmentTransition,
     dispatch: shipmentDispatch,
     track: shipmentTrack,
@@ -429,7 +429,7 @@ function dependencies(authContext: AuthorizationContext | null) {
     collections,
     complaints,
     shipmentList,
-    shipmentRequest,
+    shipmentRequestForRoll,
     shipmentTransition,
     shipmentDispatch,
     shipmentTrack,
@@ -1863,11 +1863,8 @@ describe('authorization management API', () => {
       (
         await dispatch(deps, 'POST', '/api/v1/shipment-releases', {
           requestNumber: 'SR-1',
-          salesOrderId: targetId,
-          productionOrderId: organizationId,
-          finishedLotId: employeeId,
-          requestedQuantity: '100',
-          requiredPaymentAmount: '5000',
+          salesOrderLineId: employeeId,
+          productionRollId: targetId,
           reason: 'Customer delivery',
           idempotencyKey: 'SR-1',
         })
@@ -1918,8 +1915,12 @@ describe('authorization management API', () => {
         })
       ).statusCode,
     ).toBe(201);
-    expect(deps.shipmentRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ requestNumber: 'SR-1' }),
+    expect(deps.shipmentRequestForRoll).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestNumber: 'SR-1',
+        salesOrderLineId: employeeId,
+        productionRollId: targetId,
+      }),
       expect.objectContaining({ scopes: ['COMPANY'] }),
       expect.any(String),
     );

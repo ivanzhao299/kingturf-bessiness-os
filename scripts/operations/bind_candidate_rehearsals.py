@@ -130,6 +130,8 @@ def bind(args: argparse.Namespace) -> dict:
             or not SHA.fullmatch(str(recovery_binding.get('recovery_main_sha', '')))
             or not DIGEST.fullmatch(str(recovery_binding.get('api_digest', '')))
             or not DIGEST.fullmatch(str(recovery_binding.get('web_digest', '')))
+            or (recovery_binding.get('api_digest') == args.api_digest
+                and recovery_binding.get('web_digest') == args.web_digest)
             or recovery_descriptor.get('kind') != 'compatible_application_recovery_v1'
             or recovery_source.get('artifact_name') != 'compatible-recovery-material-' + recovery_sha
             or recovery_source.get('kind') != 'compatible_recovery_transport_source_v1'
@@ -232,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         args.output.write_text(json.dumps(report, sort_keys=True, indent=2) + '\n')
         print('candidate migration-prefix and runtime recovery evidence bound: PASS')
         return 0
-    except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, json.JSONDecodeError) as error:
         print(f'candidate_rehearsal_binding_failed: {error}', file=sys.stderr)
         return 1
 

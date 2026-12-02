@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Database, migrate } from '@kingturf/database';
 import { PostgresManufacturingRepository } from '../src/manufacturing-repositories.js';
+import { PostgresProductionRepository } from '../src/production-repositories.js';
 import { ownedHttpApi } from './fixtures/owned-http-api.js';
 
 // TD-OPS-006 / TD-OPS-007（2026-11-26 项目所有者裁定）：质量与投诉写路径对「留空」与「过短」的处理。
@@ -19,6 +20,17 @@ type User = Awaited<ReturnType<Api['user']>>;
 type Reply = Awaited<ReturnType<User['request']>>;
 const error = async (reply: Reply) =>
   (await reply.json()) as { error: { code: string; message: string; correlationId: unknown } };
+const objectId = (value: unknown) => {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('id' in value) ||
+    typeof value.id !== 'string'
+  ) {
+    throw new Error('Fixture object identifier missing');
+  }
+  return value.id;
+};
 
 describe('TD-OPS-006 and TD-OPS-007 blank and short text over real HTTP on real PostgreSQL', () => {
   const schema = `opsguard_${randomUUID().replaceAll('-', '')}`,
@@ -29,7 +41,12 @@ describe('TD-OPS-006 and TD-OPS-007 blank and short text over real HTTP on real 
     customer = randomUUID(),
     policy = randomUUID();
   let admin: Database, db: Database, http: Api, registrar: User, quality: User;
-  let itemVersionId: string, lotId: string;
+  let itemVersionId: string;
+  let production: PostgresProductionRepository;
+  let productionOrderId: string;
+  let operationReportId: string;
+  let routingVersionId: string;
+  let productionLocationId: string;
 
   const counts = async () => {
     const row = (
@@ -148,14 +165,31 @@ describe('TD-OPS-006 and TD-OPS-007 blank and short text over real HTTP on real 
       publish: true,
     });
   const sampledInspection = async (number: string, planVersionId: string) => {
+    const roll = await production.createOutput(
+      productionOrderId,
+      {
+        operationReportId,
+        itemVersionId,
+        rollNumber: `ROLL-${number}`,
+        lotNumber: `LOT-${number}`,
+        locationId: productionLocationId,
+        quantity: '1',
+        manufacturedAt: '2026-01-01',
+      },
+      {
+        actor: { companyId: company, employeeId: qualityEmployee },
+        scopes: ['COMPANY'],
+        anchors: [],
+      },
+      randomUUID(),
+    );
     const id = await createdId(
       await quality.request('/api/v1/quality-inspections', 'POST', {
         inspectionNumber: number,
         planVersionId,
-        lotId,
+        lotId: roll.lotId,
         sourceType: 'PRODUCTION_ROLL',
-        // 来源业务编号无外键；同一计划与批次开第二张检验单时不能撞唯一键 (source_type, source_id, 计划版本, 批次)。
-        sourceId: randomUUID(),
+        sourceId: roll.id,
         sampleSize: '1',
       }),
     );
@@ -240,14 +274,99 @@ describe('TD-OPS-006 and TD-OPS-007 blank and short text over real HTTP on real 
     );
     if (typeof item.id !== 'string') throw new Error('Fixture item missing');
     itemVersionId = item.id;
-    const lot = (
+    const routingId = randomUUID();
+    routingVersionId = randomUUID();
+    const routingOperationId = randomUUID();
+    productionLocationId = randomUUID();
+    await db.query(
+      "INSERT INTO manufacturing_routings(id,tenant_id,code,name,product_item_id,created_by) SELECT $1,$2,'OPSGUARD-ROUTING','Ops guard routing',item_id,$3 FROM manufacturing_item_versions WHERE tenant_id=$2 AND id=$4",
+      [routingId, company, qualityEmployee, itemVersionId],
+    );
+    await db.query(
+      "INSERT INTO manufacturing_routing_versions(id,tenant_id,routing_id,version,product_item_version_id,status,effective_at,canonical_hash,created_by) VALUES($1,$2,$3,1,$4,'DRAFT',now(),repeat('d',64),$5)",
+      [routingVersionId, company, routingId, itemVersionId, qualityEmployee],
+    );
+    await db.query(
+      "INSERT INTO manufacturing_routing_operations(id,tenant_id,routing_version_id,sequence,operation_code,name,work_center_code,setup_minutes,run_minutes_per_unit,instructions) VALUES($1,$2,$3,1,'INSPECT','Inspect','QA-1',0,1,'{}')",
+      [routingOperationId, company, routingVersionId],
+    );
+    await db.query(
+      "UPDATE manufacturing_routing_versions SET status='PUBLISHED',published_at=now() WHERE tenant_id=$1 AND id=$2",
+      [company, routingVersionId],
+    );
+    await db.query(
+      "INSERT INTO inventory_locations(id,tenant_id,code,name,location_type) VALUES($1,$2,'OPSGUARD-PROD','Ops guard production','PRODUCTION')",
+      [productionLocationId, company],
+    );
+    production = new PostgresProductionRepository(db);
+    const order = await production.create(
+      {
+        orderNumber: 'WO-OPSGUARD-QUALITY',
+        itemVersionId,
+        routingVersionId,
+        plannedQuantity: '100',
+        plannedStartAt: '2026-01-01',
+        plannedDueAt: '2026-01-02',
+        sourceReference: 'OPSGUARD-QUALITY-ROLLS',
+      },
+      {
+        actor: { companyId: company, employeeId: qualityEmployee },
+        scopes: ['COMPANY'],
+        anchors: [],
+      },
+      randomUUID(),
+    );
+    productionOrderId = objectId(order);
+    const productionOperation = (
       await db.query<{ id: string }>(
-        "INSERT INTO inventory_lots(tenant_id,lot_number,item_version_id,quality_status) VALUES($1,'OPSGUARD-LOT',$2,'QUARANTINE') RETURNING id",
-        [company, itemVersionId],
+        'SELECT id FROM production_order_operations WHERE tenant_id=$1 AND production_order_id=$2 ORDER BY sequence LIMIT 1',
+        [company, productionOrderId],
       )
     ).rows[0];
-    if (!lot) throw new Error('Fixture lot missing');
-    lotId = lot.id;
+    if (!productionOperation) throw new Error('Ops guard production operation fixture missing');
+    await production.transition(
+      productionOrderId,
+      'RELEASED',
+      { reason: 'Ops guard test output', evidence: {}, idempotencyKey: 'OPSGUARD-WO-RELEASE' },
+      {
+        actor: { companyId: company, employeeId: qualityEmployee },
+        scopes: ['COMPANY'],
+        anchors: [],
+      },
+      randomUUID(),
+    );
+    await production.transition(
+      productionOrderId,
+      'IN_PROGRESS',
+      { reason: 'Ops guard test execution', evidence: {}, idempotencyKey: 'OPSGUARD-WO-START' },
+      {
+        actor: { companyId: company, employeeId: qualityEmployee },
+        scopes: ['COMPANY'],
+        anchors: [],
+      },
+      randomUUID(),
+    );
+    const report = await production.reportOperation(
+      productionOrderId,
+      {
+        operationId: productionOperation.id,
+        goodQuantity: '100',
+        scrapQuantity: '0',
+        laborMinutes: '0',
+        machineMinutes: '0',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        completedAt: '2026-01-01T01:00:00.000Z',
+        notes: 'Quality note test fixture',
+        idempotencyKey: 'OPSGUARD-WO-REPORT',
+      },
+      {
+        actor: { companyId: company, employeeId: qualityEmployee },
+        scopes: ['COMPANY'],
+        anchors: [],
+      },
+      randomUUID(),
+    );
+    operationReportId = objectId(report);
     http = await ownedHttpApi({ db, schema });
     registrar = await http.user(registrarEmployee, company);
     await registrar.grant(
