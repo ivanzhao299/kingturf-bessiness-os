@@ -203,13 +203,20 @@ export function normalizeEmail(value: string): string {
   return value.trim().toLocaleLowerCase('en-US');
 }
 
-const CONTACT_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const CONTACT_PHONE = /^\+?[0-9]{7,15}$/u;
 const CONTACT_PHONE_INPUT = /^\+?[0-9\s().-]+$/u;
 
 export function normalizeContactEmail(value: string): string {
   const normalized = normalizeEmail(value);
-  if (!CONTACT_EMAIL.test(normalized))
+  const at = normalized.indexOf('@');
+  const dot = normalized.indexOf('.', at + 2);
+  if (
+    at <= 0 ||
+    at !== normalized.lastIndexOf('@') ||
+    dot < 0 ||
+    dot === normalized.length - 1 ||
+    /\s/u.test(normalized)
+  )
     throw new DomainError('invalid_request', 'Contact email is malformed');
   return normalized;
 }

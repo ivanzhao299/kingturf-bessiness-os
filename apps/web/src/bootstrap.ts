@@ -118,6 +118,7 @@ export { createFetchCrmApi } from './shared/crm-http';
 import type { CrmPermission } from './crm/types';
 export type { Customer, Lead, Employee, Customer360, CrmApi, CrmPermission } from './crm/types';
 import { createShellSidebar, createShellOverview } from './crm/shell-frame';
+import { logoutBrowserSession } from './browser-logout';
 import { appendDocumentLibrary } from './shared/document-library';
 import { appendContextualDocuments, keepDocumentsLast } from './shared/contextual-documents';
 import type { CommercialPermission } from './commercial/permissions';
@@ -559,6 +560,7 @@ export function createCrmShell(
   allPermissions: ReadonlySet<string> = controller.permissions,
   profileLabel = '当前账号',
   documents = unavailableDocuments,
+  onLogout?: () => Promise<void>,
 ): HTMLElement {
   const {
     onlineDocumentApi,
@@ -572,6 +574,7 @@ export function createCrmShell(
     roleWorkspaceProfile,
     navIcon,
     bootstrapView,
+    logout: onLogout ?? (() => Promise.reject(new Error('退出服务不可用'))),
   };
   const frame = createShellSidebar(controller, width, allPermissions, framePorts);
   const { shell, aside } = frame;
@@ -718,6 +721,10 @@ export async function mountWorkspace(
     allPermissions,
     profileLabel,
     documents,
+    async () => {
+      await logoutBrowserSession(context);
+      context.owner.pause();
+    },
   );
   const appRoutes = visibleAppRoutes(allPermissions);
   if (commercialController) {

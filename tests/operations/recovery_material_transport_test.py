@@ -38,6 +38,7 @@ def load(name):
 
 tm = load('recovery_material_transport')
 stage = load('stage_recovery_material')
+ot = load('oci_image_transport')
 
 
 def raw_hash(value):
@@ -324,7 +325,7 @@ class RecoveryTransportTest(unittest.TestCase):
         self.assertEqual(raw, tm.git(self.repo, 'show', self.control+':'+self.selection.relative_to(self.repo).as_posix()+'/approval.json'))
         self.assertNotEqual(raw, (alternate/'migration-recovery-approval.json').read_bytes())
 
-    def prepare_shell(self, *, mismatch=False, failure=''):
+    def prepare_shell(self, *, mismatch=False, failure='', extra_migrations=None, release_sha=None):
         """Execute real bash; only Docker/registry I/O uses a synthetic fixture."""
         case = self.root/'prepare shell'
         tools = case/'tools'
@@ -335,6 +336,8 @@ class RecoveryTransportTest(unittest.TestCase):
         (auth/'config.json').chmod(0o600)
         source = case/'source'
         shutil.copytree(self.base/'source/packages/database/migrations', source/'packages/database/migrations')
+        for name, sql in (extra_migrations or {}).items():
+            (source/'packages/database/migrations'/name).write_text(sql)
         docker = tools/'docker'
         docker.write_text('#!'+sys.executable+' -I\n'+r'''
 import json, os
@@ -363,7 +366,7 @@ else:
         log = case/'docker.jsonl'
         out = case/'bundle'
         env = dict(os.environ, PATH=str(tools)+os.pathsep+os.environ['PATH'], DOCKER_CONFIG=str(auth), TEST_DOCKER_LOG=str(log), TEST_DOCKER_FIXTURE=str(self.base/'oci'), TEST_DOCKER_MISMATCH='1' if mismatch else '', TEST_DOCKER_FAILURE=failure)
-        run = subprocess.run(['bash', str(ROOT/'scripts/prepare_release_bundle.sh'), self.recovery, self.images['api']['digest'], self.images['web']['digest'], str(out)], cwd=source, env=env, capture_output=True, text=True, timeout=30)
+        run = subprocess.run(['bash', str(ROOT/'scripts/prepare_release_bundle.sh'), release_sha or self.recovery, self.images['api']['digest'], self.images['web']['digest'], str(out)], cwd=source, env=env, capture_output=True, text=True, timeout=30)
         return run, [json.loads(line) for line in log.read_text().splitlines()], out, auth
 
     def test_prepare_shell_aligns_inspect_and_copy_with_runner_and_private_auth(self):
@@ -387,6 +390,45 @@ else:
         for service in ('api', 'web'):
             self.assertEqual(tm.digest(out/(service+'-tag.json')), self.images[service]['digest'][7:])
             self.assertEqual(tm.file_inventory(out/service), tm.file_inventory(self.base/'oci'/service))
+
+    def test_prepare_shell_83_bundle_and_exact_recovery_plan(self):
+        """The formal bundle and B's approved suffix agree on an 82-row source registry."""
+        sql = {
+            '0082_tenant_setting_publish_receipt.sql': 'SELECT 82;\n',
+            '0083_future_approved.sql': 'SELECT 83;\n',
+        }
+        migrations = self.repo/'packages/database/migrations'
+        for name, content in sql.items():
+            (migrations/name).write_text(content)
+        candidate = commit(self.repo, 'synthetic B with 83 migrations')
+        manifest = tm.tree_manifest(self.repo, candidate)
+        self.assertEqual(len(manifest), 83)
+
+        run, calls, bundle, _ = self.prepare_shell(extra_migrations=sql, release_sha=candidate)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(json.loads((bundle/'migrations.json').read_bytes()), manifest)
+        release = json.loads((bundle/'release.json').read_bytes())
+        self.assertEqual(release['release_sha'], candidate)
+        self.assertEqual(release['migration_manifest_sha256'], tm.digest(bundle/'migrations.json'))
+        self.assertEqual(release['images'], self.images)
+
+        future = '0083_future_approved.sql'
+        plan_file = self.root/'future-plan.json'
+        plan = tm.transport_plan(self.repo, self.repo, candidate, {'approved_suffix': [future]}, plan_file)
+        self.assertEqual(plan['manifest'], manifest)
+        self.assertEqual(plan['classification'], 'MATCHED_PREFIX_PENDING')
+        self.assertEqual(plan['pending'], [{'name': future, 'checksum': manifest[future]}])
+        self.assertEqual(json.loads(plan_file.read_bytes())['pending'], plan['pending'])
+        prefix = [{'name': name, 'checksum': manifest[name]} for name in sorted(manifest)[:-1]]
+        self.assertEqual(len(prefix), 82)
+        gate = tm.module(self.repo, 'production_preflight')
+        self.assertEqual(gate.classify_registry(prefix, manifest), ('MATCHED_PREFIX_PENDING', plan['pending']))
+        with self.assertRaisesRegex(RuntimeError, 'approved migrations must be the exact target suffix'):
+            tm.transport_plan(self.repo, self.repo, candidate, {'approved_suffix': ['0082_tenant_setting_publish_receipt.sql']}, self.root/'wrong-plan.json')
+        prefix[0] = {**prefix[0], 'checksum': '0'*64}
+        with self.assertRaisesRegex(RuntimeError, 'HISTORICAL_CHECKSUM_DRIFT'):
+            gate.classify_registry(prefix, manifest)
 
     def test_prepare_shell_rejects_tag_digest_mismatch_before_copy(self):
         run, calls, out, _ = self.prepare_shell(mismatch=True)
@@ -564,17 +606,37 @@ else:
             with self.assertRaisesRegex(RuntimeError, 'downloaded artifact bytes'):
                 tm.download_approved(self.source, self.root/'bad.zip')
 
-    def test_complete_82_manifest_accepts_only_the_approved_suffix_and_contiguous_set(self):
+    def test_future_manifest_accepts_exact_contiguous_suffix_and_rejects_gaps(self):
         migrations = self.repo/'packages/database/migrations'
         suffix = migrations/'0082_tenant_setting_publish_receipt.sql'
         suffix.write_text('SELECT 82;')
-        candidate = commit(self.repo, 'synthetic 82nd migration')
-        manifest = tm.tree_manifest(self.repo, candidate)
-        self.assertEqual(len(manifest), 82)
-        self.assertEqual(manifest[suffix.name], tm.digest(suffix))
-        (migrations/'0001_synthetic.sql').rename(migrations/'0002_duplicate.sql')
-        broken = commit(self.repo, 'same count with a missing migration')
-        with self.assertRaisesRegex(RuntimeError, 'complete supported SQL manifest'):
+        candidate_82 = commit(self.repo, 'synthetic supported 82 migration')
+        manifest_82 = tm.tree_manifest(self.repo, candidate_82)
+        self.assertEqual(len(manifest_82), 82)
+        self.assertEqual(manifest_82[suffix.name], tm.digest(suffix))
+
+        future = migrations/'0083_future_approved.sql'
+        future.write_text('SELECT 83;')
+        candidate_83 = commit(self.repo, 'synthetic future migration')
+        manifest_83 = tm.tree_manifest(self.repo, candidate_83)
+        self.assertEqual(len(manifest_83), 83)
+        self.assertTrue(ot.complete_migration_set(sorted(manifest_83)))
+        self.assertEqual(manifest_83[future.name], tm.digest(future))
+        self.assertEqual(sorted(manifest_83)[-1], future.name)
+        self.assertFalse(ot.complete_migration_set(sorted(manifest_83)[:80]))
+        swapped = sorted(manifest_83)
+        swapped[81] = '0082_wrong.sql'
+        self.assertFalse(ot.complete_migration_set(swapped))
+        suffix.rename(migrations/'0082_wrong.sql')
+        wrong = commit(self.repo, 'wrong historical migration name')
+        with self.assertRaisesRegex(RuntimeError, 'complete contiguous SQL manifest'):
+            tm.tree_manifest(self.repo, wrong)
+        (migrations/'0082_wrong.sql').rename(suffix)
+
+
+        future.rename(migrations/'0085_future_gap.sql')
+        broken = commit(self.repo, 'future manifest with a numbering gap')
+        with self.assertRaisesRegex(RuntimeError, 'complete contiguous SQL manifest'):
             tm.tree_manifest(self.repo, broken)
 
     def test_actual_b_sql_bytes_must_match_the_approved_git_target(self):

@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser } from '@playwright/test';
 
+import { openNavigation } from './mobile-navigation';
+
 type RoleAccount = Readonly<{
   name: string;
   login: string;
@@ -180,10 +182,9 @@ async function validateRoleAccount(
         page.on('console', (message) => {
           if (message.type() === 'error') browserErrors.push(message.text());
         });
-        await page.addInitScript(
-          (sessionToken) => globalThis.sessionStorage.setItem('kingturf.session', sessionToken),
-          token,
-        );
+        await page.addInitScript((sessionToken) => {
+          globalThis.sessionStorage.setItem('kingturf.session', sessionToken);
+        }, token);
         await page.goto('/#/overview');
         await expect(page.locator('.role-home')).toBeVisible();
         for (const route of account.allowedRoutes) {
@@ -195,6 +196,7 @@ async function validateRoleAccount(
           await expect(page.locator(`[data-role-task-route="${route}"]`)).toHaveCount(0);
         }
         for (const route of account.allowedRoutes) {
+          await openNavigation(page);
           const routeLink = page.locator(`[data-app-route="${route}"]`);
           const domainToggle = routeLink.locator(
             'xpath=../../button[contains(@class, "nav-parent")]',

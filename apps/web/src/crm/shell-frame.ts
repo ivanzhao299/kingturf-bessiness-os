@@ -21,6 +21,7 @@ type ShellFramePorts = Readonly<{
   roleWorkspaceProfile: (permissions: ReadonlySet<string>) => RoleWorkspaceProfile;
   navIcon: (name: NavIconName) => HTMLElement;
   bootstrapView: (shell: HTMLElement, controller: CrmController) => void;
+  logout: () => Promise<void>;
 }>;
 
 type NavGroupBuilder = (
@@ -123,7 +124,10 @@ export function createShellSidebar(
     sidebarCollapsed = false;
   }
   const renderSidebarState = () => {
-    shell.className = `app-shell ${viewportFor(viewportWidth)}${sidebarCollapsed ? ' sidebar-collapsed' : ''}`;
+    shell.classList.remove('desktop', 'tablet', 'mobile');
+    shell.classList.add(viewportFor(viewportWidth));
+    if (sidebarCollapsed) shell.classList.add('sidebar-collapsed');
+    else shell.classList.remove('sidebar-collapsed');
     const workspace = shell.querySelector<HTMLElement>('.commercial-workspace');
     if (workspace) {
       workspace.classList.remove('desktop', 'tablet', 'mobile');
@@ -182,6 +186,8 @@ export function createShellSidebar(
   });
   aside.append(brand);
   const nav = el('nav');
+  nav.id = 'app-navigation';
+  nav.setAttribute('aria-label', '业务导航');
   const visibleRoutes = visibleAppRoutes(allPermissions);
   const roleProfile = roleWorkspaceProfile(allPermissions);
   const currentRoute =
@@ -246,7 +252,70 @@ export function createShellSidebar(
   };
   appendNavGroups(navGroup);
   aside.append(nav);
-  return { shell, aside, sidebarToggle, sections, visibleRoutes, roleProfile, currentRoute };
+  return { shell, aside, nav, sidebarToggle, sections, visibleRoutes, roleProfile, currentRoute };
+}
+
+function createSkipLink(content: HTMLElement): HTMLAnchorElement {
+  const link = el('a', 'skip-link', '跳转到主要内容');
+  link.href = '#main-content';
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    content.focus();
+  });
+  return link;
+}
+
+function createMobileNavToggle(shell: HTMLElement, nav: HTMLElement): HTMLButtonElement {
+  const toggle = el('button', 'mobile-nav-toggle', '菜单');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-label', '打开业务导航');
+  toggle.setAttribute('aria-controls', nav.id);
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.addEventListener('click', () => {
+    const expanded = shell.classList.toggle('mobile-nav-open');
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.setAttribute('aria-label', expanded ? '关闭业务导航' : '打开业务导航');
+    if (expanded) nav.querySelector<HTMLElement>('.nav-parent')?.focus();
+  });
+  return toggle;
+}
+
+function createProfileMenu(
+  profileLabel: string,
+  roleTitle: string,
+  logout: () => Promise<void>,
+): HTMLElement {
+  const profile = el('details', 'profile-menu');
+  const summary = el('summary', 'profile-chip');
+  summary.setAttribute('aria-label', profileLabel + '，' + roleTitle + '，账号菜单');
+  summary.append(
+    el('span', 'profile-avatar', profileLabel.slice(0, 1)),
+    el('span', '', profileLabel),
+    el('span', 'profile-role', roleTitle),
+    el('span', 'profile-menu-chevron', '⌄'),
+  );
+  const actions = el('div', 'profile-menu-actions');
+  const button = el('button', 'secondary', '退出登录');
+  button.type = 'button';
+  const status = el('p', 'profile-menu-status');
+  status.setAttribute('role', 'status');
+  button.addEventListener('click', () => {
+    button.disabled = true;
+    status.setAttribute('role', 'status');
+    status.textContent = '正在退出…';
+    void logout()
+      .then(() => {
+        globalThis.location.reload();
+      })
+      .catch(() => {
+        button.disabled = false;
+        status.textContent = '退出未完成，请重试；当前登录状态未被清除。';
+        status.setAttribute('role', 'alert');
+      });
+  });
+  actions.append(button, status);
+  profile.append(summary, actions);
+  return profile;
 }
 
 export function createShellOverview(
@@ -256,20 +325,27 @@ export function createShellOverview(
   profileLabel: string,
   ports: ShellFramePorts,
 ): HTMLElement {
-  const { shell, aside, sidebarToggle, sections, visibleRoutes, roleProfile, currentRoute } = frame;
-  const { bootstrapView } = ports;
+  const { shell, aside, nav, sidebarToggle, sections, visibleRoutes, roleProfile, currentRoute } =
+    frame;
+  const { bootstrapView, logout } = ports;
   const sidebarFooter = el('div', 'sidebar-footer');
   sidebarFooter.append(el('span', 'online-dot'), el('span', '', '生产环境 · erp.kingturf.cn'));
   aside.append(sidebarFooter);
   const content = el('section', 'workspace');
+  content.id = 'main-content';
+  content.tabIndex = -1;
+  content.setAttribute('aria-label', '主要内容');
+  shell.append(createSkipLink(content));
   const utility = el('header', 'utility-bar');
   const utilityLeading = el('div', 'utility-leading');
   const utilityContext = el('span', 'utility-context', APP_ROUTE_LABELS[currentRoute]);
   utilityContext.setAttribute('data-utility-context', 'true');
-  utilityLeading.append(sidebarToggle, utilityContext);
+  const mobileNavToggle = createMobileNavToggle(shell, nav);
+  utilityLeading.append(mobileNavToggle, sidebarToggle, utilityContext);
   const search = el('button', 'global-search');
   search.type = 'button';
-  search.setAttribute('aria-label', '进入客户与业务查询');
+  search.setAttribute('aria-label', '进入客户查询');
+  search.hidden = !visibleRoutes.has('customers');
   search.append(
     el('span', 'search-symbol', '⌕'),
     el('span', '', '搜索客户、订单或业务编号'),
@@ -278,15 +354,11 @@ export function createShellOverview(
   search.addEventListener('click', () => {
     setAppRoute('customers');
   });
-  const profile = el('div', 'profile-chip');
-  profile.append(
-    el('span', 'profile-avatar', profileLabel.slice(0, 1)),
-    el('span', '', profileLabel),
-    el('span', 'profile-role', roleProfile.title),
-  );
+  const profile = createProfileMenu(profileLabel, roleProfile.title, logout);
   utility.append(utilityLeading, search, profile);
   content.append(utility);
   const routeContext = el('header', 'route-context-header');
+  routeContext.id = 'route-heading';
   routeContext.setAttribute('data-route-context', 'true');
   routeContext.hidden = currentRoute === 'overview';
   routeContext.append(

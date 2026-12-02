@@ -28,11 +28,57 @@ am = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(am)
 
 CONTAINER = drill.CONTAINER
+HISTORICAL_MIGRATION_COUNT = 82
 APPROVED = ('0073_credential_must_change.sql', '0074_tenant_settings.sql', '0075_login_lockout.sql', '0076_rfq_close_transition.sql', '0077_po_partial_receipt_transition.sql', '0078_manufacturing_published_child_insert_guard.sql', '0079_bom_requires_published_components.sql', '0080_po_draft_cancel.sql', '0081_po_mrp_proposal_reference.sql', '0082_tenant_setting_publish_receipt.sql')
+
+
+def stage_historical_migrations(source, target):
+    source = Path(source)
+    target = Path(target)
+    files = sorted(source.glob('[0-9][0-9][0-9][0-9]*.sql'))
+    if len(files) < HISTORICAL_MIGRATION_COUNT:
+        raise AssertionError('historical 82-migration fixture is incomplete')
+    selected = files[:HISTORICAL_MIGRATION_COUNT]
+    names = tuple(path.name for path in selected)
+    if names[-1] != '0082_tenant_setting_publish_receipt.sql':
+        raise AssertionError('historical fixture must end at migration 0082')
+    if names[-len(APPROVED):] != APPROVED:
+        raise AssertionError('approved rehearsal suffix must remain the historical 0073–0082 set')
+    if any(not name.startswith(f'{index:04d}_') for index, name in enumerate(names, 1)):
+        raise AssertionError('historical fixture migrations must be contiguous')
+    if any(target.iterdir()):
+        raise AssertionError('historical migration staging directory must be empty')
+    for path in selected:
+        shutil.copy2(path, target / path.name)
+    return names
 
 
 def stamp():
     return datetime.now(timezone.utc).strftime('%Y%m%d%H%M%SZ').lower()
+
+
+class HistoricalMigrationStagingTest(unittest.TestCase):
+    def test_future_migrations_are_excluded_from_the_fixed_72_to_82_rehearsal(self):
+        with tempfile.TemporaryDirectory(prefix='historical-migration-stage-') as temp:
+            base = Path(temp)
+            source = base / 'source'
+            target = base / 'staged'
+            source.mkdir()
+            target.mkdir()
+            historical = sorted((ROOT / 'packages/database/migrations').glob('[0-9][0-9][0-9][0-9]*.sql'))[:HISTORICAL_MIGRATION_COUNT]
+            self.assertEqual(len(historical), HISTORICAL_MIGRATION_COUNT)
+            for path in historical:
+                shutil.copy2(path, source / path.name)
+            future = source / '0083_future_migration.sql'
+            future.write_text('SELECT 83;\n')
+
+            names = stage_historical_migrations(source, target)
+            staged = sorted(path.name for path in target.glob('*.sql'))
+            self.assertEqual(names, tuple(path.name for path in historical))
+            self.assertEqual(staged, [path.name for path in historical])
+            self.assertEqual(staged[-1], '0082_tenant_setting_publish_receipt.sql')
+            self.assertEqual(staged[-10:], list(APPROVED))
+            self.assertEqual(future.read_text(), 'SELECT 83;\n')
 
 
 class HostFlowRehearsal(unittest.TestCase):
@@ -48,8 +94,7 @@ class HostFlowRehearsal(unittest.TestCase):
         (cls.staged / 'migrations').mkdir(parents=True)
         for name in ('release_orchestrator.py', 'production_preflight.py'):
             shutil.copy(ROOT / 'scripts' / name, cls.staged / name)
-        for path in sorted((ROOT / 'packages/database/migrations').glob('[0-9][0-9][0-9][0-9]*.sql')):
-            shutil.copy(path, cls.staged / 'migrations' / path.name)
+        stage_historical_migrations(ROOT / 'packages/database/migrations', cls.staged / 'migrations')
         cls.prod = cls.base / 'prod'
         (cls.prod / '.release-migration-evidence').mkdir(parents=True)
         (cls.prod / '.release-backups').mkdir()
@@ -79,7 +124,7 @@ class HostFlowRehearsal(unittest.TestCase):
         url = drill.URL_PREFIX + dbname
         result = subprocess.run(
             ['node', '--experimental-transform-types', str(self.runner),
-             str(ROOT / 'packages/database/migrations')],
+             str(self.staged / 'migrations')],
             env={**__import__('os').environ, 'DATABASE_URL': url},
             capture_output=True, text=True, timeout=900)
         assert result.returncode == 0, result.stderr[-400:]

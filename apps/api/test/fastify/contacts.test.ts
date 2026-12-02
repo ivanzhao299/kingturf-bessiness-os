@@ -83,6 +83,24 @@ describe('contacts fastify bridge track', () => {
     expect(repositoryCalls[0]?.args[4]).toEqual({ email: true, phone: true });
   });
 
+  it('limits authenticated contact reads per tenant employee and returns retry guidance', async () => {
+    const repo = repository();
+    const scope = scopeFor(repo);
+    (scope.authorization.actor as { employeeId: string }).employeeId = 'rate-limit-contact-test';
+    let last: Awaited<ReturnType<typeof dispatchFastifyRouteGroup>> = null;
+    for (let request = 0; request < 121; request++) {
+      last = await dispatchFastifyRouteGroup(requestFor(), scope);
+    }
+
+    expect(last?.statusCode).toBe(429);
+    expect(Number(last?.headers?.['retry-after'])).toBeGreaterThan(0);
+    expect(Number(last?.headers?.['retry-after'])).toBeLessThanOrEqual(60);
+    expect(last?.body).toMatchObject({
+      error: { code: 'rate_limited', correlationId: scope.correlationId },
+    });
+    expect(repositoryCalls.filter((call) => call.method === 'listContacts')).toHaveLength(120);
+  });
+
   it('sensitive 门关闭（字段裁剪）时行不含 email/phone', async () => {
     const repo = repository();
     (repo as unknown as { listContacts: ReturnType<typeof vi.fn> }).listContacts.mockResolvedValue([
@@ -102,8 +120,7 @@ describe('contacts fastify bridge track', () => {
     ).fields = ['customer.name'];
     const response = await dispatchFastifyRouteGroup(requestFor(), scope);
     const items = (response?.body as { items: Record<string, unknown>[] }).items;
-    expect(items[0]).not.toHaveProperty('email');
-    expect(items[0]).not.toHaveProperty('phone');
+    expect(items[0]).toEqual({ id: contact.id });
   });
 
   it('GET 详情命中返回行；未命中映射 not_found 信封', async () => {
@@ -116,6 +133,12 @@ describe('contacts fastify bridge track', () => {
     );
     expect(found?.statusCode).toBe(200);
     expect(found?.body).toEqual(contact);
+    expect(repositoryCalls[0]?.args.slice(0, 4)).toEqual([
+      contact.id,
+      contact.customerId,
+      scopeFor().authorization.actor,
+      ['TENANT'],
+    ]);
     const missing = await dispatchFastifyRouteGroup(
       requestFor({
         pathname:

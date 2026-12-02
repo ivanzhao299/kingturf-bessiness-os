@@ -53,6 +53,28 @@ describe('CRM additive reads on the real PostgreSQL schema', () => {
       scopes,
       anchors,
     );
+    await expect(
+      repository.createContact(
+        customerId,
+        {
+          name: 'Second contact',
+          title: null,
+          email: 'reader@example.test',
+          phone: null,
+          primary: false,
+        },
+        actor,
+        randomUUID(),
+        scopes,
+        anchors,
+      ),
+    ).rejects.toMatchObject({ code: 'conflict', message: '联系人邮箱已登记' });
+    expect(
+      await repository.listContacts(customerId, actor, scopes, anchors, {
+        email: true,
+        phone: true,
+      }),
+    ).toMatchObject([{ id: contact.id, primary: true }]);
     const activity = await repository.createActivity(
       customerId,
       {
@@ -96,8 +118,15 @@ describe('CRM additive reads on the real PostgreSQL schema', () => {
       await repository.listContacts(customerId, actor, scopes, anchors, sensitive),
     ).toMatchObject([{ id: contactId, name: 'Read-path contact' }]);
     expect(
-      await repository.findContact(contactId, actor, scopes, anchors, sensitive),
+      await repository.findContact(contactId, customerId, actor, scopes, anchors, sensitive),
     ).toMatchObject({ id: contactId, name: 'Read-path contact' });
+
+    expect(
+      await repository.findContact(contactId, randomUUID(), actor, scopes, anchors, sensitive),
+    ).toBeNull();
+    expect(
+      await repository.findContact(contactId, customerId, actor, [], [], sensitive),
+    ).toBeNull();
 
     expect(await repository.listActivities(customerId, actor, scopes, anchors)).toMatchObject([
       { id: activityId, type: 'CALL' },

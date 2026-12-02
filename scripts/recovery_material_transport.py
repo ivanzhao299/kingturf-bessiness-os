@@ -146,9 +146,15 @@ def tree_manifest(root, sha):
     names = git(root, 'ls-tree', '-r', '--name-only', sha, '--', prefix).decode().splitlines()
     files = [name for name in names if name.endswith('.sql')]
     names = [name.removeprefix(prefix) for name in files]
-    require(len(names) in (81, 82) and all(SQL.fullmatch(name) and name.startswith(f'{index:04d}_')
-            for index, name in enumerate(names, 1)) and (len(names) == 81 or names[-1] == '0082_tenant_setting_publish_receipt.sql'),
-            'recovery requires a complete supported SQL manifest')
+    contiguous = len(names) >= 81 and all(
+        SQL.fullmatch(name) and name.startswith(f'{index:04d}_')
+        for index, name in enumerate(names, 1)
+    )
+    preserves_0082 = (
+        len(names) < 82
+        or names[81] == '0082_tenant_setting_publish_receipt.sql'
+    )
+    require(contiguous and preserves_0082, 'recovery requires a complete contiguous SQL manifest')
     return {name.removeprefix(prefix): hashlib.sha256(git(root, 'show', sha+':'+name)).hexdigest() for name in files}
 
 

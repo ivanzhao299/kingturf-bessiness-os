@@ -4001,3 +4001,121 @@ button:not(:disabled):active {
 .commercial-workspace > [data-commercial-data-state='unloaded'] {
   display: none !important;
 }
+
+/* 3A shell navigation: direct access to the work area and an explicit mobile menu. */
+.skip-link {
+  position: fixed;
+  z-index: 1000;
+  top: 8px;
+  left: 8px;
+  transform: translateY(-180%);
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: #fff;
+  color: #123f30;
+  box-shadow: 0 2px 12px #0003;
+}
+.skip-link:focus {
+  transform: translateY(0);
+}
+.workspace:focus {
+  outline: none;
+}
+.workspace h1:focus {
+  outline: 2px solid #86bb2c;
+  outline-offset: 5px;
+}
+.mobile-nav-toggle {
+  display: none;
+}
+.profile-menu {
+  position: relative;
+}
+.profile-menu > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.profile-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.profile-menu-actions {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 180px;
+  padding: 12px;
+  border: 1px solid #dce5e0;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 24px #173c2b20;
+}
+.profile-menu-status {
+  max-width: 240px;
+  margin: 8px 0 0;
+  color: #a63232;
+  font-size: 12px;
+}
+.profile-menu-chevron {
+  color: #718078;
+}
+@media (max-width: 639px) {
+  .utility-leading .sidebar-toggle {
+    display: none;
+  }
+
+  .mobile-nav-toggle {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 12px;
+  }
+  .mobile .sidebar nav {
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    max-height: min(65vh, 520px);
+    padding: 8px 0;
+    overflow-y: auto;
+    border-top: 1px solid #dce5e0;
+  }
+  .mobile.mobile-nav-open .sidebar nav {
+    display: flex;
+  }
+  .mobile .sidebar .nav-group {
+    display: block;
+  }
+  .mobile .sidebar .nav-parent {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    align-items: center;
+    justify-content: flex-start;
+    padding: 0 12px;
+  }
+  .mobile .sidebar .nav-children {
+    display: none;
+    flex-direction: column;
+    padding: 0 0 8px 16px;
+  }
+  .mobile .sidebar .nav-group.open .nav-children {
+    display: flex;
+  }
+  .mobile .sidebar .nav-item {
+    justify-content: flex-start;
+    min-height: 44px;
+    padding: 0 12px;
+  }
+  .mobile .sidebar .nav-text {
+    display: inline;
+  }
+  .mobile .profile-menu .profile-chip {
+    min-width: 40px;
+    min-height: 40px;
+    justify-content: center;
+  }
+  .mobile .profile-menu-actions {
+    right: 0;
+  }
+}

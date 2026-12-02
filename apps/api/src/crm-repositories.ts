@@ -9,6 +9,7 @@ import {
   type Actor,
   type ScopeAnchor,
 } from '@kingturf/domain';
+import { isUniqueViolation } from './pg-rejections.ts';
 import type { Database, SqlClient } from '@kingturf/database';
 import { recordScopeSql, type RecordScopeOptions } from './scope-sql.ts';
 import { writeCrmAuditEvent as auditEvent } from './audit-outbox.ts';
@@ -353,61 +354,71 @@ export class PostgresCrmRepository {
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
   ) {
-    return this.db.transaction(async (tx) => {
-      await this.requireScopedSubject(tx, 'customers', customerId, actor, scopes, anchors);
-      const email = input.email === null ? null : normalizeContactEmail(input.email);
-      const phone = input.phone === null ? null : normalizeContactPhone(input.phone);
-      if (email === null && phone === null)
-        throw new DomainError('invalid_request', 'Contact email or phone is required');
-      const r = (
-        await tx.query<{
-          id: string;
-          customer_id: string;
-          name: string;
-          title: string | null;
-          normalized_email: string | null;
-          normalized_phone: string | null;
-          is_primary: boolean;
-          version: number;
-          created_at: string;
-        }>(
-          'INSERT INTO customer_contacts(tenant_id,customer_id,name,title,normalized_email,normalized_phone,is_primary,created_by,updated_by) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$8 WHERE EXISTS(SELECT 1 FROM customers WHERE id=$2 AND tenant_id=$1 AND deleted_at IS NULL) RETURNING *',
-          [
-            actor.companyId,
-            customerId,
-            input.name,
-            input.title,
-            email,
-            phone,
-            input.primary,
-            actor.employeeId,
-          ],
-        )
-      ).rows[0];
-      if (!r) throw new DomainError('not_found', 'Customer not found');
-      await auditEvent(
-        tx,
-        'customer.contact-created',
-        actor,
-        'customer',
-        customerId,
-        correlationId,
-        1,
-        { contactId: r.id },
-        { type: 'customer-contact', id: r.id, version: r.version },
-      );
-      return {
-        id: r.id,
-        customerId: r.customer_id,
-        name: r.name,
-        title: r.title,
-        email: r.normalized_email,
-        phone: r.normalized_phone,
-        primary: r.is_primary,
-        version: r.version,
-        createdAt: r.created_at,
-      } satisfies ContactDto;
-    });
+    return this.db
+      .transaction(async (tx) => {
+        await this.requireScopedSubject(tx, 'customers', customerId, actor, scopes, anchors);
+        const email = input.email === null ? null : normalizeContactEmail(input.email);
+        const phone = input.phone === null ? null : normalizeContactPhone(input.phone);
+        if (email === null && phone === null)
+          throw new DomainError('invalid_request', 'Contact email or phone is required');
+        const r = (
+          await tx.query<{
+            id: string;
+            customer_id: string;
+            name: string;
+            title: string | null;
+            normalized_email: string | null;
+            normalized_phone: string | null;
+            is_primary: boolean;
+            version: number;
+            created_at: string;
+          }>(
+            'INSERT INTO customer_contacts(tenant_id,customer_id,name,title,normalized_email,normalized_phone,is_primary,created_by,updated_by) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$8 WHERE EXISTS(SELECT 1 FROM customers WHERE id=$2 AND tenant_id=$1 AND deleted_at IS NULL) RETURNING *',
+            [
+              actor.companyId,
+              customerId,
+              input.name,
+              input.title,
+              email,
+              phone,
+              input.primary,
+              actor.employeeId,
+            ],
+          )
+        ).rows[0];
+        if (!r) throw new DomainError('not_found', 'Customer not found');
+        await auditEvent(
+          tx,
+          'customer.contact-created',
+          actor,
+          'customer',
+          customerId,
+          correlationId,
+          1,
+          { contactId: r.id },
+          { type: 'customer-contact', id: r.id, version: r.version },
+        );
+        return {
+          id: r.id,
+          customerId: r.customer_id,
+          name: r.name,
+          title: r.title,
+          email: r.normalized_email,
+          phone: r.normalized_phone,
+          primary: r.is_primary,
+          version: r.version,
+          createdAt: r.created_at,
+        } satisfies ContactDto;
+      })
+      .catch((error: unknown) => {
+        if (isUniqueViolation(error, 'customer_primary_contact_unique'))
+          throw new DomainError('conflict', '客户已有主要联系人');
+        if (isUniqueViolation(error, 'customer_email_identity_unique'))
+          throw new DomainError('conflict', '联系人邮箱已登记');
+        if (isUniqueViolation(error, 'customer_phone_identity_unique'))
+          throw new DomainError('conflict', '联系人电话已登记');
+        throw error;
+      });
   }
 
   // U3-CRM-3（ADR-0015）：联系人列表/详情只读（additive）——与 customer360 contacts
@@ -439,16 +450,17 @@ export class PostgresCrmRepository {
   }
   public async findContact(
     contactId: string,
+    customerId: string,
     actor: Actor,
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
     sensitive: Readonly<{ email: boolean; phone: boolean }>,
   ): Promise<JsonObject | null> {
-    const authorized = recordScopeSql(scopes, anchors, actor, 'c', 2, CRM_SCOPE);
+    const authorized = recordScopeSql(scopes, anchors, actor, 'c', 3, CRM_SCOPE);
     const row = (
       await this.db.query<ContactRow & { customer_id: string }>(
-        `SELECT cc.*,cc.customer_id FROM customer_contacts cc JOIN customers c ON c.id=cc.customer_id AND c.tenant_id=cc.tenant_id WHERE cc.id=$1 AND cc.tenant_id=$2 AND cc.deleted_at IS NULL AND ${authorized.sql}`,
-        [contactId, actor.companyId, ...authorized.values],
+        `SELECT cc.* FROM customer_contacts cc JOIN customers c ON c.id=cc.customer_id AND c.tenant_id=cc.tenant_id WHERE cc.id=$1 AND cc.tenant_id=$2 AND cc.customer_id=$3 AND c.deleted_at IS NULL AND cc.deleted_at IS NULL AND ${authorized.sql}`,
+        [contactId, actor.companyId, customerId, ...authorized.values],
       )
     ).rows[0];
     if (!row) return null;
