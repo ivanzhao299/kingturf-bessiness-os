@@ -283,14 +283,31 @@ describe('2A sales-order line demand and MRP-to-production allocations (real Pos
     ).rejects.toMatchObject({ code: 'conflict' });
 
     const purchaseProposal = (
-      await db.query<{ id: string; quantity: string }>(
-        `SELECT id,quantity::text FROM mrp_proposals
+      await db.query<{ id: string; quantity: string; due_at: string }>(
+        `SELECT id,quantity::text,to_char(due_at,'YYYY-MM-DD') due_at FROM mrp_proposals
          WHERE tenant_id=$1 AND mrp_run_id=$2 AND proposal_type='PURCHASE' LIMIT 1`,
         [context.actor.companyId, runId],
       )
     ).rows[0];
     if (!purchaseProposal) throw new Error('MRP purchase proposal missing');
     expect(purchaseProposal.quantity).toBe('2.000000');
+    const transitionProposal = async (id: string) => {
+      await mrp.transitionProposal(
+        id,
+        'APPROVED',
+        { reason: '2A purchase source release', evidence: {} },
+        context,
+        randomUUID(),
+      );
+      await mrp.transitionProposal(
+        id,
+        'RELEASED',
+        { reason: '2A purchase source release', evidence: {} },
+        context,
+        randomUUID(),
+      );
+    };
+    await transitionProposal(purchaseProposal.id);
     const competingRun = await mrp.run(
       { runNumber: '2A-MRP-COMPETING', asOf: '2026-11-02T00:00:00Z', horizonEnd: '2026-12-31' },
       context,
@@ -303,6 +320,7 @@ describe('2A sales-order line demand and MRP-to-production allocations (real Pos
       )
     ).rows[0];
     if (!competingProposal) throw new Error('Competing same-item purchase proposal missing');
+    await transitionProposal(competingProposal.id);
     const procurement = new PostgresProcurementRepository(db);
     const supplier = await procurement.createSupplier(
       {
@@ -344,7 +362,7 @@ describe('2A sales-order line demand and MRP-to-production allocations (real Pos
               itemVersionId: uuid(component.id, '2A raw material'),
               quantity: '1',
               unitPrice: '3.5',
-              requiredAt: '2026-12-10',
+              requiredAt: purchaseProposal.due_at,
             },
           ],
         },
@@ -441,7 +459,7 @@ describe('2A sales-order line demand and MRP-to-production allocations (real Pos
             itemVersionId: uuid(component.id, '2A raw material'),
             quantity: '1',
             unitPrice: '3.5',
-            requiredAt: '2026-12-10',
+            requiredAt: purchaseProposal.due_at,
           },
         ],
       },
@@ -520,7 +538,7 @@ describe('2A sales-order line demand and MRP-to-production allocations (real Pos
               itemVersionId: uuid(component.id, '2A raw material'),
               quantity: '0.1',
               unitPrice: '3.5',
-              requiredAt: '2026-12-10',
+              requiredAt: purchaseProposal.due_at,
             },
           ],
         },

@@ -11,6 +11,16 @@ export type Context = Readonly<{
   scopes: readonly DataScope[];
   anchors: readonly ScopeAnchor[];
 }>;
+export type PurchaseProposalSource = Readonly<{
+  id: string;
+  number: string;
+  itemVersionId: string;
+  sku: string;
+  itemName: string;
+  quantity: string;
+  unitCode: string;
+  requiredAt: string;
+}>;
 export const company = (context: Context) => {
   if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
     throw new DomainError('forbidden', 'Procurement and inventory require company scope');
@@ -51,6 +61,67 @@ export const PURCHASE_ORDER_ITEM_PROJECTION = `to_jsonb(p)||jsonb_build_object('
 
 export class PostgresProcurementReadRepository {
   public constructor(protected readonly db: Db) {}
+
+  // Buyer-safe MRP source picker: fixed projection, one tenant, released purchase
+  // proposals with positive transferable quantity. No MRP explanation, demand,
+  // customer, quote, or proposal event data is read or returned.
+  public async listPurchaseProposalSources(context: Context, query?: string) {
+    company(context);
+    const keyword = query?.trim() ?? null;
+    const result = await this.db.query<PurchaseProposalSource>(
+      `SELECT p.id,r.run_number number,p.item_version_id "itemVersionId",i.sku,i.name "itemName",
+       GREATEST(CASE WHEN EXISTS(
+         SELECT 1 FROM mrp_proposal_line_allocations source
+         WHERE source.tenant_id=p.tenant_id AND source.proposal_id=p.id
+       ) THEN LEAST(p.quantity-proposal_usage.active_quantity,source_capacity.available_quantity)
+       ELSE p.quantity-proposal_usage.active_quantity END,0)::text quantity,
+       i.base_unit_code "unitCode",to_char(p.due_at,'YYYY-MM-DD') "requiredAt"
+FROM mrp_proposals p
+JOIN mrp_proposal_effective_states state ON state.tenant_id=p.tenant_id AND state.proposal_id=p.id
+JOIN mrp_runs r ON r.tenant_id=p.tenant_id AND r.id=p.mrp_run_id
+JOIN manufacturing_item_versions v ON v.tenant_id=p.tenant_id AND v.id=p.item_version_id
+JOIN manufacturing_items i ON i.tenant_id=v.tenant_id AND i.id=v.item_id
+LEFT JOIN LATERAL(
+  SELECT coalesce(sum(a.allocated_quantity-coalesce(releases.quantity,0)),0) active_quantity
+  FROM purchase_order_line_mrp_allocations a
+  LEFT JOIN LATERAL(
+    SELECT sum(x.released_quantity) quantity FROM purchase_order_line_mrp_releases x
+    WHERE x.tenant_id=a.tenant_id AND x.purchase_order_line_mrp_allocation_id=a.id
+  ) releases ON true
+  WHERE a.tenant_id=p.tenant_id AND a.mrp_proposal_id=p.id
+) proposal_usage ON true
+LEFT JOIN LATERAL(
+  SELECT coalesce(sum(source.allocated_quantity-coalesce(source_usage.active_quantity,0)),0) available_quantity
+  FROM mrp_proposal_line_allocations source
+  LEFT JOIN LATERAL(
+    SELECT coalesce(sum(a.allocated_quantity-coalesce(releases.quantity,0)),0) active_quantity
+    FROM purchase_order_line_mrp_allocations a
+    LEFT JOIN LATERAL(
+      SELECT sum(x.released_quantity) quantity FROM purchase_order_line_mrp_releases x
+      WHERE x.tenant_id=a.tenant_id AND x.purchase_order_line_mrp_allocation_id=a.id
+    ) releases ON true
+    WHERE a.tenant_id=source.tenant_id AND a.mrp_proposal_line_allocation_id=source.id
+  ) source_usage ON true
+  WHERE source.tenant_id=p.tenant_id AND source.proposal_id=p.id
+) source_capacity ON true
+WHERE p.tenant_id=$1 AND p.proposal_type='PURCHASE' AND state.state='RELEASED'
+  AND GREATEST(CASE WHEN EXISTS(
+    SELECT 1 FROM mrp_proposal_line_allocations source
+    WHERE source.tenant_id=p.tenant_id AND source.proposal_id=p.id
+  ) THEN LEAST(p.quantity-proposal_usage.active_quantity,source_capacity.available_quantity)
+  ELSE p.quantity-proposal_usage.active_quantity END,0)>0
+  AND ($2::text IS NULL OR position(lower($2) in lower(r.run_number))>0
+    OR position(lower($2) in lower(i.sku))>0 OR position(lower($2) in lower(i.name))>0
+    OR position(lower($2) in lower(p.id::text))>0)
+ORDER BY p.due_at,r.run_number,i.sku,p.id
+LIMIT 21`,
+      [context.actor.companyId, keyword],
+    );
+    return {
+      items: result.rows.slice(0, 20),
+      hasMore: result.rows.length > 20,
+    };
+  }
 
   // TD-MFG-013：MRP 派生信息只在路由取得 mrp:read 的公司级、未裁字段授权后查询。
   // 引用自身属于采购单；建议编号沿既有工单表单口径为 UUID，不生成新的业务编号。

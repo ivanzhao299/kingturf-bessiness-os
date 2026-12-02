@@ -441,6 +441,11 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
     return this.db.transaction(async (tx) => {
       company(context);
       const proposal = await assertPurchaseProposal(tx, input.mrpProposalId, context);
+      if (proposal && input.lines.some((line) => line.requiredAt !== proposal.due_at))
+        throw new DomainError(
+          'conflict',
+          '要求到货日必须与来源建议需求日期一致；如需调整，请重新计算并释放新建议后再建单',
+        );
       const content = { ...input };
       const row = (
         await tx.query<{ id: string }>(

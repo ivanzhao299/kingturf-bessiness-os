@@ -118,6 +118,7 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['POST', /^\/api\/v1\/procurement-rfqs$/u],
   ['PUT', /^\/api\/v1\/procurement-rfqs\/[0-9a-f-]+\/state$/u],
   ['GET', /^\/api\/v1\/purchase-orders$/u],
+  ['GET', /^\/api\/v1\/purchase-orders\/proposal-sources$/u],
   ['GET', /^\/api\/v1\/purchase-orders\/[0-9a-f-]+$/u],
   ['POST', /^\/api\/v1\/purchase-orders$/u],
   ['PUT', /^\/api\/v1\/purchase-orders\/[0-9a-f-]+\/state$/u],

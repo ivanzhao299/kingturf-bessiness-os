@@ -35,7 +35,7 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
       throw new Error('Expected object response');
     return { ...response, body: response.body as Record<string, unknown> };
   };
-  const post = (number: string, reference?: string, bearer = token) =>
+  const post = (number: string, reference?: string, bearer = token, requiredAt = '2026-12-10') =>
     dispatch({
       token: bearer,
       method: 'POST',
@@ -46,14 +46,29 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
         supplierQuoteId: null,
         currency: 'CNY',
         issue: false,
-        lines: [
-          { itemVersionId: material, quantity: '10', unitPrice: '2', requiredAt: '2026-12-10' },
-        ],
+        lines: [{ itemVersionId: material, quantity: '10', unitPrice: '2', requiredAt }],
         ...(reference === undefined ? {} : { mrpProposalId: reference }),
       },
     });
   const read = (path: string, bearer = token) =>
     dispatch({ token: bearer, method: 'GET', pathname: path });
+  const releasePurchaseProposal = async (id = proposal) => {
+    const mrp = new PostgresMrpRepository(fixture.db);
+    await mrp.transitionProposal(
+      id,
+      'APPROVED',
+      { reason: 'Buyer source picker fixture', evidence: {} },
+      fixture.context,
+      randomUUID(),
+    );
+    await mrp.transitionProposal(
+      id,
+      'RELEASED',
+      { reason: 'Buyer source picker fixture', evidence: {} },
+      fixture.context,
+      randomUUID(),
+    );
+  };
   const grant = (
     employee: string,
     capability: string,
@@ -140,6 +155,7 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
   });
 
   it('persists the supplied proposal reference and exposes it additively in list, detail and MRP executions', async () => {
+    await releasePurchaseProposal();
     const created = await post('PO-REF', proposal);
     expect(created.statusCode).toBe(201);
     const id = idOf(created.body);
@@ -185,7 +201,91 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
     ).toMatchObject([{ payload: { mrpProposalId: proposal } }]);
   });
 
+  it('serves only released, transferable purchase sources to a procurement-only employee', async () => {
+    const employee = await fixture.addEmployee();
+    const buyer = await fixture.session(employee, ['procurement:manage']);
+    const sourcePath = '/api/v1/purchase-orders/proposal-sources';
+    const query = (bearer: string) =>
+      dispatch({
+        token: bearer,
+        method: 'GET',
+        pathname: sourcePath,
+        query: { q: 'RAW-PG2' },
+      });
+
+    expect((await query(buyer)).body).toEqual({ items: [], hasMore: false });
+    const notReleased = await post('PO-NOT-RELEASED', proposal, buyer);
+    expect(notReleased.statusCode).toBe(409);
+    expect(notReleased.body).toMatchObject({
+      error: { message: '来源建议必须是本公司的已释放采购类物料需求建议' },
+    });
+    const mrp = new PostgresMrpRepository(fixture.db);
+    await mrp.transitionProposal(
+      proposal,
+      'APPROVED',
+      { reason: 'Buyer source picker fixture', evidence: {} },
+      fixture.context,
+      randomUUID(),
+    );
+    expect((await query(buyer)).body).toEqual({ items: [], hasMore: false });
+    const approvedNotReleased = await post('PO-APPROVED-NOT-RELEASED', proposal, buyer);
+    expect(approvedNotReleased.statusCode).toBe(409);
+    await mrp.transitionProposal(
+      proposal,
+      'RELEASED',
+      { reason: 'Buyer source picker fixture', evidence: {} },
+      fixture.context,
+      randomUUID(),
+    );
+
+    const listed = await query(buyer);
+    expect(listed.statusCode).toBe(200);
+    expect(listed.body).toEqual({
+      items: [
+        {
+          id: proposal,
+          number: 'MRP-PG2',
+          itemVersionId: material,
+          sku: 'RAW-PG2',
+          itemName: '原料',
+          quantity: '10.000000',
+          unitCode: 'KG',
+          requiredAt: '2026-12-10',
+        },
+      ],
+      hasMore: false,
+    });
+    expect((await read(`/api/v1/mrp-runs/${run}`, buyer)).statusCode).toBe(403);
+
+    const mismatchedDate = await post('PO-SOURCE-WRONG-DATE', proposal, buyer, '2026-12-11');
+    expect(mismatchedDate.statusCode).toBe(409);
+    expect(mismatchedDate.body).toMatchObject({
+      error: {
+        message: '要求到货日必须与来源建议需求日期一致；如需调整，请重新计算并释放新建议后再建单',
+      },
+    });
+    expect(
+      (
+        await fixture.db.query(
+          "SELECT count(*)::int count FROM purchase_orders WHERE po_number='PO-SOURCE-WRONG-DATE'",
+        )
+      ).rows,
+    ).toEqual([{ count: 0 }]);
+
+    const foreign = await fixture.session(fixture.otherEmployee, 'ALL');
+    expect((await query(foreign)).body).toEqual({ items: [], hasMore: false });
+
+    expect((await post('PO-SOURCE-FILL', proposal, buyer)).statusCode).toBe(201);
+    expect((await query(buyer)).body).toEqual({ items: [], hasMore: false });
+
+    const restrictedEmployee = await fixture.addEmployee();
+    const restrictedBuyer = await fixture.session(restrictedEmployee, ['procurement:manage']);
+    await grant(restrictedEmployee, 'procurement:manage', ['poNumber']);
+    expect((await query(restrictedBuyer)).statusCode).toBe(403);
+  });
+
   it('the legacy create route also parses and stores the optional proposal reference', async () => {
+    await releasePurchaseProposal();
     const effective = { fields: null, scopes: ['COMPANY'] as const };
     const authorization: AuthorizationContext = {
       actor: fixture.context.actor,
@@ -259,6 +359,7 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
   });
 
   it('rejects production, foreign-company and missing proposals with 409 and zero writes', async () => {
+    await releasePurchaseProposal();
     const mrp = new PostgresMrpRepository(fixture.db);
     const product = idOf(
       await fixture.manufacturing.createItem(
@@ -302,7 +403,7 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
       const result = await post(`PO-BAD-${String(index)}`, reference);
       expect(result.statusCode).toBe(409);
       expect(result.body).toMatchObject({
-        error: { code: 'conflict', message: '来源建议必须是本公司的采购类物料需求建议' },
+        error: { code: 'conflict', message: '来源建议必须是本公司的已释放采购类物料需求建议' },
       });
     }
     const otherEmployee = await fixture.addEmployee();
@@ -312,7 +413,7 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
     const foreignResult = await post('PO-FOREIGN', proposal, foreign);
     expect(foreignResult.statusCode).toBe(409);
     expect(foreignResult.body).toMatchObject({
-      error: { code: 'conflict', message: '来源建议必须是本公司的采购类物料需求建议' },
+      error: { code: 'conflict', message: '来源建议必须是本公司的已释放采购类物料需求建议' },
     });
     // A procurement-only writer may use a valid reference without separately obtaining mrp:read.
     expect((await post('PO-WRITER', proposal, other)).statusCode).toBe(201);
@@ -326,6 +427,7 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
   });
 
   it('gates derived MRP origins by mrp:read scope and fields while retaining the procurement-owned reference', async () => {
+    await releasePurchaseProposal();
     const created = await post('PO-READ', proposal);
     expect(created.statusCode).toBe(201);
     const id = idOf(created.body);
@@ -373,6 +475,7 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
   });
 
   it('0081 provides a nullable tenant-safe foreign key, non-unique index and immutable stored reference', async () => {
+    await releasePurchaseProposal();
     const created = await post('PO-FK', proposal);
     expect(created.statusCode).toBe(201);
     const id = idOf(created.body);

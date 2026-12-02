@@ -34,6 +34,7 @@ export type { RfqListFilter };
 export type PurchaseOrderRepository = Pick<
   NonNullable<ApiDependencies['procurement']>,
   | 'listPurchaseOrders'
+  | 'listPurchaseProposalSources'
   | 'findPurchaseOrder'
   | 'withMrpOrigins'
   | 'createPurchaseOrder'
@@ -64,6 +65,21 @@ const listQuerySchema = z.object({
 });
 const listResponseSchema = z.object({
   items: z.array(PURCHASE_ORDER_ROW_SCHEMA),
+});
+const proposalSourceQuerySchema = z.object({ q: z.string().trim().max(80).optional() });
+const proposalSourceSchema = z.object({
+  id: z.uuid(),
+  number: z.string(),
+  itemVersionId: z.uuid(),
+  sku: z.string(),
+  itemName: z.string(),
+  quantity: z.string(),
+  unitCode: z.string(),
+  requiredAt: z.string(),
+});
+const proposalSourceResponseSchema = z.object({
+  items: z.array(proposalSourceSchema),
+  hasMore: z.boolean(),
 });
 
 const redactMrpAllocations = (items: readonly JsonObject[]): JsonObject[] =>
@@ -188,6 +204,27 @@ export function registerPurchaseOrderRoutes(
           ),
         ),
       };
+    },
+  );
+
+  // Source picker for purchase-order creators; this is not an MRP read surface.
+  // The DTO is a fixed, non-sensitive allowlist and the query itself is tenant scoped.
+  app.get(
+    '/api/v1/purchase-orders/proposal-sources',
+    {
+      config: { rateLimit: { max: 60, timeWindow: 60_000 } },
+      schema: {
+        querystring: proposalSourceQuerySchema,
+        response: { 200: proposalSourceResponseSchema },
+      },
+    },
+    async (request) => {
+      const repo = requireRepository();
+      const grant = authorizeQuery(scope.authorization, 'procurement:manage', ['mrpProposalId']);
+      return repo.listPurchaseProposalSources(
+        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+        request.query.q,
+      );
     },
   );
 

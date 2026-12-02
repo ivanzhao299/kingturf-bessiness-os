@@ -346,6 +346,7 @@ describe('新建表单被服务端拒绝：原因显示在表单自己的提示�
       initialOrders: [],
       itemVersionChoices: [{ value: 'item-v1', label: 'RM-YARN · 草纱' }],
       supplierChoices: [{ value: 'supplier-1', label: 'SUP-1 · 青岛金特夫草纱战略供应商' }],
+      listPurchaseProposalSources: vi.fn().mockResolvedValue({ items: [], hasMore: false }),
       initialDocuments: [],
       recordText,
       textValue,

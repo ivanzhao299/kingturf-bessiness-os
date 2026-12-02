@@ -2,6 +2,16 @@
 //（页面不依赖 CommercialController，行为测试注入 double）。
 export type PurchaseOrderRow = Readonly<Record<string, unknown>>;
 export type ContractDocumentRow = Readonly<Record<string, unknown>>;
+export type PurchaseProposalSource = Readonly<{
+  id: string;
+  number: string;
+  itemVersionId: string;
+  sku: string;
+  itemName: string;
+  quantity: string;
+  unitCode: string;
+  requiredAt: string;
+}>;
 
 export type PurchaseOrderConsolePorts = Readonly<{
   permissions: ReadonlySet<string>;
@@ -9,6 +19,11 @@ export type PurchaseOrderConsolePorts = Readonly<{
   // 已发布物料版本/供应商选项（创建表单；vanilla 采购订单表单同源）。
   itemVersionChoices: readonly { readonly value: string; readonly label: string }[];
   supplierChoices: readonly { readonly value: string; readonly label: string }[];
+  // Purchase-create only, buyer-safe lookup; deliberately independent of mrp:read.
+  listPurchaseProposalSources: (query: string) => Promise<{
+    readonly items: readonly PurchaseProposalSource[];
+    readonly hasMore: boolean;
+  }>;
   // 合同文档视图行（/api/v1/contract-documents；抽屉按 subjectId 过滤呈现）。
   initialDocuments: readonly ContractDocumentRow[];
   recordText: (record: PurchaseOrderRow, camel: string, snake: string, fallback?: string) => string;

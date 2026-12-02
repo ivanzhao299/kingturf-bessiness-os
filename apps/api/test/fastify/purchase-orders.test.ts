@@ -62,6 +62,7 @@ const repositoryCalls: { method: string; args: unknown[] }[] = [];
 const repository = (
   overrides: {
     listPurchaseOrders?: ReturnType<typeof vi.fn>;
+    listPurchaseProposalSources?: ReturnType<typeof vi.fn>;
     findPurchaseOrder?: ReturnType<typeof vi.fn>;
     createPurchaseOrder?: ReturnType<typeof vi.fn>;
     issuePurchaseOrder?: ReturnType<typeof vi.fn>;
@@ -74,6 +75,26 @@ const repository = (
       vi.fn((...args: unknown[]) => {
         repositoryCalls.push({ method: 'listPurchaseOrders', args });
         return Promise.resolve({ items: [order], nextCursor: null });
+      }),
+    listPurchaseProposalSources:
+      overrides.listPurchaseProposalSources ??
+      vi.fn((...args: unknown[]) => {
+        repositoryCalls.push({ method: 'listPurchaseProposalSources', args });
+        return Promise.resolve({
+          items: [
+            {
+              id: '88888888-8888-4888-8888-888888888888',
+              number: 'MRP-2026-001',
+              itemVersionId: '66666666-6666-4666-8666-666666666666',
+              sku: 'RM-KT-YARN-12000',
+              itemName: '草纱',
+              quantity: '125.000000',
+              unitCode: 'KG',
+              requiredAt: '2026-12-10',
+            },
+          ],
+          hasMore: false,
+        });
       }),
     findPurchaseOrder:
       overrides.findPurchaseOrder ??
@@ -134,6 +155,69 @@ afterEach(() => {
 });
 
 describe('purchase-orders fastify bridge track', () => {
+  it('lists only the fixed buyer-safe proposal DTO under purchase-create authorization', async () => {
+    const response = await dispatchFastifyRouteGroup(
+      requestFor({ pathname: '/api/v1/purchase-orders/proposal-sources', query: { q: 'YARN' } }),
+      scopeFor(),
+    );
+    expect(response?.statusCode).toBe(200);
+    expect(response?.body).toEqual({
+      items: [
+        {
+          id: '88888888-8888-4888-8888-888888888888',
+          number: 'MRP-2026-001',
+          itemVersionId: '66666666-6666-4666-8666-666666666666',
+          sku: 'RM-KT-YARN-12000',
+          itemName: '草纱',
+          quantity: '125.000000',
+          unitCode: 'KG',
+          requiredAt: '2026-12-10',
+        },
+      ],
+      hasMore: false,
+    });
+    expect(repositoryCalls[0]?.method).toBe('listPurchaseProposalSources');
+    expect(repositoryCalls[0]?.args).toEqual([
+      {
+        actor: { companyId: '11111111-1111-4111-8111-111111111111', employeeId: 'e-1' },
+        scopes: ['COMPANY'],
+        anchors: [],
+      },
+      'YARN',
+    ]);
+  });
+
+  it('requires the purchase-source field grant and validates the bounded query before reading', async () => {
+    const scope = scopeFor();
+    const authorization = scope.authorization as unknown as {
+      permissions: Map<string, { scopes: string[]; fields: string[] | null }>;
+    };
+    authorization.permissions.set('procurement:manage', {
+      scopes: ['COMPANY'],
+      fields: ['poNumber'],
+    });
+    const denied = await dispatchFastifyRouteGroup(
+      requestFor({ pathname: '/api/v1/purchase-orders/proposal-sources' }),
+      scope,
+    );
+    expect(denied?.statusCode).toBe(403);
+    expect(repositoryCalls).toHaveLength(0);
+
+    authorization.permissions.set('procurement:manage', {
+      scopes: ['COMPANY'],
+      fields: null,
+    });
+    const invalid = await dispatchFastifyRouteGroup(
+      requestFor({
+        pathname: '/api/v1/purchase-orders/proposal-sources',
+        query: { q: 'x'.repeat(81) },
+      }),
+      scope,
+    );
+    expect(invalid?.statusCode).toBe(400);
+    expect(repositoryCalls).toHaveLength(0);
+  });
+
   it('limits repeated short-close requests per authenticated employee before writing', async () => {
     const scope = scopeFor();
     const actor = scope.authorization.actor as { employeeId: string };

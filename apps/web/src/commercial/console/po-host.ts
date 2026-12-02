@@ -14,7 +14,7 @@ import {
   type Choice,
   type ItemVersionChoice,
 } from './console-choices';
-import type { PurchaseOrderConsolePorts } from './po-ports';
+import type { PurchaseOrderConsolePorts, PurchaseProposalSource } from './po-ports';
 
 export function appendPurchaseOrderConsole(
   context: OperationsViewContext,
@@ -56,6 +56,33 @@ export function appendPurchaseOrderConsole(
     submit: async (path, payload, method) => {
       await controller.submit(path, payload, method);
       return null;
+    },
+    listPurchaseProposalSources: async (query) => {
+      const read = controller.api.get;
+      if (!read) return { items: [], hasMore: false };
+      const search = query.trim();
+      const path =
+        search === ''
+          ? '/api/v1/purchase-orders/proposal-sources'
+          : `/api/v1/purchase-orders/proposal-sources?q=${encodeURIComponent(search)}`;
+      const result = await read(path);
+      const body = result as { items?: unknown; hasMore?: unknown } | null;
+      const items = Array.isArray(body?.items)
+        ? body.items.filter(
+            (item): item is PurchaseProposalSource =>
+              typeof item === 'object' &&
+              item !== null &&
+              typeof (item as PurchaseProposalSource).id === 'string' &&
+              typeof (item as PurchaseProposalSource).number === 'string' &&
+              typeof (item as PurchaseProposalSource).itemVersionId === 'string' &&
+              typeof (item as PurchaseProposalSource).sku === 'string' &&
+              typeof (item as PurchaseProposalSource).itemName === 'string' &&
+              typeof (item as PurchaseProposalSource).quantity === 'string' &&
+              typeof (item as PurchaseProposalSource).unitCode === 'string' &&
+              typeof (item as PurchaseProposalSource).requiredAt === 'string',
+          )
+        : [];
+      return { items, hasMore: body?.hasMore === true };
     },
     uploadContractDocument: async (businessType, subjectType, subjectId, file) => {
       const uploaded = await controller.api.uploadContractDocument?.(

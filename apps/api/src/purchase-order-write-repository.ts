@@ -50,12 +50,22 @@ export async function assertPurchaseProposal(
   context: Context,
 ) {
   if (id === undefined) return;
-  const found = await tx.query<{ id: string; quantity: string; item_version_id: string }>(
-    "SELECT id,quantity::text,item_version_id FROM mrp_proposals WHERE id=$1 AND tenant_id=$2 AND proposal_type='PURCHASE' FOR UPDATE",
+  const found = await tx.query<{
+    id: string;
+    quantity: string;
+    item_version_id: string;
+    due_at: string;
+  }>(
+    `SELECT p.id,p.quantity::text,p.item_version_id,to_char(p.due_at,'YYYY-MM-DD') due_at
+     FROM mrp_proposals p
+     JOIN mrp_proposal_effective_states state ON state.tenant_id=p.tenant_id AND state.proposal_id=p.id
+     WHERE p.id=$1 AND p.tenant_id=$2 AND p.proposal_type='PURCHASE' AND state.state='RELEASED'
+     FOR UPDATE OF p`,
     [id, context.actor.companyId],
   );
   const proposal = found.rows[0];
-  if (!proposal) throw new DomainError('conflict', '来源建议必须是本公司的采购类物料需求建议');
+  if (!proposal)
+    throw new DomainError('conflict', '来源建议必须是本公司的已释放采购类物料需求建议');
   return proposal;
 }
 
