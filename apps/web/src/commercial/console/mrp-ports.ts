@@ -1,5 +1,7 @@
 // MFG-6：物料需求计划控制台端口层——视图数据 / 提交 / 详情经最小面（页面不依赖
 // CommercialController，行为测试注入 double）。
+import type { PurchaseProposalSource } from './po-ports';
+
 export type MrpRow = Readonly<Record<string, unknown>>;
 export type MrpPage = Readonly<{ items: readonly MrpRow[]; nextCursor: string | null }>;
 // 建议列表的服务端筛选（GET /api/v1/mrp-proposals 查询串同构）。
@@ -28,6 +30,7 @@ export type MrpConsolePorts = Readonly<{
   // 按最新视图计算的 getter：写操作之后重读视图，刚发布的物料就能选到（TD-WF-007 同款）。
   itemVersionChoices: readonly MrpChoice[];
   loadPurchaseSuppliers?: () => Promise<readonly MrpChoice[]>;
+  loadPurchaseProposalSource: (proposalId: string) => Promise<PurchaseProposalSource | null>;
   loadProductionRoutings?: () => Promise<readonly MrpRoutingChoice[]>;
   recordText: (record: MrpRow, camel: string, snake: string, fallback?: string) => string;
   textValue: (value: unknown, fallback?: string) => string;

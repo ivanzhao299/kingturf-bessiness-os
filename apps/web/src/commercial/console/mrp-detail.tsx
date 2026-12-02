@@ -326,11 +326,11 @@ export const MrpProposalDrawer = ({ state }: Props) => {
     (candidate) => idOf(candidate) === textOf(current.mrp_run_id),
   );
   const actions = decisionActions(state, current);
-  if (
-    creatingPurchase &&
+  const canCreatePurchase =
     current.proposal_type === 'PURCHASE' &&
-    state.permissions.has('procurement:manage')
-  )
+    status === 'RELEASED' &&
+    state.permissions.has('procurement:manage');
+  if (creatingPurchase && canCreatePurchase)
     return (
       <MrpPurchaseOrderDrawer
         state={state}
@@ -367,7 +367,7 @@ export const MrpProposalDrawer = ({ state }: Props) => {
             {`下一步：${ports.operationsNextAction(status)}`}
           </p>
           <span class="po-row-actions">
-            {current.proposal_type === 'PURCHASE' && state.permissions.has('procurement:manage') ? (
+            {canCreatePurchase ? (
               <button
                 type="button"
                 class="primary"

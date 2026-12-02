@@ -96,6 +96,7 @@ const setup = (overrides: Partial<MrpConsolePorts> = {}, proposal = row()) => {
         refresh,
         fetchProposals,
         loadRunDetail,
+        loadPurchaseProposalSource: () => Promise.resolve(null),
         itemVersionChoices: [{ value: 'component', label: 'COMPONENT · 原料' }],
         recordText: (record, camel, snake, fallback = '') =>
           textOf(record[camel] ?? record[snake]) || fallback,
@@ -111,20 +112,40 @@ const setup = (overrides: Partial<MrpConsolePorts> = {}, proposal = row()) => {
   return { host, submit, refresh, fetchProposals, loadRunDetail };
 };
 
-it('TD-MFG-013 opens the shared purchase form with a fixed proposal reference and preserves it in the payload', async () => {
-  const { host, submit, refresh } = setup({
-    permissions: new Set(['mrp:read', 'procurement:manage']),
-    loadPurchaseSuppliers: () => Promise.resolve([{ value: 'supplier', label: '供应商' }]),
-  });
+it('opens the shared purchase form with the released proposal and its current transferable quantity', async () => {
+  const loadPurchaseProposalSource = vi
+    .fn<MrpConsolePorts['loadPurchaseProposalSource']>()
+    .mockResolvedValue({
+      id: 'proposal-1',
+      number: 'RUN-2',
+      itemVersionId: 'component',
+      sku: 'COMPONENT',
+      itemName: '原料',
+      requiredAt: '2026-12-01',
+      quantity: '6',
+      unitCode: 'KG',
+    });
+  const { host, submit, refresh } = setup(
+    {
+      permissions: new Set(['mrp:read', 'procurement:manage']),
+      loadPurchaseSuppliers: () => Promise.resolve([{ value: 'supplier', label: '供应商' }]),
+      loadPurchaseProposalSource,
+    },
+    row('RELEASED'),
+  );
   await flush();
   await open(host, 'open');
   await flush();
   await open(host, 'create-purchase');
-  await flush();
+  await vi.waitFor(() => {
+    expect(host.querySelector('[data-testid="kt-po-source-fixed"] input')).not.toBeNull();
+  });
   const fixed = element(host, '[data-testid="kt-po-source-fixed"] input');
+  expect(loadPurchaseProposalSource).toHaveBeenCalledExactlyOnceWith('proposal-1');
   expect(fixed.value).toBe('proposal-1');
   expect(fixed.getAttribute('aria-readonly')).toBe('true');
-  expect(element(host, '[name="quantity"]').value).toBe('10');
+  expect(element(host, '[name="quantity"]').value).toBe('6');
+  expect(host.textContent).toContain('可转 6 KG');
   expect(element(host, '[name="requiredAt"]').value).toBe('2026-12-01');
   await formValues(host, {
     poNumber: 'PO-SUGGESTION',
@@ -141,11 +162,41 @@ it('TD-MFG-013 opens the shared purchase form with a fixed proposal reference an
     currency: 'CNY',
     issue: true,
     lines: [
-      { itemVersionId: 'component', quantity: '10', unitPrice: '2', requiredAt: '2026-12-01' },
+      { itemVersionId: 'component', quantity: '6', unitPrice: '2', requiredAt: '2026-12-01' },
     ],
     mrpProposalId: 'proposal-1',
   });
   expect(refresh).toHaveBeenCalledTimes(1);
+  render(null, host);
+});
+
+it.each(['PROPOSED', 'APPROVED'])(
+  'does not offer purchase creation for %s proposals',
+  async (status) => {
+    const { host } = setup(
+      { permissions: new Set(['mrp:read', 'procurement:manage']) },
+      row(status),
+    );
+    await flush();
+    await open(host, 'open');
+    expect(host.querySelector('[data-testid="kt-mrp-create-purchase"]')).toBeNull();
+    render(null, host);
+  },
+);
+
+it('explains exhausted capacity and prevents submission from the proposal drawer', async () => {
+  const { host, submit } = setup(
+    { permissions: new Set(['mrp:read', 'procurement:manage']) },
+    row('RELEASED'),
+  );
+  await flush();
+  await open(host, 'open');
+  await open(host, 'create-purchase');
+  await vi.waitFor(() => {
+    expect(host.textContent).toContain('该建议目前没有可转数量。');
+  });
+  expect(host.querySelector('[name="quantity"]')).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
   render(null, host);
 });
 

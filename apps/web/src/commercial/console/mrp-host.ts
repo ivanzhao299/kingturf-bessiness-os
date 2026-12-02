@@ -8,6 +8,7 @@ import { records } from './mrp-state';
 import type { CommercialController } from '../store/controller';
 import type { OperationsViewContext } from '../operations-view-ports';
 import { ITEM_VERSIONS_PATH, itemVersionChoicesOf, perView } from './console-choices';
+import { loadPurchaseProposalSources } from './po-sources';
 import type {
   MrpChoice,
   MrpConsolePorts,
@@ -61,6 +62,10 @@ export function appendMrpConsole(
         value: recordText(row, 'id', 'id'),
         label: recordText(row, 'name', 'name'),
       }));
+    },
+    loadPurchaseProposalSource: async (proposalId) => {
+      const { items } = await loadPurchaseProposalSources(read, proposalId);
+      return items.find((item) => item.id === proposalId) ?? null;
     },
     loadProductionRoutings: async () => {
       if (!read || !permissions.has('routing:read')) return [];
