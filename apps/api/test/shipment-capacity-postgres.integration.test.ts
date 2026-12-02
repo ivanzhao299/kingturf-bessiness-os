@@ -514,6 +514,40 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
       )
     ).rows[0];
     if (!inspection) throw new Error('Expected the shipment roll’s real release inspection');
+    expect(
+      await db.query(
+        `SELECT r.status, q.quality_status FROM production_rolls r
+           JOIN inventory_lot_effective_quality q ON q.tenant_id=r.tenant_id AND q.lot_id=r.lot_id
+          WHERE r.tenant_id=$1 AND r.id=$2`,
+        [tenant, rollId],
+      ),
+    ).toMatchObject({ rows: [{ status: 'QUARANTINE', quality_status: 'RELEASED' }] });
+    const listReinspectionRolls = () =>
+      dispatchFastifyRouteGroup(
+        {
+          method: 'GET',
+          pathname: '/api/v1/quality-inspection-sources',
+          query: { kind: 'reinspection-rolls' },
+          headers: {},
+        },
+        {
+          authorization: {
+            actor: context.actor,
+            permissions: new Map([['quality:inspect', { scopes: context.scopes, fields: null }]]),
+          },
+          dependencies: { quality, commercial: {} } as unknown as ApiDependencies,
+          correlationId: randomUUID(),
+        },
+      );
+    const eligible = await listReinspectionRolls();
+    expect(eligible?.statusCode).toBe(200);
+    type ReinspectionOptions = { items: { rollId: string; lotId: string; shipmentId: string }[] };
+    const eligibleOptions = eligible?.body as ReinspectionOptions;
+    expect(eligibleOptions.items.find((item) => item.rollId === rollId)).toMatchObject({
+      rollId,
+      lotId,
+      shipmentId,
+    });
     expect(await complaints.listSourceOptions(context)).toEqual([]);
     const now = new Date().toISOString();
     const dispatchedAt = new Date().toISOString();
@@ -533,6 +567,10 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
     expect(dispatch).toMatchObject({
       evidence: { paymentGate: { eligible: true, stageNumber: 2 } },
     });
+    const afterDeparture = await listReinspectionRolls();
+    expect(afterDeparture?.statusCode).toBe(200);
+    const remainingOptions = afterDeparture?.body as ReinspectionOptions;
+    expect(remainingOptions.items.some((item) => item.rollId === rollId)).toBe(false);
     expect(
       await db.query(
         `SELECT s.state,

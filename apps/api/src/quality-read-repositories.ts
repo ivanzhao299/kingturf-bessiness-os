@@ -133,7 +133,7 @@ export class PostgresQualityReadRepository {
           JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id AND ss.state='CONFIRMED'
           JOIN manufacturing_item_versions iv ON iv.tenant_id=l.tenant_id AND iv.id=l.item_version_id
           JOIN manufacturing_items i ON i.tenant_id=iv.tenant_id AND i.id=iv.item_id
-          WHERE r.tenant_id=$1 AND r.status='RELEASED'
+          WHERE r.tenant_id=$1
           AND NOT EXISTS (SELECT 1 FROM shipment_events se WHERE se.tenant_id=sh.tenant_id AND se.shipment_id=sh.id AND se.state IN ('DISPATCHED','IN_TRANSIT','DELIVERED'))
           AND ($2::text IS NULL OR strpos(lower(concat_ws(' ',r.roll_number,l.lot_number,o.order_number,i.sku,i.name)),lower($2))>0)
           AND ($3::uuid IS NULL OR r.id>$3::uuid)
