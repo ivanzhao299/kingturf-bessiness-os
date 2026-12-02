@@ -67,7 +67,7 @@ CREATE TABLE commission_supplement_adjustments (
   FOREIGN KEY (approved_by, tenant_id) REFERENCES employees(id, company_id),
   FOREIGN KEY (posted_case_id, tenant_id) REFERENCES commission_cases(id, tenant_id),
   FOREIGN KEY (tenant_id, posting_period) REFERENCES commission_accounting_periods(tenant_id, period),
-  CHECK (attribution_period <> posting_period),
+  CHECK (attribution_period < posting_period),
   CHECK ((state = 'PENDING' AND approved_by IS NULL AND approved_at IS NULL AND posted_case_id IS NULL AND posted_at IS NULL) OR
          (state IN ('APPROVED','REJECTED') AND approved_by IS NOT NULL AND approved_at IS NOT NULL AND posted_case_id IS NULL AND posted_at IS NULL) OR
          (state = 'POSTED' AND approved_by IS NOT NULL AND approved_at IS NOT NULL AND posted_case_id IS NOT NULL AND posted_at IS NOT NULL))

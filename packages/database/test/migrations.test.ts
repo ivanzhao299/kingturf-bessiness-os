@@ -38,6 +38,61 @@ describe('manufactured roll sales-line provenance migration', () => {
   });
 });
 
+describe('MRP procurement suggestion line allocation migration', () => {
+  it('0095 reserves concurrent PO capacity by source sales line and preserves short-close releases', async () => {
+    const sql = await readFile(
+      join(process.cwd(), 'migrations/0095_purchase_proposal_line_allocations.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('CREATE TABLE purchase_order_line_mrp_allocations');
+    expect(sql).toContain('CREATE TABLE purchase_order_line_mrp_releases');
+    expect(sql).toContain('FOR UPDATE');
+    expect(sql).toContain('purchase orders exceed the source MRP demand allocation');
+    expect(sql).toContain(
+      'purchase order capacity release exceeds the unreceived source allocation',
+    );
+    expect(sql).toContain(
+      'purchase order lines referencing an MRP proposal require source allocations',
+    );
+    expect(sql).toContain('CREATE VIEW purchase_order_mrp_source_allocations');
+    expect(sql).toContain('purchase_order_line_mrp_allocation_immutable');
+    expect(sql).toContain('purchase_order_line_mrp_release_immutable');
+  });
+});
+
+describe('posted shipment quality reinspection migration', () => {
+  it('0096 opens an immutable reinspection quarantine only for a posted undeparted shipment and gates dispatch on current quality', async () => {
+    const sql = await readFile(
+      join(process.cwd(), 'migrations/0096_posted_shipment_quality_reinspection.sql'),
+      'utf8',
+    );
+    expect(sql).toContain("CHECK (inspection_purpose IN ('INITIAL', 'REINSPECTION'))");
+    expect(sql).toContain('CREATE FUNCTION shipment_credit_is_current');
+    expect(sql).toContain(
+      "shipment_credit_is_current(c.effective_status='APPROVED',c.valid_until,now())",
+    );
+    expect(sql).toContain("purpose<>'REINSPECTION'");
+    expect(sql).toContain("wis.state='POSTED'");
+    expect(sql).toContain("ss.state='CONFIRMED'");
+    expect(sql).toContain("se.state IN ('DISPATCHED','IN_TRANSIT','DELIVERED')");
+    expect(sql).toContain("quality_state IS DISTINCT FROM 'RELEASED'");
+    expect(sql).toContain("RAISE EXCEPTION 'shipment roll quality is not released'");
+    expect(sql).toContain("line_gate->>'contractOk' IS DISTINCT FROM 'true'");
+    expect(sql).toContain("line_gate->>'productionOk' IS DISTINCT FROM 'true'");
+    expect(sql).toContain("line_gate->>'costOk' IS DISTINCT FROM 'true'");
+    expect(sql).toContain("line_gate->>'creditOk' IS DISTINCT FROM 'true'");
+    expect(sql).toContain("line_gate->>'overdueOk' IS DISTINCT FROM 'true'");
+    expect(sql).toContain("line_gate->>'lineOk' IS DISTINCT FROM 'true'");
+    expect(sql).toContain('shipment dispatch source assignment changed');
+    expect(sql).toContain(
+      'pg_advisory_xact_lock(hashtextextended(NEW.tenant_id::text||lot_key::text,0))',
+    );
+    expect(sql).not.toMatch(
+      /UPDATE\s+(quality_inspections|inventory_lot_quality_events|shipments)\s/iu,
+    );
+  });
+});
+
 describe('identity and authorization migration', () => {
   it('0074 creates tenant settings with immutable published versions (D5)', async () => {
     const sql = await readFile(join(process.cwd(), 'migrations/0074_tenant_settings.sql'), 'utf8');
