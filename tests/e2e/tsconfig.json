@@ -7,6 +7,7 @@
   },
   "include": [
     "cost-matrix-product-quality.spec.ts",
+    "cost-matrix-current-handoff.spec.ts",
     "document-send-product-quality.spec.ts",
     "login-product-quality.spec.ts",
     "order-evidence-product-quality.spec.ts",

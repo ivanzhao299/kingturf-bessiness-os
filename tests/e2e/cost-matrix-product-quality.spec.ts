@@ -302,7 +302,6 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   const modelVersionId = '00000000-0000-4000-8000-000000000005';
   const policyVersionId = '00000000-0000-4000-8000-000000000006';
   let linkedToQuote = false;
-  let createdQuote: Record<string, unknown> | null = null;
 
   await installSyntheticLogin(page, {
     employeeId: 'employee-commercial-admin',
@@ -338,29 +337,6 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   });
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
-    if (
-      route.request().method() === 'POST' &&
-      url.pathname === '/api/v1/quotes/policy-evaluation'
-    ) {
-      await route.fulfill({
-        status: 201,
-        json: { id: 'policy-evaluation-1', passed: true, reasons: [] },
-      });
-      return;
-    }
-    if (route.request().method() === 'POST' && url.pathname === '/api/v1/quotes') {
-      const payload = route.request().postDataJSON() as Record<string, unknown>;
-      createdQuote = {
-        ...payload,
-        id: 'quote-1',
-        quoteId: 'quote-1',
-        status: 'DRAFT',
-        revision: 1,
-        approvalRequired: false,
-      };
-      await route.fulfill({ status: 201, json: createdQuote });
-      return;
-    }
     if (url.pathname.startsWith('/api/v1/auth/') || url.pathname.includes('/quote-cost-decision')) {
       await route.fallback();
       return;
@@ -479,7 +455,7 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
           status: 'PUBLISHED',
         },
       ],
-      '/api/v1/quotes': createdQuote ? [createdQuote] : [],
+      '/api/v1/quotes': [],
     };
     await route.fulfill({ status: 200, json: { items: itemsByPath[url.pathname] ?? [] } });
   });
@@ -494,23 +470,18 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   });
   await expect(page).toHaveURL(/#\/costing$/u);
 
-  await page.locator('[data-testid="kt-matrix-open"]').click();
-  await expect(page.getByRole('heading', { name: '规格成本模型 · PRESET-01' })).toBeVisible();
-  await page.getByTestId('kt-matrix-quote-decision').click();
+  await page.getByRole('button', { name: '查看模型' }).click();
+  await expect(page.getByRole('heading', { name: '景观草报价模型' })).toBeVisible();
+  await page.getByRole('button', { name: '冻结并用于报价' }).click();
+  const handoff = page.locator('.form-dialog');
+  await expect(
+    handoff.getByRole('heading', { name: '生成报价成本 · 景观草报价模型' }),
+  ).toBeVisible();
+  await handoff.getByRole('button', { name: '冻结并进入报价' }).click();
 
   await expect(page).toHaveURL(/#\/quotes$/u);
-  await page.getByTestId('kt-quote-create').click();
-  const quoteDialog = page.getByRole('dialog', { name: '新建销售报价' });
-  await expect(quoteDialog.getByRole('heading', { name: '新建销售报价', level: 3 })).toBeVisible();
+  const quoteDialog = page.locator('.form-dialog');
+  await expect(quoteDialog.getByRole('heading', { name: '新建销售报价' })).toBeVisible();
   await expect(quoteDialog.locator('[name="costDecisionId"]')).toHaveValue(decisionId);
-  await quoteDialog.locator('[name="policyVersionId"]').selectOption(policyVersionId);
-  await quoteDialog.locator('[name="quoteNumber"]').fill('Q-MVP-001');
-  await quoteDialog.locator('[name="validUntil"]').fill('2027-12-31');
-  await quoteDialog.getByRole('button', { name: '校验并创建报价' }).click();
-  await expect(page.getByText('已创建报价 Q-MVP-001')).toBeVisible();
-  expect(createdQuote).toMatchObject({
-    quoteNumber: 'Q-MVP-001',
-    costDecisionId: decisionId,
-    policyEvaluationId: 'policy-evaluation-1',
-  });
+  await expect(page.getByText('景观草报价模型已形成报价成本快照，正在进入销售报价')).toBeVisible();
 });
