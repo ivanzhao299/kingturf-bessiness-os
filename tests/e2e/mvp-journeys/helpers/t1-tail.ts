@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type APIResponse } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { signInAsRole } from '../../journey-driver';
 import {
   type EvidenceAssertion,
@@ -29,6 +29,18 @@ type Conversion = Readonly<{
   conversionStatusCode: number;
 }>;
 
+type JourneyHttpResponse = Readonly<{
+  status(): number;
+  headers(): Record<string, string>;
+  json(): Promise<unknown>;
+}>;
+
+type BrowserResponseData = Readonly<{
+  status: number;
+  headers: Record<string, string>;
+  body: unknown;
+}>;
+
 function fixtureFor(viewportId: string): TailFixture {
   const encoded = process.env.MVP_JOURNEY_FIXTURE_DATA;
   if (!encoded) throw new Error('MVP_JOURNEY_FIXTURE_DATA is required');
@@ -54,7 +66,7 @@ function uuid(value: unknown, field: string): string {
   return value as string;
 }
 
-function correlation(response: APIResponse): string {
+function correlation(response: JourneyHttpResponse): string {
   const value = response.headers()['x-correlation-id'];
   expect(value).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
@@ -89,22 +101,16 @@ function assertion(
   return { name, expected, actual };
 }
 
-async function authenticatedWriteHeaders(
-  page: JourneyRunContext['page'],
+function authenticatedWriteHeaders(
+  proof: Readonly<{ generation: string; csrfToken: string }>,
   idempotencyKey: string,
-): Promise<Record<string, string>> {
-  const origin = new URL(page.url()).origin;
-  const response = await page.context().request.get(`${origin}/api/v1/auth/session`);
-  expect(response.status()).toBe(200);
-  const session = record(await response.json());
-  const generation = typeof session.generation === 'string' ? session.generation : '';
-  const csrfToken = typeof session.csrfToken === 'string' ? session.csrfToken : '';
-  expect(generation).toMatch(/^[A-Za-z0-9_-]{43}$/u);
-  expect(csrfToken).toMatch(/^v1\.s\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/u);
+): Record<string, string> {
+  expect(proof.generation).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+  expect(proof.csrfToken).toMatch(/^v1\.s\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/u);
   return {
     'content-type': 'application/json',
-    'x-kingturf-session-generation': generation,
-    'x-kingturf-csrf': csrfToken,
+    'x-kingturf-session-generation': proof.generation,
+    'x-kingturf-csrf': proof.csrfToken,
     'Idempotency-Key': idempotencyKey,
   };
 }
@@ -114,12 +120,46 @@ async function postConversion(
   leadId: string,
   body: Record<string, unknown>,
   idempotencyKey: string,
-): Promise<APIResponse> {
-  const origin = new URL(context.page.url()).origin;
-  return context.page.context().request.post(`${origin}/api/v1/leads/${leadId}/convert`, {
-    headers: await authenticatedWriteHeaders(context.page, idempotencyKey),
-    data: body,
-  });
+  proof: Readonly<{ generation: string; csrfToken: string }>,
+): Promise<JourneyHttpResponse> {
+  const headers = authenticatedWriteHeaders(proof, idempotencyKey);
+  const result = await context.page.evaluate<
+    BrowserResponseData,
+    { path: string; requestHeaders: Record<string, string>; requestBody: Record<string, unknown> }
+  >(
+    async ({
+      path,
+      requestHeaders,
+      requestBody,
+    }: {
+      path: string;
+      requestHeaders: Record<string, string>;
+      requestBody: Record<string, unknown>;
+    }) => {
+      const response = await fetch(path, {
+        method: 'POST',
+        credentials: 'include',
+        headers: requestHeaders,
+        body: JSON.stringify(requestBody),
+      });
+      const responseBody: unknown = await response.json();
+      return {
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        body: responseBody,
+      };
+    },
+    {
+      path: `/api/v1/leads/${leadId}/convert`,
+      requestHeaders: headers,
+      requestBody: body,
+    },
+  );
+  return {
+    status: () => result.status,
+    headers: () => result.headers,
+    json: () => Promise.resolve(result.body),
+  };
 }
 
 /**
@@ -140,7 +180,7 @@ export async function runT1ConversionTail(
     await context.page.locator('summary.profile-chip').click();
     await context.page.getByRole('button', { name: '退出登录' }).click();
     await expect(context.page.getByPlaceholder('账号')).toBeVisible();
-    await signInAsRole(context.page, 'KT_LEAD_OPERATOR');
+    const proof = await signInAsRole(context.page, 'KT_LEAD_OPERATOR');
     // Reuse the exact persisted command key and payload fields produced by the normal lead UI.
     const original = await database.query<{
       idempotency_key: string;
@@ -188,6 +228,7 @@ export async function runT1ConversionTail(
       conversion.leadId,
       replayBody,
       command.idempotency_key,
+      proof,
     );
     expect(replay.status()).toBe(201);
     const replayResult = record(await replay.json());
@@ -249,6 +290,7 @@ export async function runT1ConversionTail(
             reason: '并发命令冲突验收',
           },
           key,
+          proof,
         ),
       ),
     );
@@ -328,7 +370,7 @@ export async function runT1ConversionTail(
       function_definition: string;
     }>(
       `SELECT t.tgname AS trigger,p.proname AS function,n.nspname AS schema,
-              c.relname AS table_name,pg_get_expr(t.tgqual,t.tgrelid) AS condition,
+              c.relname AS table_name,pg_get_triggerdef(t.oid) AS condition,
               pg_get_functiondef(p.oid) AS function_definition
          FROM pg_trigger t
          JOIN pg_proc p ON p.oid=t.tgfoid
@@ -362,6 +404,7 @@ export async function runT1ConversionTail(
         reason: '验证晚期写入失败的事务回滚',
       },
       rollbackIdempotencyKey,
+      proof,
     );
     expect(rollbackResponse.status()).toBe(500);
     const rollbackBody = record(await rollbackResponse.json());
@@ -374,7 +417,7 @@ export async function runT1ConversionTail(
       conversions: string;
       opportunities: string;
       transitions: string;
-      receiptRows: string;
+      receipt_rows: string;
       audit: string;
       outbox: string;
     }>(
@@ -420,7 +463,7 @@ export async function runT1ConversionTail(
           clean?.conversions === '0' &&
             clean.opportunities === '0' &&
             clean.transitions === '0' &&
-            clean.receiptRows === '0' &&
+            clean.receipt_rows === '0' &&
             clean.audit === '0' &&
             clean.outbox === '0',
         ),

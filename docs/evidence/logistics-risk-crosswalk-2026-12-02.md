@@ -20,10 +20,12 @@
 本次对仓储代码压平后，真实隔离 PG 已运行：
 
 - `quality-postgres.integration.test.ts`：11/11。
-- `shipment-postgres.integration.test.ts`、`shipment-provenance-postgres.integration.test.ts`、`shipment-credit-expiry-postgres.integration.test.ts`：6/6。
+- `shipment-postgres.integration.test.ts`、`shipment-credit-expiry-postgres.integration.test.ts`：6/6。
 - `shipment-payment-gate.test.ts`、`shipment-request-route-contract.test.ts`：4/4；`quality-route-contract.test.ts` 与这两组共同运行：1314/1314。
 - API TypeScript build、目标 ESLint、Prettier、`structure-gate`、迁移测试 62/62 均通过；`structure-gate` 最终强制违规 0，G5 限期豁免 0。
 
 一次将质检、shipment 来源和信用到期套件合并运行时，质检套件出现 `Owned SEC010 API exited`；将质检 PG 套件独立重跑后 11/11 通过。该并行运行失败不计入通过，也不据此推断业务失败。
 
 当前双视口浏览器未运行，因此表中 helper 已实现的项目都仍是“待浏览器验收”。T2 opening-stock seed 已有修复报告，需由全链 runner 实际复验后更新本表；不得用 seed lint/TypeScript 通过替代浏览器结果。第 8 项须新增当前模型的独立 PG 故障注入，不能沿用旧 checkout 的 8/8 结论。
+
+新版独立 10 单位商品订单、7/3 卷及同卷并发确认由 `shipment-capacity-postgres.integration.test.ts` 实际验证。同一 7 单位出库单只能得到一张 7 单位运单，获胜命令的事件、审计和 outbox 绑定执行人，另一命令的写集为零。去重后来源/租户检查归入 `shipment-postgres.integration.test.ts`。两文件在隔离 PG17 共 4/4；T5 晚失败回滚需同一业务链的实际浏览器回执。

@@ -40,6 +40,10 @@ export function planLocalDependencyBatch(manifest, suiteId, { allowDisabled = fa
   return { suite, journeyIds, target, viewports: manifest.viewports };
 }
 
+export function shouldAggregateViewportBatch({ browserFailed, reports, viewports }) {
+  return !browserFailed && reports.length === viewports.length;
+}
+
 export function combineViewportBatchReports({
   suiteId,
   journeyIds,

@@ -44,12 +44,13 @@ try {
   let explainSummary;
   try {
     const company = await database.query(
-      'SELECT e.company_id AS id,e.organization_id AS "organizationId" FROM identities i JOIN employees e ON e.id=i.employee_id WHERE i.login_name=$1',
+      'SELECT e.company_id AS id,e.organization_id AS "organizationId",e.id AS "employeeId" FROM identities i JOIN employees e ON e.id=i.employee_id WHERE i.login_name=$1',
       [credentials.admin.login],
     );
     assert.equal(company.rowCount, 1, 'disposable system admin must resolve to one company');
     companyId = company.rows[0].id;
     const organizationId = company.rows[0].organizationId;
+    const employeeId = company.rows[0].employeeId;
     const existing = await database.query(
       'SELECT count(*)::int AS count FROM employees WHERE company_id=$1 AND employee_number LIKE $2',
       [companyId, `${prefix}%`],
@@ -61,6 +62,26 @@ try {
               lower($3 || lpad(n::text,5,'0')) || '@kingturf.invalid'
        FROM generate_series(1,10000) AS n`,
       [companyId, organizationId, prefix, 'MVP3B directory employee '],
+    );
+    await database.query(
+      `INSERT INTO customers(tenant_id,customer_number,name,normalized_name,status,owner_id,owner_organization_id,created_by,updated_by,updated_at)
+       SELECT $1,$2 || lpad(n::text,4,'0'),$3 || lpad(n::text,4,'0'),lower($3 || lpad(n::text,4,'0')),
+              'PROSPECT',$4,$5,$4,$4,now() - n * interval '1 second'
+       FROM generate_series(1,250) AS n`,
+      [companyId, 'MVP3B-CUST-', 'MVP3B customer ', employeeId, organizationId],
+    );
+    await database.query(
+      `INSERT INTO opportunities(tenant_id,customer_id,name,status,owner_id,owner_organization_id,value,currency,probability_basis_points,expected_close_date,created_by,updated_by,updated_at)
+       SELECT $1,c.id,$2 || lpad(n::text,4,'0'),'OPEN',$3,$4,1000,'CNY',5000,CURRENT_DATE + n,$3,$3,now() - n * interval '1 second'
+       FROM generate_series(1,250) AS n
+       JOIN customers c ON c.tenant_id=$1 AND c.customer_number=$5 || lpad(n::text,4,'0')`,
+      [companyId, 'MVP3B-OPP-', employeeId, organizationId, 'MVP3B-CUST-'],
+    );
+    await database.query(
+      `INSERT INTO business_documents(tenant_id,template_key,title,route,state,created_by,updated_at)
+       SELECT $1,'01-mvp3b-page',$2 || lpad(n::text,4,'0'),'opportunities','DRAFT',$3,now() - n * interval '1 second'
+       FROM generate_series(1,210) AS n`,
+      [companyId, 'MVP3B-DOC-', employeeId],
     );
     await database.query('ANALYZE employees');
     let capturedQuery;
@@ -88,10 +109,30 @@ try {
       capturedQuery.values,
     );
     const result = measured.rows[0]['QUERY PLAN'][0];
+    const planNodes = [];
+    const visitPlan = (node) => {
+      planNodes.push({
+        type: node['Node Type'],
+        relation: node['Relation Name'] ?? null,
+        index: node['Index Name'] ?? null,
+        rows: node['Actual Rows'] ?? null,
+        loops: node['Actual Loops'] ?? null,
+      });
+      for (const child of node.Plans ?? []) visitPlan(child);
+    };
+    visitPlan(result.Plan);
     explainSummary = {
       planningTimeMs: result['Planning Time'],
       executionTimeMs: result['Execution Time'],
-      plan: result.Plan,
+      limitActualRows: result.Plan['Actual Rows'],
+      indexes: [...new Set(planNodes.map((node) => node.index).filter(Boolean))],
+      topNode: {
+        type: result.Plan['Node Type'],
+        actualRows: result.Plan['Actual Rows'],
+        actualTotalTimeMs: result.Plan['Actual Total Time'],
+        sharedHitBlocks: result.Plan['Shared Hit Blocks'],
+        sharedReadBlocks: result.Plan['Shared Read Blocks'],
+      },
     };
     assert.equal(
       Number(
@@ -112,6 +153,7 @@ try {
   );
   const status = await runPlaywright(context, credentials, { secrets: knownSecrets(credentials) }, [
     'tests/e2e/mvp-journeys/3b-directory.spec.ts',
+    'tests/e2e/mvp-journeys/3b-commercial-documents.spec.ts',
   ]);
   assert.equal(status, 0, '3B directory desktop/mobile acceptance failed');
 } finally {

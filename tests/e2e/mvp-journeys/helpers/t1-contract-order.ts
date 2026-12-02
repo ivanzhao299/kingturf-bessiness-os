@@ -700,7 +700,7 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
         ),
         assertion(
           'same_finished_good_demands_total_ten',
-          '4 + 6',
+          '4.000000 + 6.000000',
           productRows.map((line) => line.base_quantity).join(' + '),
         ),
       ],

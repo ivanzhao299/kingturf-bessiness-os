@@ -40,8 +40,9 @@ for (const entry of viewports) {
       await page.goto('/#/governance/identity');
       const directory = page.getByTestId('kt-identity-page');
       await expect(directory).toBeVisible();
-      await directory.getByLabel('排序', { exact: true }).selectOption('number');
-      await directory.getByLabel('每页', { exact: true }).selectOption('100');
+      await directory.getByRole('combobox', { name: '账号状态' }).selectOption('');
+      await directory.getByRole('combobox', { name: '排序' }).selectOption('number');
+      await directory.getByRole('combobox', { name: '每页' }).selectOption('100');
       await directory.getByRole('searchbox', { name: '账号查询' }).fill(prefix);
       const firstResponse = page.waitForResponse((response) => {
         const url = new URL(response.url());
@@ -113,7 +114,9 @@ for (const entry of viewports) {
       const filtered = await filteredResponse;
       expect(filtered.status()).toBe(200);
       expect((await resultOf(filtered)).items.map((row) => row.employeeNumber)).toEqual([filter]);
-      await expect(directory.getByRole('status')).toContainText('第 1 页');
+      await expect(directory.getByLabel('账号目录工具栏').getByRole('status')).toContainText(
+        '第 1 页',
+      );
       await expect(directory.locator('tbody tr')).toHaveCount(1);
 
       const sorted = [...samples].sort((left, right) => left - right);

@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { combineViewportBatchReports, planLocalDependencyBatch } from './local-batch-contract.mjs';
+import {
+  combineViewportBatchReports,
+  planLocalDependencyBatch,
+  shouldAggregateViewportBatch,
+} from './local-batch-contract.mjs';
 
 const viewports = [
   { id: 'desktop', width: 1440, height: 900 },
@@ -176,5 +180,20 @@ test('viewport reports combine only with identical candidate and exact viewport 
         reports: wrongViewport,
       }),
     /foreign or incorrectly sized viewport/u,
+  );
+});
+
+test('failed or incomplete browser batches never enter the evidence aggregation path', () => {
+  assert.equal(
+    shouldAggregateViewportBatch({ browserFailed: false, reports: [{}, {}], viewports }),
+    true,
+  );
+  assert.equal(
+    shouldAggregateViewportBatch({ browserFailed: true, reports: [{}, {}], viewports }),
+    false,
+  );
+  assert.equal(
+    shouldAggregateViewportBatch({ browserFailed: false, reports: [{}], viewports }),
+    false,
   );
 });

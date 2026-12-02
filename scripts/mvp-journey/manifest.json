@@ -219,6 +219,21 @@
               "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
               "id": "purchase.receive-partial",
               "outcomes": ["committed"],
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
@@ -1329,6 +1344,7 @@
         "KT_CTR_REVIEWER",
         "KT_CUSTOMER_STEWARD",
         "KT_DEMAND_PLANNER",
+        "KT_MRP_APPROVER",
         "KT_LEAD_OPERATOR",
         "KT_MFG_MASTER_DATA_ENGINEER",
         "KT_OPPORTUNITY_OWNER",

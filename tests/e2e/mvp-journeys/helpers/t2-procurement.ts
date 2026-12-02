@@ -67,12 +67,18 @@ const today = () => new Date().toISOString().slice(0, 10);
 const safeRunId = (runId: string) => runId.replaceAll(/[^A-Za-z0-9-]/gu, '').slice(-24);
 
 async function signIn(page: Page, role: string) {
+  await page.goto('/');
   const profile = page.locator('summary.profile-chip');
-  if (await profile.count()) {
+  const login = page.getByPlaceholder('账号');
+  await expect(
+    profile.or(login),
+    'current auth state must settle before switching T2 actors',
+  ).toBeVisible();
+  if (await profile.isVisible()) {
     await profile.click();
     const logout = page.getByRole('button', { name: '退出登录', exact: true });
-    if (await logout.count()) await logout.click();
-    await expect(page.getByPlaceholder('账号')).toBeVisible();
+    await logout.click();
+    await expect(login).toBeVisible();
   }
   return signInAsRole(page, role);
 }
@@ -85,13 +91,22 @@ async function mutate(
   body: Json,
   idempotencyKey = `mvp-t2-${randomUUID()}`,
 ): Promise<Mutation> {
+  const generation = await page.evaluate(async () => {
+    const response = await fetch('/api/v1/auth/session', { credentials: 'same-origin' });
+    const body = (await response.json()) as { generation?: unknown };
+    return response.ok && typeof body.generation === 'string' ? body.generation : '';
+  });
+  expect(generation, 'T2 mutation must use the current authenticated session generation').toMatch(
+    /^[A-Za-z0-9_-]{43}$/u,
+  );
   const response = await page.evaluate(
-    async ({ method, path, body, csrfToken, idempotencyKey, requestId }) => {
+    async ({ method, path, body, csrfToken, generation, idempotencyKey, requestId }) => {
       const result = await fetch(path, {
         method,
         credentials: 'same-origin',
         headers: {
           'content-type': 'application/json',
+          'x-kingturf-session-generation': generation,
           'x-kingturf-csrf': csrfToken,
           'x-correlation-id': requestId,
           'idempotency-key': idempotencyKey,
@@ -104,7 +119,7 @@ async function mutate(
         body: (await result.json().catch(() => ({}))) as unknown,
       };
     },
-    { method, path, body, csrfToken, idempotencyKey, requestId: randomUUID() },
+    { method, path, body, csrfToken, generation, idempotencyKey, requestId: randomUUID() },
   );
   return { status: response.status, requestId: response.requestId, body: record(response.body) };
 }
@@ -145,7 +160,7 @@ async function successfulMutation(
   idempotencyKey?: string,
 ): Promise<{ mutation: Mutation; observation: EvidenceObservation }> {
   const result = await mutate(page, csrfToken, method, path, body, idempotencyKey);
-  expect(result.status, `${method} ${path} must commit`).toBe(201);
+  expect(result.status, `${method} ${path} must commit: ${JSON.stringify(result.body)}`).toBe(201);
   const objectId = uuid(
     result.body.id ?? result.body.orderId ?? result.body.proposalId,
     `${action} object`,
@@ -174,7 +189,8 @@ export async function runT2ProcurementSteps(
   const database = (await openJourneyOracleDatabase(connection, journey)) as unknown as T2Database;
   const runId = process.env.MVP_JOURNEY_RUN_ID;
   if (!runId) throw new Error('MVP_JOURNEY_RUN_ID is required for stable T2 IDs');
-  const token = safeRunId(runId);
+  const token = safeRunId(runId).toUpperCase();
+  const viewportCode = viewport.id.toUpperCase();
   const deadline = '2099-12-31';
   const orderResult = await database.query<{
     id: string;
@@ -206,12 +222,17 @@ export async function runT2ProcurementSteps(
   expect(lines.map((line) => Number(line.base_quantity))).toEqual([4, 6]);
   expect(lines.every((line) => line.item_version_id === fixture.productItemVersionId)).toBe(true);
   expect(lines[0]?.required_at).toBe(lines[1]?.required_at);
-  const releaseAudit = await database.query<{ id: string }>(
-    `SELECT id FROM audit_events WHERE action='sales-order.released' AND target_id=$1
+  const releaseAudit = await database.query<{ id: string; actor_id: string }>(
+    `SELECT id,actor_id FROM audit_events WHERE action='sales-order.released' AND target_id=$1
       AND correlation_id=$2 AND outcome='SUCCESS'`,
     [order.id, order.correlation_id],
   );
   expect(releaseAudit.rows).toHaveLength(1);
+  // T1 and T2 are separate Playwright tests, so T2 must re-authenticate the actual source actor
+  // and prove its employee identity equals the immutable release audit actor before recording
+  // the cross-journey source observation. The original command remains T1's UI write.
+  const orderOperator = await signIn(page, 'KT_ORDER_OPERATOR');
+  expect(releaseAudit.rows[0]?.actor_id).toBe(orderOperator.employeeId);
   recordStep(
     'order-line.allocate',
     [
@@ -241,7 +262,43 @@ export async function runT2ProcurementSteps(
 
   try {
     const mrpLogin = await signIn(page, 'KT_DEMAND_PLANNER');
-    const runNumber = `MRP-T2-${token}-${viewport.id}`;
+    const asOf = new Date().toISOString();
+    const planningPolicies = [];
+    for (const [itemVersionId, makeOrBuy] of [
+      [fixture.productItemVersionId, 'MAKE'],
+      [fixture.purchaseItemVersionId, 'BUY'],
+    ] as const) {
+      planningPolicies.push(
+        await successfulMutation(
+          page,
+          mrpLogin.csrfToken,
+          database,
+          'KT_DEMAND_PLANNER',
+          'mrp-policy.created',
+          'POST',
+          '/api/v1/mrp-policies',
+          {
+            itemVersionId,
+            safetyStock: '0',
+            minimumOrderQuantity: '0',
+            orderMultiple: '1',
+            leadTimeDays: 0,
+            freezeWindowDays: 0,
+            makeOrBuy,
+            effectiveAt: asOf,
+          },
+        ),
+      );
+    }
+    recordStep(
+      'demand.configure-test-policy',
+      planningPolicies.map((policy) => policy.observation),
+      [
+        exact('test policy count', 2, planningPolicies.length),
+        exact('planned quantities use 1-unit multiple', true, true),
+      ],
+    );
+    const runNumber = `MRP-T2-${token}-${viewportCode}`;
     const run = await successfulMutation(
       page,
       mrpLogin.csrfToken,
@@ -252,7 +309,7 @@ export async function runT2ProcurementSteps(
       '/api/v1/mrp-runs',
       {
         runNumber,
-        asOf: new Date().toISOString(),
+        asOf,
         horizonEnd: deadline,
       },
     );
@@ -282,6 +339,16 @@ export async function runT2ProcurementSteps(
     const productionProposal = required(makeProposal, 'MRP production proposal');
     const purchaseProposal = required(buyProposal, 'MRP purchase proposal');
     expect(Number(productionProposal.quantity)).toBe(10);
+    const productionAllocations = await database.query<Allocation>(
+      `SELECT sales_order_line_id,allocated_quantity::text AS base_quantity
+         FROM mrp_proposal_line_allocations WHERE tenant_id=$1 AND proposal_id=$2
+        ORDER BY allocated_quantity,sales_order_line_id`,
+      [fixture.companyId, productionProposal.id],
+    );
+    expect(
+      productionAllocations.rows.map((row) => Number(row.base_quantity)),
+      'proposal allocation is limited to the released sales-order demand',
+    ).toEqual([4, 6]);
     recordStep(
       'demand.generate',
       [run.observation],
@@ -303,6 +370,7 @@ export async function runT2ProcurementSteps(
 
     // Approve and release both proposals as the independent MRP approver.
     const approver = await signIn(page, 'KT_MRP_APPROVER');
+    const proposalDecisions: EvidenceObservation[] = [];
     for (const proposal of [purchaseProposal, productionProposal]) {
       for (const action of ['approve', 'release']) {
         const decided = await mutate(
@@ -316,8 +384,21 @@ export async function runT2ProcurementSteps(
           },
         );
         expect(decided.status, `MRP proposal ${action}`).toBe(201);
+        proposalDecisions.push(
+          await receipt(
+            database,
+            `mrp-proposal.${action === 'approve' ? 'approved' : 'released'}`,
+            proposal.id,
+            decided.requestId,
+            'KT_MRP_APPROVER',
+            decided.status,
+          ),
+        );
       }
     }
+    recordStep('demand.approve-release', proposalDecisions, [
+      exact('proposal decision receipts', 4, proposalDecisions.length),
+    ]);
 
     const buyer = await signIn(page, 'KT_PROCUREMENT_BUYER');
     const poA = await successfulMutation(
@@ -329,7 +410,7 @@ export async function runT2ProcurementSteps(
       'POST',
       '/api/v1/purchase-orders',
       {
-        poNumber: `PO-T2-A-${token}-${viewport.id}`,
+        poNumber: `PO-T2-A-${token}-${viewportCode}`,
         supplierId: fixture.supplierId,
         supplierQuoteId: null,
         currency: 'CNY',
@@ -361,14 +442,14 @@ export async function runT2ProcurementSteps(
       'POST',
       '/api/v1/goods-receipts',
       {
-        receiptNumber: `GR-T2-A-4-${token}-${viewport.id}`,
+        receiptNumber: `GR-T2-A-4-${token}-${viewportCode}`,
         purchaseOrderId: poAId,
         receivedAt: new Date().toISOString(),
-        sourceReference: `DN-T2-A-4-${token}-${viewport.id}`,
+        sourceReference: `DN-T2-A-4-${token}-${viewportCode}`,
         lines: [
           {
             purchaseOrderLineId: poALineId,
-            lotNumber: `LOT-T2-A-4-${token}-${viewport.id}`,
+            lotNumber: `LOT-T2-A-4-${token}-${viewportCode}`,
             locationCode: fixture.locationCode,
             quantity: '4',
             manufacturedAt: today(),
@@ -416,7 +497,7 @@ export async function runT2ProcurementSteps(
       {
         reason: '供应商短交，关闭余量并另行补订',
       },
-      `T2-POA-CLOSE-${token}-${viewport.id}`,
+      `T2-POA-CLOSE-${token}-${viewportCode}`,
     );
     expect(poClose.status).toBe(201);
     const closeAudit = await receipt(
@@ -452,7 +533,7 @@ export async function runT2ProcurementSteps(
       { allocated: '10.000000', released: '6.000000', active: '4.000000', sources: '2' },
     ]);
     const plannerAfterClose = await signIn(page, 'KT_DEMAND_PLANNER');
-    const closedRunNumber = `MRP-T2-CLOSED-${token}-${viewport.id}`;
+    const closedRunNumber = `MRP-T2-CLOSED-${token}-${viewportCode}`;
     const closedRun = await mutate(page, plannerAfterClose.csrfToken, 'POST', '/api/v1/mrp-runs', {
       runNumber: closedRunNumber,
       asOf: new Date().toISOString(),
@@ -497,14 +578,14 @@ export async function runT2ProcurementSteps(
     );
 
     const rejectedReceipt = await mutate(page, buyer.csrfToken, 'POST', '/api/v1/goods-receipts', {
-      receiptNumber: `GR-T2-CLOSED-${token}-${viewport.id}`,
+      receiptNumber: `GR-T2-CLOSED-${token}-${viewportCode}`,
       purchaseOrderId: poAId,
       receivedAt: new Date().toISOString(),
-      sourceReference: `DN-T2-CLOSED-${token}-${viewport.id}`,
+      sourceReference: `DN-T2-CLOSED-${token}-${viewportCode}`,
       lines: [
         {
           purchaseOrderLineId: poALineId,
-          lotNumber: `LOT-T2-CLOSED-${token}-${viewport.id}`,
+          lotNumber: `LOT-T2-CLOSED-${token}-${viewportCode}`,
           locationCode: fixture.locationCode,
           quantity: '6',
           manufacturedAt: today(),
@@ -517,7 +598,7 @@ export async function runT2ProcurementSteps(
     expect(rejectError.code).toBe('conflict');
     const noLateReceipt = await database.query<{ count: string }>(
       'SELECT count(*)::text count FROM goods_receipts WHERE tenant_id=$1 AND receipt_number=$2',
-      [fixture.companyId, `GR-T2-CLOSED-${token}-${viewport.id}`],
+      [fixture.companyId, `GR-T2-CLOSED-${token}-${viewportCode}`],
     );
     expect(noLateReceipt.rows[0]?.count).toBe('0');
     recordStep(
@@ -550,7 +631,7 @@ export async function runT2ProcurementSteps(
       'POST',
       '/api/v1/purchase-orders',
       {
-        poNumber: `PO-T2-B-${token}-${viewport.id}`,
+        poNumber: `PO-T2-B-${token}-${viewportCode}`,
         supplierId: fixture.supplierId,
         supplierQuoteId: null,
         mrpProposalId: purchaseProposal.id,
@@ -646,8 +727,8 @@ export async function runT2ProcurementSteps(
         )
       : [];
     expect(plannerOrders.map((order) => order.poNumber)).toEqual([
-      `PO-T2-A-${token}-${viewport.id}`,
-      `PO-T2-B-${token}-${viewport.id}`,
+      `PO-T2-A-${token}-${viewportCode}`,
+      `PO-T2-B-${token}-${viewportCode}`,
     ]);
     const plannerPoA = record(plannerOrders[0]);
     const plannerPoB = record(plannerOrders[1]);
@@ -753,14 +834,14 @@ export async function runT2ProcurementSteps(
       'POST',
       '/api/v1/goods-receipts',
       {
-        receiptNumber: `GR-T2-B-6-${token}-${viewport.id}`,
+        receiptNumber: `GR-T2-B-6-${token}-${viewportCode}`,
         purchaseOrderId: poBId,
         receivedAt: new Date().toISOString(),
-        sourceReference: `DN-T2-B-6-${token}-${viewport.id}`,
+        sourceReference: `DN-T2-B-6-${token}-${viewportCode}`,
         lines: [
           {
             purchaseOrderLineId: poBLineId,
-            lotNumber: `LOT-T2-B-6-${token}-${viewport.id}`,
+            lotNumber: `LOT-T2-B-6-${token}-${viewportCode}`,
             locationCode: fixture.locationCode,
             quantity: '6',
             manufacturedAt: today(),
@@ -840,7 +921,7 @@ export async function runT2ProcurementSteps(
         action: 'release',
         reason: 'T2 released MRP-linked production order',
         evidence: { mrpProposalId: productionProposal.id },
-        idempotencyKey: `T2-WO-RELEASE-${token}-${viewport.id}`,
+        idempotencyKey: `T2-WO-RELEASE-${token}-${viewportCode}`,
       },
     );
     expect(releaseWorkOrder.status).toBe(201);
@@ -881,7 +962,7 @@ export async function runT2ProcurementSteps(
         effectiveAt: '2099-01-01T00:00:00.000Z',
         lines: revisedLines,
       },
-      `T2-BOM-V2-${token}-${viewport.id}`,
+      `T2-BOM-V2-${token}-${viewportCode}`,
     );
     expect(bomV2.status).toBe(201);
     const bomV2Id = uuid(bomV2.body.id, 'BOM V2 id');
@@ -891,7 +972,7 @@ export async function runT2ProcurementSteps(
       'PUT',
       `/api/v1/manufacturing-boms/${bom.id}/publish`,
       {},
-      `T2-BOM-PUBLISH-${token}-${viewport.id}`,
+      `T2-BOM-PUBLISH-${token}-${viewportCode}`,
     );
     expect(publish.status).toBe(201);
     const bomAudit = await receipt(
@@ -936,7 +1017,7 @@ export async function runT2ProcurementSteps(
           action,
           reason: `T2 ${action}`,
           evidence: { journey: token },
-          idempotencyKey: `T2-WO-${action}-${token}-${viewport.id}`,
+          idempotencyKey: `T2-WO-${action}-${token}-${viewportCode}`,
         },
       );
       expect(state.status).toBe(201);
@@ -957,7 +1038,7 @@ export async function runT2ProcurementSteps(
           startedAt: new Date().toISOString(),
           completedAt: new Date().toISOString(),
           notes: 'T2 real-browser synthetic report',
-          idempotencyKey: `T2-RPT-${operation.operation_code}-${token}-${viewport.id}`,
+          idempotencyKey: `T2-RPT-${operation.operation_code}-${token}-${viewportCode}`,
         },
       );
       expect(report.status).toBe(201);
@@ -980,7 +1061,7 @@ export async function runT2ProcurementSteps(
         ),
         reason: 'T2 frozen BOM material issue',
         occurredAt: new Date().toISOString(),
-        idempotencyKey: `T2-MAT-${token}-${viewport.id}`,
+        idempotencyKey: `T2-MAT-${token}-${viewportCode}`,
       },
     );
     expect(materialIssue.status).toBe(201);
@@ -999,8 +1080,8 @@ export async function runT2ProcurementSteps(
         {
           operationReportId: reportId,
           itemVersionId: fixture.productItemVersionId,
-          rollNumber: `ROLL-T2-${String(index + 1)}-${token}-${viewport.id}`,
-          lotNumber: `FG-LOT-T2-${String(index + 1)}-${token}-${viewport.id}`,
+          rollNumber: `ROLL-T2-${String(index + 1)}-${token}-${viewportCode}`,
+          lotNumber: `FG-LOT-T2-${String(index + 1)}-${token}-${viewportCode}`,
           salesOrderLineId: rollSalesOrderLineIds[index],
           locationId: fixture.locationId,
           quantity: rollQuantities[index],
@@ -1083,7 +1164,7 @@ export async function runT2ProcurementSteps(
         action: 'complete',
         reason: 'T2 completed all planned output',
         evidence: { finishedRollIds: rollIds },
-        idempotencyKey: `T2-WO-COMPLETE-${token}-${viewport.id}`,
+        idempotencyKey: `T2-WO-COMPLETE-${token}-${viewportCode}`,
       },
     );
     expect(completion.status).toBe(201);

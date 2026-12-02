@@ -1,6 +1,8 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { manifestSha256 } from './verify-evidence.mjs';
+
+const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 
 const requiredEnvironment = [
   'MVP_JOURNEY_COMMIT_SHA',
@@ -24,7 +26,35 @@ export default class JourneyEvidenceReporter {
 
   onTestEnd(test, result) {
     const evidence = result.attachments.map(parseCase).find(Boolean);
-    if (!evidence) return;
+    if (!evidence) {
+      const suiteId = process.env.MVP_JOURNEY_SUITE_ID ?? 'm0-governance-smoke';
+      const suite = manifest.suites[suiteId];
+      if (!suite) return;
+      for (const journey of suite.journeys) {
+        for (const viewport of manifest.viewports) {
+          if (test.title !== `${suiteId}/${journey.id} ${viewport.id}`) continue;
+          const annotations = result.annotations ?? test.annotations ?? [];
+          const completed = annotations.filter((a) => a.type === 'mvp-completed-step');
+          let count = 0;
+          while (
+            count < completed.length &&
+            count < journey.steps.length &&
+            completed[count].description === journey.steps[count].id
+          )
+            count++;
+          // Only identifiers from the acceptance manifest leave the runner on failure.
+          this.journeys.push({
+            journeyId: journey.id,
+            viewportId: viewport.id,
+            status: 'failed',
+            lastCompletedStep: journey.steps[count - 1]?.id ?? null,
+            nextRequiredStep: journey.steps[count]?.id ?? null,
+          });
+          return;
+        }
+      }
+      return;
+    }
     this.journeys.push({
       journeyId: evidence.journeyId,
       viewportId: evidence.viewportId,

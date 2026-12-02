@@ -151,6 +151,7 @@ export function testJourneyAcrossViewports(
           0,
         );
         steps.push({ id, observations: boundObservations, assertions });
+        testInfo.annotations.push({ type: 'mvp-completed-step', description: id });
       };
       await execute({ page, testInfo, viewport, recordStep });
       expect(

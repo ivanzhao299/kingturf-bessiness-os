@@ -1,11 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Database } from '@kingturf/database';
+import type { JsonObject } from '@kingturf/types';
 import { buildApp } from '../../src/app.js';
 import { PostgresCollectionRepository } from '../../src/collection-repositories.js';
 import { PostgresCommercialRepository } from '../../src/commercial-repositories.js';
 import { PostgresCommissionRepository } from '../../src/commission-repositories.js';
 import { PostgresContractDocumentRepository } from '../../src/contract-document-repositories.js';
 import { PostgresCrmRepository } from '../../src/crm-repositories.js';
+import { PostgresManufacturingRepository } from '../../src/manufacturing-repositories.js';
 import { PostgresQuoteToCashRepository } from '../../src/qtc-repositories.js';
 import {
   PostgresAuthorizationRepository,
@@ -18,6 +20,12 @@ import { AuthenticationService, hashSessionToken, PasswordHasher } from '../../s
 import { ownedPostgres } from './owned-postgres.js';
 import { releasedOrderFixture } from './released-order-http.js';
 
+const identifier = (value: JsonObject, key = 'id'): string => {
+  const result = value[key];
+  if (typeof result !== 'string') throw new Error('Commercial fixture identifier missing');
+  return result;
+};
+
 /** Real application dispatch + real PG; no HTTP server/browser or exported authentication material. */
 export async function ownedCommercialGraph(
   options:
@@ -26,6 +34,13 @@ export async function ownedCommercialGraph(
         migrationDirectory?: string;
         stopAfterSignature?: boolean;
         quoteLineQuantity?: string;
+        shipmentProduct?: Readonly<{
+          sku: string;
+          name: string;
+          baseUnitCode: string;
+          requiredAt: string;
+          quantity: string;
+        }>;
       }> = {},
   stopAfterSignature = false,
 ) {
@@ -158,13 +173,68 @@ export async function ownedCommercialGraph(
         throw new Error('Commercial fixture application response must be an object');
       return result.body as Record<string, unknown>;
     };
-    const graph = await releasedOrderFixture(
+    const shipmentProduct = typeof options === 'string' ? undefined : options.shipmentProduct;
+    const finishedGood = shipmentProduct
+      ? await new PostgresManufacturingRepository(database).createItem(
+          {
+            sku: shipmentProduct.sku,
+            name: shipmentProduct.name,
+            itemType: 'FINISHED_GOOD',
+            baseUnitCode: shipmentProduct.baseUnitCode,
+            specification: { fixture: 'independent shipment capacity source' },
+            effectiveAt: '2026-01-01T00:00:00Z',
+            publish: true,
+          },
+          owned.context,
+          randomUUID(),
+        )
+      : undefined;
+    const graphBase = await releasedOrderFixture(
       request,
       builder,
       approver,
       stopAfter ?? false,
-      quoteLineQuantity ?? '1',
+      shipmentProduct?.quantity ?? quoteLineQuantity ?? '1',
+      shipmentProduct && finishedGood
+        ? {
+            fullyFunded: true,
+            shipmentStageCount: 3,
+            orderReleaseFixedAmount: '380000',
+            productLine: {
+              itemVersionId: identifier(finishedGood),
+              requiredAt: shipmentProduct.requiredAt,
+              quantity: shipmentProduct.quantity,
+              salesUnitCode: shipmentProduct.baseUnitCode,
+              baseUnitCode: shipmentProduct.baseUnitCode,
+              conversionFactor: '1',
+              baseQuantity: shipmentProduct.quantity,
+            },
+            lookupOrderLineId: async (orderId) => {
+              const result = await database.query<{ id: string }>(
+                "SELECT id FROM sales_order_lines WHERE tenant_id=$1 AND sales_order_id=$2 AND line_kind='PRODUCT' ORDER BY line_number LIMIT 1",
+                [owned.company, orderId],
+              );
+              const lineId = result.rows[0]?.id;
+              if (!lineId) throw new Error('Shipment fixture product order line missing');
+              return lineId;
+            },
+          }
+        : {},
     );
+    const orderLineId = graphBase.orderId
+      ? ((
+          await database.query<{ id: string }>(
+            "SELECT id FROM sales_order_lines WHERE tenant_id=$1 AND sales_order_id=$2 AND line_kind='PRODUCT' ORDER BY line_number LIMIT 1",
+            [owned.company, graphBase.orderId],
+          )
+        ).rows[0]?.id ?? '')
+      : '';
+    const graph = {
+      ...graphBase,
+      orderLineId,
+      itemVersionId: finishedGood ? identifier(finishedGood) : '',
+      requiredAt: shipmentProduct?.requiredAt ?? '',
+    };
     const customer = (
       await database.query<{ version: number }>(
         'SELECT version FROM customers WHERE id=$1 AND tenant_id=$2',

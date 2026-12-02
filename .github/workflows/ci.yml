@@ -201,7 +201,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mvp-journey-${{ matrix.suite }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/mvp-batches/${{ matrix.suite }}/journey-evidence.json
+          path: |
+            ${{ runner.temp }}/mvp-batches/${{ matrix.suite }}/journey-evidence.json
+            ${{ runner.temp }}/mvp-batches/${{ matrix.suite }}/desktop/journey-evidence.json
+            ${{ runner.temp }}/mvp-batches/${{ matrix.suite }}/mobile/journey-evidence.json
           if-no-files-found: error
           retention-days: 14
 

@@ -162,7 +162,7 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
       companyId,
       viewportId,
       salesOrderNumber: `SO-T1-${safeRunId(runId)}-${viewportId}`,
-      workOrderNumber: `WO-T2-${safeRunId(runId)}-${viewportId}`,
+      workOrderNumber: `WO-T2-${safeRunId(runId).toUpperCase()}-${viewportId.toUpperCase()}`,
       productItemId: productVersion.itemId,
       productItemVersionId: productVersion.itemVersionId,
       baseUnitCode: productVersion.baseUnitCode,

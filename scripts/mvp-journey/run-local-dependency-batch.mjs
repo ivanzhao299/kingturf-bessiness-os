@@ -6,7 +6,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeArtifactDigests } from './artifact-digests.mjs';
-import { combineViewportBatchReports, planLocalDependencyBatch } from './local-batch-contract.mjs';
+import {
+  combineViewportBatchReports,
+  planLocalDependencyBatch,
+  shouldAggregateViewportBatch,
+} from './local-batch-contract.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 const suiteId = process.env.MVP_JOURNEY_SUITE_ID ?? '';
@@ -114,7 +118,7 @@ for (const viewport of viewports) {
   reports.push(report);
 }
 
-if (reports.length === viewports.length) {
+if (shouldAggregateViewportBatch({ browserFailed, reports, viewports })) {
   const combined = combineViewportBatchReports({
     suiteId,
     journeyIds: expectedIds,
@@ -150,5 +154,9 @@ if (existsSync(reportPath)) {
     digests.webDigest,
   ]);
 }
-process.stdout.write(`${suiteId} local dependency batch evidence: ${reportPath}\n`);
+process.stdout.write(
+  existsSync(reportPath)
+    ? `${suiteId} local dependency batch evidence: ${reportPath}\n`
+    : `${suiteId} browser batch failed; no aggregate evidence was emitted. Raw viewport artifacts: ${out}\n`,
+);
 process.exitCode = browserFailed || verifierStatus !== 0 ? 1 : 0;

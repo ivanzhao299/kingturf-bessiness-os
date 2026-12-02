@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { validateEvidence } from './verify-evidence.mjs';
+import JourneyEvidenceReporter from './evidence-reporter.mjs';
 import { aggregateViewportReports } from './aggregate-viewports.mjs';
 import { verifyM4ReleaseReportBytes } from './verify-m4-release-report.mjs';
 
@@ -426,4 +427,42 @@ test('release report binding rejects a wrong SHA and a report from another workf
       ),
     /report journey manifest is stale/u,
   );
+});
+
+test('unsuccessful cases expose only completed manifest step names and cannot pass the gate', () => {
+  const caseReport = validReport();
+  const suite = manifest.suites[caseReport.suiteId];
+  const journey = suite.journeys[0];
+  const reporter = new JourneyEvidenceReporter();
+  const viewportId = manifest.viewports[0].id;
+  const previousSuite = process.env.MVP_JOURNEY_SUITE_ID;
+  process.env.MVP_JOURNEY_SUITE_ID = caseReport.suiteId;
+  try {
+    reporter.onTestEnd(
+      { title: `${caseReport.suiteId}/${journey.id} ${viewportId}` },
+      {
+        status: 'failed',
+        attachments: [],
+        errors: [{ message: 'private diagnostic' }],
+        annotations: [
+          { type: 'mvp-completed-step', description: journey.steps[0].id },
+          { type: 'mvp-completed-step', description: 'untrusted annotation' },
+        ],
+      },
+    );
+    assert.deepEqual(reporter.journeys, [
+      {
+        journeyId: journey.id,
+        viewportId,
+        status: 'failed',
+        lastCompletedStep: journey.steps[0].id,
+        nextRequiredStep: journey.steps[1].id,
+      },
+    ]);
+    caseReport.journeys[0] = reporter.journeys[0];
+    assert.throws(() => validateEvidence(caseReport, expected));
+  } finally {
+    if (previousSuite === undefined) delete process.env.MVP_JOURNEY_SUITE_ID;
+    else process.env.MVP_JOURNEY_SUITE_ID = previousSuite;
+  }
 });

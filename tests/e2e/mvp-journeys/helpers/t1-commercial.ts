@@ -541,7 +541,7 @@ export async function runT1CommercialMiddle(
         [
           assertion(
             'policy_approval_required',
-            kind === 'approval',
+            kind !== 'direct',
             Boolean(policyBody.approvalRequired),
           ),
           assertion('policy_passed', true, Boolean(policyBody.passed)),
