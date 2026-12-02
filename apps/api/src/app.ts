@@ -63,7 +63,6 @@ import { authorizeQuery } from './policy.ts';
 import { recordRequestFailure } from './request-failure.ts';
 import type { PostgresProcurementRepository } from './procurement-repositories.ts';
 import type { PostgresProductionCostRepository } from './production-cost-repositories.ts';
-import type { PostgresProductionCostPolicyMaterialRepository } from './production-cost-policy-material-repository.ts';
 import type { PostgresProductionRepository } from './production-repositories.ts';
 import type { PostgresQuoteToCashRepository } from './qtc-repositories.ts';
 import type { PostgresQualityRepository } from './quality-repositories.ts';
@@ -109,7 +108,6 @@ export type ApiDependencies = Readonly<{
   mrp?: PostgresMrpRepository;
   production?: PostgresProductionRepository;
   productionCosts?: PostgresProductionCostRepository;
-  productionCostPolicyMaterials?: PostgresProductionCostPolicyMaterialRepository;
   quality?: PostgresQualityRepository;
   shipments?: PostgresShipmentRepository;
   collections?: PostgresCollectionRepository;

@@ -4,7 +4,7 @@ import type { AuthorizationContext } from '@kingturf/domain';
 import type { PermissionKey } from '@kingturf/types';
 import { buildApp, type ApiDependencies } from '../src/app.js';
 import { PostgresManufacturingRepository } from '../src/manufacturing-repositories.js';
-import { PostgresProductionCostPolicyMaterialRepository } from '../src/production-cost-policy-material-repository.js';
+import { PostgresProductionCostRepository } from '../src/production-cost-repositories.js';
 import { ownedPostgres } from './fixtures/owned-postgres.js';
 
 type Item = Readonly<{ id: string; itemId: string }>;
@@ -17,7 +17,7 @@ const API_PATH = '/api/v1/production-cost-policy-material-options';
 describe('production cost policy material options on real PostgreSQL', () => {
   let owned: Awaited<ReturnType<typeof ownedPostgres>>;
   let manufacturing: PostgresManufacturingRepository;
-  let options: PostgresProductionCostPolicyMaterialRepository;
+  let costs: PostgresProductionCostRepository;
   let raw: Item;
   let semi: Item;
   let packaging: Item;
@@ -26,7 +26,7 @@ describe('production cost policy material options on real PostgreSQL', () => {
   beforeAll(async () => {
     owned = await ownedPostgres('cost_policy_material');
     manufacturing = new PostgresManufacturingRepository(owned.db);
-    options = new PostgresProductionCostPolicyMaterialRepository(owned.db);
+    costs = new PostgresProductionCostRepository(owned.db);
     const createItem = async (
       sku: string,
       itemType: string,
@@ -95,7 +95,8 @@ describe('production cost policy material options on real PostgreSQL', () => {
       } as unknown as ApiDependencies['auth'],
       organizations: {} as ApiDependencies['organizations'],
       employees: {} as ApiDependencies['employees'],
-      productionCostPolicyMaterials: options,
+      commercial: {} as NonNullable<ApiDependencies['commercial']>,
+      productionCosts: costs,
     });
     const request = (query?: Readonly<Record<string, string>>) =>
       app.dispatch({
@@ -155,36 +156,42 @@ describe('production cost policy material options on real PostgreSQL', () => {
   });
 
   it('keeps the repository tenant-bounded and rejects users without cost-policy permission', async () => {
-    const companyOptions = await options.listOptions(owned.context, { query: 'COST', limit: 100 });
+    const companyOptions = await costs.listPolicyMaterialOptions(owned.context, {
+      query: 'COST',
+      limit: 100,
+    });
     expect(companyOptions.items.map((item) => item.sku)).toEqual([
       'COST-PKG-1',
       'COST-RM-1',
       'COST-SF-1',
     ]);
-    const otherTenantOptions = await options.listOptions(owned.otherContext, {
+    const otherTenantOptions = await costs.listPolicyMaterialOptions(owned.otherContext, {
       query: 'COST',
       limit: 100,
     });
     expect(otherTenantOptions.items.map((item) => item.id)).toEqual([foreignRaw.id]);
     expect(otherTenantOptions.items.map((item) => item.sku)).not.toContain('COST-RM-1');
 
-    const noPermission: AuthorizationContext = {
-      actor: owned.context.actor,
-      permissions: new Map(),
-    };
-    const app = buildApp({
-      auth: {
-        authenticate: () => Promise.resolve(noPermission),
-      } as unknown as ApiDependencies['auth'],
-      organizations: {} as ApiDependencies['organizations'],
-      employees: {} as ApiDependencies['employees'],
-      productionCostPolicyMaterials: options,
-    });
-    const response = await app.dispatch({
-      method: 'GET',
-      pathname: API_PATH,
-      headers: { authorization: 'Bearer cost-policy-test' },
-    });
-    expect(response.statusCode).toBe(403);
+    const restricted = new Map<PermissionKey, { scopes: readonly ['COMPANY']; fields: string[] }>([
+      ['manufacturing-cost:policy', { scopes: ['COMPANY'], fields: ['policyName'] }],
+    ]);
+    for (const permissions of [new Map(), restricted]) {
+      const authorization: AuthorizationContext = { actor: owned.context.actor, permissions };
+      const app = buildApp({
+        auth: {
+          authenticate: () => Promise.resolve(authorization),
+        } as unknown as ApiDependencies['auth'],
+        organizations: {} as ApiDependencies['organizations'],
+        employees: {} as ApiDependencies['employees'],
+        commercial: {} as NonNullable<ApiDependencies['commercial']>,
+        productionCosts: costs,
+      });
+      const response = await app.dispatch({
+        method: 'GET',
+        pathname: API_PATH,
+        headers: { authorization: 'Bearer cost-policy-test' },
+      });
+      expect(response.statusCode).toBe(403);
+    }
   });
 });

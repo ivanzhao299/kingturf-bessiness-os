@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { canonicalize, DomainError, type Actor, type ScopeAnchor } from '@kingturf/domain';
 import type { Database, SqlClient, Transaction } from '@kingturf/database';
 import type { DataScope, JsonObject } from '@kingturf/types';
+import {
+  listCostPolicyMaterialOptions,
+  type CostPolicyMaterialPage,
+} from './production-cost-policy-material-repository.ts';
 import { writeAuditOutbox, writeProductionCostPolicyAudit } from './audit-outbox.ts';
 import {
   manufacturingCostProduct,
@@ -308,6 +312,14 @@ export class PostgresProductionCostRepository {
         [context.actor.companyId],
       )
     ).rows.map((x) => x.item);
+  }
+
+  public listPolicyMaterialOptions(
+    context: Context,
+    input: Readonly<{ query: string; cursor?: string; limit: number }>,
+  ): Promise<CostPolicyMaterialPage> {
+    company(context);
+    return listCostPolicyMaterialOptions(this.db, context, input);
   }
 
   public createPolicy(

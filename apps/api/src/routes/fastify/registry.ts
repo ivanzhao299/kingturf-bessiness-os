@@ -42,6 +42,7 @@ import { registerManufacturingRoutingRoutes } from './manufacturing-routings.ts'
 import { registerManufacturingVersionRoutes } from './manufacturing-versions.ts';
 import { registerProductionOrderRoutes } from './production-orders.ts';
 import { registerProductionOrderExecutionRoutes } from './production-order-execution.ts';
+import { registerProductionCostPolicyMaterialOptionsRoutes } from './production-cost-policy-material-options.ts';
 import { registerMrpReadRoutes, registerMrpWriteRoutes } from './mrp.ts';
 import { registerMrpReplanRoutes } from './mrp-replans.ts';
 import { registerArOpenItemRoutes } from './ar-open-items.ts';
@@ -156,6 +157,7 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['POST', /^\/api\/v1\/production-orders\/[0-9a-f-]+\/operation-reports$/u],
   ['POST', /^\/api\/v1\/production-orders\/[0-9a-f-]+\/finished-rolls$/u],
   ['POST', /^\/api\/v1\/production-orders\/[0-9a-f-]+\/materials$/u],
+  ['GET', /^\/api\/v1\/production-cost-policy-material-options$/u],
   ['GET', /^\/api\/v1\/mrp-policies$/u],
   ['GET', /^\/api\/v1\/mrp-demands$/u],
   ['GET', /^\/api\/v1\/mrp-runs$/u],
@@ -319,6 +321,7 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
       registerManufacturingVersionRoutes(app, scope);
       registerProductionOrderRoutes(app, scope);
       registerProductionOrderExecutionRoutes(app, scope);
+      registerProductionCostPolicyMaterialOptionsRoutes(app, scope);
       registerMrpReadRoutes(app, scope);
       registerMrpWriteRoutes(app, scope);
       registerMrpReplanRoutes(app, scope);
