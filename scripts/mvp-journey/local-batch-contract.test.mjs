@@ -59,10 +59,11 @@ test('disabled suite can be planned only through explicit local acceptance overr
   );
 });
 
-test('manifest registers ordered T1..TN local batches without enabling or releasing them', () => {
+test('manifest registers every ordered dependency batch and enables the accepted prefix', () => {
   const manifestPath = fileURLToPath(new URL('./manifest.json', import.meta.url));
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const fullRoles = new Set(manifest.suites['mvp-full'].roles);
+  const acceptedThrough = 2;
 
   for (let target = 1; target <= 7; target += 1) {
     const suiteId = `mvp-t${target}-batch`;
@@ -107,7 +108,7 @@ test('manifest registers ordered T1..TN local batches without enabling or releas
         ? 'scripts/mvp-journey/run-local-t1-batch.mjs'
         : 'scripts/mvp-journey/run-local-dependency-batch.mjs',
     );
-    assert.equal(manifest.enabledSuites.includes(suiteId), target === 1);
+    assert.equal(manifest.enabledSuites.includes(suiteId), target <= acceptedThrough);
     assert.equal(manifest.releaseSuites.includes(suiteId), false);
     for (const journey of suite.journeys)
       for (const step of journey.steps)
@@ -115,8 +116,11 @@ test('manifest registers ordered T1..TN local batches without enabling or releas
           assert.ok(fullRoles.has(role), `${suiteId} uses a role absent from mvp-full: ${role}`);
           assert.ok(suite.roles.includes(role), `${suiteId} omits actor role ${role}`);
         }
-    if (target === 1) {
-      assert.deepEqual(planLocalDependencyBatch(manifest, suiteId).journeyIds, ['T1']);
+    if (target <= acceptedThrough) {
+      assert.deepEqual(
+        planLocalDependencyBatch(manifest, suiteId).journeyIds,
+        suite.prBatch.journeyIds,
+      );
     } else {
       assert.throws(
         () => planLocalDependencyBatch(manifest, suiteId),
