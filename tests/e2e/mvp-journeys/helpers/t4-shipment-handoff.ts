@@ -3,12 +3,18 @@ import { chmod, mkdir, open, readFile, rename, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import type { JourneyRunContext } from '../../journey-driver';
 
+const sourceSteps = {
+  prepaid: 'shipment.release-prepayment',
+  credit: 'shipment.release-credit-sale',
+} as const;
+type HandoffKind = keyof typeof sourceSteps;
+
 export type T4ShipmentHandoff = Readonly<{
   schemaVersion: 1;
   runId: string;
   viewportId: string;
   sourceJourney: 'T4';
-  sourceStep: 'shipment.release-prepayment';
+  sourceStep: (typeof sourceSteps)[HandoffKind];
   tenantId: string;
   salesOrderId: string;
   salesOrderLineId: string;
@@ -24,7 +30,7 @@ const isUuid = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value);
 
-const handoffLocation = (viewportId: string) => {
+const handoffLocation = (viewportId: string, kind: HandoffKind) => {
   const output = process.env.E2E_LOCAL_OUT;
   if (!output || !isAbsolute(output))
     throw new Error('E2E_LOCAL_OUT must point to the isolated journey output directory');
@@ -33,12 +39,13 @@ const handoffLocation = (viewportId: string) => {
     throw new Error('MVP_JOURNEY_RUN_ID must be a safe run identifier');
   const root = resolve(output);
   const directory = resolve(root, 'journey-handoffs');
+  const fileName = kind === 'credit' ? 't4-credit-shipment' : 't4-shipment';
   if (!directory.startsWith(`${root}${sep}`))
     throw new Error('T4 shipment handoff escaped its output directory');
   return {
     runId,
     directory,
-    path: join(directory, `${runId}.${viewportId}.t4-shipment.json`),
+    path: join(directory, `${runId}.${viewportId}.${fileName}.json`),
   };
 };
 
@@ -64,9 +71,10 @@ export async function writeT4ShipmentHandoff(
     T4ShipmentHandoff,
     'schemaVersion' | 'runId' | 'viewportId' | 'sourceJourney' | 'sourceStep'
   >,
+  kind: HandoffKind = 'prepaid',
 ): Promise<void> {
   assertValues(values);
-  const location = handoffLocation(context.viewport.id);
+  const location = handoffLocation(context.viewport.id, kind);
   await mkdir(location.directory, { recursive: true, mode: 0o700 });
   await chmod(location.directory, 0o700);
   const handoff: T4ShipmentHandoff = {
@@ -74,7 +82,7 @@ export async function writeT4ShipmentHandoff(
     runId: location.runId,
     viewportId: context.viewport.id,
     sourceJourney: 'T4',
-    sourceStep: 'shipment.release-prepayment',
+    sourceStep: sourceSteps[kind],
     ...values,
   };
   const temporary = `${location.path}.${randomUUID()}.tmp`;
@@ -92,8 +100,9 @@ export async function writeT4ShipmentHandoff(
 
 export async function readT4ShipmentHandoff(
   context: Pick<JourneyRunContext, 'viewport'>,
+  kind: HandoffKind = 'prepaid',
 ): Promise<T4ShipmentHandoff> {
-  const location = handoffLocation(context.viewport.id);
+  const location = handoffLocation(context.viewport.id, kind);
   const metadata = await stat(location.path);
   if ((metadata.mode & 0o077) !== 0)
     throw new Error('T4 shipment handoff permissions must exclude group and other users');
@@ -124,7 +133,7 @@ export async function readT4ShipmentHandoff(
     handoff.runId !== location.runId ||
     handoff.viewportId !== context.viewport.id ||
     handoff.sourceJourney !== 'T4' ||
-    handoff.sourceStep !== 'shipment.release-prepayment' ||
+    handoff.sourceStep !== sourceSteps[kind] ||
     typeof handoff.requestNumber !== 'string'
   )
     throw new Error('T4 shipment handoff does not match this run, viewport, or source step');

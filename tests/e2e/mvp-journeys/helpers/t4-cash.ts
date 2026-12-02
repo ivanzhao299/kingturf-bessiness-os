@@ -1037,6 +1037,9 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       targetOrderNumber: fixture.targetOrderNumber,
     });
     const creditSource = creditScenario.source;
+    expect(Number(creditSource.quantity), 'T5 needs the independent seven-unit credit roll').toBe(
+      7,
+    );
     await logout(page);
     await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
     const creditRequestNumber = `T4-CREDIT-${run}-${viewport.id}`.toUpperCase();
@@ -1146,6 +1149,21 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
         ),
         assertion('credit_sale_request_released', 'RELEASED', creditPersisted.state),
       ],
+    );
+    await writeT4ShipmentHandoff(
+      journey,
+      {
+        tenantId: fixture.companyId,
+        salesOrderId: creditSource.salesOrderId,
+        salesOrderLineId: creditSource.salesOrderLineId,
+        productionOrderId: creditSource.productionOrderId,
+        productionRollId: creditSource.productionRollId,
+        releaseRequestId: creditRequestId,
+        requestNumber: creditRequestNumber,
+        requestCorrelationId: creditRequest.requestId,
+        releaseCorrelationId: creditRelease.requestId,
+      },
+      'credit',
     );
   } finally {
     await db.close();
