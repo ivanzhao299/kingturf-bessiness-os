@@ -212,7 +212,7 @@ sample queue-and-latency-recovered --window-seconds 1 --max-p95-ms 100000 --max-
 python3 - "$OUT" <<'PY'
 import json, pathlib, sys
 root=pathlib.Path(sys.argv[1])
-reports={p.stem:json.loads(p.read_text()) for p in root.glob('*.json') if p.name not in {'state.json','database-pool-failure.json'}}
+reports={p.stem:json.loads(p.read_text()) for p in root.glob('*.json') if p.name not in {'state.json','database-pool-failure.json','image-source-binding.json','runtime-binding.json'}}
 required={'baseline','outage','service-recovered','queue-and-latency-triggered','queue-and-latency-recovered'}
 assert set(reports)==required, 'missing runtime watch samples'
 outage=reports['outage']

@@ -126,7 +126,7 @@ describe('quote preparation CTR projection', () => {
     expect(f.repository.listCommercialView).not.toHaveBeenCalled();
   });
   it('denies without technical-solution:read and does not query the projection', async () => {
-    const f = fixture([['opportunity:read', grant]]);
+    const f = fixture([['ctr:read', grant]]);
     expect(await f.dispatch(suffix)).toEqual(denied);
     noCalls(f);
   });

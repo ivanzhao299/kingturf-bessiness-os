@@ -70,13 +70,33 @@ test('manifest registers ordered T1..TN local batches without enabling or releas
       `${suiteId} must include the complete dependency prefix`,
     );
     assert.deepEqual(
+      suite.journeys,
+      manifest.suites['mvp-full'].journeys.slice(0, target),
+      `${suiteId} must not drift from the release journey definitions`,
+    );
+    assert.deepEqual(
       suite.prBatch.journeyIds,
       suite.journeys.map(({ id }) => id),
+    );
+    assert.deepEqual(
+      suite.prBatch.requires,
+      Array.from({ length: target - 1 }, (_, index) => `T${index + 1}`),
+      `${suiteId} must declare every prior journey as a dependency`,
     );
     assert.deepEqual(
       suite.specs,
       suite.journeys.map(({ id }) => `tests/e2e/mvp-journeys/${id.toLowerCase()}.spec.ts`),
     );
+    const expectedRoles = manifest.suites['mvp-full'].roles.filter((role) =>
+      suite.journeys.some((journey) =>
+        journey.steps.some((step) => step.actorRoles?.includes(role)),
+      ),
+    );
+    assert.ok(
+      expectedRoles.every((role) => suite.roles.includes(role)),
+      `${suiteId} role roster must cover every actor in its prefix`,
+    );
+    assert.equal(new Set(suite.roles).size, suite.roles.length, `${suiteId} roles must be unique`);
     assert.equal(
       suite.prBatch.runner,
       target === 1

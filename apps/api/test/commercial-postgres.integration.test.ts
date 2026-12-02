@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Database, migrate } from '@kingturf/database';
+import { canonicalize } from '@kingturf/domain';
 import { PostgresCommercialRepository } from '../src/commercial-repositories.js';
 import { PostgresQuoteApprovalTaskRepository } from '../src/quote-approval-task-repositories.js';
 
@@ -153,6 +154,23 @@ describe('JTF-P1-E05..E10 PostgreSQL acceptance', () => {
     ]);
     expect(ctrApprovals.filter(({ status }) => status === 'fulfilled')).toHaveLength(1);
     expect(ctrApprovals.filter(({ status }) => status === 'rejected')).toHaveLength(1);
+    const quotePreparationCtrs = await commercial.listQuotePreparationCtrs(
+      opportunity.id,
+      actor,
+      ['COMPANY'],
+      [],
+    );
+    expect(quotePreparationCtrs).toEqual([
+      { id: ctr.id, opportunityId: opportunity.id, version: 1, status: 'APPROVED' },
+    ]);
+    expect(
+      await commercial.listQuotePreparationCtrs(
+        opportunity.id,
+        { companyId: otherCompany, employeeId: outsider },
+        ['COMPANY'],
+        [],
+      ),
+    ).toEqual([]);
     await expect(
       db.query(
         'INSERT INTO ctr_attachment_links(tenant_id,ctr_version_id,attachment_id,linked_by) VALUES($1,$2,$3,$4)',
@@ -463,6 +481,15 @@ describe('JTF-P1-E05..E10 PostgreSQL acceptance', () => {
             effect: { passed: true, approvalRequired: false, minimumMarginBasisPoints: 1000 },
             reason: 'standard',
           },
+          {
+            when: {
+              op: 'gt',
+              left: { op: 'input', path: 'discountBasisPoints' },
+              right: { op: 'literal', value: 800 },
+            },
+            effect: { approvalRequired: true, maximumDiscountBasisPoints: 1000 },
+            reason: 'discount above 8% requires approval, maximum 10%',
+          },
         ],
         publish: true,
       },
@@ -500,6 +527,40 @@ describe('JTF-P1-E05..E10 PostgreSQL acceptance', () => {
       [evaluation.id],
     );
     expect(retainedPolicyContext.rows[0]?.canonical_input.region).toBe('CN');
+    const cappedEvaluation = await commercial.evaluatePolicy(
+      {
+        policyVersionId: identifier(policy.id),
+        costDecisionId: identifier(cost.id),
+        context: { marginBasisPoints: 9996, discountBasisPoints: 1000 },
+        idempotencyKey: 'policy-cap-approved',
+      },
+      actor,
+      ['COMPANY'],
+      [],
+      randomUUID(),
+    );
+    expect(cappedEvaluation).toMatchObject({
+      passed: true,
+      approvalRequired: true,
+      maximumDiscountBasisPoints: 1000,
+    });
+    const overCapEvaluation = await commercial.evaluatePolicy(
+      {
+        policyVersionId: identifier(policy.id),
+        costDecisionId: identifier(cost.id),
+        context: { marginBasisPoints: 9996, discountBasisPoints: 1001 },
+        idempotencyKey: 'policy-cap-rejected',
+      },
+      actor,
+      ['COMPANY'],
+      [],
+      randomUUID(),
+    );
+    expect(overCapEvaluation).toMatchObject({
+      passed: false,
+      approvalRequired: true,
+      maximumDiscountBasisPoints: 1000,
+    });
     const alternateSolution = await commercial.createTechnicalSolution(
       {
         opportunityId: opportunity.id,
@@ -696,11 +757,104 @@ describe('JTF-P1-E05..E10 PostgreSQL acceptance', () => {
       randomUUID(),
     );
     expect(issued.status).toBe('ISSUED');
-    const issuedSnapshot = await db.query<{ status: string }>(
-      "SELECT snapshot->>'status' AS status FROM quote_issued_snapshots WHERE quote_revision_id=$1",
+    const issuedSnapshot = await db.query<{
+      status: string;
+      total_type: string;
+      line_quantity_type: string;
+    }>(
+      "SELECT snapshot->>'status' AS status,jsonb_typeof(snapshot->'total') AS total_type,jsonb_typeof(snapshot #> '{lines,0,quantity}') AS line_quantity_type FROM quote_issued_snapshots WHERE quote_revision_id=$1",
       [quote.id],
     );
-    expect(issuedSnapshot.rows[0]?.status).toBe('ISSUED');
+    expect(issuedSnapshot.rows[0]).toEqual({
+      status: 'ISSUED',
+      total_type: 'string',
+      line_quantity_type: 'string',
+    });
+    const priorIntegerSnapshot = await db.query<{ snapshot: Record<string, unknown> }>(
+      `SELECT to_jsonb(r) || jsonb_build_object(
+         'lines',(SELECT coalesce(jsonb_agg(to_jsonb(l) ORDER BY l.line_number),'[]'::jsonb)
+                  FROM quote_lines l WHERE l.tenant_id=r.tenant_id AND l.quote_revision_id=r.id),
+         'approvals',(SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.decided_at),'[]'::jsonb)
+                      FROM quote_approvals a WHERE a.tenant_id=r.tenant_id AND a.quote_revision_id=r.id)
+       ) AS snapshot FROM quote_revisions r WHERE r.id=$1 AND r.tenant_id=$2`,
+      [quote.id, company],
+    );
+    expect(priorIntegerSnapshot.rows).toHaveLength(1);
+    const legacyCompatibleHash = createHash('sha256')
+      .update(canonicalize(priorIntegerSnapshot.rows[0]?.snapshot))
+      .digest('hex');
+    const persistedHash = await db.query<{ snapshot_hash: string }>(
+      'SELECT snapshot_hash FROM quote_issued_snapshots WHERE quote_revision_id=$1 AND tenant_id=$2',
+      [quote.id, company],
+    );
+    expect(persistedHash.rows[0]?.snapshot_hash).toBe(legacyCompatibleHash);
+    const decimalPolicy = await commercial.evaluateQuotePolicy(
+      {
+        policyVersionId: identifier(policy.id),
+        costDecisionId: identifier(cost.id),
+        discount: '0',
+        lines: [{ quantity: '10.000001', unitPrice: '30' }],
+        idempotencyKey: 'quote-decimal-policy',
+      },
+      actor,
+      ['COMPANY'],
+      [],
+      randomUUID(),
+    );
+    expect(decimalPolicy.passed).toBe(true);
+    const decimalQuote = await commercial.createQuote(
+      {
+        quoteNumber: 'Q-DECIMAL-SNAPSHOT',
+        opportunityId: opportunity.id,
+        ctrVersionId: identifier(ctr.id),
+        technicalSolutionRevisionId: identifier(solution.id),
+        costDecisionId: identifier(cost.id),
+        policyVersionId: identifier(policy.id),
+        policyEvaluationId: identifier(decimalPolicy.id),
+        currency: 'CNY',
+        subtotal: '300.00003',
+        discount: '0',
+        total: '300.00003',
+        costTotal: '200',
+        margin: '100.00003',
+        marginBasisPoints: 3333,
+        validUntil: '2027-01-01T00:00:00.000Z',
+        lines: [
+          {
+            description: 'Fractional quantity regression',
+            quantity: '10.000001',
+            unitCode: 'M2',
+            unitPrice: '30',
+            total: '300.00003',
+          },
+        ],
+      },
+      actor,
+      ['COMPANY'],
+      [],
+      randomUUID(),
+    );
+    expect(
+      await commercial.issueQuote(
+        identifier(decimalQuote.id),
+        'quote-decimal-issue',
+        actor,
+        ['COMPANY'],
+        [],
+        randomUUID(),
+      ),
+    ).toMatchObject({ status: 'ISSUED' });
+    const decimalSnapshot = await db.query<{
+      total_type: string;
+      line_quantity_type: string;
+      line_total: string;
+    }>(
+      "SELECT jsonb_typeof(snapshot->'total') AS total_type,jsonb_typeof(snapshot #> '{lines,0,quantity}') AS line_quantity_type,snapshot #>> '{lines,0,total}' AS line_total FROM quote_issued_snapshots WHERE quote_revision_id=$1 AND tenant_id=$2",
+      [decimalQuote.id, company],
+    );
+    expect(decimalSnapshot.rows).toEqual([
+      { total_type: 'string', line_quantity_type: 'string', line_total: '300.000030' },
+    ]);
     expect(
       await commercial.issueQuote(
         identifier(quote.id),

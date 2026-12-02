@@ -1068,7 +1068,7 @@
     "mvp-t2-batch": {
       "prBatch": {
         "journeyIds": ["T1", "T2"],
-        "requires": [],
+        "requires": ["T1"],
         "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
       },
       "specs": ["tests/e2e/mvp-journeys/t1.spec.ts", "tests/e2e/mvp-journeys/t2.spec.ts"],
@@ -1327,7 +1327,7 @@
     "mvp-t3-batch": {
       "prBatch": {
         "journeyIds": ["T1", "T2", "T3"],
-        "requires": [],
+        "requires": ["T1", "T2"],
         "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
       },
       "specs": [
@@ -1690,7 +1690,7 @@
     "mvp-t4-batch": {
       "prBatch": {
         "journeyIds": ["T1", "T2", "T3", "T4"],
-        "requires": [],
+        "requires": ["T1", "T2", "T3"],
         "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
       },
       "specs": [
@@ -2108,7 +2108,7 @@
     "mvp-t5-batch": {
       "prBatch": {
         "journeyIds": ["T1", "T2", "T3", "T4", "T5"],
-        "requires": [],
+        "requires": ["T1", "T2", "T3", "T4"],
         "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
       },
       "specs": [
@@ -2686,7 +2686,7 @@
     "mvp-t6-batch": {
       "prBatch": {
         "journeyIds": ["T1", "T2", "T3", "T4", "T5", "T6"],
-        "requires": [],
+        "requires": ["T1", "T2", "T3", "T4", "T5"],
         "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
       },
       "specs": [
@@ -3375,7 +3375,7 @@
     "mvp-t7-batch": {
       "prBatch": {
         "journeyIds": ["T1", "T2", "T3", "T4", "T5", "T6", "T7"],
-        "requires": [],
+        "requires": ["T1", "T2", "T3", "T4", "T5", "T6"],
         "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
       },
       "specs": [

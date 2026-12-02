@@ -22,8 +22,8 @@ class ReleasePipelineContract(unittest.TestCase):
             'node scripts/validate_release.mjs',
             'pnpm ci:local',
             'needs: [validate, build]',
-            'needs: [validate, build, verify]',
-            'needs: [validate, build, verify, deploy]',
+            'needs: [validate, build, verify, m4-viewport, m4-report]',
+            'needs: [validate, build, verify, m4-report, deploy]',
             'needs.build.outputs.api_digest',
             'needs.build.outputs.web_digest',
             'api_digest=${{ steps.api.outputs.digest }}',
@@ -31,6 +31,9 @@ class ReleasePipelineContract(unittest.TestCase):
             'packages: write',
             'prepare_release_bundle.sh "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST"',
             'smoke_release_images.sh',
+            'rehearse_0082_migration_prefix.sh',
+            'rehearse_runtime_alerts.sh',
+            'bind_candidate_rehearsals.py',
             'oci_image_transport.py import',
             'release_orchestrator.py plan',
             '--approved-suffixes',
@@ -94,11 +97,22 @@ class ReleasePipelineContract(unittest.TestCase):
         import yaml
 
         release = yaml.safe_load(RELEASE.read_text())
-        self.assertEqual(list(release['jobs'].keys()), ['validate', 'build', 'verify', 'deploy', 'post'])
+        self.assertEqual(
+            list(release['jobs'].keys()),
+            ['validate', 'build', 'verify', 'm4-viewport', 'm4-report', 'deploy', 'post'],
+        )
         self.assertEqual(release['jobs']['build']['needs'], 'validate')
         self.assertEqual(release['jobs']['verify']['needs'], ['validate', 'build'])
-        self.assertEqual(release['jobs']['deploy']['needs'], ['validate', 'build', 'verify'])
-        self.assertEqual(release['jobs']['post']['needs'], ['validate', 'build', 'verify', 'deploy'])
+        self.assertEqual(release['jobs']['m4-viewport']['needs'], ['validate', 'build'])
+        self.assertEqual(release['jobs']['m4-report']['needs'], ['validate', 'build', 'verify', 'm4-viewport'])
+        self.assertEqual(
+            release['jobs']['deploy']['needs'],
+            ['validate', 'build', 'verify', 'm4-viewport', 'm4-report'],
+        )
+        self.assertEqual(
+            release['jobs']['post']['needs'],
+            ['validate', 'build', 'verify', 'm4-report', 'deploy'],
+        )
         on_release = release[True]  # YAML 1.1 parses the bare `on:` key as boolean True
         self.assertEqual(list(on_release['workflow_dispatch']['inputs'].keys()), ['commit_sha'])
 
@@ -134,6 +148,44 @@ class ReleasePipelineContract(unittest.TestCase):
         post = text.split('\n  post:', 1)[1]
         self.assertIn("printf '## Release deployed: `%s`\\n' \"$RELEASE_SHA\"", post)
         self.assertNotIn('<<EOF', post)
+
+    def test_candidate_rehearsals_are_in_verify_and_fail_closed_before_deploy(self):
+        import yaml
+
+        release = yaml.safe_load(RELEASE.read_text())
+        verify = release['jobs']['verify']
+        self.assertEqual(verify['needs'], ['validate', 'build'])
+        step_names = [step.get('name', '') for step in verify['steps']]
+        migration = step_names.index('Rehearse 0082 prefix through the exact candidate migration CLI')
+        runtime = step_names.index('Rehearse database-down alerts and isolated recovery on the exact candidate API image')
+        binding = step_names.index('Bind migration, runtime, and compatible R evidence to this B/R/C candidate run')
+        upload = step_names.index('Retain sanitized candidate migration and runtime recovery evidence')
+        recover_material = step_names.index('Prepare explicitly approved compatible recovery material')
+        self.assertLess(migration, runtime)
+        self.assertLess(runtime, binding)
+        self.assertLess(binding, upload)
+        self.assertLess(recover_material, binding)
+        self.assertLess(binding, upload)
+        self.assertIn('verify', release['jobs']['deploy']['needs'])
+        self.assertIn('m4-report', release['jobs']['deploy']['needs'])
+        binding_step = verify['steps'][binding]
+        self.assertIn('--control-sha "$CONTROL_SHA"', binding_step['run'])
+        self.assertIn('--run-id "$GITHUB_RUN_ID"', binding_step['run'])
+        self.assertIn('--api-digest "$API_DIGEST"', binding_step['run'])
+        self.assertIn('--web-digest "$WEB_DIGEST"', binding_step['run'])
+        self.assertIn('--recovery-dir "$RUNNER_TEMP/recovery-bundle/compatible-recovery"', binding_step['run'])
+        self.assertEqual(verify['timeout-minutes'], 60)
+        deploy = release['jobs']['deploy']
+        deploy_names = [step.get('name', '') for step in deploy['steps']]
+        candidate_download = deploy_names.index('Download this run\'s candidate migration and runtime rehearsal evidence')
+        candidate_reverify = deploy_names.index('Reverify migration prefix and runtime recovery bindings before production access')
+        production_read = deploy_names.index('Read production migration registry (read-only)')
+        self.assertLess(candidate_download, candidate_reverify)
+        self.assertLess(candidate_reverify, production_read)
+        self.assertIn('--recovery-dir "$RUNNER_TEMP/approved-bundle/extracted/compatible-recovery"',
+                      deploy['steps'][candidate_reverify]['run'])
+        self.assertIn('candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}',
+                      deploy['steps'][candidate_download]['with']['name'])
 
 
 if __name__ == '__main__':

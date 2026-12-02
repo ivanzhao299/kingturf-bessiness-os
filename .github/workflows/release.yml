@@ -126,7 +126,7 @@ jobs:
   verify:
     needs: [validate, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 45 # A3-P2-9 (A-F1)
+    timeout-minutes: 60 # Includes exact candidate-image migration and outage/recovery rehearsals.
     permissions:
       contents: read
       packages: read
@@ -214,6 +214,35 @@ jobs:
             echo '- Executed suite: `m0-governance-smoke` (admin → employee-reader role handoff).'
             echo '- Independent M4 desktop/mobile browser jobs and the exact 14-case report gate run separately.'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Rehearse 0082 prefix through the exact candidate migration CLI
+        env:
+          CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+          PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/recovery-bundle/transport.json" "$API_DIGEST" "$RELEASE_SHA" "$RUNNER_TEMP/release-rehearsals/api-image.json" <<'PYTHON'
+          import json,pathlib,re,sys
+          report=json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          image=report['images']['api']
+          expected='sha256:'+sys.argv[2].removeprefix('sha256:')
+          assert report['release_sha']==sys.argv[3], 'imported OCI belongs to a different candidate'
+          assert image['approved_digest']==expected, 'imported API digest differs from build output'
+          assert image['local_ref'].endswith('@'+expected), 'local API ref is not immutable'
+          assert image['local_ref'] in image['target']['repo_digests'], 'imported immutable ref is not retained'
+          assert re.fullmatch(r'sha256:[a-f0-9]{64}',image['target']['image_id']), 'imported API image ID is invalid'
+          output=pathlib.Path(sys.argv[4]); output.parent.mkdir(parents=True,exist_ok=True)
+          output.write_text(json.dumps({'api_image_ref':image['local_ref'],'api_image_id':image['target']['image_id']},sort_keys=True)+'\n')
+          PYTHON
+          API_IMAGE_REF="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_ref"])' "$RUNNER_TEMP/release-rehearsals/api-image.json")"
+          mkdir -p "$RUNNER_TEMP/release-rehearsals"
+          bash .release-control/scripts/operations/rehearse_0082_migration_prefix.sh \
+            "$API_IMAGE_REF" "$RELEASE_SHA" "$RUNNER_TEMP/release-rehearsals/migration" "$PREFIX_SHA"
+      - name: Rehearse database-down alerts and isolated recovery on the exact candidate API image
+        run: |
+          set -euo pipefail
+          API_IMAGE_REF="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_ref"])' "$RUNNER_TEMP/release-rehearsals/api-image.json")"
+          bash .release-control/scripts/operations/rehearse_runtime_alerts.sh \
+            "$API_IMAGE_REF" "$RELEASE_SHA" "$RUNNER_TEMP/release-rehearsals/runtime"
       - name: Prepare explicitly approved compatible recovery material
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
@@ -225,6 +254,40 @@ jobs:
             --source-root "$GITHUB_WORKSPACE" --candidate-sha "$RELEASE_SHA" \
             --require-compatible-recovery \
             --output "$RUNNER_TEMP/recovery-bundle"
+      - name: Bind migration, runtime, and compatible R evidence to this B/R/C candidate run
+        env:
+          CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+          PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+        run: |
+          set -euo pipefail
+          API_IMAGE_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_id"])' "$RUNNER_TEMP/release-rehearsals/api-image.json")"
+          python3 -I .release-control/scripts/operations/bind_candidate_rehearsals.py \
+            --evidence-dir "$RUNNER_TEMP/release-rehearsals" \
+            --recovery-dir "$RUNNER_TEMP/recovery-bundle/compatible-recovery" \
+            --candidate-sha "$RELEASE_SHA" --control-sha "$CONTROL_SHA" \
+            --run-id "$GITHUB_RUN_ID" --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
+            --api-image-id "$API_IMAGE_ID" --prefix-sha "$PREFIX_SHA" \
+            --output "$RUNNER_TEMP/release-rehearsals/release-binding.json"
+          python3 - "$RUNNER_TEMP/release-rehearsals/release-binding.json" >> "$GITHUB_STEP_SUMMARY" <<'PYTHON'
+          import json,pathlib,sys
+          report=json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          print('## Candidate migration and runtime recovery evidence')
+          print(f"- Control C: `{report['controlSha']}`")
+          print(f"- Candidate B: `{report['candidateSha']}`")
+          print(f"- Compatible recovery R: `{report['recovery']['releaseSha']}`")
+          print(f"- Workflow run: `{report['workflowRunId']}`")
+          print(f"- API / Web OCI: `{report['apiDigest']}` / `{report['webDigest']}`")
+          print(f"- Migration prefix: `{report['migrationPrefix']['startMigrationCount']}` → `{report['migrationPrefix']['candidateMigrationCount']}` fully matched")
+          print('- Isolated database-down alerts, readiness recovery, queue and latency trigger/recovery: PASS; production accessed: false.')
+          PYTHON
+      - name: Retain sanitized candidate migration and runtime recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/release-rehearsals/
+          if-no-files-found: warn
+          retention-days: 90
       - name: Bind fixed control scripts and transfer artifact
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
@@ -479,6 +542,26 @@ jobs:
           done
           python3 scripts/oci_image_transport.py verify "$RUNNER_TEMP/approved-bundle/extracted"
           test "$PROD_DEPLOY_PATH" = /data/kingturf-erp
+      - name: Download this run's candidate migration and runtime rehearsal evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-candidate-rehearsals
+      - name: Reverify migration prefix and runtime recovery bindings before production access
+        env:
+          PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+        run: |
+          set -euo pipefail
+          API_IMAGE_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_id"])' "$RUNNER_TEMP/verified-candidate-rehearsals/api-image.json")"
+          python3 -I scripts/operations/bind_candidate_rehearsals.py \
+            --evidence-dir "$RUNNER_TEMP/verified-candidate-rehearsals" \
+            --recovery-dir "$RUNNER_TEMP/approved-bundle/extracted/compatible-recovery" \
+            --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" \
+            --run-id "$GITHUB_RUN_ID" --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
+            --api-image-id "$API_IMAGE_ID" --prefix-sha "$PREFIX_SHA" \
+            --output "$RUNNER_TEMP/recomputed-candidate-binding.json"
+          cmp "$RUNNER_TEMP/recomputed-candidate-binding.json" \
+            "$RUNNER_TEMP/verified-candidate-rehearsals/release-binding.json"
       - name: Pin independently verified production SSH host key
         run: |
           set -euo pipefail

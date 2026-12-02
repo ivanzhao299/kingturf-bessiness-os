@@ -20,8 +20,10 @@ Sanitized samples were retained outside the repository at `/tmp/kingturf-m4-runt
 
 `pg.Pool` emits `error` when an idle client connection fails. With no listener, Node treated the event as unhandled and terminated the API process before it could return the designed readiness 503. `Database` now always listens for that pool event, optionally passes the error to an injected operational callback, and leaves active query failures as rejected promises. The API callback emits only a validated error code and fixed event name.
 
-## Remaining release gate
+## Exact 20960ae7 candidate rehearsal
 
-The exact `58d13f1` API image was then tested without overlays with image-source binding enabled. This correctly failed at the database-stop stage: the pre-fix API process exited with code 1 before returning the designed 503 (the loopback proxy returned 502, and the application completion log had no outage status). This is negative evidence for the old candidate and confirms why the Pool listener fix is required; it is not evidence that the fixed final image passes.
+After the 58d13f1 pre-fix negative and the working-tree source-overlay proof, the root agent supplied clean commit `20960ae74c9bd18ede8b30da0009b246781dab69`. Its API image was rebuilt from the clean minimal archive, all 386 source files were bound to that commit, and the same runtime harness passed **without any source overlay**. The image ID was `sha256:eba168c495002540ad0512025e3dedb78cb79c356eb9f4d81670c00cf69b7ab7`.
 
-After the Pool fix is merged, build the exact final API image and rerun `scripts/operations/rehearse_runtime_alerts.sh` with no source overlays. Retain that new sanitized result alongside the final migration/recovery approvals. This document does not bind or approve any B/R/C recovery material and does not claim the final fixed candidate was tested.
+That exact-image run kept the API alive through the PostgreSQL stop, observed real HTTP 503 completion records and a sanitized `database.pool.idle_client_error` code `57P01`, and recovered readiness/queue state after restarting PostgreSQL and reapplying migrations to its cleared tmpfs. It then triggered and recovered 5xx, p95 latency, and synthetic queue-backlog alerts. All alert transitions cleared and the private state file ended empty. Sanitized reports: `/tmp/kingturf-m4-runtime-watch-20261202-20960ae7-final`.
+
+This is local exact-image evidence for the 20960ae7 mid-stage candidate, not a final production B/R/C approval. If the final merged commit or image changes, rebuild and rerun this harness with no overlays. This document does not approve any recovery material or authorize production access.

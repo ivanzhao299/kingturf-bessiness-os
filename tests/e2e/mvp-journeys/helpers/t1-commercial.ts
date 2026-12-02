@@ -139,10 +139,6 @@ export async function runT1CommercialMiddle(
   if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for independent SQL checks');
   const db = await openJourneyOracleDatabase(connection, context);
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase();
-  const journeyRun = (process.env.MVP_JOURNEY_RUN_ID ?? '')
-    .replace(/[^A-Za-z0-9]/gu, '')
-    .slice(-12);
-  if (!journeyRun) throw new Error('MVP_JOURNEY_RUN_ID is required for the T7 quote handoff');
   const expires = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
   let ctrId = '',
     ctrVersionId = '',
@@ -433,7 +429,7 @@ export async function runT1CommercialMiddle(
 
     const createQuote = async (
       kind: 'direct' | 'approval' | 't7',
-    ): Promise<{ quoteId: string; revisionId: string; total: string }> => {
+    ): Promise<{ quoteId: string; revisionId: string; quoteNumber: string; total: string }> => {
       await signInAsRole(page, 'KT_QUOTE_EDITOR');
       await route(page, 'quotes');
       await page.getByTestId('kt-quote-create').click();
@@ -464,6 +460,17 @@ export async function runT1CommercialMiddle(
       await page.getByLabel('项目服务费（元）').fill('60000');
       await page.getByLabel('整单折扣（%）').fill(kind === 'direct' ? '0' : '10');
       await page.getByLabel('报价有效期至').fill(expires);
+      const fullCtrStatus = await page.evaluate(async () => {
+        const response = await fetch('/api/v1/ctrs', { credentials: 'include' });
+        return response.status;
+      });
+      expect(fullCtrStatus, 'quote editor must not read the full CTR ledger').toBe(403);
+      const preparationCtrPath = `/api/v1/opportunities/${encodeURIComponent(crm.opportunityId)}/quote-preparation-ctrs`;
+      const preparationCtrResponsePromise = page.waitForResponse(
+        (candidate) =>
+          candidate.request().method() === 'GET' &&
+          new URL(candidate.url()).pathname === preparationCtrPath,
+      );
       const policyResponsePromise = page.waitForResponse(
         (candidate) =>
           candidate.request().method() === 'POST' &&
@@ -475,6 +482,24 @@ export async function runT1CommercialMiddle(
           new URL(candidate.url()).pathname === '/api/v1/quotes',
       );
       await page.getByRole('button', { name: '校验并创建报价', exact: true }).click();
+      const preparationCtrResponse = await preparationCtrResponsePromise;
+      expect(preparationCtrResponse.status()).toBe(200);
+      const preparationCtrBody = record(await preparationCtrResponse.json());
+      const preparationCtrItems = Array.isArray(preparationCtrBody.items)
+        ? preparationCtrBody.items.map(record)
+        : [];
+      const selectedCtr = preparationCtrItems.find((item) => item.id === ctrVersionId);
+      expect(selectedCtr).toMatchObject({
+        id: ctrVersionId,
+        opportunityId: crm.opportunityId,
+        status: 'APPROVED',
+      });
+      expect(Object.keys(selectedCtr ?? {}).sort()).toEqual([
+        'id',
+        'opportunityId',
+        'status',
+        'version',
+      ]);
       const policyResponse = await policyResponsePromise;
       expect(policyResponse.status()).toBe(201);
       const policyBody = record(await policyResponse.json());
@@ -486,6 +511,26 @@ export async function runT1CommercialMiddle(
         'sales-policy.evaluated',
         policyResponse,
       );
+      const policyLedger = await db.query<{
+        sales_policy_version_id: string;
+        cost_decision_id: string;
+        margin_basis_points: string;
+        discount_basis_points: string;
+        passed: boolean;
+        approval_required: boolean;
+        maximum_discount_basis_points: number | null;
+      }>(
+        `SELECT sales_policy_version_id,cost_decision_id,
+           canonical_input->>'marginBasisPoints' AS margin_basis_points,
+           canonical_input->>'discountBasisPoints' AS discount_basis_points,
+           passed,approval_required,maximum_discount_basis_points
+         FROM sales_policy_evaluations
+         WHERE id=$1 AND tenant_id=(SELECT tenant_id FROM opportunities WHERE id=$2)`,
+        [policyId, crm.opportunityId],
+      );
+      expect(policyLedger.rows).toHaveLength(1);
+      const policyRow = policyLedger.rows[0];
+      if (!policyRow) throw new Error('Policy evaluation row was not persisted');
       recordStep(
         kind === 'direct'
           ? 'sales-policy.evaluate-direct'
@@ -500,6 +545,32 @@ export async function runT1CommercialMiddle(
             Boolean(policyBody.approvalRequired),
           ),
           assertion('policy_passed', true, Boolean(policyBody.passed)),
+          assertion(
+            'policy_version_and_cost_pin_match_quote_inputs',
+            `${policy.value}:${costDecisionId}`,
+            `${policyRow.sales_policy_version_id}:${policyRow.cost_decision_id}`,
+          ),
+          assertion(
+            'policy_canonical_discount_basis_points',
+            kind === 'direct' ? 0 : 1000,
+            Number(policyRow.discount_basis_points),
+          ),
+          assertion(
+            'policy_canonical_margin_basis_points',
+            kind === 'approval' ? 9996 : 9999,
+            Number(policyRow.margin_basis_points),
+          ),
+          ...(kind === 'direct'
+            ? []
+            : [
+                assertion(
+                  'policy_requires_approval_within_cap',
+                  true,
+                  policyRow.approval_required &&
+                    policyRow.maximum_discount_basis_points === 1000 &&
+                    policyRow.passed,
+                ),
+              ]),
         ],
       );
       const createResponse = await quoteResponsePromise;
@@ -524,6 +595,15 @@ export async function runT1CommercialMiddle(
         createStep,
         [createAction],
         [
+          assertion('full_ctr_list_denied_to_quote_editor', true, fullCtrStatus === 403),
+          assertion('approved_ctr_minimal_projection_visible', ctrVersionId, text(selectedCtr?.id)),
+          assertion(
+            'projection_contains_only_minimum_fields',
+            'id,opportunityId,status,version',
+            Object.keys(selectedCtr ?? {})
+              .sort()
+              .join(','),
+          ),
           assertion('quote_pins_policy_evaluation', policyId, text(body.policyEvaluationId)),
           assertion(
             'quote_is_approval_required',
@@ -533,7 +613,7 @@ export async function runT1CommercialMiddle(
         ],
       );
       await logout(page);
-      return { quoteId, revisionId, total: text(body.total) };
+      return { quoteId, revisionId, quoteNumber, total: text(body.total) };
     };
 
     const direct = await createQuote('direct');
@@ -688,7 +768,7 @@ export async function runT1CommercialMiddle(
     const t7 = await createQuote('t7');
     t7PendingQuoteId = t7.quoteId;
     t7PendingQuoteRevisionId = t7.revisionId;
-    t7PendingQuoteNumber = `T1-T7-${journeyRun}-${context.viewport.id}`;
+    t7PendingQuoteNumber = t7.quoteNumber;
     const t7Persisted = await db.query<{
       status: string;
       approval_required: boolean;
@@ -714,12 +794,21 @@ export async function runT1CommercialMiddle(
     const t7PersistedRow = t7Persisted.rows.at(0);
     if (!t7PersistedRow) throw new Error('T7 quote ledger row is missing');
     await signInAsRole(page, 'KT_QUOTE_APPROVER');
-    const taskRead = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'GET' &&
-        new URL(response.url()).pathname === '/api/v1/quote-approval-tasks',
-    );
     await route(page, 'quotes');
+    const approvalSearch = page.getByRole('searchbox', { name: '搜索待审批报价' });
+    const taskRead = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === 'GET' &&
+        url.pathname === '/api/v1/quote-approval-tasks' &&
+        url.searchParams.get('q') === t7PendingQuoteNumber
+      );
+    });
+    await approvalSearch.fill(t7PendingQuoteNumber);
+    await page
+      .getByTestId('kt-quote-approval-queue')
+      .getByRole('button', { name: '查询', exact: true })
+      .click();
     const taskResponse = await taskRead;
     expect(taskResponse.status()).toBe(200);
     const taskBody = record(await taskResponse.json());

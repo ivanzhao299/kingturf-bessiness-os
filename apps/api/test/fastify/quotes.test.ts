@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
 import type { JsonObject } from '@kingturf/types';
 import type { ApiRequest } from '../../src/api-types.ts';
@@ -142,6 +143,30 @@ afterEach(() => {
 });
 
 describe('quotes fastify bridge track', () => {
+  it('rate-limits quote writes by tenant, employee, and operation before repository writes', async () => {
+    const scope = scopeFor(null);
+    const actor = scope.authorization.actor as { companyId: string; employeeId: string };
+    actor.employeeId = `quote-rate-${randomUUID()}`;
+    const create = () =>
+      dispatchFastifyRouteGroup(requestFor({ method: 'POST', body: quoteBody }), scope);
+
+    for (let attempt = 0; attempt < 30; attempt++) expect((await create())?.statusCode).toBe(201);
+    expect(repositoryCalls.filter((call) => call.method === 'createQuote')).toHaveLength(30);
+    const limited = await create();
+    expect(limited?.statusCode).toBe(429);
+    expect(repositoryCalls.filter((call) => call.method === 'createQuote')).toHaveLength(30);
+
+    const distinctOperation = await dispatchFastifyRouteGroup(
+      requestFor({ method: 'POST', pathname: '/api/v1/quotes/policy-evaluation', body: null }),
+      scope,
+    );
+    expect(distinctOperation?.statusCode).toBe(400);
+
+    actor.employeeId = `quote-rate-other-${randomUUID()}`;
+    expect((await create())?.statusCode).toBe(201);
+    expect(repositoryCalls.filter((call) => call.method === 'createQuote')).toHaveLength(31);
+  });
+
   it('GET 列表默认请求键守恒（无 nextCursor 键）且默认 limit=100', async () => {
     const response = await dispatchFastifyRouteGroup(requestFor(), scopeFor(null));
     expect(response?.statusCode).toBe(200);

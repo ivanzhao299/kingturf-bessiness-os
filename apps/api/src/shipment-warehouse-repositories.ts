@@ -36,12 +36,12 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
           [context.actor.companyId, input.idempotencyKey],
         )
       ).rows[0];
+      if (existing && existing.canonical_hash !== digest(payload))
+        throw new DomainError(
+          'conflict',
+          'Idempotency key is already bound to another warehouse issue',
+        );
       if (existing) {
-        if (existing.canonical_hash !== digest(payload))
-          throw new DomainError(
-            'conflict',
-            'Idempotency key is already bound to another warehouse issue',
-          );
         return { id: existing.id, state: existing.state };
       }
       const request = (
@@ -62,27 +62,26 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
       ).rows[0];
       if (request?.state !== 'RELEASED')
         throw new DomainError('conflict', 'Warehouse issue requires a released shipment quota');
-      const row = (
-        await tx.query<{ id: string }>(
-          `INSERT INTO warehouse_issues(tenant_id,issue_number,release_request_id,sales_order_line_id,production_roll_id,item_version_id,lot_id,location_id,quantity,created_by,correlation_id,idempotency_key,canonical_hash)
+      const inserted = await tx.query<{ id: string }>(
+        `INSERT INTO warehouse_issues(tenant_id,issue_number,release_request_id,sales_order_line_id,production_roll_id,item_version_id,lot_id,location_id,quantity,created_by,correlation_id,idempotency_key,canonical_hash)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-          [
-            context.actor.companyId,
-            input.issueNumber,
-            input.releaseRequestId,
-            request.sales_order_line_id,
-            request.production_roll_id,
-            request.item_version_id,
-            request.finished_lot_id,
-            input.locationId,
-            request.requested_quantity,
-            context.actor.employeeId,
-            correlationId,
-            input.idempotencyKey,
-            digest(payload),
-          ],
-        )
-      ).rows[0];
+        [
+          context.actor.companyId,
+          input.issueNumber,
+          input.releaseRequestId,
+          request.sales_order_line_id,
+          request.production_roll_id,
+          request.item_version_id,
+          request.finished_lot_id,
+          input.locationId,
+          request.requested_quantity,
+          context.actor.employeeId,
+          correlationId,
+          input.idempotencyKey,
+          digest(payload),
+        ],
+      );
+      const row = inserted.rows[0];
       if (!row) throw new Error('Warehouse issue insert failed');
       const event = {
         warehouseIssueId: row.id,
@@ -143,18 +142,17 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
           [context.actor.companyId, input.idempotencyKey],
         )
       ).rows[0];
+      if (replay && replay.canonical_hash !== digest(payload))
+        throw new DomainError(
+          'conflict',
+          'Idempotency key is already bound to another warehouse issue action',
+        );
       if (replay) {
-        if (replay.canonical_hash !== digest(payload))
-          throw new DomainError(
-            'conflict',
-            'Idempotency key is already bound to another warehouse issue action',
-          );
-        const movement = (
-          await tx.query<{ id: string }>(
-            "SELECT id FROM inventory_movements WHERE tenant_id=$1 AND source_type='WAREHOUSE_ISSUE' AND source_id=$2 AND movement_type='ISSUE'",
-            [context.actor.companyId, id],
-          )
-        ).rows[0];
+        const movementResult = await tx.query<{ id: string }>(
+          "SELECT id FROM inventory_movements WHERE tenant_id=$1 AND source_type='WAREHOUSE_ISSUE' AND source_id=$2 AND movement_type='ISSUE'",
+          [context.actor.companyId, id],
+        );
+        const movement = movementResult.rows[0];
         return { ...payload, inventoryMovementId: movement?.id ?? '' };
       }
       if (current.state !== 'DRAFT')
@@ -208,12 +206,12 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
           [context.actor.companyId, input.idempotencyKey],
         )
       ).rows[0];
+      if (replay && replay.canonical_hash !== digest(payload))
+        throw new DomainError(
+          'conflict',
+          'Idempotency key is already bound to another warehouse issue action',
+        );
       if (replay) {
-        if (replay.canonical_hash !== digest(payload))
-          throw new DomainError(
-            'conflict',
-            'Idempotency key is already bound to another warehouse issue action',
-          );
         return payload;
       }
       const current = (
@@ -279,12 +277,12 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
           [context.actor.companyId, input.idempotencyKey],
         )
       ).rows[0];
+      if (replay && replay.request_hash !== requestHash)
+        throw new DomainError(
+          'conflict',
+          'Idempotency key is already bound to another shipment return',
+        );
       if (replay) {
-        if (replay.request_hash !== requestHash)
-          throw new DomainError(
-            'conflict',
-            'Idempotency key is already bound to another shipment return',
-          );
         return { id: replay.id, state: replay.state, returnLotId: replay.return_lot_id };
       }
       const shipment = (
@@ -310,27 +308,26 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
         )
       ).rows[0];
       if (!lot) throw new Error('Shipment return quarantine lot insert failed');
-      const receipt = (
-        await tx.query<{ id: string }>(
-          `INSERT INTO shipment_return_receipts(tenant_id,return_number,shipment_id,source_lot_id,return_lot_id,item_version_id,quantity,quarantine_location_id,reason,received_at,received_by,correlation_id,idempotency_key,request_hash)
+      const receiptResult = await tx.query<{ id: string }>(
+        `INSERT INTO shipment_return_receipts(tenant_id,return_number,shipment_id,source_lot_id,return_lot_id,item_version_id,quantity,quarantine_location_id,reason,received_at,received_by,correlation_id,idempotency_key,request_hash)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),$10,$11,$12,$13) RETURNING id`,
-          [
-            context.actor.companyId,
-            input.returnNumber,
-            shipmentId,
-            shipment.lot_id,
-            lot.id,
-            shipment.item_version_id,
-            input.quantity,
-            input.quarantineLocationId,
-            input.reason,
-            context.actor.employeeId,
-            correlationId,
-            input.idempotencyKey,
-            requestHash,
-          ],
-        )
-      ).rows[0];
+        [
+          context.actor.companyId,
+          input.returnNumber,
+          shipmentId,
+          shipment.lot_id,
+          lot.id,
+          shipment.item_version_id,
+          input.quantity,
+          input.quarantineLocationId,
+          input.reason,
+          context.actor.employeeId,
+          correlationId,
+          input.idempotencyKey,
+          requestHash,
+        ],
+      );
+      const receipt = receiptResult.rows[0];
       if (!receipt) throw new Error('Shipment return receipt insert failed');
       const event = {
         returnReceiptId: receipt.id,
@@ -378,51 +375,47 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
         'invalid_request',
         'A storage putaway location is required after return inspection',
       );
-    {
-      const receipt = (
-        await tx.query<{
-          return_lot_id: string;
-          item_version_id: string;
-          quantity: string;
-          quarantine_location_id: string;
-        }>(
-          `SELECT return_lot_id,item_version_id,quantity::text,quarantine_location_id
+    const receiptResult = await tx.query<{
+      return_lot_id: string;
+      item_version_id: string;
+      quantity: string;
+      quarantine_location_id: string;
+    }>(
+      `SELECT return_lot_id,item_version_id,quantity::text,quarantine_location_id
           FROM shipment_return_receipts WHERE tenant_id=$1 AND id=$2`,
-          [context.actor.companyId, returnReceiptId],
-        )
-      ).rows[0];
-      const location = (
-        await tx.query<{ id: string }>(
-          `SELECT id FROM inventory_locations WHERE tenant_id=$1 AND id=$2 AND active AND location_type='STORAGE'`,
-          [context.actor.companyId, putawayLocationId],
-        )
-      ).rows[0];
-      if (!receipt || !location)
-        throw new DomainError(
-          'invalid_request',
-          'A valid active storage putaway location is required',
-        );
-      for (const [movementType, locationId, delta] of [
-        ['TRANSFER_OUT', receipt.quarantine_location_id, `-${receipt.quantity}`],
-        ['TRANSFER_IN', putawayLocationId, receipt.quantity],
-      ] as const) {
-        await tx.query(
-          `INSERT INTO inventory_movements(tenant_id,movement_type,item_version_id,lot_id,location_id,quantity_delta,occurred_at,source_type,source_id,canonical_hash,actor_id,correlation_id)
+      [context.actor.companyId, returnReceiptId],
+    );
+    const receipt = receiptResult.rows[0];
+    const locationResult = await tx.query<{ id: string }>(
+      `SELECT id FROM inventory_locations WHERE tenant_id=$1 AND id=$2 AND active AND location_type='STORAGE'`,
+      [context.actor.companyId, putawayLocationId],
+    );
+    const location = locationResult.rows[0];
+    if (!receipt || !location)
+      throw new DomainError(
+        'invalid_request',
+        'A valid active storage putaway location is required',
+      );
+    for (const [movementType, locationId, delta] of [
+      ['TRANSFER_OUT', receipt.quarantine_location_id, `-${receipt.quantity}`],
+      ['TRANSFER_IN', putawayLocationId, receipt.quantity],
+    ] as const) {
+      await tx.query(
+        `INSERT INTO inventory_movements(tenant_id,movement_type,item_version_id,lot_id,location_id,quantity_delta,occurred_at,source_type,source_id,canonical_hash,actor_id,correlation_id)
           VALUES($1,$2,$3,$4,$5,$6,now(),'SHIPMENT_RETURN_PUTAWAY',$7,$8,$9,$10)`,
-          [
-            context.actor.companyId,
-            movementType,
-            receipt.item_version_id,
-            receipt.return_lot_id,
-            locationId,
-            delta,
-            returnReceiptId,
-            digest({ returnReceiptId, movementType, locationId, delta }),
-            context.actor.employeeId,
-            correlationId,
-          ],
-        );
-      }
+        [
+          context.actor.companyId,
+          movementType,
+          receipt.item_version_id,
+          receipt.return_lot_id,
+          locationId,
+          delta,
+          returnReceiptId,
+          digest({ returnReceiptId, movementType, locationId, delta }),
+          context.actor.employeeId,
+          correlationId,
+        ],
+      );
     }
   }
 
@@ -464,12 +457,12 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
           [context.actor.companyId, input.idempotencyKey],
         )
       ).rows[0];
+      if (replay && replay.canonical_hash !== requestHash)
+        throw new DomainError(
+          'conflict',
+          'Idempotency key is already bound to another return decision',
+        );
       if (replay) {
-        if (replay.canonical_hash !== requestHash)
-          throw new DomainError(
-            'conflict',
-            'Idempotency key is already bound to another return decision',
-          );
         return payload;
       }
       const current = (

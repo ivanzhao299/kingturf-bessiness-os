@@ -110,6 +110,18 @@ async function logout(page: Page): Promise<void> {
   expect(restoredSessionStatus, 'revoked browser session must not restore').toBe(401);
 }
 
+async function closeDetails(page: Page): Promise<void> {
+  const close = page.locator('button[aria-label="关闭详情"]:visible').first();
+  if (!(await close.count())) return;
+  try {
+    await close.click({ timeout: 1500 });
+  } catch (error) {
+    // A command may close its drawer during the click/rerender. Ignore only that
+    // detach race; a still-visible drawer must remain actionable and is a failure.
+    if (await page.locator('button[aria-label="关闭详情"]:visible').count()) throw error;
+  }
+}
+
 export type T1CommercialSeed = Readonly<{
   leadId: string;
   leadTitle: string;
@@ -162,7 +174,7 @@ export async function runT1LeadConversion(context: JourneyRunContext): Promise<T
     });
     // Claim uses the legacy CRM command adapter; reopen from the claimed list so the
     // owner-scoped inquiry is fetched through its normal detail entry point.
-    await page.getByRole('button', { name: '关闭详情' }).click();
+    await closeDetails(page);
     await leadPage.getByTestId('kt-lead-tab-private').click();
     const claimedRow = leadPage.getByRole('row').filter({ hasText: fixture.leadTitle });
     await expect(claimedRow).toHaveCount(1);
@@ -216,7 +228,7 @@ export async function runT1LeadConversion(context: JourneyRunContext): Promise<T
       ],
     );
 
-    await page.getByRole('button', { name: '关闭详情' }).click();
+    await closeDetails(page);
     await logout(page);
     await signInAsRole(page, 'KT_CUSTOMER_STEWARD');
     await openRoute(page, 'customers');
@@ -273,7 +285,7 @@ export async function runT1LeadConversion(context: JourneyRunContext): Promise<T
       ],
     );
 
-    await page.getByRole('button', { name: '关闭详情' }).click();
+    await closeDetails(page);
     await logout(page);
     await signInAsRole(page, 'KT_LEAD_OPERATOR');
     await openRoute(page, 'leads');
@@ -377,7 +389,7 @@ export async function runT1LeadConversion(context: JourneyRunContext): Promise<T
         ),
       ],
     );
-    await page.getByRole('button', { name: '关闭详情' }).click();
+    await closeDetails(page);
     await logout(page);
     const idempotencyKey = conversionResponse.request().headers()['idempotency-key'];
     expect(idempotencyKey, 'conversion UI request must send an idempotency key').toBeTruthy();

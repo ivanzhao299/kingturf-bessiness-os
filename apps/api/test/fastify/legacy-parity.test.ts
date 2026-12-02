@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AuthorizationContext } from '@kingturf/domain';
+import { DomainError, type AuthorizationContext } from '@kingturf/domain';
 import type { JsonObject, PermissionKey } from '@kingturf/types';
 import type { ApiRequest } from '../../src/api-types.ts';
 import type { ApiDependencies } from '../../src/app.ts';
@@ -113,15 +113,19 @@ const quoteBody = {
   ],
 };
 
-const authorization = (fields: readonly string[] | null): AuthorizationContext =>
+const authorization = (
+  fields: readonly string[] | null,
+  includeQuoteCreate = true,
+): AuthorizationContext =>
   ({
     actor: { companyId: '11111111-1111-4111-8111-111111111111', employeeId: 'e-1' },
     permissions: new Map([
       ['opportunity:read', { scopes: ['TENANT'], fields }],
       ['technical-solution:read', { scopes: ['TENANT'], fields }],
       ['quote:read', { scopes: ['TENANT'], fields }],
-      ['quote:create', { scopes: ['TENANT'], fields }],
+      ...(includeQuoteCreate ? ([['quote:create', { scopes: ['TENANT'], fields }]] as const) : []),
       ['quote:update', { scopes: ['TENANT'], fields }],
+      ['sales-policy:read', { scopes: ['TENANT'], fields }],
     ]),
   }) as unknown as AuthorizationContext;
 
@@ -138,6 +142,7 @@ const sharedRepository = () =>
     listQuotePage: () => Promise.resolve({ items: [quoteRow], nextCursor: null }),
     findQuoteRevision: () => Promise.resolve(quoteRow),
     createQuote: () => Promise.resolve({ id: '44444444-4444-4444-8444-444444444444', version: 3 }),
+    evaluateQuotePolicy: (input: unknown) => Promise.resolve({ input, id: 'policy-evaluation-1' }),
   }) as unknown as NonNullable<ApiDependencies['commercial']>;
 
 const fieldsFor = (authorization: AuthorizationContext, capability: PermissionKey) =>
@@ -268,6 +273,135 @@ describe('fastify bridge 行为守恒（quotes）', () => {
       );
       const bridged = await dispatchFastifyRouteGroup(request, {
         authorization: authz,
+        dependencies: { commercial: repo } as unknown as ApiDependencies,
+        correlationId: 'corr-1',
+      });
+      expect(bridged).toEqual(JSON.parse(JSON.stringify(legacy)));
+    }
+  });
+
+  it('POST /api/v1/quotes/policy-evaluation：认领路由与 legacy 授权、金额解析、仓储响应等价', async () => {
+    const authz = authorization(null);
+    const repo = sharedRepository();
+    const request: ApiRequest = {
+      method: 'POST',
+      pathname: '/api/v1/quotes/policy-evaluation',
+      headers: { 'idempotency-key': 'quote-policy-parity' },
+      body: {
+        policyVersionId: '88888888-8888-4888-8888-888888888888',
+        costDecisionId: '77777777-7777-4777-8777-777777777777',
+        discount: '0.125000',
+        lines: [{ quantity: '2.000000', unitPrice: '3.500000' }],
+      },
+    };
+    const legacy = await dispatchRoutes(
+      quoteWriteRoutes({
+        repository: repo,
+        authorization: authz,
+        correlationId: 'corr-1',
+        authorize: (capability, requested) => authorizeQuery(authz, capability, requested),
+        mutationDto: (value) => mutationDto(value, authz, 'sales-policy:read'),
+        parsers: {
+          objectBody,
+          allow,
+          uuid,
+          string,
+          decimal,
+          currency,
+          integer,
+          timestamp,
+          array,
+          jsonObject,
+          idempotency: () => 'quote-policy-parity',
+        },
+      }),
+      request,
+    );
+    const bridged = await dispatchFastifyRouteGroup(request, {
+      authorization: authz,
+      dependencies: { commercial: repo } as unknown as ApiDependencies,
+      correlationId: 'corr-1',
+    });
+    expect(bridged).toEqual(JSON.parse(JSON.stringify(legacy)));
+    expect(bridged?.statusCode).toBe(201);
+    expect(
+      (
+        bridged?.body as {
+          input: { discount: string; lines: { quantity: string; unitPrice: string }[] };
+        }
+      ).input,
+    ).toMatchObject({ discount: '0.125', lines: [{ quantity: '2', unitPrice: '3.5' }] });
+  });
+
+  it('POST /api/v1/quotes/policy-evaluation：无权限和非法字段/金额的错误与 legacy 一致', async () => {
+    const validBody = {
+      policyVersionId: '88888888-8888-4888-8888-888888888888',
+      costDecisionId: '77777777-7777-4777-8777-777777777777',
+      discount: '0.125000',
+      lines: [{ quantity: '2.000000', unitPrice: '3.500000' }],
+    };
+    const cases = [
+      {
+        authorization: authorization(null),
+        body: { ...validBody, unexpected: true },
+      },
+      {
+        authorization: authorization(null),
+        body: { ...validBody, discount: 'not-a-decimal' },
+      },
+      {
+        authorization: authorization(null, false),
+        body: validBody,
+      },
+    ];
+    for (const scenario of cases) {
+      const repo = sharedRepository();
+      const request: ApiRequest = {
+        method: 'POST',
+        pathname: '/api/v1/quotes/policy-evaluation',
+        headers: { 'idempotency-key': 'quote-policy-negative' },
+        body: scenario.body,
+      };
+      let legacy;
+      try {
+        legacy = await dispatchRoutes(
+          quoteWriteRoutes({
+            repository: repo,
+            authorization: scenario.authorization,
+            correlationId: 'corr-1',
+            authorize: (capability, requested) =>
+              authorizeQuery(scenario.authorization, capability, requested),
+            mutationDto: (value) => mutationDto(value, scenario.authorization, 'sales-policy:read'),
+            parsers: {
+              objectBody,
+              allow,
+              uuid,
+              string,
+              decimal,
+              currency,
+              integer,
+              timestamp,
+              array,
+              jsonObject,
+              idempotency: () => 'quote-policy-negative',
+            },
+          }),
+          request,
+        );
+      } catch (cause: unknown) {
+        if (!(cause instanceof DomainError)) throw cause;
+        const statusCode =
+          cause.code === 'forbidden'
+            ? 403
+            : cause.code === 'not_found'
+              ? 404
+              : cause.code === 'conflict'
+                ? 409
+                : 400;
+        legacy = error(statusCode, cause.code, cause.message, 'corr-1');
+      }
+      const bridged = await dispatchFastifyRouteGroup(request, {
+        authorization: scenario.authorization,
         dependencies: { commercial: repo } as unknown as ApiDependencies,
         correlationId: 'corr-1',
       });

@@ -201,6 +201,22 @@ test('workflow wires unconditional report upload and an always-run aggregate che
   assert.match(release, /needs\.build\.outputs\.web_digest/u);
   assert.match(release, /if-no-files-found:\s*error/u);
   assert.match(release, /MVP_JOURNEY_SUITE_ID: mvp-full/u);
+  const verifyJob = release.slice(release.indexOf('  verify:'), release.indexOf('  m4-viewport:'));
+  assert.match(verifyJob, /rehearse_0082_migration_prefix\.sh/u);
+  assert.match(verifyJob, /rehearse_runtime_alerts\.sh/u);
+  assert.match(verifyJob, /bind_candidate_rehearsals\.py/u);
+  assert.match(verifyJob, /compatible R evidence to this B\/R\/C candidate run/u);
+  assert.match(verifyJob, /--recovery-dir "\$RUNNER_TEMP\/recovery-bundle\/compatible-recovery"/u);
+  assert.match(verifyJob, /PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd/u);
+  assert.match(
+    verifyJob,
+    /name: candidate-rehearsals-\$\{\{ needs\.validate\.outputs\.commit_sha \}\}-\$\{\{ github\.run_id \}\}/u,
+  );
+  assert.match(
+    verifyJob,
+    /--control-sha "\$CONTROL_SHA"[\s\S]*--run-id "\$GITHUB_RUN_ID"[\s\S]*--api-digest "\$API_DIGEST"[\s\S]*--web-digest "\$WEB_DIGEST"/u,
+  );
+  assert.match(verifyJob, /"\$API_IMAGE_REF" "\$RELEASE_SHA"/u);
   const viewportJob = release.slice(
     release.indexOf('  m4-viewport:'),
     release.indexOf('  m4-report:'),
@@ -247,6 +263,20 @@ test('workflow wires unconditional report upload and an always-run aggregate che
   assert.match(deployJob, /verify-m4-release-report\.mjs/u);
   assert.match(
     deployJob,
+    /candidate-rehearsals-\$\{\{ needs\.validate\.outputs\.commit_sha \}\}-\$\{\{ github\.run_id \}\}/u,
+  );
+  assert.match(deployJob, /bind_candidate_rehearsals\.py/u);
+  assert.match(
+    deployJob,
+    /--recovery-dir "\$RUNNER_TEMP\/approved-bundle\/extracted\/compatible-recovery"/u,
+  );
+  assert.match(
+    deployJob,
+    /needs: \[validate, build, verify, m4-viewport, m4-report\]/u,
+    'candidate migration/runtime rehearsal in verify must gate deploy',
+  );
+  assert.match(
+    deployJob,
     /--manifest "\$GITHUB_WORKSPACE\/\.candidate\/scripts\/mvp-journey\/manifest\.json"/u,
   );
   assert.doesNotMatch(
@@ -258,11 +288,23 @@ test('workflow wires unconditional report upload and an always-run aggregate che
     'Reverify M4 bytes and all 14 cases before production access',
   );
   const productionReadIndex = deployJob.indexOf('Read production migration registry (read-only)');
+  const candidateVerificationIndex = deployJob.indexOf(
+    'Reverify migration prefix and runtime recovery bindings before production access',
+  );
   assert.notEqual(m4VerificationIndex, -1, 'deploy must have the M4 release gate');
   assert.notEqual(productionReadIndex, -1, 'deploy must retain its production registry gate');
+  assert.notEqual(
+    candidateVerificationIndex,
+    -1,
+    'deploy must reverify B/R/C-bound rehearsal evidence',
+  );
   assert.ok(
     m4VerificationIndex < productionReadIndex,
     'M4 summary verification must precede every production SSH step',
+  );
+  assert.ok(
+    candidateVerificationIndex < productionReadIndex,
+    'candidate migration/runtime binding must precede every production SSH step',
   );
   const postJob = release.slice(release.indexOf('  post:'));
   assert.match(postJob, /m4ReportSha256/iu);

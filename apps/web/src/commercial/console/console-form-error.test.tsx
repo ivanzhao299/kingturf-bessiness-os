@@ -687,7 +687,7 @@ describe('抽屉顶部的错误位：八处都带着「行内表单打开时让�
   const SLOTS: readonly (readonly [string, string])[] = [
     ['lead-console-drawers.tsx', 'kt-lead-submit-error'],
     ['customer-console.tsx', 'kt-customer-submit-error'],
-    ['quote-console.tsx', 'kt-quote-submit-error'],
+    ['quote-console-view.tsx', 'kt-quote-submit-error'],
     ['supplier-console.tsx', 'kt-supplier-submit-error'],
     ['po-console.tsx', 'kt-po-submit-error'],
     ['cost-matrix-console.tsx', 'kt-matrix-submit-error'],

@@ -72,9 +72,8 @@ export class PostgresQualityReadRepository {
     requireQualityCompany(context);
     let rows: { item: JsonObject }[];
     if (kind === 'plans') {
-      rows = (
-        await this.readDb.query<{ item: JsonObject }>(
-          `SELECT jsonb_build_object('id',v.id,'code',p.code,'name',p.name,'sku',i.sku,'itemName',i.name,'inspectionStage',p.inspection_stage,'itemVersionId',p.item_version_id) item
+      const result = await this.readDb.query<{ item: JsonObject }>(
+        `SELECT jsonb_build_object('id',v.id,'code',p.code,'name',p.name,'sku',i.sku,'itemName',i.name,'inspectionStage',p.inspection_stage,'itemVersionId',p.item_version_id) item
           FROM quality_inspection_plan_versions v
           JOIN quality_inspection_plans p ON p.tenant_id=v.tenant_id AND p.id=v.inspection_plan_id
           JOIN manufacturing_item_versions iv ON iv.tenant_id=p.tenant_id AND iv.id=p.item_version_id
@@ -84,15 +83,15 @@ export class PostgresQualityReadRepository {
           AND ($3::uuid IS NULL OR p.item_version_id=$3::uuid)
           AND ($4::uuid IS NULL OR v.id>$4::uuid)
           ORDER BY v.id LIMIT $5`,
-          [
-            context.actor.companyId,
-            filter.query ?? null,
-            filter.itemVersionId ?? null,
-            filter.cursor ?? null,
-            filter.limit + 1,
-          ],
-        )
-      ).rows;
+        [
+          context.actor.companyId,
+          filter.query ?? null,
+          filter.itemVersionId ?? null,
+          filter.cursor ?? null,
+          filter.limit + 1,
+        ],
+      );
+      rows = result.rows;
     } else if (kind === 'rolls') {
       rows = (
         await this.readDb.query<{ item: JsonObject }>(
@@ -143,9 +142,8 @@ export class PostgresQualityReadRepository {
         )
       ).rows;
     } else {
-      rows = (
-        await this.readDb.query<{ item: JsonObject }>(
-          `SELECT jsonb_build_object('id',r.id,'rollId',r.id,'sourceType','SHIPMENT_RETURN','rollNumber',r.return_number,'returnNumber',r.return_number,'lotId',r.return_lot_id,'lotNumber',l.lot_number,'itemVersionId',r.item_version_id,'sku',i.sku,'itemName',i.name,'quantity',r.quantity,'shipmentId',r.shipment_id) item
+      const result = await this.readDb.query<{ item: JsonObject }>(
+        `SELECT jsonb_build_object('id',r.id,'rollId',r.id,'sourceType','SHIPMENT_RETURN','rollNumber',r.return_number,'returnNumber',r.return_number,'lotId',r.return_lot_id,'lotNumber',l.lot_number,'itemVersionId',r.item_version_id,'sku',i.sku,'itemName',i.name,'quantity',r.quantity,'shipmentId',r.shipment_id) item
           FROM shipment_return_receipts r
           JOIN shipment_return_effective_states rs ON rs.tenant_id=r.tenant_id AND rs.return_receipt_id=r.id AND rs.state='RECEIVED'
           JOIN inventory_lots l ON l.tenant_id=r.tenant_id AND l.id=r.return_lot_id
@@ -156,15 +154,15 @@ export class PostgresQualityReadRepository {
           AND ($3::uuid IS NULL OR r.id>$3::uuid)
           AND ($4::uuid IS NULL OR r.item_version_id=$4::uuid)
           ORDER BY r.id LIMIT $5`,
-          [
-            context.actor.companyId,
-            filter.query ?? null,
-            filter.cursor ?? null,
-            filter.itemVersionId ?? null,
-            filter.limit + 1,
-          ],
-        )
-      ).rows;
+        [
+          context.actor.companyId,
+          filter.query ?? null,
+          filter.cursor ?? null,
+          filter.itemVersionId ?? null,
+          filter.limit + 1,
+        ],
+      );
+      rows = result.rows;
     }
     const page = rows.slice(0, filter.limit);
     const lastId = page.at(-1)?.item.id;

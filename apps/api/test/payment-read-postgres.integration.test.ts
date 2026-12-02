@@ -139,7 +139,17 @@ describe('FIN-2 payment and reconciliation reads on real PostgreSQL', () => {
     expect(first?.statusCode).toBe(201);
     expect(await post(paymentPath, body, key)).toEqual(first);
     const id = valueAsText(object(first?.body).id);
-    const addedRun = await post(runPath, { paymentId: id });
+    const preview = object(
+      (await post('/api/v1/reconciliation-previews', { paymentId: id }))?.body,
+    );
+    expect(preview).toMatchObject({
+      paymentId: id,
+      remainingAmount: body.amount,
+      allocations: [],
+    });
+    const previewFingerprint = valueAsText(preview.previewFingerprint);
+    expect(previewFingerprint).toMatch(/^[a-f0-9]{64}$/u);
+    const addedRun = await post(runPath, { paymentId: id, previewFingerprint });
     expect(addedRun?.statusCode).toBe(201);
     expect(addedRun?.body).toMatchObject({
       status: 'NO_MATCH',

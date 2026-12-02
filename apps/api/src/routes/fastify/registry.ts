@@ -50,6 +50,11 @@ import { registerQualityRoutes } from './quality.ts';
 import { registerComplaintRoutes } from './complaints.ts';
 import { registerShipmentRoutes } from './shipments.ts';
 import { ContactRateLimitStore } from '../../middleware/contact-rate-limit-store.ts';
+import {
+  writeRateLimitForRoute,
+  writeRateLimitGroup,
+  writeRateLimitRequestKeyGenerator,
+} from '../../middleware/write-rate-limit.ts';
 
 export type FastifyRouteScope = Readonly<{
   authorization: AuthorizationContext;
@@ -67,6 +72,7 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['GET', /^\/api\/v1\/quotes$/u],
   ['GET', /^\/api\/v1\/quotes\/[0-9a-f-]+$/u],
   ['POST', /^\/api\/v1\/quotes$/u],
+  ['POST', /^\/api\/v1\/quotes\/policy-evaluation$/u],
   ['PUT', /^\/api\/v1\/quotes\/[0-9a-f-]+$/u],
   ['GET', /^\/api\/v1\/cost-matrix-summaries$/u],
   ['GET', /^\/api\/v1\/cost-matrices$/u],
@@ -258,16 +264,28 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
   });
   app
     .register(rateLimit, {
-      global: false,
+      // Fastify has one bridge instance per request. The shared store keeps counters
+      // across those short-lived instances; writes are bucketed by authenticated actor
+      // and bounded business operation. Explicit route limits (contacts/short-close)
+      // inherit the same actor key while retaining their own quota.
+      global: true,
       hook: 'preHandler',
-      max: 120,
+      max: (request) =>
+        writeRateLimitForRoute(
+          request.routeOptions.url ?? request.url.split('?')[0] ?? request.url,
+        ),
       timeWindow: 60_000,
-      keyGenerator: () =>
-        `${scope.authorization.actor.companyId}:${scope.authorization.actor.employeeId}`,
+      keyGenerator: writeRateLimitRequestKeyGenerator(scope.authorization.actor),
+      allowList: (request) =>
+        request.routeOptions.config.rateLimit == null &&
+        ['GET', 'HEAD', 'OPTIONS'].includes(request.method),
       store: ContactRateLimitStore,
-      errorResponseBuilder: (_request, context) => ({
+      errorResponseBuilder: (request, context) => ({
         statusCode: context.statusCode,
-        message: 'Too many contact requests',
+        message:
+          writeRateLimitGroup(request.routeOptions.url ?? request.url) === 'customer-contacts'
+            ? 'Too many contact requests'
+            : 'Too many requests for this operation',
       }),
     })
     .after((error) => {

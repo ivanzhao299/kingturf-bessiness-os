@@ -2057,6 +2057,16 @@ export class PostgresCommercialRepository {
         }
         trace.push({ rule: index, matched, reason: rule.reason });
       }
+      const proposedMarginBasisPoints = Number(context.marginBasisPoints);
+      const proposedDiscountBasisPoints = Number(context.discountBasisPoints);
+      if (min !== null && proposedMarginBasisPoints < min) {
+        passed = false;
+        reasons.push('实际毛利率低于政策最低要求');
+      }
+      if (max !== null && proposedDiscountBasisPoints > max) {
+        passed = false;
+        reasons.push('实际折扣超过政策最高允许值');
+      }
       const hash = createHash('sha256').update(canonicalize(context)).digest('hex');
       const row = (
         await tx.query<{ id: string; evaluated_at: string }>(
@@ -2464,7 +2474,7 @@ export class PostgresCommercialRepository {
       );
       const snapshot = (
         await tx.query<{ snapshot: JsonObject }>(
-          "SELECT to_jsonb(r) || jsonb_build_object('lines',(SELECT coalesce(jsonb_agg(to_jsonb(l) ORDER BY l.line_number),'[]'::jsonb) FROM quote_lines l WHERE l.tenant_id=r.tenant_id AND l.quote_revision_id=r.id),'approvals',(SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.decided_at),'[]'::jsonb) FROM quote_approvals a WHERE a.tenant_id=r.tenant_id AND a.quote_revision_id=r.id)) AS snapshot FROM quote_revisions r WHERE r.id=$1 AND r.tenant_id=$2",
+          "SELECT (to_jsonb(r)-ARRAY['subtotal','discount','total','cost_total','margin']) || jsonb_build_object('subtotal',CASE WHEN r.subtotal=trunc(r.subtotal) AND abs(r.subtotal)<=9007199254740991::numeric THEN to_jsonb(r.subtotal::bigint) ELSE to_jsonb(r.subtotal::text) END,'discount',CASE WHEN r.discount=trunc(r.discount) AND abs(r.discount)<=9007199254740991::numeric THEN to_jsonb(r.discount::bigint) ELSE to_jsonb(r.discount::text) END,'total',CASE WHEN r.total=trunc(r.total) AND abs(r.total)<=9007199254740991::numeric THEN to_jsonb(r.total::bigint) ELSE to_jsonb(r.total::text) END,'cost_total',CASE WHEN r.cost_total=trunc(r.cost_total) AND abs(r.cost_total)<=9007199254740991::numeric THEN to_jsonb(r.cost_total::bigint) ELSE to_jsonb(r.cost_total::text) END,'margin',CASE WHEN r.margin=trunc(r.margin) AND abs(r.margin)<=9007199254740991::numeric THEN to_jsonb(r.margin::bigint) ELSE to_jsonb(r.margin::text) END,'lines',(SELECT coalesce(jsonb_agg((to_jsonb(l)-ARRAY['quantity','unit_price','total']) || jsonb_build_object('quantity',CASE WHEN l.quantity=trunc(l.quantity) AND abs(l.quantity)<=9007199254740991::numeric THEN to_jsonb(l.quantity::bigint) ELSE to_jsonb(l.quantity::text) END,'unit_price',CASE WHEN l.unit_price=trunc(l.unit_price) AND abs(l.unit_price)<=9007199254740991::numeric THEN to_jsonb(l.unit_price::bigint) ELSE to_jsonb(l.unit_price::text) END,'total',CASE WHEN l.total=trunc(l.total) AND abs(l.total)<=9007199254740991::numeric THEN to_jsonb(l.total::bigint) ELSE to_jsonb(l.total::text) END) ORDER BY l.line_number),'[]'::jsonb) FROM quote_lines l WHERE l.tenant_id=r.tenant_id AND l.quote_revision_id=r.id),'approvals',(SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.decided_at),'[]'::jsonb) FROM quote_approvals a WHERE a.tenant_id=r.tenant_id AND a.quote_revision_id=r.id)) AS snapshot FROM quote_revisions r WHERE r.id=$1 AND r.tenant_id=$2",
           [revisionId, actor.companyId],
         )
       ).rows[0]?.snapshot;
