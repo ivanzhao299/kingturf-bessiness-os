@@ -178,7 +178,7 @@ export function isCommercialPermission(item: string): item is CommercialPermissi
   ].some((prefix) => item.startsWith(prefix));
 }
 
-export function canOpenQualityWorkspace(permissions: ReadonlySet<CommercialPermission>): boolean {
+export function canOpenQualityWorkspace(permissions: ReadonlySet<string>): boolean {
   return (
     permissions.has('quality-plan:read') ||
     permissions.has('quality:read') ||

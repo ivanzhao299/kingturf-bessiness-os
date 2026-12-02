@@ -182,15 +182,7 @@ export function visibleAppRoutes(permissions: ReadonlySet<string>): ReadonlySet<
   for (const route of procurementSubRoutes(permissions)) routes.add(route);
   addWhen('material-planning', ['mrp:', 'mrp-policy:']);
   addWhen('production-orders', ['production:', 'manufacturing-cost:']);
-  addWhen('quality-inspection', [
-    'quality:',
-    'quality-plan:',
-    'traceability:',
-    'complaint:',
-    'complaint-sla:',
-    'ncr:',
-    'capa:',
-  ]);
+  if (canOpenQualityWorkspace(permissions)) routes.add('quality-inspection');
   addWhen('shipments', ['shipment:']);
   // B1 治理子路由化：概览保留，子路由按 surface 可见性并集注册。
   for (const route of withUiKitRoute(governanceRoutes(permissions), permissions)) routes.add(route);
@@ -252,8 +244,7 @@ export function roleWorkspaceProfile(permissions: ReadonlySet<string>): RoleWork
     ])
   )
     domains.push('供应链与生产');
-  if (hasPermissionPrefix(permissions, ['quality:', 'quality-plan:', 'traceability:']))
-    domains.push('质量与追溯');
+  if (canOpenQualityWorkspace(permissions)) domains.push('质量与追溯');
   if (hasPermissionPrefix(permissions, ['shipment:'])) domains.push('仓储与物流');
   if (visibleGovernanceSurfaces(permissions).length > 0) domains.push('系统治理');
   if (domains.length === 0)

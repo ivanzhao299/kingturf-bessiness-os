@@ -1016,8 +1016,8 @@ it.each([
   ['销售报价员', ['quote:prepare'], ['overview', 'quotes']],
   ['应收会计', ['ar:read'], ['overview', 'receivables']],
   ['生产报工员', ['production:report'], ['overview', 'production-orders']],
-  ['质量检验员', ['quality:inspect'], ['overview', 'quality-inspection']],
-  ['客诉协调员', ['complaint:triage'], ['overview', 'quality-inspection']],
+  ['质量检验员', ['quality:read', 'quality:inspect'], ['overview', 'quality-inspection']],
+  ['客诉协调员', ['complaint:read', 'complaint:triage'], ['overview', 'quality-inspection']],
   ['整改工作者', ['capa:read'], ['overview', 'quality-inspection']],
   ['仓库调拨员', ['inventory:move'], ['overview', 'procurement']],
   ['物流跟踪员', ['shipment:track'], ['overview', 'shipments']],
@@ -1853,8 +1853,12 @@ describe('web bootstrap', () => {
     ] as const) {
       expect(visibleCommercialSections(new Set([permission])).quality).toBe(true);
       expect(visibleAppRoutes(new Set([permission])).has('quality-inspection')).toBe(true);
+      expect(roleWorkspaceProfile(new Set([permission])).domains).toEqual(['质量与追溯']);
     }
-    expect(visibleCommercialSections(new Set(['complaint:assign'])).quality).toBe(false);
+    for (const permission of ['quality:inspect', 'complaint:assign', 'capa:manage'] as const) {
+      expect(visibleCommercialSections(new Set([permission])).quality).toBe(false);
+      expect(visibleAppRoutes(new Set([permission])).has('quality-inspection')).toBe(false);
+    }
   });
 
   it('loads and renders preset cost matrices for a matrix-read-only role', async () => {
