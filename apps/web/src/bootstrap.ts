@@ -168,7 +168,8 @@ export function visibleAppRoutes(permissions: ReadonlySet<string>): ReadonlySet<
   addWhen('credit-review', ['credit:']);
   addWhen('contracts', ['contract:']);
   addWhen('sales-orders', ['sales-order:']);
-  addWhen('order-360', ['order-360:']);
+  if (permissions.has('sales-order:read') && permissions.has('order-360:read'))
+    routes.add('order-360');
   addWhen('receivables', ['ar:']);
   addWhen('collections', ['collection:', 'legal-case:', 'debt-evidence:']);
   addWhen('payments', ['bank-payment:', 'reconciliation:']);
@@ -371,7 +372,6 @@ export function commercialWorkspaceStructure(
   const statusMessage = controller?.loading ? '正在加载业务数据…' : (controller?.message ?? '');
   status.textContent = statusMessage.startsWith('已加载') ? '' : statusMessage;
   if (!existingWorkspace) workspace.append(status);
-  let riskPolicyControls: HTMLElement | null = null;
   const permissions = controller?.permissions ?? new Set<CommercialPermission>();
   const assemblyContext = { workspace, status, controller, permissions };
   appendWorkspaceReadiness(assemblyContext, {
@@ -462,18 +462,11 @@ export function commercialWorkspaceStructure(
       el('h2', '', '订单全链路与证据时间线'),
       el('p', '', '订单关联业务与证据记录'),
     );
-    /* Risk policy controls are rendered in the dedicated risk workbench below. */
-    const riskPolicies = controller.views.get('/api/v1/risk-policies') ?? [];
-    const riskOrders = controller.views.get('/api/v1/sales-orders') ?? [];
-    riskPolicyControls = el('div', 'risk-policy-controls');
     appendOrder360Content(
       { workspace, status, controller, permissions, ports: fulfillmentViewPorts },
       panel,
       heading,
       copy,
-      riskPolicies,
-      riskOrders,
-      riskPolicyControls,
     );
   }
   const financeRiskViewPorts = {
@@ -487,7 +480,7 @@ export function commercialWorkspaceStructure(
     commissionNextAction,
     riskRuleLabel,
   };
-  appendWorkspaceFinance(assemblyContext, financeRiskViewPorts, riskPolicyControls, appRoutes);
+  appendWorkspaceFinance(assemblyContext, financeRiskViewPorts, appRoutes);
   const operationsViewPorts = {
     recordValue,
     recordText,

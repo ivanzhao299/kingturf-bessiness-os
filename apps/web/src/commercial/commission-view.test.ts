@@ -83,7 +83,6 @@ function setupCommissionPage(
       permissions,
     },
     context.ports,
-    null,
     new Set(['commissions']),
   );
   return {

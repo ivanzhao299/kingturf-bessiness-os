@@ -1861,6 +1861,13 @@ describe('web bootstrap', () => {
     }
   });
 
+  it('only offers the order evidence page when the session can read the order and its evidence', () => {
+    expect(visibleAppRoutes(new Set(['order-360:read', 'risk:read'])).has('order-360')).toBe(false);
+    expect(visibleAppRoutes(new Set(['order-360:read', 'sales-order:read'])).has('order-360')).toBe(
+      true,
+    );
+  });
+
   it('loads and renders preset cost matrices for a matrix-read-only role', async () => {
     const api = {
       listOpportunities: vi.fn().mockResolvedValue([]),

@@ -227,6 +227,7 @@ export function appendOrderRiskEvaluation(
   riskOrders: readonly Record<string, unknown>[],
   riskPolicies: readonly Record<string, unknown>[],
   riskPolicyControls: HTMLElement,
+  afterSubmit?: () => Promise<void>,
 ): void {
   const { controller, permissions } = context;
   const { recordText, textValue } = context.ports;
@@ -245,6 +246,7 @@ export function appendOrderRiskEvaluation(
         value: employee.id,
         label: employee.displayName ?? employee.id,
       })),
+      afterSubmit,
     );
   });
   riskPolicyControls.append(evaluate);

@@ -11,7 +11,6 @@ import { appendRiskView } from './risk-view';
 export function appendWorkspaceFinance(
   context: WorkspaceAssemblyContext<FinHostController>,
   financeRiskViewPorts: FinanceRiskViewContext['ports'],
-  riskPolicyControls: HTMLElement | null,
   appRoutes: ReadonlySet<AppRoute>,
 ): void {
   const { workspace, status, controller, permissions } = context;
@@ -84,9 +83,6 @@ export function appendWorkspaceFinance(
     });
   }
   if (controller && (permissions.has('risk:read') || permissions.has('risk-policy:read'))) {
-    appendRiskView(
-      { workspace, status, controller, permissions, ports: financeRiskViewPorts },
-      riskPolicyControls,
-    );
+    appendRiskView({ workspace, status, controller, permissions, ports: financeRiskViewPorts });
   }
 }
