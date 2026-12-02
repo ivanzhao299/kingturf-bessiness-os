@@ -481,8 +481,7 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
       );
       const current = (
         await tx.query<{ sequence: number; state: string }>(
-          `SELECT sequence,state FROM shipment_return_effective_states
-            WHERE tenant_id=$1 AND return_receipt_id=$2`,
+          `SELECT sequence,state FROM shipment_return_effective_states WHERE tenant_id=$1 AND return_receipt_id=$2`,
           [context.actor.companyId, returnReceiptId],
         )
       ).rows[0];
