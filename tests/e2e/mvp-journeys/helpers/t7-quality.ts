@@ -18,9 +18,16 @@ type Source = Readonly<{
   rollId: string;
   rollNumber: string;
   shipmentNumber: string;
+  proofReference: string;
   inspectionId: string;
   inspectionNumber: string;
 }>;
+type ReturnedSource = Source &
+  Readonly<{
+    returnReceiptId: string;
+    returnLotId: string;
+    returnedQuantity: number;
+  }>;
 type Fixture = Readonly<{
   companyId: string;
   salesOrderNumber: string;
@@ -46,6 +53,13 @@ const field = (page: JourneyRunContext['page'], label: string) =>
   page.getByLabel(
     new RegExp(`^${label.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:\\s*必填)?$`, 'u'),
   );
+
+function browserLocalDateTime(page: JourneyRunContext['page'], offsetMs: number): Promise<string> {
+  return page.evaluate((offset) => {
+    const time = new Date(Date.now() + offset);
+    return new Date(time.getTime() - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  }, offsetMs);
+}
 
 function fixtureFor(viewportId: string): Fixture {
   const fixtures = JSON.parse(process.env.MVP_JOURNEY_FIXTURE_DATA ?? '{}') as Record<
@@ -102,7 +116,7 @@ function committed(
 async function findDeliveredSource(
   journey: JourneyRunContext,
   customerId: string,
-): Promise<Source> {
+): Promise<ReturnedSource> {
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
   if (!connection)
     throw new Error('E2E_LOCAL_DATABASE_URL is required for the T5→T7 source oracle');
@@ -114,7 +128,7 @@ async function findDeliveredSource(
       `SELECT sh.id AS "shipmentId",so.id AS "salesOrderId",so.order_number AS "salesOrderNumber",
               cu.id AS "customerId",cu.name AS "customerName",lot.id AS "inventoryLotId",
               lot.lot_number AS "lotNumber",r.id AS "rollId",r.roll_number AS "rollNumber",
-              sh.shipment_number AS "shipmentNumber",
+              sh.shipment_number AS "shipmentNumber",ss.evidence->>'proofReference' AS "proofReference",
               inspected.id AS "inspectionId",inspected.inspection_number AS "inspectionNumber"
          FROM shipments sh
          JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id
@@ -140,7 +154,7 @@ async function findDeliveredSource(
           AND srs.state='RELEASED' AND ss.evidence ? 'proofReference' AND ss.evidence ? 'receiverName'
           AND ss.evidence ? 'receivedAt'
         ORDER BY sh.shipment_number,sh.id`,
-      [fixtureFor(journey.viewport.id).companyId, orderNumber, customerId],
+      [sourceFixture.companyId, orderNumber, customerId],
     );
     expect(
       result.rows.length,
@@ -149,11 +163,52 @@ async function findDeliveredSource(
     expect(new Set(result.rows.map((row) => row.shipmentId)).size).toBe(3);
     expect(new Set(result.rows.map((row) => row.rollId)).size).toBe(3);
     expect(result.rows.every((row) => row.salesOrderNumber === orderNumber)).toBe(true);
-    const source = result.rows[0];
-    if (!source) throw new Error('T5 delivered shipment source missing');
+    const returned = await database.query<{
+      id: string;
+      shipment_id: string;
+      source_lot_id: string;
+      return_lot_id: string;
+      quantity: number;
+      movement_quantity: number;
+      location_type: string;
+      quality_status: string;
+    }>(
+      `SELECT r.id,r.shipment_id,r.source_lot_id,r.return_lot_id,r.quantity::float8 AS quantity,
+              m.quantity_delta::float8 AS movement_quantity,l.location_type,q.quality_status
+         FROM shipment_return_receipts r
+         JOIN shipment_return_effective_states s ON s.tenant_id=r.tenant_id
+           AND s.return_receipt_id=r.id AND s.state='RECEIVED'
+         JOIN inventory_movements m ON m.tenant_id=r.tenant_id AND m.source_type='SHIPMENT_RETURN'
+           AND m.source_id=r.id AND m.movement_type='RETURN' AND m.lot_id=r.return_lot_id
+           AND m.location_id=r.quarantine_location_id
+         JOIN inventory_locations l ON l.tenant_id=m.tenant_id AND l.id=m.location_id
+         JOIN inventory_lot_effective_quality q ON q.tenant_id=r.tenant_id AND q.lot_id=r.return_lot_id
+        WHERE r.tenant_id=$1 AND r.shipment_id=ANY($2::uuid[])`,
+      [sourceFixture.companyId, result.rows.map((row) => row.shipmentId)],
+    );
+    expect(
+      returned.rows,
+      'T5 must have one physical return linked to its delivered ticket',
+    ).toHaveLength(1);
+    const receipt = returned.rows[0];
+    const source = result.rows.find((row) => row.shipmentId === receipt?.shipment_id);
+    if (!source || !receipt) throw new Error('T5 delivered and returned shipment source missing');
+    expect(receipt).toMatchObject({
+      source_lot_id: source.inventoryLotId,
+      quantity: 2,
+      movement_quantity: 2,
+      location_type: 'QUARANTINE',
+      quality_status: 'QUARANTINE',
+    });
+    expect(receipt.return_lot_id).not.toBe(source.inventoryLotId);
     for (const [name, value] of Object.entries(source))
       expect(value, `T5 source ${name}`).toBeTruthy();
-    return source;
+    return {
+      ...source,
+      returnReceiptId: receipt.id,
+      returnLotId: receipt.return_lot_id,
+      returnedQuantity: receipt.quantity,
+    };
   } finally {
     await database.close();
   }
@@ -268,7 +323,7 @@ export async function runT7ComplaintQualitySteps(
   try {
     const policyManager = await useRole('KT_QUALITY_MANAGER');
     expect(policyManager.employeeId).toBe(fixture.qualityManagerEmployeeId);
-    const datetimeLocal = new Date(Date.now() - 60_000).toISOString().slice(0, 16);
+    const effectiveAt = await browserLocalDateTime(page, -60_000);
     await openComplaints(page);
     await page.getByRole('button', { name: '发布处理时限', exact: true }).click();
     await field(page, '策略编码').fill(`T7-SLA-${suffix}`);
@@ -280,7 +335,7 @@ export async function runT7ComplaintQualitySteps(
       ['closureHours', '240'],
     ] as const)
       await page.locator(`input[name="${name}"]`).fill(value);
-    await field(page, '生效时间').fill(datetimeLocal);
+    await field(page, '生效时间').fill(effectiveAt);
     const policy = await submitVisibleForm(
       page,
       '/api/v1/complaint-sla-policies',
@@ -331,13 +386,14 @@ export async function runT7ComplaintQualitySteps(
     await sla.selectOption(policyId);
     await field(page, '投诉单号').fill(complaintNumber);
     await field(page, '受理渠道').selectOption('EMAIL');
-    await field(page, '问题发生时间').fill(datetimeLocal);
-    await field(page, '客户反馈时间').fill(datetimeLocal);
+    const reportedAt = await browserLocalDateTime(page, 0);
+    await field(page, '问题发生时间').fill(reportedAt);
+    await field(page, '客户反馈时间').fill(reportedAt);
     await field(page, '问题描述').fill(
       '客户报告已交付卷表层出现异常起球，需追溯同批次并制定纠正措施。',
     );
     await field(page, '客户诉求').fill('请核查该卷质量并提供纠正和预防措施。');
-    await field(page, '客户凭证编号').fill(`POD-${source.shipmentNumber}`);
+    await field(page, '客户凭证编号').fill(source.proofReference);
     const created = await submitVisibleForm(page, '/api/v1/complaints', '确认登记');
     expect(created.status()).toBe(201);
     const createdBody = object(await created.json());
@@ -360,10 +416,19 @@ export async function runT7ComplaintQualitySteps(
       inventory_lot_id: string;
       quality_inspection_id: string;
       state: string;
+      customer_reference: string;
+      return_receipt_id: string;
+      return_lot_id: string;
     }>(
-      `SELECT customer_id,sales_order_id,shipment_id,inventory_lot_id,quality_inspection_id,state
-         FROM customer_complaints WHERE tenant_id=$1 AND id=$2`,
-      [fixture.companyId, complaintId],
+      `SELECT c.customer_id,c.sales_order_id,c.shipment_id,c.inventory_lot_id,c.quality_inspection_id,
+              s.state,c.initial_snapshot->>'customerReference' AS customer_reference,
+              r.id AS return_receipt_id,r.return_lot_id
+         FROM customer_complaints c
+         JOIN customer_complaint_effective_states s ON s.tenant_id=c.tenant_id AND s.complaint_id=c.id
+         JOIN shipment_return_receipts r ON r.tenant_id=c.tenant_id AND r.shipment_id=c.shipment_id
+           AND r.source_lot_id=c.inventory_lot_id AND r.id=$3
+        WHERE c.tenant_id=$1 AND c.id=$2`,
+      [fixture.companyId, complaintId, source.returnReceiptId],
     );
     expect(linked.rows).toEqual([
       {
@@ -373,6 +438,9 @@ export async function runT7ComplaintQualitySteps(
         inventory_lot_id: source.inventoryLotId,
         quality_inspection_id: source.inspectionId,
         state: 'REPORTED',
+        customer_reference: source.proofReference,
+        return_receipt_id: source.returnReceiptId,
+        return_lot_id: source.returnLotId,
       },
     ]);
     recordStep(
@@ -407,6 +475,17 @@ export async function runT7ComplaintQualitySteps(
           source.inspectionId,
           linked.rows[0]?.quality_inspection_id ?? '',
         ),
+        assertion(
+          'complaint_preserves_T5_pod_reference',
+          source.proofReference,
+          linked.rows[0]?.customer_reference ?? '',
+        ),
+        assertion(
+          'complaint_ticket_matches_T5_return_receipt_and_lot',
+          `${source.returnReceiptId}/${source.returnLotId}`,
+          `${linked.rows[0]?.return_receipt_id ?? ''}/${linked.rows[0]?.return_lot_id ?? ''}`,
+        ),
+        assertion('source_return_is_two_units_in_quarantine', 2, source.returnedQuantity),
       ],
     );
 
@@ -430,7 +509,8 @@ export async function runT7ComplaintQualitySteps(
       coordinator.employeeId,
     );
     const triagedRow = await database.query<{ state: string; assigned_to: string }>(
-      'SELECT state,assigned_to FROM customer_complaints WHERE tenant_id=$1 AND id=$2',
+      `SELECT state,assigned_to FROM customer_complaint_effective_states
+        WHERE tenant_id=$1 AND complaint_id=$2`,
       [fixture.companyId, complaintId],
     );
     expect(triagedRow.rows).toEqual([
@@ -549,16 +629,17 @@ export async function runT7ComplaintQualitySteps(
       fixture.companyId,
       investigatorSession.employeeId,
     );
+    const linkedNcr = await database.query<{ complaint_id: string; investigator_id: string }>(
+      `SELECT complaint_id,investigator_id FROM nonconformance_reports WHERE tenant_id=$1 AND id=$2`,
+      [fixture.companyId, ncrId],
+    );
+    expect(linkedNcr.rows).toEqual([
+      { complaint_id: complaintId, investigator_id: investigatorSession.employeeId },
+    ]);
     recordStep(
       'quality.create-ncr',
       [committed('KT_QUALITY_INVESTIGATOR', ncrId, ncrReceipt, ncrRequestId, openedNcr.status())],
-      [
-        assertion(
-          'ncr_belongs_to_complaint',
-          complaintId,
-          text(ncrBody.complaintId) || complaintId,
-        ),
-      ],
+      [assertion('ncr_belongs_to_complaint', complaintId, linkedNcr.rows[0]?.complaint_id ?? '')],
     );
 
     await useRole('KT_QUALITY_INVESTIGATOR');
@@ -680,7 +761,7 @@ export async function runT7ComplaintQualitySteps(
     await page.getByRole('button', { name: '建立纠正预防措施', exact: true }).click();
     await field(page, '整改单号').fill(capaNumber);
     await field(page, '整改责任人').selectOption(fixture.capaOwnerEmployeeId);
-    const targetAt = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 16);
+    const targetAt = await browserLocalDateTime(page, 14 * 86_400_000);
     await field(page, '目标完成时间').fill(targetAt);
     await field(page, '根因摘要').fill('修订来料与表面工艺控制，防止同类批次重复。');
     await field(page, '处置证据编号').fill(`T7-CAPA-${run}-${viewport.id}`);
@@ -822,11 +903,7 @@ export async function runT7ComplaintQualitySteps(
     await page.getByRole('button', { name: '验证整改效果', exact: true }).click();
     await field(page, '验证标准').fill('复测合格且工艺修订覆盖已交付批次。');
     await field(page, '抽样范围').fill(source.rollNumber);
-    const observationUntil = await page.evaluate(() => {
-      const deadline = new Date(Date.now() + 86_400_000);
-      const local = new Date(deadline.getTime() - deadline.getTimezoneOffset() * 60_000);
-      return local.toISOString().slice(0, 16);
-    });
+    const observationUntil = await browserLocalDateTime(page, -60_000);
     await field(page, '观察期截止').fill(observationUntil);
     await field(page, '验证结论').selectOption('PASSED');
     await field(page, '验证报告编号').fill(`T7-VERIFIED-${run}`);

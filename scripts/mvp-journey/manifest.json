@@ -898,7 +898,8 @@
             {
               "id": "quality.publish-complaint-sla",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_MANAGER"]
+              "actorRoles": ["KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": ["published_sla_is_major"]
             },
             {
               "id": "quality.create-complaint",
@@ -908,43 +909,57 @@
                 "complaint_source_is_delivered_T5_ticket",
                 "complaint_source_customer_matches_quote",
                 "complaint_source_lot_matches_shipped_roll",
-                "complaint_source_inspection_matches_delivered_roll"
+                "complaint_source_inspection_matches_delivered_roll",
+                "complaint_preserves_T5_pod_reference",
+                "complaint_ticket_matches_T5_return_receipt_and_lot",
+                "source_return_is_two_units_in_quarantine"
               ]
             },
             {
               "id": "quality.triage-complaint",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMPLAINT_COORDINATOR"]
+              "actorRoles": ["KT_COMPLAINT_COORDINATOR"],
+              "requiredAssertionNames": ["complaint_assigned_to_investigator"]
             },
             {
               "id": "quality.investigate-complaint",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMPLAINT_COORDINATOR"]
+              "actorRoles": ["KT_COMPLAINT_COORDINATOR"],
+              "requiredAssertionNames": [
+                "complaint_entered_investigation",
+                "assigned_investigator_remains_responsible",
+                "coordinator_and_assignee_are_distinct"
+              ]
             },
             {
               "id": "quality.create-ncr",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_INVESTIGATOR"]
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_belongs_to_complaint"]
             },
             {
               "id": "quality.contain-ncr",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_INVESTIGATOR"]
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_contained"]
             },
             {
               "id": "quality.confirm-root-cause",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_INVESTIGATOR"]
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_root_cause_confirmed"]
             },
             {
               "id": "quality.approve-ncr-disposition",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_MANAGER"]
+              "actorRoles": ["KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": ["ncr_disposition_approved"]
             },
             {
               "id": "quality.create-capa",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_OWNER"]
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["capa_owner_is_assigned"]
             },
             {
               "id": "quality.link-capa",
@@ -955,22 +970,26 @@
             {
               "id": "quality.add-capa-action",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_OWNER"]
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["action_created_on_capa"]
             },
             {
               "id": "quality.complete-capa-action",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_OWNER"]
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["all_actions_ready_for_verification"]
             },
             {
               "id": "quality.verify-capa",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_VERIFIER"]
+              "actorRoles": ["KT_CAPA_VERIFIER"],
+              "requiredAssertionNames": ["capa_effectiveness_passed"]
             },
             {
               "id": "quality.close-capa",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_OWNER"]
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["capa_archived_after_verification"]
             },
             {
               "id": "quality.close-complaint-chain",
@@ -4953,7 +4972,8 @@
             {
               "id": "quality.publish-complaint-sla",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_MANAGER"]
+              "actorRoles": ["KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": ["published_sla_is_major"]
             },
             {
               "id": "quality.create-complaint",
@@ -4963,43 +4983,57 @@
                 "complaint_source_is_delivered_T5_ticket",
                 "complaint_source_customer_matches_quote",
                 "complaint_source_lot_matches_shipped_roll",
-                "complaint_source_inspection_matches_delivered_roll"
+                "complaint_source_inspection_matches_delivered_roll",
+                "complaint_preserves_T5_pod_reference",
+                "complaint_ticket_matches_T5_return_receipt_and_lot",
+                "source_return_is_two_units_in_quarantine"
               ]
             },
             {
               "id": "quality.triage-complaint",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMPLAINT_COORDINATOR"]
+              "actorRoles": ["KT_COMPLAINT_COORDINATOR"],
+              "requiredAssertionNames": ["complaint_assigned_to_investigator"]
             },
             {
               "id": "quality.investigate-complaint",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMPLAINT_COORDINATOR"]
+              "actorRoles": ["KT_COMPLAINT_COORDINATOR"],
+              "requiredAssertionNames": [
+                "complaint_entered_investigation",
+                "assigned_investigator_remains_responsible",
+                "coordinator_and_assignee_are_distinct"
+              ]
             },
             {
               "id": "quality.create-ncr",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_INVESTIGATOR"]
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_belongs_to_complaint"]
             },
             {
               "id": "quality.contain-ncr",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_INVESTIGATOR"]
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_contained"]
             },
             {
               "id": "quality.confirm-root-cause",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_INVESTIGATOR"]
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_root_cause_confirmed"]
             },
             {
               "id": "quality.approve-ncr-disposition",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUALITY_MANAGER"]
+              "actorRoles": ["KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": ["ncr_disposition_approved"]
             },
             {
               "id": "quality.create-capa",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_OWNER"]
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["capa_owner_is_assigned"]
             },
             {
               "id": "quality.link-capa",
@@ -5010,22 +5044,26 @@
             {
               "id": "quality.add-capa-action",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_OWNER"]
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["action_created_on_capa"]
             },
             {
               "id": "quality.complete-capa-action",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_OWNER"]
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["all_actions_ready_for_verification"]
             },
             {
               "id": "quality.verify-capa",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_VERIFIER"]
+              "actorRoles": ["KT_CAPA_VERIFIER"],
+              "requiredAssertionNames": ["capa_effectiveness_passed"]
             },
             {
               "id": "quality.close-capa",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_CAPA_OWNER"]
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["capa_archived_after_verification"]
             },
             {
               "id": "quality.close-complaint-chain",

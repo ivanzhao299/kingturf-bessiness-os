@@ -44,7 +44,7 @@ export async function runT7QuoteApproval(context: JourneyRunContext): Promise<Pe
       opportunity_id: string;
     }>(
       `SELECT q.id AS quote_id,r.id AS revision_id,r.status,spe.approval_required,spe.passed,
-              q.customer_id,q.opportunity_id
+              o.customer_id,q.opportunity_id
          FROM quotes q JOIN quote_revisions r ON r.tenant_id=q.tenant_id AND r.quote_id=q.id
          JOIN opportunities o ON o.tenant_id=q.tenant_id AND o.id=q.opportunity_id
          JOIN sales_policy_evaluations spe ON spe.tenant_id=r.tenant_id AND spe.id=r.sales_policy_evaluation_id
