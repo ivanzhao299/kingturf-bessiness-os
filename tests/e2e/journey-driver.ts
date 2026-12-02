@@ -30,6 +30,7 @@ export type JourneyRunContext = Readonly<{
   page: Page;
   testInfo: TestInfo;
   viewport: JourneyViewport;
+  trackActorPage: (page: Page) => void;
   recordStep: (
     id: string,
     observations: EvidenceObservation[],
@@ -63,14 +64,30 @@ const manifest = JSON.parse(
   readFileSync(join(process.cwd(), 'scripts/mvp-journey/manifest.json'), 'utf8'),
 ) as unknown as JourneyManifest;
 type AuthenticatedActorBinding = Readonly<{
+  roleKey: string;
   employeeId: string;
   sessionId: string;
   generation: string;
 }>;
 const actorSessions = new WeakMap<Page, Map<string, AuthenticatedActorBinding>>();
-const actorRequests = new WeakMap<Page, Map<string, AuthenticatedActorBinding>>();
+const actorRequests = new WeakMap<Page, Map<string, AuthenticatedActorBinding | null>>();
 const sessionsByGeneration = new WeakMap<Page, Map<string, AuthenticatedActorBinding>>();
 const observedPages = new WeakSet<Page>();
+
+function requestActorFor(
+  actorPages: ReadonlySet<Page>,
+  requestId: string,
+): AuthenticatedActorBinding | undefined {
+  let actor: AuthenticatedActorBinding | undefined;
+  for (const actorPage of actorPages) {
+    const candidate = actorRequests.get(actorPage)?.get(requestId);
+    if (candidate === undefined) continue;
+    if (candidate === null || actor !== undefined)
+      throw new Error('Request correlation is shared by multiple authenticated observations');
+    actor = candidate;
+  }
+  return actor;
+}
 
 export function testJourneyAcrossViewports(
   suiteId: string,
@@ -96,6 +113,10 @@ export function testJourneyAcrossViewports(
         page.setDefaultNavigationTimeout(10_000);
       }
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      const actorPages = new Set([page]);
+      const trackActorPage = (actorPage: Page): void => {
+        actorPages.add(actorPage);
+      };
       const steps: EvidenceStep[] = [];
       const recordStep = (
         id: string,
@@ -122,15 +143,15 @@ export function testJourneyAcrossViewports(
             `${id} command ${String(observationIndex)} used the wrong role`,
           ).toBe(expected.actorRoles[observationIndex]);
           const roleIdentity = identities?.get(observation.actorRole);
-          const requestIdentity = actorRequests.get(page)?.get(observation.requestId);
-          if (!roleIdentity) throw new Error(`${id} actor session identity is unavailable`);
+          const requestIdentity = requestActorFor(actorPages, observation.requestId);
           if (requestIdentity) {
             expect(
-              requestIdentity.employeeId,
-              `${id} command must come from the employee authenticated for the expected role`,
-            ).toBe(roleIdentity.employeeId);
+              requestIdentity.roleKey,
+              `${id} command must come from an authenticated session for the expected role`,
+            ).toBe(observation.actorRole);
           }
           const identity = requestIdentity ?? roleIdentity;
+          if (!identity) throw new Error(`${id} actor session identity is unavailable`);
           return {
             ...observation,
             actorEmployeeId: identity.employeeId,
@@ -158,7 +179,7 @@ export function testJourneyAcrossViewports(
         steps.push({ id, observations: boundObservations, assertions });
         testInfo.annotations.push({ type: 'mvp-completed-step', description: id });
       };
-      await execute({ page, testInfo, viewport, recordStep });
+      await execute({ page, testInfo, viewport, trackActorPage, recordStep });
       expect(
         steps.map((step) => step.id),
         'journey must complete every required step',
@@ -178,8 +199,8 @@ export function testJourneyAcrossViewports(
           'distinct actor contract must reference recorded evidence',
         ).toBeTruthy();
         if (!observationA || !observationB) throw new Error('distinct actor evidence is missing');
-        const bindingA = actorRequests.get(page)?.get(observationA.requestId);
-        const bindingB = actorRequests.get(page)?.get(observationB.requestId);
+        const bindingA = requestActorFor(actorPages, observationA.requestId);
+        const bindingB = requestActorFor(actorPages, observationB.requestId);
         expect(bindingA, `${stepAId} must bind to an observed authenticated request`).toBeTruthy();
         expect(bindingB, `${stepBId} must bind to an observed authenticated request`).toBeTruthy();
         if (!bindingA || !bindingB)
@@ -283,6 +304,7 @@ export async function signInAsRole(
     `${roleKey} authenticated employee must match the seeded role roster`,
   ).toBe(expectedEmployees[roleKey]);
   const identity = {
+    roleKey,
     employeeId: sessionIdentity.body.employeeId,
     sessionId: randomUUID(),
     generation: session.generation,
@@ -304,8 +326,12 @@ export async function signInAsRole(
       const requestIdentity = sessionsByGeneration.get(page)?.get(generation);
       if (!requestIdentity) return;
       const requestBindings =
-        actorRequests.get(page) ?? new Map<string, AuthenticatedActorBinding>();
-      requestBindings.set(correlationId, requestIdentity);
+        actorRequests.get(page) ?? new Map<string, AuthenticatedActorBinding | null>();
+      const existing = requestBindings.get(correlationId);
+      requestBindings.set(
+        correlationId,
+        existing === undefined || existing === requestIdentity ? requestIdentity : null,
+      );
       actorRequests.set(page, requestBindings);
     });
     observedPages.add(page);
