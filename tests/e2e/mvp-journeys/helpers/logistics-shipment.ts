@@ -270,7 +270,7 @@ export async function verifyT3IsolationHandoff(
         ),
         assertion(
           't3_rejection_has_no_correlated_business_writes',
-          '0 requests/audits/outbox',
+          '0/0/0',
           `${String(oracle.t3_rejected_request_count)}/${String(oracle.t3_rejected_audit_count)}/${String(oracle.t3_rejected_outbox_count)}`,
         ),
         assertion(
@@ -1542,7 +1542,7 @@ export async function runT5ShipmentSteps(
       assertion(
         'three_posted_issues_move_ten_units',
         '3/3/10',
-        `${String(posted.rows[0]?.posted)}/${String(posted.rows[0]?.movement_count)}/${String(posted.rows[0]?.movement_total)}`,
+        `${String(posted.rows[0]?.posted)}/${String(posted.rows[0]?.movement_count)}/${String(Number(posted.rows[0]?.movement_total))}`,
       ),
     ]);
 
@@ -1761,7 +1761,7 @@ export async function runT5ShipmentSteps(
       assertion(
         'shipments_keep_two_order_lines_and_ten_units',
         '4/2/4;2 lines;10',
-        `${sources.map((source) => source.quantity).join('/')};${String(shipmentRows.rows[0]?.line_count)} lines;${String(shipmentRows.rows[0]?.quantity)}`,
+        `${sources.map((source) => String(Number(source.quantity))).join('/')};${String(shipmentRows.rows[0]?.line_count)} lines;${String(Number(shipmentRows.rows[0]?.quantity))}`,
       ),
     ]);
     recordStep('shipment.block-isolated-roll', [handoff.observation], handoff.assertions);
@@ -1952,7 +1952,7 @@ export async function runT5ShipmentSteps(
         assertion(
           'reinspection_results_match_database_specification',
           `${fixture.qualityPassSample}/true`,
-          `${String(observedResult.rows[0]?.measured_numeric)}/${String(observedResult.rows[0]?.passed)}`,
+          `${String(Number(observedResult.rows[0]?.measured_numeric))}/${String(observedResult.rows[0]?.passed)}`,
         ),
       ],
     );

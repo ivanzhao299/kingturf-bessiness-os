@@ -1,6 +1,6 @@
 import { expect, type Response } from '@playwright/test';
 import type { JourneyRunContext, EvidenceAssertion } from '../../journey-driver';
-import { signInAsRole } from '../../journey-driver';
+import { journeyFixtures, signInAsRole } from '../../journey-driver';
 import { openJourneyOracleDatabase } from './local-database';
 
 export type PendingQuote = Readonly<{
@@ -24,6 +24,60 @@ function responseCorrelation(response: Response): string {
   return String(value);
 }
 
+async function observeQuoteSource(
+  context: JourneyRunContext,
+  pending: PendingQuote,
+  receiptId: string,
+): Promise<void> {
+  const { page, recordStep, trackActorPage, viewport } = context;
+  const browser = page.context().browser();
+  if (!browser) throw new Error('T7 quote receipt requires an independent editor session');
+  const editor = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    viewport: { width: viewport.width, height: viewport.height },
+  });
+  try {
+    const editorPage = await editor.newPage();
+    trackActorPage(editorPage);
+    const session = await signInAsRole(editorPage, 'KT_QUOTE_EDITOR');
+    await editorPage.goto('/#/quotes');
+    const quoteRow = editorPage.getByRole('row').filter({ hasText: pending.quoteNumber });
+    await quoteRow.getByTestId('kt-quote-open').click();
+    await expect(editorPage.getByTestId('kt-quote-detail')).toContainText(pending.quoteNumber);
+    const path = `/api/v1/quotes/${pending.revisionId}`;
+    const read = editorPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' && new URL(response.url()).pathname === path,
+    );
+    await editorPage.evaluate(
+      async ({ path, generation }) => {
+        await fetch(path, { headers: { 'x-kingturf-session-generation': generation } });
+      },
+      { path, generation: session.generation },
+    );
+    const response = await read;
+    expect(response.status()).toBe(200);
+    const revision = (await response.json()) as { id?: unknown; quoteId?: unknown };
+    expect(revision).toMatchObject({ id: pending.revisionId, quoteId: pending.quoteId });
+    recordStep(
+      'handoff.find-receipt',
+      [
+        {
+          outcome: 'observed',
+          actorRole: 'KT_QUOTE_EDITOR',
+          objectId: pending.quoteId,
+          requestId: responseCorrelation(response),
+          statusCode: response.status(),
+          receiptId,
+        },
+      ],
+      [assertion('receipt_targets_exact_T1_quote', pending.quoteId, text(revision.quoteId))],
+    );
+  } finally {
+    await editor.close();
+  }
+}
+
 /** Approves only the exact approval-required draft created by T1 in this run and viewport. */
 export async function runT7QuoteApproval(context: JourneyRunContext): Promise<PendingQuote> {
   const { page, recordStep, viewport } = context;
@@ -31,33 +85,41 @@ export async function runT7QuoteApproval(context: JourneyRunContext): Promise<Pe
   if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for T7 source verification');
   const database = await openJourneyOracleDatabase(connection, context);
   try {
-    const runId = (process.env.MVP_JOURNEY_RUN_ID ?? '').replace(/[^A-Za-z0-9]/gu, '').slice(-12);
-    if (!runId) throw new Error('MVP_JOURNEY_RUN_ID is required for exact T7 source identity');
-    const quoteNumber = `T1-T7-${runId}-${viewport.id}`;
+    const fixture =
+      journeyFixtures<Record<string, { companyId: string; salesOrderNumber: string }>>('T7')[
+        viewport.id
+      ];
+    if (!fixture) throw new Error(`T7 ${viewport.id} source fixture is missing`);
     const source = await database.query<{
       quote_id: string;
+      quote_number: string;
       revision_id: string;
       status: string;
       approval_required: boolean;
       passed: boolean;
       customer_id: string;
-      opportunity_id: string;
     }>(
-      `SELECT q.id AS quote_id,r.id AS revision_id,r.status,spe.approval_required,spe.passed,
-              o.customer_id,q.opportunity_id
-         FROM quotes q JOIN quote_revisions r ON r.tenant_id=q.tenant_id AND r.quote_id=q.id
-         JOIN opportunities o ON o.tenant_id=q.tenant_id AND o.id=q.opportunity_id
+      `SELECT q.id AS quote_id,q.quote_number,r.id AS revision_id,r.status,
+              spe.approval_required,spe.passed,o.customer_id
+         FROM sales_orders so
+         JOIN quote_revisions signed ON signed.tenant_id=so.tenant_id AND signed.id=so.quote_revision_id
+         JOIN quotes issued ON issued.tenant_id=signed.tenant_id AND issued.id=signed.quote_id
+         JOIN opportunities o ON o.tenant_id=issued.tenant_id AND o.id=issued.opportunity_id
+           AND o.customer_id=so.customer_id
+         JOIN quotes q ON q.tenant_id=o.tenant_id AND q.opportunity_id=o.id
+         JOIN quote_revisions r ON r.tenant_id=q.tenant_id AND r.quote_id=q.id
          JOIN sales_policy_evaluations spe ON spe.tenant_id=r.tenant_id AND spe.id=r.sales_policy_evaluation_id
-        WHERE q.quote_number=$1`,
-      [quoteNumber],
+        WHERE so.tenant_id=$1 AND so.order_number=$2 AND q.quote_number LIKE 'T1-T7-%'`,
+      [fixture.companyId, fixture.salesOrderNumber],
     );
     expect(
       source.rows,
-      'T7 must resolve exactly the quote number created by this T1 run',
+      'T7 must resolve exactly one T1 draft for the opportunity behind this viewport order',
     ).toHaveLength(1);
     const draft = source.rows[0];
     expect(draft).toMatchObject({ status: 'DRAFT', approval_required: true, passed: true });
     if (!draft) throw new Error('T1 T7 quote source was not found');
+    const quoteNumber = draft.quote_number;
     const pending: PendingQuote = {
       quoteId: draft.quote_id,
       revisionId: draft.revision_id,
@@ -66,12 +128,20 @@ export async function runT7QuoteApproval(context: JourneyRunContext): Promise<Pe
     };
 
     await signInAsRole(page, 'KT_QUOTE_APPROVER');
-    const taskRead = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'GET' &&
-        new URL(response.url()).pathname === '/api/v1/quote-approval-tasks',
-    );
     await page.goto('/#/quotes');
+    const taskRead = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === 'GET' &&
+        url.pathname === '/api/v1/quote-approval-tasks' &&
+        url.searchParams.get('q') === quoteNumber
+      );
+    });
+    await page.getByRole('searchbox', { name: '搜索待审批报价' }).fill(quoteNumber);
+    await page
+      .getByTestId('kt-quote-approval-queue')
+      .getByRole('button', { name: '查询', exact: true })
+      .click();
     const taskResponse = await taskRead;
     expect(taskResponse.status()).toBe(200);
     const taskBody = (await taskResponse.json()) as { items?: Record<string, unknown>[] };
@@ -103,10 +173,10 @@ export async function runT7QuoteApproval(context: JourneyRunContext): Promise<Pe
       [assertion('queue_contains_exact_T1_revision', pending.revisionId, text(task?.id))],
     );
 
-    const creationReceipt = await database.query<{ id: string; correlation_id: string }>(
-      `SELECT id,correlation_id FROM audit_events
-        WHERE action='quote.created' AND target_id=$1 AND outcome='SUCCESS'`,
-      [pending.quoteId],
+    const creationReceipt = await database.query<{ id: string }>(
+      `SELECT id FROM audit_events
+        WHERE organization_id=$1 AND action='quote.created' AND target_id=$2 AND outcome='SUCCESS'`,
+      [fixture.companyId, pending.quoteId],
     );
     expect(
       creationReceipt.rows,
@@ -114,21 +184,8 @@ export async function runT7QuoteApproval(context: JourneyRunContext): Promise<Pe
     ).toHaveLength(1);
     const quoteReceipt = creationReceipt.rows[0];
     if (!quoteReceipt) throw new Error('T1 quote creation receipt missing');
-    expect(quoteReceipt.correlation_id).toMatch(uuidPattern);
-    recordStep(
-      'handoff.find-receipt',
-      [
-        {
-          outcome: 'observed',
-          actorRole: 'KT_QUOTE_EDITOR',
-          objectId: pending.quoteId,
-          requestId: quoteReceipt.correlation_id,
-          statusCode: 200,
-          receiptId: quoteReceipt.id,
-        },
-      ],
-      [assertion('receipt_targets_exact_T1_quote', pending.quoteId, pending.quoteId)],
-    );
+    expect(quoteReceipt.id).toMatch(uuidPattern);
+    await observeQuoteSource(context, pending, quoteReceipt.id);
 
     const taskCard = page.getByTestId('kt-quote-approval-task').filter({ hasText: quoteNumber });
     await taskCard.getByTestId('kt-quote-approval-open').click();
@@ -176,33 +233,11 @@ export async function runT7QuoteApproval(context: JourneyRunContext): Promise<Pe
         },
       ],
       [
-        assertion('approved_exact_source_revision', pending.revisionId, pending.revisionId),
+        assertion('approved_exact_source_revision', pending.revisionId, text(approved.id)),
         assertion('revision_state', 'APPROVED', finalRevision.rows[0]?.status ?? ''),
       ],
     );
     return pending;
-  } finally {
-    await database.close();
-  }
-}
-
-/** Resolves the released sales order created by the exact T1 run/viewport for document issuance. */
-export async function findT1ReleasedSalesOrder(context: JourneyRunContext): Promise<string> {
-  const connection = process.env.E2E_LOCAL_DATABASE_URL;
-  if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for T7 order handoff');
-  const database = await openJourneyOracleDatabase(connection, context);
-  try {
-    const runId = (process.env.MVP_JOURNEY_RUN_ID ?? '').replace(/[^A-Za-z0-9]/gu, '').slice(-12);
-    if (!runId) throw new Error('MVP_JOURNEY_RUN_ID is required for exact T1 order identity');
-    const orderNumber = `SO-T1-${runId}-${context.viewport.id}`;
-    const order = await database.query<{ id: string; status: string; quote_revision_id: string }>(
-      `SELECT id,status,quote_revision_id FROM sales_orders WHERE order_number=$1`,
-      [orderNumber],
-    );
-    expect(order.rows, 'T7 must resolve the exact released T1 sales order').toHaveLength(1);
-    expect(order.rows[0]?.status).toBe('RELEASED');
-    expect(order.rows[0]?.quote_revision_id).toMatch(uuidPattern);
-    return String(order.rows[0]?.id);
   } finally {
     await database.close();
   }

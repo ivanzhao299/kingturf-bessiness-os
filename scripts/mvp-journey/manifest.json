@@ -857,17 +857,20 @@
             {
               "id": "navigation.open-task",
               "outcomes": ["observed"],
-              "actorRoles": ["KT_QUOTE_APPROVER"]
+              "actorRoles": ["KT_QUOTE_APPROVER"],
+              "requiredAssertionNames": ["queue_contains_exact_T1_revision"]
             },
             {
               "id": "handoff.find-receipt",
               "outcomes": ["observed"],
-              "actorRoles": ["KT_QUOTE_EDITOR"]
+              "actorRoles": ["KT_QUOTE_EDITOR"],
+              "requiredAssertionNames": ["receipt_targets_exact_T1_quote"]
             },
             {
               "id": "quote.approve-source-task",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUOTE_APPROVER"]
+              "actorRoles": ["KT_QUOTE_APPROVER"],
+              "requiredAssertionNames": ["approved_exact_source_revision", "revision_state"]
             },
             {
               "id": "documents.create",
@@ -1021,6 +1024,7 @@
             }
           ],
           "distinctActorSteps": [
+            ["handoff.find-receipt", 0, "quote.approve-source-task", 0],
             ["documents.submit", 0, "documents.approve", 0],
             ["quality.triage-complaint", 0, "quality.create-ncr", 0],
             ["quality.create-ncr", 0, "quality.approve-ncr-disposition", 0],
@@ -4943,17 +4947,20 @@
             {
               "id": "navigation.open-task",
               "outcomes": ["observed"],
-              "actorRoles": ["KT_QUOTE_APPROVER"]
+              "actorRoles": ["KT_QUOTE_APPROVER"],
+              "requiredAssertionNames": ["queue_contains_exact_T1_revision"]
             },
             {
               "id": "handoff.find-receipt",
               "outcomes": ["observed"],
-              "actorRoles": ["KT_QUOTE_EDITOR"]
+              "actorRoles": ["KT_QUOTE_EDITOR"],
+              "requiredAssertionNames": ["receipt_targets_exact_T1_quote"]
             },
             {
               "id": "quote.approve-source-task",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_QUOTE_APPROVER"]
+              "actorRoles": ["KT_QUOTE_APPROVER"],
+              "requiredAssertionNames": ["approved_exact_source_revision", "revision_state"]
             },
             {
               "id": "documents.create",
@@ -5107,6 +5114,7 @@
             }
           ],
           "distinctActorSteps": [
+            ["handoff.find-receipt", 0, "quote.approve-source-task", 0],
             ["documents.submit", 0, "documents.approve", 0],
             ["quality.triage-complaint", 0, "quality.create-ncr", 0],
             ["quality.create-ncr", 0, "quality.approve-ncr-disposition", 0],
