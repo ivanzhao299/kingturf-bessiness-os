@@ -320,10 +320,11 @@ export async function verifyT3IsolationHandoff(
 export async function findT5Sources(
   journey: Pick<JourneyRunContext, 'page' | 'viewport'>,
   fixture: T5ShipmentFixture,
+  quarantineLocationId: string,
 ): Promise<readonly LogisticsSource[]> {
   const sources = await Promise.all(
     [0, 1, 2].map((index) =>
-      findLogisticsSourceByWorkOrder(journey, fixture.workOrderNumber, index),
+      findLogisticsSourceByWorkOrder(journey, fixture.workOrderNumber, index, quarantineLocationId),
     ),
   );
   expect(sources.map((source) => Number(source.quantity))).toEqual([4, 2, 4]);
@@ -986,6 +987,7 @@ const asUuid = (value: unknown, label: string): string => {
 export async function runT5ShipmentSteps(
   journey: JourneyRunContext,
   fixture: T5ShipmentFixture,
+  quarantineLocationId: string,
 ): Promise<
   Readonly<{
     salesOrderId: string;
@@ -1005,7 +1007,7 @@ export async function runT5ShipmentSteps(
   }>
 > {
   const { recordStep } = journey;
-  const sources = await findT5Sources(journey, fixture);
+  const sources = await findT5Sources(journey, fixture, quarantineLocationId);
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
   if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for T5');
   const database = await openJourneyOracleDatabase(connection, journey);
@@ -2190,7 +2192,8 @@ export async function runT5ShipmentSteps(
       assertion('three_pod_receipts_persisted', 3, podReceipts.filter(Boolean).length),
     ]);
 
-    const returned = required(allocated[0], 'delivered shipment for return');
+    const returned = required(allocated[1], 'delivered two-unit shipment for return');
+    expect(returned.source.quantity, 'T5 must return the original two-unit roll').toBe('2.000000');
     expect(returned.source.quarantineLocationId).toMatch(/^[0-9a-f-]{36}$/iu);
     const returnKey = safeKey('T5-RETURN');
     const returnCommand = await submitShipmentFormViaUi(
@@ -2228,16 +2231,17 @@ export async function runT5ShipmentSteps(
     );
     expect(returnFacts.rows).toHaveLength(1);
     expect(returnFacts.rows[0]?.state).toBe('RECEIVED');
-    expect(Number(returnFacts.rows[0]?.movement)).toBe(Number(returned.source.quantity));
+    expect(Number(returnFacts.rows[0]?.movement)).toBe(2);
     recordStep(
       'return.receive-original-roll',
       [returnObservation],
       [
         assertion(
           'returned_quantity_enters_new_quarantine_lot',
-          returned.source.quantity,
+          '2.000000',
           returnFacts.rows[0]?.movement ?? null,
         ),
+        assertion('returned_quantity_is_exactly_two', 2, Number(returnFacts.rows[0]?.movement)),
       ],
     );
 

@@ -669,7 +669,11 @@
             {
               "id": "return.receive-original-roll",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "returned_quantity_enters_new_quarantine_lot",
+                "returned_quantity_is_exactly_two"
+              ]
             },
             {
               "id": "shipment.reject-implicit-replenishment",
@@ -3189,7 +3193,11 @@
             {
               "id": "return.receive-original-roll",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "returned_quantity_enters_new_quarantine_lot",
+                "returned_quantity_is_exactly_two"
+              ]
             },
             {
               "id": "shipment.reject-implicit-replenishment",
@@ -3878,7 +3886,11 @@
             {
               "id": "return.receive-original-roll",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "returned_quantity_enters_new_quarantine_lot",
+                "returned_quantity_is_exactly_two"
+              ]
             },
             {
               "id": "shipment.reject-implicit-replenishment",
@@ -4743,7 +4755,11 @@
             {
               "id": "return.receive-original-roll",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "returned_quantity_enters_new_quarantine_lot",
+                "returned_quantity_is_exactly_two"
+              ]
             },
             {
               "id": "shipment.reject-implicit-replenishment",

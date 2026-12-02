@@ -28,6 +28,7 @@ export async function findLogisticsSourceByWorkOrder(
   journey: LocalJourneyContext,
   workOrderNumber: string,
   rollIndex = 0,
+  quarantineLocationId?: string,
 ): Promise<LogisticsSource> {
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
   if (!connection)
@@ -67,7 +68,8 @@ export async function findLogisticsSourceByWorkOrder(
                 WHERE b.tenant_id=p.tenant_id AND b.lot_id=r.lot_id AND b.quantity>0 AND il.location_type='STORAGE'
                 ORDER BY il.code,il.id LIMIT 1) AS "shippingLocationId",
               (SELECT id FROM inventory_locations il WHERE il.tenant_id=p.tenant_id AND il.active
-                AND il.location_type='QUARANTINE' ORDER BY il.code,il.id LIMIT 1) AS "quarantineLocationId"
+                AND il.location_type='QUARANTINE' AND ($2::uuid IS NULL OR il.id=$2::uuid)
+                ORDER BY il.code,il.id LIMIT 1) AS "quarantineLocationId"
          FROM production_orders p
          JOIN production_rolls r ON r.tenant_id=p.tenant_id AND r.production_order_id=p.id
          JOIN production_roll_line_allocations ra ON ra.tenant_id=r.tenant_id AND ra.production_roll_id=r.id
@@ -75,7 +77,7 @@ export async function findLogisticsSourceByWorkOrder(
          JOIN inventory_lots lot ON lot.tenant_id=r.tenant_id AND lot.id=r.lot_id
         WHERE p.order_number=$1
         ORDER BY r.roll_number,r.id`,
-      [workOrderNumber],
+      [workOrderNumber, quarantineLocationId ?? null],
     );
     expect(
       result.rows.length,
