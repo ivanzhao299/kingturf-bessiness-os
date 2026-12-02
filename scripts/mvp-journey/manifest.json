@@ -710,59 +710,106 @@
             {
               "id": "commission.collect-to-49",
               "outcomes": ["committed", "committed", "committed"],
-              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": ["collected_ratio_basis_points", "invoice_49_exact_amount"]
             },
             {
               "id": "commission.accrue-at-49",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_case_frozen_below_threshold",
+                "commission_accounting_period_matches_current_month",
+                "collection_threshold_bps"
+              ]
             },
             {
               "id": "commission.reject-below-threshold",
               "outcomes": ["rejected"],
               "errorCode": "CONFLICT",
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_remains_frozen",
+                "rejected_release_leaves_no_ledger_entry",
+                "rejected_release_leaves_no_success_receipt"
+              ]
             },
             {
               "id": "commission.top-up-to-50",
               "outcomes": ["committed", "committed", "committed"],
-              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "threshold_50_percent_exact",
+                "commission_beneficiary_unchanged"
+              ]
             },
             {
               "id": "commission.release-at-threshold",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": ["commission_released_at_exact_threshold"]
             },
             {
               "id": "commission.pay",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER"]
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "payment_ledger_amount_matches_response",
+                "payment_event_month_is_actual_month"
+              ]
             },
             {
               "id": "commission.reject-closed-period",
               "outcomes": ["rejected"],
               "errorCode": "CONFLICT",
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "closed_attribution_period_remains_closed",
+                "rejected_closed_period_accrual_leaves_no_commission_case"
+              ]
             },
             {
               "id": "commission.request-open-period-supplement",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "supplement_keeps_original_attribution_period",
+                "supplement_names_later_posting_period",
+                "supplement_preserves_source_order_identity"
+              ]
             },
             {
               "id": "commission.approve-open-period-repost",
               "outcomes": ["committed", "committed"],
-              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER", "KT_COMMISSION_PAYROLL_APPROVER"]
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER", "KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "attribution_month_preserved",
+                "posting_month_is_open",
+                "supplement_is_posted",
+                "approver_is_a_different_employee_from_requester",
+                "supplement_ledger_amount_matches_case_detail",
+                "supplement_accrual_event_month_is_actual_month"
+              ]
             },
             {
               "id": "commission.clawback",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "paid_amount_reversed_by_equal_amount",
+                "clawback_ledger_amount_matches_response",
+                "clawback_event_month_is_actual_month"
+              ]
             },
             {
               "id": "dashboard.reconcile-ledger",
               "outcomes": ["observed"],
-              "actorRoles": ["KT_SYSTEM_AUDITOR"]
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": [
+                "attribution_month_accrued_metric",
+                "event_period_paid_metric",
+                "event_period_clawback_metric"
+              ]
             }
           ],
           "distinctActorSteps": [
@@ -3815,59 +3862,106 @@
             {
               "id": "commission.collect-to-49",
               "outcomes": ["committed", "committed", "committed"],
-              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": ["collected_ratio_basis_points", "invoice_49_exact_amount"]
             },
             {
               "id": "commission.accrue-at-49",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_case_frozen_below_threshold",
+                "commission_accounting_period_matches_current_month",
+                "collection_threshold_bps"
+              ]
             },
             {
               "id": "commission.reject-below-threshold",
               "outcomes": ["rejected"],
               "errorCode": "CONFLICT",
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_remains_frozen",
+                "rejected_release_leaves_no_ledger_entry",
+                "rejected_release_leaves_no_success_receipt"
+              ]
             },
             {
               "id": "commission.top-up-to-50",
               "outcomes": ["committed", "committed", "committed"],
-              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "threshold_50_percent_exact",
+                "commission_beneficiary_unchanged"
+              ]
             },
             {
               "id": "commission.release-at-threshold",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": ["commission_released_at_exact_threshold"]
             },
             {
               "id": "commission.pay",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER"]
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "payment_ledger_amount_matches_response",
+                "payment_event_month_is_actual_month"
+              ]
             },
             {
               "id": "commission.reject-closed-period",
               "outcomes": ["rejected"],
               "errorCode": "CONFLICT",
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "closed_attribution_period_remains_closed",
+                "rejected_closed_period_accrual_leaves_no_commission_case"
+              ]
             },
             {
               "id": "commission.request-open-period-supplement",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "supplement_keeps_original_attribution_period",
+                "supplement_names_later_posting_period",
+                "supplement_preserves_source_order_identity"
+              ]
             },
             {
               "id": "commission.approve-open-period-repost",
               "outcomes": ["committed", "committed"],
-              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER", "KT_COMMISSION_PAYROLL_APPROVER"]
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER", "KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "attribution_month_preserved",
+                "posting_month_is_open",
+                "supplement_is_posted",
+                "approver_is_a_different_employee_from_requester",
+                "supplement_ledger_amount_matches_case_detail",
+                "supplement_accrual_event_month_is_actual_month"
+              ]
             },
             {
               "id": "commission.clawback",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "paid_amount_reversed_by_equal_amount",
+                "clawback_ledger_amount_matches_response",
+                "clawback_event_month_is_actual_month"
+              ]
             },
             {
               "id": "dashboard.reconcile-ledger",
               "outcomes": ["observed"],
-              "actorRoles": ["KT_SYSTEM_AUDITOR"]
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": [
+                "attribution_month_accrued_metric",
+                "event_period_paid_metric",
+                "event_period_clawback_metric"
+              ]
             }
           ],
           "distinctActorSteps": [
@@ -3920,7 +4014,8 @@
         "KT_WAREHOUSE_SHIPMENT_RELEASER",
         "KT_MRP_APPROVER",
         "KT_INVENTORY_CONTROLLER",
-        "KT_SALES_POLICY_ADMIN"
+        "KT_SALES_POLICY_ADMIN",
+        "KT_EXECUTIVE_VIEWER"
       ]
     },
     "mvp-t7-batch": {
@@ -4606,59 +4701,106 @@
             {
               "id": "commission.collect-to-49",
               "outcomes": ["committed", "committed", "committed"],
-              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": ["collected_ratio_basis_points", "invoice_49_exact_amount"]
             },
             {
               "id": "commission.accrue-at-49",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_case_frozen_below_threshold",
+                "commission_accounting_period_matches_current_month",
+                "collection_threshold_bps"
+              ]
             },
             {
               "id": "commission.reject-below-threshold",
               "outcomes": ["rejected"],
               "errorCode": "CONFLICT",
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_remains_frozen",
+                "rejected_release_leaves_no_ledger_entry",
+                "rejected_release_leaves_no_success_receipt"
+              ]
             },
             {
               "id": "commission.top-up-to-50",
               "outcomes": ["committed", "committed", "committed"],
-              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "threshold_50_percent_exact",
+                "commission_beneficiary_unchanged"
+              ]
             },
             {
               "id": "commission.release-at-threshold",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": ["commission_released_at_exact_threshold"]
             },
             {
               "id": "commission.pay",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER"]
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "payment_ledger_amount_matches_response",
+                "payment_event_month_is_actual_month"
+              ]
             },
             {
               "id": "commission.reject-closed-period",
               "outcomes": ["rejected"],
               "errorCode": "CONFLICT",
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "closed_attribution_period_remains_closed",
+                "rejected_closed_period_accrual_leaves_no_commission_case"
+              ]
             },
             {
               "id": "commission.request-open-period-supplement",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "supplement_keeps_original_attribution_period",
+                "supplement_names_later_posting_period",
+                "supplement_preserves_source_order_identity"
+              ]
             },
             {
               "id": "commission.approve-open-period-repost",
               "outcomes": ["committed", "committed"],
-              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER", "KT_COMMISSION_PAYROLL_APPROVER"]
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER", "KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "attribution_month_preserved",
+                "posting_month_is_open",
+                "supplement_is_posted",
+                "approver_is_a_different_employee_from_requester",
+                "supplement_ledger_amount_matches_case_detail",
+                "supplement_accrual_event_month_is_actual_month"
+              ]
             },
             {
               "id": "commission.clawback",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "paid_amount_reversed_by_equal_amount",
+                "clawback_ledger_amount_matches_response",
+                "clawback_event_month_is_actual_month"
+              ]
             },
             {
               "id": "dashboard.reconcile-ledger",
               "outcomes": ["observed"],
-              "actorRoles": ["KT_SYSTEM_AUDITOR"]
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": [
+                "attribution_month_accrued_metric",
+                "event_period_paid_metric",
+                "event_period_clawback_metric"
+              ]
             }
           ],
           "distinctActorSteps": [

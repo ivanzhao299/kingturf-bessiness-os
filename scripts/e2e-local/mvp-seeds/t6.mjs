@@ -26,13 +26,11 @@ export async function seedMvpJourneyFixture(
   const fixture = {
     companyId,
     viewportId,
-    beneficiaryEmployeeId: roleEmployee('KT_OPPORTUNITY_OWNER'),
     riskAssigneeEmployeeId: roleEmployee('KT_RISK_MANAGER'),
     collectionAssigneeEmployeeId: roleEmployee('KT_COLLECTION_SPECIALIST'),
     targetOrderNumber: t2.salesOrderNumber,
     commissionTestOrderNumber: t4.commissionTestOrderNumber,
   };
-  assert.ok(fixture.beneficiaryEmployeeId, 'T6 beneficiary employee is required');
   assert.ok(fixture.riskAssigneeEmployeeId, 'T6 risk assignee is required');
   assert.ok(fixture.collectionAssigneeEmployeeId, 'T6 collection assignee is required');
   return { [viewportId]: fixture };

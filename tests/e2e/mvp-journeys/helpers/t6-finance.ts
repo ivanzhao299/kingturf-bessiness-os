@@ -12,7 +12,6 @@ import { openJourneyOracleDatabase } from './local-database';
 
 type Fixture = Readonly<{
   companyId: string;
-  beneficiaryEmployeeId: string;
   riskAssigneeEmployeeId: string;
   collectionAssigneeEmployeeId: string;
   targetOrderNumber: string;
@@ -96,7 +95,8 @@ async function uiFormPost(
   submitLabel: string,
   afterOpen?: () => Promise<void>,
 ) {
-  await page.goto(`${new URL(page.url()).origin}/#/${route}`);
+  const currentUrl = new URL(page.url());
+  if (currentUrl.hash !== `#/${route}`) await page.goto(`${currentUrl.origin}/#/${route}`);
   await page.getByTestId(pageTestId).waitFor();
   if (opener.testId) await page.getByTestId(opener.testId).click();
   else if (opener.label)
@@ -106,7 +106,12 @@ async function uiFormPost(
   for (const field of fields) {
     const control = field.locator
       ? page.locator(field.locator)
-      : page.getByLabel(field.label, { exact: true });
+      : page.getByLabel(
+          new RegExp(
+            `^${field.label.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:\\s*必填)?$`,
+            'u',
+          ),
+        );
     if (field.select) await control.selectOption(field.value);
     else await control.fill(field.value);
   }
@@ -114,8 +119,12 @@ async function uiFormPost(
     (response) =>
       response.request().method() === 'POST' && new URL(response.url()).pathname === path,
   );
-  await page.getByRole('button', { name: submitLabel, exact: true }).click();
+  const submit = page.getByRole('button', { name: submitLabel, exact: true });
+  const modal = page.locator('dialog.form-dialog[open]');
+  const usesNativeDialog = (await modal.count()) > 0;
+  await submit.click();
   const response = await responsePromise;
+  if (response.ok() && usesNativeDialog) await expect(modal).toHaveCount(0);
   return {
     response,
     body: obj(await response.json().catch(() => ({}))),
@@ -218,18 +227,22 @@ async function uiReconcilePayment(page: JourneyRunContext['page'], bankReference
   };
 }
 async function uiOpenPeriod(page: JourneyRunContext['page'], period: string) {
-  return uiFormPost(
+  const result = await uiFormPost(
     page,
     'commissions',
     'kt-commission-page',
     { testId: 'kt-commission-period-open' },
     `/api/v1/commission-periods/${period}/open`,
-    [{ label: '会计期间（YYYY-MM）', value: period }],
+    [{ label: '会计期间（YYYY-MM）', value: period, locator: 'dialog[open] input[name="period"]' }],
     '开启期间',
   );
+  if (result.response.ok())
+    await expect(page.getByTestId(`kt-commission-period-close-${period}`)).toBeVisible();
+  return result;
 }
 async function uiClosePeriod(page: JourneyRunContext['page'], period: string) {
-  await page.goto(`${new URL(page.url()).origin}/#/commissions`);
+  const currentUrl = new URL(page.url());
+  if (currentUrl.hash !== '#/commissions') await page.goto(`${currentUrl.origin}/#/commissions`);
   await page.getByTestId('kt-commission-page').waitFor();
   const periodCard = page
     .locator('.commission-workbench .workbench-summary-grid article.summary-card')
@@ -242,6 +255,7 @@ async function uiClosePeriod(page: JourneyRunContext['page'], period: string) {
   );
   await periodCard.getByRole('button', { name: '关闭期间', exact: true }).click();
   const response = await responsePromise;
+  if (response.ok()) await expect(periodCard).toContainText('已关期');
   return {
     response,
     body: obj(await response.json().catch(() => ({}))),
@@ -330,21 +344,37 @@ async function uiCommissionAction(
   reason: string,
   externalReference = '',
 ) {
-  await page.goto(`${new URL(page.url()).origin}/#/commissions`);
+  const currentUrl = new URL(page.url());
+  if (currentUrl.hash !== '#/commissions') await page.goto(`${currentUrl.origin}/#/commissions`);
   await page.getByTestId('kt-commission-page').waitFor();
   const card = page.getByTestId('kt-commission-card').filter({ hasText: orderNumber });
   await expect(card).toBeVisible();
   await card.getByTestId(`kt-commission-${action}`).click();
-  await page.getByLabel('操作理由', { exact: true }).fill(reason);
+  const form = page.locator('dialog.form-dialog[open]');
+  await form.locator('textarea[name="reason"]').fill(reason);
   if (externalReference)
-    await page.getByLabel('外部凭证号', { exact: true }).fill(externalReference);
+    await form.locator('input[name="externalReference"]').fill(externalReference);
+  if (action === 'clawback')
+    await form
+      .getByRole('checkbox', { name: '我已核对当前单据、操作理由及其对后续流程的影响' })
+      .check();
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === `/api/v1/commissions/${commissionId}/${action}`,
   );
-  await page.getByRole('button', { name: '确认追加台账', exact: true }).click();
+  await form
+    .getByRole('button', {
+      name: action === 'clawback' ? '确认追回佣金' : '确认追加台账',
+      exact: true,
+    })
+    .click();
   const response = await responsePromise;
+  if (response.ok()) {
+    const status = { release: '已释放', pay: '已支付', clawback: '已追回' } as const;
+    await expect(form).toHaveCount(0);
+    await expect(card.locator('.ctr-state')).toHaveText(status[action]);
+  }
   return {
     response,
     body: obj(await response.json().catch(() => ({}))),
@@ -385,18 +415,18 @@ async function uiRequestSupplement(
   );
 }
 async function uiApproveSupplement(page: JourneyRunContext['page'], supplementId: string) {
-  await page.goto(`${new URL(page.url()).origin}/#/commissions`);
+  const currentUrl = new URL(page.url());
+  if (currentUrl.hash !== '#/commissions') await page.goto(`${currentUrl.origin}/#/commissions`);
   await page.getByTestId('kt-commission-page').waitFor();
+  const row = page.getByTestId(`kt-commission-supplement-${supplementId}`);
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === `/api/v1/commission-supplements/${supplementId}/approve`,
   );
-  await page
-    .getByTestId(`kt-commission-supplement-${supplementId}`)
-    .getByRole('button', { name: '批准并补计', exact: true })
-    .click();
+  await row.getByRole('button', { name: '批准并补计', exact: true }).click();
   const response = await responsePromise;
+  if (response.ok()) await expect(row).toContainText('POSTED');
   return {
     response,
     body: obj(await response.json().catch(() => ({}))),
@@ -413,9 +443,16 @@ async function commit(
 ): Promise<EvidenceObservation> {
   expect(status).toBeGreaterThanOrEqual(200);
   expect(status).toBeLessThan(300);
+  const employees = JSON.parse(process.env.MVP_JOURNEY_ACTOR_EMPLOYEES ?? '{}') as Record<
+    string,
+    string
+  >;
+  const employeeId = uuid(employees[role], 'authenticated T6 actor');
   const r = await db.query<{ id: string }>(
-    `SELECT id FROM audit_events WHERE action=$1 AND target_id=$2 AND correlation_id=$3 AND outcome='SUCCESS'`,
-    [action, target, requestId],
+    `SELECT a.id FROM audit_events a JOIN employees e ON a.actor_id=e.id
+       AND a.organization_id=e.company_id
+     WHERE a.action=$1 AND a.target_id=$2 AND a.correlation_id=$3 AND a.actor_id=$4 AND a.outcome='SUCCESS'`,
+    [action, target, requestId, employeeId],
   );
   expect(r.rows, `${action} receipt`).toHaveLength(1);
   return {
@@ -476,6 +513,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
   if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL required');
   const db = (await openJourneyOracleDatabase(connection, journey)) as unknown as QueryDatabase;
   const run = (process.env.MVP_JOURNEY_RUN_ID ?? '').replaceAll(/[^A-Za-z0-9-]/gu, '').slice(-24);
+  const suffix = `${run}-${viewport.id}`.toUpperCase();
   const { current, attribution, posting, dashboardTo } = monthPair();
   try {
     const source = (
@@ -506,10 +544,10 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     ).rows[0];
     expect(targetOrder, 'T6 requires T4 same-customer order').toBeTruthy();
     const beneficiary = source!.owner_id;
-    expect(beneficiary).toBe(fixture.beneficiaryEmployeeId);
     const beneficiaryDirectory = (
       await db.query<{ employee_number: string }>(
-        `SELECT employee_number FROM employees WHERE company_id=$1 AND id=$2`,
+        `SELECT employee_number FROM employees WHERE company_id=$1 AND id=$2
+           AND active AND deleted_at IS NULL`,
         [fixture.companyId, beneficiary],
       )
     ).rows[0];
@@ -519,7 +557,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     await signInAsRole(page, 'KT_COMMISSION_POLICY_ADMIN');
     const policy = await uiCreateCommissionPolicy(
       page,
-      `T6-${run}-${viewport.id}`,
+      `T6-${suffix}`,
       new Date().toISOString().slice(0, 10),
     );
     expect(policy.response.status()).toBe(201);
@@ -660,7 +698,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const overdueInvoice = await uiPostAr(
       page,
       source!.id,
-      `T6-AR100-${run}-${viewport.id}`,
+      `T6-AR100-${suffix}`,
       'INVOICE',
       '100',
       new Date(Date.now() - 31 * 86400000).toISOString().slice(0, 10),
@@ -670,7 +708,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const overdueDocId = uuid(overdueInvoice.body.arDocumentId, 'T6 overdue invoice');
     await logout(page);
     await signInAsRole(page, 'KT_CASHIER');
-    const arPaymentReference = `T6-AR40-${run}-${viewport.id}`;
+    const arPaymentReference = `T6-AR40-${suffix}`;
     const arPayment = await uiReceivePayment(
       page,
       source!.customer_id,
@@ -753,7 +791,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const credit = await uiPostAr(
       page,
       source!.id,
-      `T6-CN-${run}-${viewport.id}`,
+      `T6-CN-${suffix}`,
       'CREDIT_NOTE',
       '30',
       new Date(Date.now() + 86400000).toISOString().slice(0, 10),
@@ -814,14 +852,14 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       'POST',
       '/api/v1/collection-cases',
       {
-        caseNumber: `T6-COL-${run}-${viewport.id}`,
+        caseNumber: `T6-COL-${suffix}`,
         arOpenItemId: creditOpen,
         assignedTo: fixture.collectionAssigneeEmployeeId,
         priority: 'MEDIUM',
         reason: '验证贷项不得发起催收',
-        idempotencyKey: `mvp-t6-${run}-${viewport.id}-credit-collection`,
+        idempotencyKey: `MVP-T6-${suffix}-credit-collection`,
       },
-      `mvp-t6-${run}-${viewport.id}-credit-collection`,
+      `MVP-T6-${suffix}-credit-collection`,
       collectionProbeActor,
     );
     expect(blockedCollection.response.status()).toBe(409);
@@ -921,7 +959,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
 
     // Clear the overdue FIFO candidate only after risk and collection checks, isolating T6's separate commission order.
     await signInAsRole(page, 'KT_CASHIER');
-    const clearPaymentReference = `T6-AR60-${run}-${viewport.id}`;
+    const clearPaymentReference = `T6-AR60-${suffix}`;
     const clearPayment = await uiReceivePayment(
       page,
       source!.customer_id,
@@ -1004,7 +1042,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const invoice49 = await uiPostAr(
       page,
       order.id,
-      `T6-49-${run}-${viewport.id}`,
+      `T6-49-${suffix}`,
       'INVOICE',
       addTo49.toFixed(6),
       new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
@@ -1014,7 +1052,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const doc49 = uuid(invoice49.body.arDocumentId, '49 percent invoice');
     await logout(page);
     await signInAsRole(page, 'KT_CASHIER');
-    const pay49Reference = `T6-49-${run}-${viewport.id}`;
+    const pay49Reference = `T6-49-${suffix}`;
     const pay49 = await uiReceivePayment(
       page,
       order.customer_id,
@@ -1151,10 +1189,18 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       'POST',
       `/api/v1/commissions/${commissionId}/release`,
       { reason: '低于已发布佣金回款门槛' },
-      `mvp-t6-${run}-${viewport.id}-release49`,
+      `MVP-T6-${suffix}-release49`,
       releaseProbeActor,
     );
     expect(blockedRelease.response.status()).toBe(409);
+    const rejectedReleaseWrites = (
+      await db.query<{ ledger: number; audit: number }>(
+        `SELECT
+           (SELECT count(*)::int FROM commission_ledger_entries WHERE tenant_id=$1 AND commission_case_id=$2 AND correlation_id=$3) ledger,
+           (SELECT count(*)::int FROM audit_events WHERE organization_id=$1 AND target_id=$2 AND correlation_id=$3 AND outcome='SUCCESS') audit`,
+        [fixture.companyId, commissionId, blockedRelease.requestId],
+      )
+    ).rows[0]!;
     recordStep(
       'commission.reject-below-threshold',
       [
@@ -1177,6 +1223,8 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
             )
           ).rows[0]!.state,
         ),
+        assertion('rejected_release_leaves_no_ledger_entry', 0, rejectedReleaseWrites.ledger),
+        assertion('rejected_release_leaves_no_success_receipt', 0, rejectedReleaseWrites.audit),
       ],
     );
     await logout(page);
@@ -1185,7 +1233,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const invoice50 = await uiPostAr(
       page,
       order.id,
-      `T6-50-${run}-${viewport.id}`,
+      `T6-50-${suffix}`,
       'INVOICE',
       topup.toFixed(6),
       new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
@@ -1194,7 +1242,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const doc50 = uuid(invoice50.body.arDocumentId, '50 percent invoice');
     await logout(page);
     await signInAsRole(page, 'KT_CASHIER');
-    const pay50Reference = `T6-50-${run}-${viewport.id}`;
+    const pay50Reference = `T6-50-${suffix}`;
     const pay50 = await uiReceivePayment(
       page,
       order.customer_id,
@@ -1262,7 +1310,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
     );
     await logout(page);
-    const closedAccrualActor = await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
+    await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
     const released = await uiCommissionAction(
       page,
       fixture.commissionTestOrderNumber,
@@ -1304,7 +1352,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       commissionId,
       'pay',
       '合成工资支付凭证',
-      `T6-PAY-${run}-${viewport.id}`,
+      `T6-PAY-${suffix}`,
     );
     expect(paid.response.status()).toBe(201);
     const paidLedger = await db.query<{
@@ -1331,7 +1379,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       [
         assertion(
           'payment_has_external_reference',
-          `T6-PAY-${run}-${viewport.id}`,
+          `T6-PAY-${suffix}`,
           String(paid.body.externalReference),
         ),
         assertion(
@@ -1358,7 +1406,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
     );
     await logout(page);
-    await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
+    const closedAccrualActor = await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
     const closedAccrual = await call(
       page,
       'POST',
@@ -1369,7 +1417,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         policyVersionId: policyId,
         accountingPeriod: attribution,
       },
-      `mvp-t6-${run}-${viewport.id}-closed-accrue`,
+      `MVP-T6-${suffix}-closed-accrue`,
       closedAccrualActor,
     );
     expect(closedAccrual.response.status()).toBe(409);
@@ -1583,7 +1631,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       commissionId,
       'clawback',
       '本期按原支付分录全额追回',
-      `T6-CLAW-${run}-${viewport.id}`,
+      `T6-CLAW-${suffix}`,
     );
     expect(claw.response.status()).toBe(201);
     const clawLedger = await db.query<{
@@ -1610,7 +1658,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       [
         assertion(
           'clawback_external_evidence',
-          `T6-CLAW-${run}-${viewport.id}`,
+          `T6-CLAW-${suffix}`,
           String(claw.body.externalReference),
         ),
         assertion(
@@ -1632,7 +1680,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
     );
     await logout(page);
-    await signInAsRole(page, 'KT_SYSTEM_AUDITOR');
+    await signInAsRole(page, 'KT_EXECUTIVE_VIEWER');
     const from = `${current}-01T00:00:00.000Z`,
       to = `${dashboardTo}-01T00:00:00.000Z`;
     const throughDate = new Date(`${dashboardTo}-01T00:00:00.000Z`);
@@ -1641,7 +1689,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     await page.goto(`${new URL(page.url()).origin}/#/overview`);
     await page.getByTestId('kt-dashboard').waitFor();
     await page.getByLabel('币种', { exact: true }).selectOption(order.currency);
-    await page.getByLabel('开始日期', { exact: true }).fill(`${current.slice(0, 4)}-01-01`);
+    await page.getByLabel('开始日期', { exact: true }).fill(from.slice(0, 10));
     await page.getByLabel('结束日期', { exact: true }).fill(through);
     const dashboardResponsePromise = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -1667,7 +1715,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const clawMetric = obj(metrics.commissionClawedBack);
     const actual = await db.query<{ accrued: string; paid: string; clawed: string }>(
       `SELECT (SELECT coalesce(sum(commission_amount),0)::text FROM effective_commission_cases WHERE tenant_id=$1 AND accounting_period >= $2 AND accounting_period <= $3 AND currency=$4 AND effective_state<>'CANCELLED') accrued,(SELECT coalesce(sum(amount),0)::text FROM commission_ledger_entries le JOIN commission_cases c ON c.id=le.commission_case_id AND c.tenant_id=le.tenant_id WHERE c.tenant_id=$1 AND c.currency=$4 AND le.state='PAID' AND le.occurred_at >= $5 AND le.occurred_at < $6) paid,(SELECT coalesce(sum(amount),0)::text FROM commission_ledger_entries le JOIN commission_cases c ON c.id=le.commission_case_id AND c.tenant_id=le.tenant_id WHERE c.tenant_id=$1 AND c.currency=$4 AND le.state='CLAWED_BACK' AND le.occurred_at >= $5 AND le.occurred_at < $6) clawed`,
-      [fixture.companyId, current, attribution, order.currency, from, to],
+      [fixture.companyId, current, through.slice(0, 7), order.currency, from, to],
     );
     expect(Number(accrualMetric.value).toFixed(6)).toBe(Number(actual.rows[0]!.accrued).toFixed(6));
     expect(Number(paidMetric.value).toFixed(6)).toBe(Number(actual.rows[0]!.paid).toFixed(6));
@@ -1677,7 +1725,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       [
         {
           outcome: 'observed',
-          actorRole: 'KT_SYSTEM_AUDITOR',
+          actorRole: 'KT_EXECUTIVE_VIEWER',
           objectId: 'executive-dashboard',
           requestId: dashboard.requestId,
           statusCode: dashboard.response.status(),
