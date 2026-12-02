@@ -126,7 +126,8 @@ export function createShellSidebar(
   const renderSidebarState = () => {
     shell.classList.remove('desktop', 'tablet', 'mobile');
     shell.classList.add(viewportFor(viewportWidth));
-    shell.classList.toggle('sidebar-collapsed', sidebarCollapsed);
+    if (sidebarCollapsed) shell.classList.add('sidebar-collapsed');
+    else shell.classList.remove('sidebar-collapsed');
     const workspace = shell.querySelector<HTMLElement>('.commercial-workspace');
     if (workspace) {
       workspace.classList.remove('desktop', 'tablet', 'mobile');
