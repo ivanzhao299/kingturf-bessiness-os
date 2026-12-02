@@ -9,6 +9,7 @@ import {
 } from '@kingturf/ui';
 import type { QuoteConsolePorts, QuoteRow, QuoteSnapshot } from './quote-ports';
 import { CreateForm, ApproveForm, ReviseForm } from './quote-forms';
+import { normalizePricingDecimal, multiplyPricingDecimals, quoteEconomics } from '../decimal';
 import {
   MarginMeter,
   QuoteTimeline,
@@ -76,42 +77,18 @@ const LINE_INPUTS: readonly (readonly [string, string, string, string])[] = [
   ['项目技术服务', 'serviceQuantity', 'EA', 'servicePrice'],
 ];
 
-const quoteLinesFrom = (
-  values: Readonly<Record<string, string>>,
-  decimalValue: (value: number) => string,
-) => {
-  const lines = LINE_INPUTS.map(([description, quantityKey, unitCode, priceKey]) => ({
-    description,
-    quantity: decimalValue(Number(values[quantityKey] ?? 0)),
-    unitCode,
-    unitPrice: decimalValue(Number(values[priceKey] ?? 0)),
-    total: decimalValue(Number(values[quantityKey] ?? 0) * Number(values[priceKey] ?? 0)),
-  }));
-  return lines;
-};
-
-const economicsOf = (
-  lines: readonly { total: string }[],
-  discountPercent: string,
-  costTotal: number,
-  decimalValue: (value: number) => string,
-) => {
-  const subtotal = lines.reduce((sum, line) => sum + Number(line.total), 0);
-  const discount = subtotal * (Number(discountPercent || 0) / 100);
-  const total = subtotal - discount;
-  if (total <= 0) throw new Error('折扣后报价金额必须大于零');
-  const margin = total - costTotal;
-  const marginBasisPoints = Math.trunc((margin * 10_000) / total);
-  const discountBasisPoints = Math.trunc((discount * 10_000) / subtotal);
-  return {
-    subtotal: decimalValue(subtotal),
-    discount: decimalValue(discount),
-    total: decimalValue(total),
-    margin: decimalValue(margin),
-    marginBasisPoints,
-    discountBasisPoints,
-  };
-};
+const quoteLinesFrom = (values: Readonly<Record<string, string>>) =>
+  LINE_INPUTS.map(([description, quantityKey, unitCode, priceKey]) => {
+    const quantity = normalizePricingDecimal(values[quantityKey] ?? '0');
+    const unitPrice = normalizePricingDecimal(values[priceKey] ?? '0');
+    return {
+      description,
+      quantity,
+      unitCode,
+      unitPrice,
+      total: multiplyPricingDecimals(quantity, unitPrice),
+    };
+  });
 
 const filteredQuotes = (state: QuotePageState): readonly QuoteRow[] =>
   state.snapshot.quotes.filter((row) => {
@@ -359,12 +336,14 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
 const revisableLines = (ports: QuoteConsolePorts, quote: QuoteRow) =>
   (Array.isArray(quote.lines) ? quote.lines : []).map((line) => {
     const item = recordOf(line);
+    const quantity = normalizePricingDecimal(ports.textValue(item.quantity, '0'));
+    const unitPrice = normalizePricingDecimal(ports.textValue(item.unit_price, '0'));
     return {
       description: ports.textValue(item.description, '报价行'),
-      quantity: ports.textValue(item.quantity, '0'),
+      quantity,
       unitCode: ports.textValue(item.unit_code, ''),
-      unitPrice: ports.textValue(item.unit_price, '0'),
-      total: ports.textValue(item.total, '0'),
+      unitPrice,
+      total: multiplyPricingDecimals(quantity, unitPrice),
     };
   });
 
@@ -448,12 +427,11 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
       const ctrVersionId = ports.textValue(solution.ctrVersionId, '');
       const ctr = bundle.snapshot.value.ctrs.find((item) => item.id === ctrVersionId);
       if (!ctr) throw new Error('技术方案对应的技术需求版本不可见');
-      const lines = quoteLinesFrom(values, ports.decimalValue);
-      const economics = economicsOf(
+      const lines = quoteLinesFrom(values);
+      const economics = quoteEconomics(
         lines,
         values.discountPercent ?? '',
-        Number(cost.total ?? 0),
-        ports.decimalValue,
+        ports.textValue(cost.total, '0'),
       );
       const policyEvaluation = recordOf(
         await ports.submit('/api/v1/sales-policy-evaluations', {
@@ -484,7 +462,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
         subtotal: economics.subtotal,
         discount: economics.discount,
         total: economics.total,
-        costTotal: ports.decimalValue(Number(cost.total ?? 0)),
+        costTotal: ports.textValue(cost.total, '0'),
         margin: economics.margin,
         marginBasisPoints: economics.marginBasisPoints,
         validUntil: new Date(`${values.validUntil ?? ''}T23:59:59.000Z`).toISOString(),
@@ -509,11 +487,10 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
     bundle.submitError.value = '';
     try {
       const lines = revisableLines(ports, quote);
-      const economics = economicsOf(
+      const economics = quoteEconomics(
         lines,
         values.discountPercent ?? '',
-        Number(quote.costTotal ?? 0),
-        ports.decimalValue,
+        ports.textValue(quote.costTotal, '0'),
       );
       const policyEvaluation = recordOf(
         await ports.submit('/api/v1/sales-policy-evaluations', {
