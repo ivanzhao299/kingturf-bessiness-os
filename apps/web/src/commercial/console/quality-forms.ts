@@ -106,6 +106,7 @@ export const newQualityInspection = (
         type: 'select',
         required: true,
         options: plans,
+        ...(plans.length === 1 ? { value: plans[0]?.value ?? '' } : {}),
       },
       {
         name: 'sourceId',
@@ -113,6 +114,7 @@ export const newQualityInspection = (
         type: 'select',
         required: true,
         options: rolls.map(({ value, label }) => ({ value, label })),
+        ...(rolls.length === 1 ? { value: rolls[0]?.value ?? '' } : {}),
       },
       { name: 'inspectionNumber', label: '检验单号', required: true },
       { name: 'sampleSize', label: '抽样数量', type: 'number', required: true, value: '1' },

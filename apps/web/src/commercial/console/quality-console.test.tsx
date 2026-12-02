@@ -303,6 +303,12 @@ it('searches and pages actual rolls, scopes plans to the selected item, and carr
     await tick();
   });
   expect(host.textContent).toContain('开立批次检验');
+  expect((host.querySelector('select[name="planVersionId"]') as TestElement | null)?.value).toBe(
+    'plan-2',
+  );
+  expect((host.querySelector('select[name="sourceId"]') as TestElement | null)?.value).toBe(
+    'roll-2',
+  );
   expect(get).toHaveBeenCalledWith(expect.stringContaining('itemVersionId=item-2'));
   const form = newQualityInspection(
     [{ value: 'plan-2', label: 'PLAN-2 · 计划二' }],
@@ -399,6 +405,12 @@ it('offers quarantined shipment returns to the matching inspection plan', async 
     continueButton.click();
     await tick();
   });
+  expect((host.querySelector('select[name="planVersionId"]') as TestElement | null)?.value).toBe(
+    'plan-1',
+  );
+  expect((host.querySelector('select[name="sourceId"]') as TestElement | null)?.value).toBe(
+    'return-1',
+  );
   expect(
     newQualityInspection(
       [{ value: 'plan-1', label: 'PLAN-1 · 返货检验' }],
