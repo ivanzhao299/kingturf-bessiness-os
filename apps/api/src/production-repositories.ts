@@ -43,7 +43,15 @@ const company = (context: Context) => {
   if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
     throw new DomainError('forbidden', 'Production execution requires company scope');
 };
+const APPROVED_COST_REQUIRED = '工单最新成本版本尚未批准，暂不能关闭工单';
+export const CLOSE_COST_REJECTIONS = {
+  'production order close requires approved actual manufacturing cost': APPROVED_COST_REQUIRED,
+  'production order close requires approved current actual manufacturing cost':
+    APPROVED_COST_REQUIRED,
+} as const;
+
 const TRANSITION_CONFLICTS = {
+  ...CLOSE_COST_REJECTIONS,
   'production order event sequence must be contiguous':
     'Production order changed before the transition was applied',
   'draft production order can only be released or cancelled':

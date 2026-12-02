@@ -552,10 +552,13 @@ describe('production-orders fastify bridge track', () => {
     expect(calls).toEqual([]);
   });
 
-  it('PUT close maps only the approved-cost trigger rejection to 409', async () => {
+  it.each([
+    'production order close requires approved actual manufacturing cost',
+    'production order close requires approved current actual manufacturing cost',
+  ])('PUT close maps the approved-cost trigger rejection to 409: %s', async (message) => {
     const transition = vi.fn().mockRejectedValue({
       code: 'P0001',
-      message: 'production order close requires approved actual manufacturing cost',
+      message,
     });
     const response = await dispatchFastifyRouteGroup(
       requestFor({

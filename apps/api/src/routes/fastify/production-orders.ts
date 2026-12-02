@@ -24,6 +24,7 @@ import {
   uuid,
 } from '../../app-values.ts';
 import type { ProductionOrderPageFilter } from '../../production-read-repositories.ts';
+import { CLOSE_COST_REJECTIONS } from '../../production-repositories.ts';
 import { authorizeQuery } from '../../policy.ts';
 import { guardRejection } from '../../pg-rejections.ts';
 import { withCommandReceipt } from '../command-receipt.ts';
@@ -40,10 +41,6 @@ export type ProductionOrderRepository = Pick<
 type Create = ProductionOrderRepository['create'];
 type CreateInput = Readonly<Parameters<Create>[0]>;
 type Transition = ProductionOrderRepository['transition'];
-const CLOSE_GUARD_HINTS = {
-  'production order close requires approved actual manufacturing cost':
-    '工单最新成本版本尚未批准，暂不能关闭工单',
-} as const;
 type TransitionState = Parameters<Transition>[1];
 type TransitionInput = Readonly<Parameters<Transition>[2]>;
 
@@ -352,7 +349,7 @@ export function registerProductionOrderRoutes(
     try {
       result = await repo.transition(orderId, action.state, input, context, scope.correlationId);
     } catch (error: unknown) {
-      const hint = action.state === 'CLOSED' ? guardRejection(error, CLOSE_GUARD_HINTS) : null;
+      const hint = action.state === 'CLOSED' ? guardRejection(error, CLOSE_COST_REJECTIONS) : null;
       if (hint === null) throw error;
       throw new DomainError('conflict', hint);
     }

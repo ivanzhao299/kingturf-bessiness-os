@@ -1174,7 +1174,10 @@ describe.each([
           context,
           randomUUID(),
         ),
-      ).rejects.toThrow(/approved/u);
+      ).rejects.toMatchObject({
+        code: 'conflict',
+        message: '工单最新成本版本尚未批准，暂不能关闭工单',
+      });
       const revisionInput = {
         ...input,
         runNumber: 'REJECT-COST-R2',
@@ -1236,7 +1239,10 @@ describe.each([
           context,
           randomUUID(),
         ),
-      ).rejects.toThrow(/approved/u);
+      ).rejects.toMatchObject({
+        code: 'conflict',
+        message: '工单最新成本版本尚未批准，暂不能关闭工单',
+      });
       const history = await db.query<{
         id: string;
         revision_number: number;
