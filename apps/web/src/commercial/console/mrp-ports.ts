@@ -23,13 +23,13 @@ export type MrpSnapshot = Readonly<{
 export type MrpChoice = Readonly<{ value: string; label: string }>;
 export type MrpRoutingChoice = MrpChoice & Readonly<{ itemVersionId: string }>;
 export type MrpReplanEntry = Readonly<{
-  id: string;
-  predecessorRunId: string;
-  successorRunId: string;
-  reason: string;
-  createdAt: string;
-  correlationId: string;
-  canonicalHash: string;
+  id?: string;
+  predecessorRunId?: string;
+  successorRunId?: string;
+  reason?: string;
+  createdAt?: string;
+  correlationId?: string;
+  canonicalHash?: string;
 }>;
 
 export type MrpConsolePorts = Readonly<{

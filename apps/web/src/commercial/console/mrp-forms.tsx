@@ -123,13 +123,14 @@ export const MrpFormDrawer = ({ state }: Props) => {
       <DetailDrawer title="重新计算未承诺计划" onClose={state.closeForm}>
         <FormSection
           title="重新计算未承诺计划"
-          description="只适用于 COMPUTED 且全部建议仍为 PROPOSED 的批次。重编会取消旧批次尚未审批的建议并保留历史；新批次须重新审批。销售订单需求、数量、日期和承诺不变。已审批、下达、拒绝或已关联采购/生产执行的批次不能重编。"
+          description="用于已计算且所有建议均待审批的批次，也可以重算零建议的批次。重编会取消旧批次并保留历史。新建议需要重新审批。已关联采购单或工单的批次须先由计划人员核对后续执行。"
           fields={[
             {
               name: 'reason',
               label: '重新计算原因',
               type: 'textarea',
               required: true,
+              maxLength: 1000,
               hint: '说明需要重新读取当前库存、在途或政策的原因（1–1000 字）',
             },
           ]}

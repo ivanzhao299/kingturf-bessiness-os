@@ -15,6 +15,7 @@ import {
   stateTone,
 } from './mrp-state';
 import { decisionActions, type MrpViewState } from './mrp-console-actions';
+import { MrpReplan } from './mrp-replan';
 
 type Props = Readonly<{ state: MrpViewState }>;
 const text = (
@@ -121,12 +122,15 @@ const RunHeader = ({ state }: Props) => {
   if (!current) return <p class="console-hint">还没有计算批次</p>;
   const status = text(state, current, 'status', 'status');
   return (
-    <p class="mrp-run-header" data-testid="kt-mrp-run-header">
-      <strong class="mrp-run-heading" data-testid="kt-mrp-run-heading">
-        {`${text(state, current, 'runNumber', 'run_number')} · ${RUN_STATE_LABELS[status] ?? state.ports.businessStateLabel(status)}`}
-      </strong>
-      <span class="mrp-run-meta">{`基准 ${dayOf(current.as_of)} · 冻结至 ${text(state, current, 'freezeUntil', 'freeze_until')} · 输入哈希 ${text(state, current, 'inputHash', 'input_hash').slice(0, 16)}…`}</span>
-    </p>
+    <>
+      <p class="mrp-run-header" data-testid="kt-mrp-run-header">
+        <strong class="mrp-run-heading" data-testid="kt-mrp-run-heading">
+          {`${text(state, current, 'runNumber', 'run_number')} · ${RUN_STATE_LABELS[status] ?? state.ports.businessStateLabel(status)}`}
+        </strong>
+        <span class="mrp-run-meta">{`基准 ${dayOf(current.as_of)} · 冻结至 ${text(state, current, 'freezeUntil', 'freeze_until')} · 输入哈希 ${text(state, current, 'inputHash', 'input_hash').slice(0, 16)}…`}</span>
+      </p>
+      <MrpReplan key={state.runId} state={state} run={current} />
+    </>
   );
 };
 

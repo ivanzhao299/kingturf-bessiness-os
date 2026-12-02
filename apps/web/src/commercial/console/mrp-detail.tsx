@@ -8,7 +8,7 @@ import { MrpProductionOrderDrawer } from './mrp-production-order';
 import { DetailDrawer, StatusBadge } from '@kingturf/ui';
 import type { ComponentChildren } from 'preact';
 import { dateTimeLabelOf } from '../../crm/crm-ux';
-import type { MrpReplanEntry, MrpRow } from './mrp-ports';
+import type { MrpRow } from './mrp-ports';
 import {
   evidenceOf,
   explanationOf,
@@ -30,7 +30,6 @@ import {
 import { decisionActions, type MrpViewState } from './mrp-console-actions';
 import { ConsoleNotice } from './console-notice';
 import { FocusAnchor } from './focus-anchor';
-import { failureMessage } from '../../shared/api-error-message';
 import { MrpPurchaseExecutionSection } from './mrp-purchase-execution';
 
 type Props = Readonly<{ state: MrpViewState }>;
@@ -307,92 +306,6 @@ const SourceOrderLinesSection = ({ current }: Readonly<{ current: MrpRow }>) => 
   );
 };
 
-const ReplanHistory = ({ state, runId }: Readonly<{ state: MrpViewState; runId: string }>) => {
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [items, setItems] = useState<readonly MrpReplanEntry[]>([]);
-  if (!state.permissions.has('mrp:read')) return null;
-  const load = async (): Promise<void> => {
-    if (open) {
-      setOpen(false);
-      return;
-    }
-    setOpen(true);
-    setLoading(true);
-    setError('');
-    try {
-      setItems(await state.ports.loadReplans(runId));
-    } catch (cause: unknown) {
-      setError(failureMessage(cause, '读取重编记录失败'));
-    } finally {
-      setLoading(false);
-    }
-  };
-  const runLabel = (id: string): string => {
-    const run = state.snapshot.runs?.find((candidate) => idOf(candidate) === id);
-    return run
-      ? `${rowText(state.ports.recordText, run, 'runNumber', 'run_number', id)} · ${textOf(run.status)}`
-      : id;
-  };
-  return (
-    <Section title="计划重编记录" testId="kt-mrp-replan-history">
-      <button
-        type="button"
-        class="secondary"
-        data-testid="kt-mrp-replans-load"
-        disabled={loading}
-        onClick={() => void load()}
-      >
-        {open ? '收起记录' : '查看重编记录'}
-      </button>
-      {open && loading ? <p class="console-label">重编记录加载中…</p> : null}
-      {open && error !== '' ? (
-        <p role="alert" class="console-error">
-          {error}
-        </p>
-      ) : null}
-      {open && !loading && error === '' && items.length === 0 ? (
-        <p class="mrp-muted">此批次没有重编记录。</p>
-      ) : null}
-      {open && !loading && error === ''
-        ? items.map((entry) => (
-            <article key={entry.id} data-testid="kt-mrp-replan-entry">
-              <p>{`${runLabel(entry.predecessorRunId)} → ${runLabel(entry.successorRunId)}`}</p>
-              <p>{`${dateTimeLabelOf(entry.createdAt)} · ${entry.reason}`}</p>
-              <span class="po-row-actions">
-                <button
-                  type="button"
-                  class="secondary"
-                  data-testid="kt-mrp-replan-predecessor"
-                  onClick={() => {
-                    state.setTab('proposals');
-                    state.setRun(entry.predecessorRunId);
-                    state.open(null);
-                  }}
-                >
-                  查看旧批次建议
-                </button>
-                <button
-                  type="button"
-                  class="secondary"
-                  data-testid="kt-mrp-replan-successor"
-                  onClick={() => {
-                    state.setTab('proposals');
-                    state.setRun(entry.successorRunId);
-                    state.open(null);
-                  }}
-                >
-                  查看新批次建议
-                </button>
-              </span>
-            </article>
-          ))
-        : null}
-    </Section>
-  );
-};
-
 export const MrpProposalDrawer = ({ state }: Props) => {
   const [creatingPurchase, setCreatingPurchase] = useState(false);
   const [creatingProduction, setCreatingProduction] = useState(false);
@@ -413,15 +326,6 @@ export const MrpProposalDrawer = ({ state }: Props) => {
     (candidate) => idOf(candidate) === textOf(current.mrp_run_id),
   );
   const actions = decisionActions(state, current);
-  const runProposals = records(detail?.proposals);
-  const mayReplanThisRun =
-    state.mayReplan &&
-    run?.status === 'COMPUTED' &&
-    runProposals.length > 0 &&
-    runProposals.every(
-      (proposal) =>
-        rowText(ports.recordText, proposal, 'effectiveState', 'effectiveState') === 'PROPOSED',
-    );
   const canCreatePurchase =
     current.proposal_type === 'PURCHASE' &&
     status === 'RELEASED' &&
@@ -473,19 +377,6 @@ export const MrpProposalDrawer = ({ state }: Props) => {
                 }}
               >
                 建立采购订单
-              </button>
-            ) : null}
-            {mayReplanThisRun ? (
-              <button
-                type="button"
-                class="secondary"
-                data-testid="kt-mrp-replan-run"
-                disabled={state.loading || state.refreshing || state.detailLoading}
-                onClick={() => {
-                  state.openForm('replan', current);
-                }}
-              >
-                重编未承诺批次
               </button>
             ) : null}
             {current.proposal_type === 'PRODUCTION' &&
@@ -562,7 +453,6 @@ export const MrpProposalDrawer = ({ state }: Props) => {
       <LedgerSection current={current} label={label} />
       <ExecutionSection current={current} detail={detail} label={label} />
       <MrpPurchaseExecutionSection current={current} detail={detail} label={label} />
-      <ReplanHistory state={state} runId={textOf(current.mrp_run_id)} />
       {/* 建议决定之后按钮变化时，把键盘焦点带回抽屉。 */}
       <FocusAnchor token={`${status}|${String(actions.length)}`} />
     </DetailDrawer>

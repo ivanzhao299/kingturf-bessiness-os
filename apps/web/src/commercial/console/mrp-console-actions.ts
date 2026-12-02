@@ -190,10 +190,12 @@ function createMrpRefresh(
   loadProposals: () => Promise<void>,
   reloadDetail: () => Promise<void>,
 ) {
-  const settleRun = (switchToLatest: boolean): void => {
+  const settleRun = (switchToLatest: boolean, preferredRunId: string): void => {
     const runs = bundle.snapshot.value.runs;
     if (!runs || (!switchToLatest && runs.some((run) => idOf(run) === bundle.runId.value))) return;
-    const runId = latestRunId(bundle.snapshot.value);
+    const runId = runs.some((run) => idOf(run) === preferredRunId)
+      ? preferredRunId
+      : latestRunId(bundle.snapshot.value);
     if (runId === bundle.runId.value) return;
     bundle.proposals.value = [];
     bundle.runId.value = runId;
@@ -201,7 +203,7 @@ function createMrpRefresh(
   const allProposals = (): readonly MrpRow[] =>
     (bundle.snapshot.value.runs ?? []).flatMap((run) => records(run.proposals));
 
-  return async (switchToLatest = false): Promise<void> => {
+  return async (switchToLatest = false, preferredRunId = ''): Promise<void> => {
     if (bundle.refreshing.value || bundle.submitting.value) return;
     bundle.refreshing.value = true;
     bundle.refreshError.value = '';
@@ -210,7 +212,7 @@ function createMrpRefresh(
       try {
         bundle.snapshot.value = await ports.refresh();
         snapshotFresh = true;
-        settleRun(switchToLatest);
+        settleRun(switchToLatest, preferredRunId);
       } catch (error: unknown) {
         bundle.refreshError.value = failureMessage(error, '物料计划刷新失败');
       }
@@ -418,7 +420,7 @@ export function createMrpMutations(
   ports: MrpConsolePorts,
   bundle: MrpBundle,
   io: Readonly<{
-    sync: (switchToLatest?: boolean) => Promise<void>;
+    sync: (switchToLatest?: boolean, preferredRunId?: string) => Promise<void>;
     actionFailed: (error: unknown, fallback: string) => void;
   }>,
 ) {
@@ -468,6 +470,10 @@ export function createMrpMutations(
     if (form === 'replan') {
       bundle.selected.value = null;
       bundle.detail.value = null;
+      bundle.stateFilter.value = 'ALL';
+      bundle.overrideOnly.value = false;
+      bundle.search.value = '';
+      bundle.appliedQuery.value = '';
     }
     closeForm();
     const replanRun = receipt?.run;
@@ -479,7 +485,7 @@ export function createMrpMutations(
       form === 'replan' && replanRunNumber !== ''
         ? `已重新计算，生成新批次 ${replanRunNumber}`
         : notice;
-    await io.sync(switchToLatest);
+    await io.sync(switchToLatest, textOf(receipt?.successorRunId));
   };
 
   return {
@@ -520,11 +526,16 @@ export function createMrpMutations(
       askConfirm(bundle.confirm, request);
     },
     runReplan: (values: Readonly<Record<string, string>>): void => {
-      const runId = bundle.target.value ? textOf(bundle.target.value.mrp_run_id) : '';
+      const target = bundle.target.value;
+      const runId = target ? idOf(target) : '';
+      const runNumber = target
+        ? rowText(ports.recordText, target, 'runNumber', 'run_number', runId)
+        : '';
       const reason = values.reason?.trim() ?? '';
       if (
         !runId ||
         reason.length === 0 ||
+        bundle.submitting.value ||
         bundle.activeForm.value !== 'replan' ||
         bundle.confirm.value !== null
       )
@@ -535,14 +546,15 @@ export function createMrpMutations(
       }
       askConfirm(bundle.confirm, {
         title: '重新计算未承诺计划',
-        message: `旧批次 ${runId}：取消旧批次尚未审批的建议并保留历史；新批次须重新审批，并按当前输入重新计算。不会修改销售订单承诺或订单需求；采购单、工单及已处理建议不允许重编。原因：${reason}`,
+        message: `将取消批次 ${runNumber} 及其待审批建议，并保留历史。新批次基于当前计划输入计算，销售订单的数量、交期和商务条款保持原值。新建议需要重新审批。重编原因为「${reason}」。`,
         confirmLabel: '确认重新计算',
+        destructive: true,
         run: () =>
           void commit(
             'replan',
             `/api/v1/mrp-runs/${encodeURIComponent(runId)}/replans`,
             { reason },
-            `已重新计算计划批次 ${runId}`,
+            `已重新计算计划批次 ${runNumber}`,
             true,
             bundle.idempotencyKey.value,
           ),
