@@ -222,9 +222,15 @@ async function findDeliveredSource(
   }
 }
 
-async function openComplaints(page: JourneyRunContext['page']): Promise<void> {
-  await page.goto('/#/quality-inspection');
-  await page.getByTestId('kt-qi-tab-complaints').click();
+async function openQualityTab(
+  page: JourneyRunContext['page'],
+  tab: 'complaints' | 'capa',
+): Promise<void> {
+  if (new URL(page.url()).hash !== '#/quality-inspection') await page.goto('/#/quality-inspection');
+  const close = page.getByRole('button', { name: '关闭详情', exact: true });
+  if (await close.isVisible()) await close.click();
+  const button = page.getByTestId(`kt-qi-tab-${tab}`);
+  if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
 }
 
 async function searchComplaint(page: JourneyRunContext['page'], complaintNumber: string) {
@@ -261,8 +267,7 @@ async function submitVisibleForm(
 }
 
 async function openCapaWork(page: JourneyRunContext['page'], ncrNumber: string, ncrId: string) {
-  await page.goto('/#/quality-inspection');
-  await page.getByTestId('kt-qi-tab-capa').click();
+  await openQualityTab(page, 'capa');
   await page.getByTestId('kt-qi-capa-search').fill(ncrNumber);
   await page.getByTestId('kt-qi-capa-search-submit').click();
   const row = page.getByRole('row').filter({ hasText: ncrNumber });
@@ -332,7 +337,7 @@ export async function runT7ComplaintQualitySteps(
     const policyManager = await useRole('KT_QUALITY_MANAGER');
     expect(policyManager.employeeId).toBe(fixture.qualityManagerEmployeeId);
     const effectiveAt = await browserLocalDateTime(page, -60_000);
-    await openComplaints(page);
+    await openQualityTab(page, 'complaints');
     await page.getByRole('button', { name: '发布处理时限', exact: true }).click();
     await field(page, '策略编码').fill(`T7-SLA-${suffix}`);
     await field(page, '投诉等级').selectOption('MAJOR');
@@ -376,7 +381,7 @@ export async function runT7ComplaintQualitySteps(
 
     const registrar = await useRole('KT_COMPLAINT_REGISTRAR');
     expect(registrar.employeeId).toBe(fixture.complaintRegistrarEmployeeId);
-    await openComplaints(page);
+    await openQualityTab(page, 'complaints');
     await page.getByRole('button', { name: /登记投诉/ }).click();
     const customerSelect = field(page, '客户');
     await expect(customerSelect.locator(`option[value="${pendingQuote.customerId}"]`)).toHaveCount(
@@ -499,7 +504,7 @@ export async function runT7ComplaintQualitySteps(
 
     const coordinator = await useRole('KT_COMPLAINT_COORDINATOR');
     expect(coordinator.employeeId).toBe(fixture.complaintCoordinatorEmployeeId);
-    await openComplaints(page);
+    await openQualityTab(page, 'complaints');
     const reportedRow = await searchComplaint(page, complaintNumber);
     await reportedRow.getByLabel(`选择投诉 ${complaintNumber}`).check();
     await page.getByRole('button', { name: /批量分派/ }).click();
@@ -546,7 +551,7 @@ export async function runT7ComplaintQualitySteps(
 
     const followUpCoordinator = await useRole('KT_COMPLAINT_COORDINATOR');
     expect(followUpCoordinator.employeeId).toBe(fixture.complaintCoordinatorEmployeeId);
-    await openComplaints(page);
+    await openQualityTab(page, 'complaints');
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '开始调查', exact: true }).click();
     await field(page, '处理说明').fill('协调员确认已分派调查负责人并开始跟进。');
@@ -607,7 +612,7 @@ export async function runT7ComplaintQualitySteps(
 
     const investigatorSession = await useRole('KT_QUALITY_INVESTIGATOR');
     expect(investigatorSession.employeeId).toBe(fixture.qualityInvestigatorEmployeeId);
-    await openComplaints(page);
+    await openQualityTab(page, 'complaints');
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '开立不合格报告', exact: true }).click();
     await field(page, '不合格报告编号').fill(ncrNumber);
@@ -651,7 +656,7 @@ export async function runT7ComplaintQualitySteps(
     );
 
     await useRole('KT_QUALITY_INVESTIGATOR');
-    await openComplaints(page);
+    await openQualityTab(page, 'complaints');
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '确认临时遏制', exact: true }).click();
     await field(page, '处理说明').fill('同批次剩余库存已冻结并通知仓库。');
@@ -686,7 +691,7 @@ export async function runT7ComplaintQualitySteps(
     );
 
     const rootCauseInvestigator = await useRole('KT_QUALITY_INVESTIGATOR');
-    await openComplaints(page);
+    await openQualityTab(page, 'complaints');
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '确认根本原因', exact: true }).click();
     await field(page, '分析方法').selectOption('FIVE_WHY');
@@ -721,7 +726,7 @@ export async function runT7ComplaintQualitySteps(
     );
 
     const qualityManager = await useRole('KT_QUALITY_MANAGER');
-    await openComplaints(page);
+    await openQualityTab(page, 'complaints');
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '批准处置方案', exact: true }).click();
     await field(page, '处置方式').selectOption('REWORK');
@@ -987,7 +992,7 @@ export async function runT7ComplaintQualitySteps(
 
     const manager = await useRole('KT_QUALITY_MANAGER');
     expect(manager.employeeId).toBe(fixture.qualityManagerEmployeeId);
-    await openComplaints(page);
+    await openQualityTab(page, 'complaints');
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '关闭不合格报告', exact: true }).click();
     await field(page, '处理说明').fill('整改已归档，关闭不合格报告。');

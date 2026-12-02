@@ -762,7 +762,7 @@ async function createShipmentRequestViaUi(
   const { page } = journey;
   // verifyT3IsolationHandoff has already authenticated this page as the requester.
   await closeOpenDrawer(page);
-  await page.goto('/#/shipments');
+  if (new URL(page.url()).hash !== '#/shipments') await page.goto('/#/shipments');
   const sourceResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return (
