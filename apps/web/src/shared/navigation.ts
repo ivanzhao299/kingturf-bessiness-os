@@ -210,6 +210,20 @@ export function installAppNavigation(shell: HTMLElement): void {
       );
     return fallbackRoute;
   };
+  const closeMobileNavigation = () => {
+    shell.classList.remove('mobile-nav-open');
+    const toggle = shell.querySelector<HTMLButtonElement>('.mobile-nav-toggle');
+    toggle?.setAttribute('aria-expanded', 'false');
+    toggle?.setAttribute('aria-label', '打开业务导航');
+  };
+  const focusRouteHeading = (route: AppRoute) => {
+    const heading =
+      route === 'overview'
+        ? shell.querySelector<HTMLElement>('.topbar h1')
+        : shell.querySelector<HTMLElement>('[data-route-context] h1');
+    heading?.setAttribute('tabindex', '-1');
+    heading?.focus();
+  };
   const apply = (route: AppRoute) => {
     for (const item of Array.from(shell.querySelectorAll<HTMLElement>('[data-app-route]'))) {
       const active = item.dataset.appRoute === route;
@@ -257,6 +271,15 @@ export function installAppNavigation(shell: HTMLElement): void {
       { signal: events.signal },
     );
   }
+  shell.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== 'Escape' || !shell.classList.contains('mobile-nav-open')) return;
+      closeMobileNavigation();
+      shell.querySelector<HTMLButtonElement>('.mobile-nav-toggle')?.focus();
+    },
+    { signal: events.signal },
+  );
   const initial =
     typeof globalThis.location === 'undefined'
       ? 'overview'
@@ -287,7 +310,9 @@ export function installAppNavigation(shell: HTMLElement): void {
       const requested = appRouteFromHash(globalThis.location.hash);
       const allowed = allowedRoute(requested);
       if (allowed === undefined) return;
+      closeMobileNavigation();
       apply(allowed);
+      focusRouteHeading(allowed);
       if (allowed !== requested) setAppRoute(allowed);
     },
     { signal: events.signal },

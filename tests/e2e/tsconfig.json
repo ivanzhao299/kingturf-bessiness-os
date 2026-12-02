@@ -15,6 +15,8 @@
     "startup-delivery.spec.ts",
     "source-nested-authorization.spec.ts",
     "p1-demo.spec.ts",
+    "production-role-uat.spec.ts",
+    "shell-navigation.spec.ts",
     "governance-settings.spec.ts",
     "governance-people.spec.ts",
     "governance-reads.spec.ts",

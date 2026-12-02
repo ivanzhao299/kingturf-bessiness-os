@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openNavigation } from './mobile-navigation';
 import type { AppRoute } from '../../apps/web/src/shared/navigation';
 
 const login = process.env.KINGTURF_ADMIN_LOGIN ?? 'admin';
@@ -7,6 +8,7 @@ const password = process.env.KINGTURF_ADMIN_PASSWORD;
 async function openRoute(page: Page, route: AppRoute): Promise<void> {
   const parent = page.locator(`[data-nav-routes~="${route}"]`);
   await expect(parent).toBeAttached();
+  await openNavigation(page);
   if ((await parent.isVisible()) && (await parent.getAttribute('aria-expanded')) !== 'true')
     await parent.click();
   const menu = page.locator(`[data-app-route="${route}"]`);

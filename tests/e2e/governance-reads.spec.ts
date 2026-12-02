@@ -1,3 +1,4 @@
+import { openNavigation } from './mobile-navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
@@ -63,6 +64,7 @@ for (const width of [1440, 390]) {
       await login(page, width, role);
       const link = page.locator('button[data-app-route="governance/' + route + '"]').first();
       await expect(link).toHaveCount(1);
+      await openNavigation(page);
       const parent = page.locator('.nav-parent[data-nav-routes~="governance/' + route + '"]');
       if (!(await link.isVisible())) await parent.click();
       await link.click();

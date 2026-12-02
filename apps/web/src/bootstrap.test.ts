@@ -628,6 +628,10 @@ it('uses a smooth two-level sidebar with an icon-only collapse control', () => {
   const source = readBoundSource('./crm/shell-frame.ts', 'export function createShellSidebar');
   const styles = readFileSync(new URL('./style.css', import.meta.url), 'utf8');
   expect(source).toContain("const sidebarToggle = el('button', 'sidebar-toggle')");
+  expect(source).toContain("const toggle = el('button', 'mobile-nav-toggle', '菜单')");
+  expect(source).toContain("status.setAttribute('role', 'alert')");
+  expect(styles).toContain('.mobile.mobile-nav-open .sidebar nav');
+  expect(styles).toContain('.skip-link:focus');
   expect(source).toContain("parent.setAttribute('data-nav-routes'");
   expect(source).toContain("navGroup('客户与商机', 'sales'");
   expect(source).toContain("navGroup('合同与订单', 'contracts'");
@@ -641,7 +645,7 @@ it('uses a smooth two-level sidebar with an icon-only collapse control', () => {
   expect(styles).not.toMatch(/\.nav-children\s*\{[^}]*transition:[^}]*max-height/u);
   expect(styles).toMatch(/\.nav-group\.open > \.nav-children\s*\{[^}]*max-height:\s*none/u);
   expect(source).toContain("const utilityLeading = el('div', 'utility-leading')");
-  expect(source).toContain('utilityLeading.append(sidebarToggle, utilityContext)');
+  expect(source).toContain('utilityLeading.append(mobileNavToggle, sidebarToggle, utilityContext)');
   expect(styles).toContain('Jinhu-informed application chrome');
   expect(styles).toContain('grid-template-columns: 232px minmax(0, 1fr)');
   expect(styles).toContain('margin-left: calc(-1 * clamp(20px, 2.4vw, 40px))');
@@ -1817,6 +1821,8 @@ describe('web bootstrap', () => {
     const source = `${workspaceSource}\n${navigationSource}`;
     expect(source).toContain("utilityContext.setAttribute('data-utility-context', 'true')");
     expect(source).toContain('utilityContext.textContent = APP_ROUTE_LABELS[route]');
+    expect(source).toContain('focusRouteHeading(allowed)');
+    expect(source).toContain('closeMobileNavigation();');
   });
 
   it('exposes the procurement workspace for inventory operators', () => {
