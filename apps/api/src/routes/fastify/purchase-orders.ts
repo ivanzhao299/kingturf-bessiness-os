@@ -39,6 +39,7 @@ export type PurchaseOrderRepository = Pick<
   | 'createPurchaseOrder'
   | 'issuePurchaseOrder'
   | 'cancelPurchaseOrder'
+  | 'closeShortPurchaseOrderLine'
 >;
 
 // 行键为 pg to_jsonb 蛇形命名（legacy 同形态）；looseObject 透传 + .partial() 守恒口径。
@@ -282,6 +283,35 @@ export function registerPurchaseOrderRoutes(
         : repo.cancelPurchaseOrder(orderId, scopeContext, scope.correlationId),
     );
     void reply.code(200);
+    return mutation(result, scope.authorization, 'procurement:read');
+  });
+
+  // Close precisely the unreceived remainder of one issued PO line. The database rechecks
+  // the same quantity under the PO→line lock order used by goods receipt.
+  app.post('/api/v1/purchase-orders/:orderId/lines/:lineId/short-close', async (request, reply) => {
+    const repo = requireRepository();
+    const orderId = uuid((request.params as { orderId: string }).orderId, 'orderId');
+    const lineId = uuid((request.params as { lineId: string }).lineId, 'lineId');
+    const body = objectBody(request.body);
+    allow(body, ['reason']);
+    const grant = authorizeQuery(scope.authorization, 'procurement:manage', Object.keys(body));
+    const key = (request.headers as Record<string, string | undefined>)['idempotency-key'];
+    if (!key || key.length > 128)
+      throw new DomainError(
+        'invalid_request',
+        'Idempotency-Key is required and must be at most 128 characters',
+      );
+    const result = await repo.closeShortPurchaseOrderLine(
+      {
+        purchaseOrderId: orderId,
+        purchaseOrderLineId: lineId,
+        reason: string(body.reason, 'reason'),
+        idempotencyKey: key,
+      },
+      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+      scope.correlationId,
+    );
+    void reply.code(201);
     return mutation(result, scope.authorization, 'procurement:read');
   });
 }
