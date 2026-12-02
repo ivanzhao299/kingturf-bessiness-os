@@ -10,6 +10,7 @@ import {
 import type { Database, SqlClient } from '@kingturf/database';
 import type { DataScope, JsonObject } from '@kingturf/types';
 import { writeProductionNextVersionEvidence as evidence } from './audit-outbox.ts';
+import { guardRejection } from './pg-rejections.ts';
 import {
   PostgresProductionReadRepository,
   PRODUCTION_ORDER_PROJECTION,
@@ -42,6 +43,20 @@ const company = (context: Context) => {
   if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
     throw new DomainError('forbidden', 'Production execution requires company scope');
 };
+const TRANSITION_CONFLICTS = {
+  'production order event sequence must be contiguous':
+    'Production order changed before the transition was applied',
+  'draft production order can only be released or cancelled':
+    'Production order changed before the transition was applied',
+  'released production order can only start or cancel':
+    'Production order changed before the transition was applied',
+  'active production order can only complete or cancel':
+    'Production order changed before the transition was applied',
+  'completed production order can only close':
+    'Production order changed before the transition was applied',
+  'closed production order is immutable':
+    'Production order changed before the transition was applied',
+} as const;
 
 // U3-MFG-4：写路径（create/transition/transactMaterial/reportOperation/createOutput）
 // 与 legacy list——投影常量与 additive 只读方法（listProductionOrderPage/
@@ -221,6 +236,48 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
+      const tenantId = context.actor.companyId;
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        `production-order-transition:${tenantId}:${input.idempotencyKey}`,
+      ]);
+      const previous = (
+        await tx.query<{
+          id: string;
+          production_order_id: string;
+          state: string;
+          sequence: number;
+          reason: string;
+          evidence: JsonObject;
+          actor_id: string;
+          idempotency_key: string;
+        }>(
+          `SELECT id,production_order_id,state,sequence,reason,evidence,actor_id,idempotency_key
+           FROM production_order_events WHERE tenant_id=$1 AND idempotency_key=$2`,
+          [tenantId, input.idempotencyKey],
+        )
+      ).rows[0];
+      if (previous) {
+        if (
+          previous.production_order_id !== id ||
+          previous.state !== state ||
+          previous.reason !== input.reason ||
+          canonicalize(previous.evidence) !== canonicalize(input.evidence) ||
+          previous.actor_id !== context.actor.employeeId
+        )
+          throw new DomainError(
+            'conflict',
+            'Idempotency key is bound to another production transition',
+          );
+        return {
+          id,
+          state,
+          sequence: previous.sequence,
+          reason: previous.reason,
+          evidence: previous.evidence,
+          idempotencyKey: previous.idempotency_key,
+          receiptId: previous.id,
+        };
+      }
       const current = (
         await tx.query<{ sequence: number }>(
           `SELECT sequence FROM production_order_effective_states WHERE tenant_id=$1 AND production_order_id=$2`,
@@ -229,23 +286,30 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
       ).rows[0];
       if (!current) throw new DomainError('not_found', 'Production order not found');
       const payload = json({ id, state, sequence: current.sequence + 1, ...input });
-      const event = (
-        await tx.query<{ id: string }>(
-          `INSERT INTO production_order_events(tenant_id,production_order_id,sequence,state,reason,evidence,actor_id,correlation_id,idempotency_key,canonical_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-          [
-            context.actor.companyId,
-            id,
-            current.sequence + 1,
-            state,
-            input.reason,
-            input.evidence,
-            context.actor.employeeId,
-            correlationId,
-            input.idempotencyKey,
-            hash(payload),
-          ],
-        )
-      ).rows[0];
+      let event: { id: string } | undefined;
+      try {
+        event = (
+          await tx.query<{ id: string }>(
+            `INSERT INTO production_order_events(tenant_id,production_order_id,sequence,state,reason,evidence,actor_id,correlation_id,idempotency_key,canonical_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+            [
+              context.actor.companyId,
+              id,
+              current.sequence + 1,
+              state,
+              input.reason,
+              input.evidence,
+              context.actor.employeeId,
+              correlationId,
+              input.idempotencyKey,
+              hash(payload),
+            ],
+          )
+        ).rows[0];
+      } catch (error: unknown) {
+        const conflict = guardRejection(error, TRANSITION_CONFLICTS);
+        if (conflict !== null) throw new DomainError('conflict', conflict);
+        throw error;
+      }
       if (!event) throw new Error('Production order event insert failed');
       await evidence(
         tx,

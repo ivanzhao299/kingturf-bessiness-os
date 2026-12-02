@@ -129,6 +129,179 @@ describe.each([
       await admin.close();
     });
 
+    it('replays a committed production transition by tenant key without duplicating evidence', async () => {
+      const createOrder = async (orderNumber: string, sourceReference: string) =>
+        production.create(
+          {
+            orderNumber,
+            itemVersionId: finishedVersion,
+            routingVersionId: routingVersion,
+            plannedQuantity: '1',
+            plannedStartAt: '2026-08-16',
+            plannedDueAt: '2026-08-20',
+            sourceReference,
+          },
+          context,
+          randomUUID(),
+        );
+      const order = await createOrder(
+        `REPLAY-${outputQuantity}`,
+        `REPLAY-SOURCE-${outputQuantity}`,
+      );
+      const key = `REPLAY-TRANSITION-${outputQuantity}`;
+      const input = { reason: 'Ready', evidence: { reference: 'proof-1' }, idempotencyKey: key };
+      const [first, concurrent] = await Promise.all([
+        production.transition(order.id as string, 'RELEASED', input, context, randomUUID()),
+        production.transition(order.id as string, 'RELEASED', input, context, randomUUID()),
+      ]);
+      expect(concurrent).toEqual(first);
+      const retries = await Promise.all([
+        production.transition(order.id as string, 'RELEASED', input, context, randomUUID()),
+        production.transition(order.id as string, 'RELEASED', input, context, randomUUID()),
+      ]);
+      expect(retries).toEqual([first, first]);
+
+      const anotherOrder = await createOrder(
+        `REPLAY-OTHER-${outputQuantity}`,
+        `REPLAY-OTHER-SOURCE-${outputQuantity}`,
+      );
+      await expect(
+        production.transition(anotherOrder.id as string, 'RELEASED', input, context, randomUUID()),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      await expect(
+        production.transition(order.id as string, 'CANCELLED', input, context, randomUUID()),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      await expect(
+        production.transition(
+          order.id as string,
+          'RELEASED',
+          { ...input, reason: 'Different reason' },
+          context,
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      await expect(
+        production.transition(
+          order.id as string,
+          'RELEASED',
+          { ...input, evidence: { reference: 'proof-2' } },
+          context,
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ code: 'conflict' });
+      await expect(
+        production.transition(
+          order.id as string,
+          'RELEASED',
+          input,
+          { ...context, actor: { ...context.actor, employeeId: approver } },
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ code: 'conflict' });
+
+      const secondTenant = {
+        companyId: randomUUID(),
+        teamId: randomUUID(),
+        employeeId: randomUUID(),
+        itemId: randomUUID(),
+        itemVersionId: randomUUID(),
+        routingId: randomUUID(),
+        routingVersionId: randomUUID(),
+        routingOperationId: randomUUID(),
+      };
+      await db.query(
+        "INSERT INTO organizations(id,code,name,organization_type) VALUES($1,'PROD-2','Production 2','COMPANY')",
+        [secondTenant.companyId],
+      );
+      await db.query(
+        "INSERT INTO organizations(id,owner_organization_id,code,name,organization_type) VALUES($1,$2,'SHOP-2','Shop 2','TEAM')",
+        [secondTenant.teamId, secondTenant.companyId],
+      );
+      await db.query(
+        "INSERT INTO employees(id,company_id,organization_id,employee_number,display_name,normalized_email) VALUES($1,$2,$3,'E3','Other Tenant Operator','other@production.test')",
+        [secondTenant.employeeId, secondTenant.companyId, secondTenant.teamId],
+      );
+      await db.query(
+        "INSERT INTO manufacturing_items(id,tenant_id,sku,name,item_type,base_unit_code,created_by) VALUES($1,$2,'FG-2','Finished 2','FINISHED_GOOD','M2',$3)",
+        [secondTenant.itemId, secondTenant.companyId, secondTenant.employeeId],
+      );
+      await db.query(
+        "INSERT INTO manufacturing_item_versions(id,tenant_id,item_id,version,status,specification,effective_at,canonical_hash,published_at,created_by) VALUES($1,$2,$3,1,'PUBLISHED','{}',now(),repeat('c',64),now(),$4)",
+        [
+          secondTenant.itemVersionId,
+          secondTenant.companyId,
+          secondTenant.itemId,
+          secondTenant.employeeId,
+        ],
+      );
+      await db.query(
+        "INSERT INTO manufacturing_routings(id,tenant_id,code,name,product_item_id,created_by) VALUES($1,$2,'ROUTE-2','Routing 2',$3,$4)",
+        [
+          secondTenant.routingId,
+          secondTenant.companyId,
+          secondTenant.itemId,
+          secondTenant.employeeId,
+        ],
+      );
+      await db.query(
+        "INSERT INTO manufacturing_routing_versions(id,tenant_id,routing_id,version,product_item_version_id,status,effective_at,canonical_hash,published_at,created_by) VALUES($1,$2,$3,1,$4,'DRAFT',now(),repeat('d',64),NULL,$5)",
+        [
+          secondTenant.routingVersionId,
+          secondTenant.companyId,
+          secondTenant.routingId,
+          secondTenant.itemVersionId,
+          secondTenant.employeeId,
+        ],
+      );
+      await db.query(
+        "INSERT INTO manufacturing_routing_operations(id,tenant_id,routing_version_id,sequence,operation_code,name,work_center_code,setup_minutes,run_minutes_per_unit,instructions) VALUES($1,$2,$3,1,'CUT','Cut','WC-2',0,1,'{}')",
+        [secondTenant.routingOperationId, secondTenant.companyId, secondTenant.routingVersionId],
+      );
+      await db.query(
+        "UPDATE manufacturing_routing_versions SET status='PUBLISHED',published_at=now() WHERE tenant_id=$1 AND id=$2",
+        [secondTenant.companyId, secondTenant.routingVersionId],
+      );
+      const secondTenantContext = {
+        ...context,
+        actor: { companyId: secondTenant.companyId, employeeId: secondTenant.employeeId },
+      };
+      const secondTenantOrder = await production.create(
+        {
+          orderNumber: 'REPLAY-CROSS-TENANT',
+          itemVersionId: secondTenant.itemVersionId,
+          routingVersionId: secondTenant.routingVersionId,
+          plannedQuantity: '1',
+          plannedStartAt: '2026-08-16',
+          plannedDueAt: '2026-08-20',
+          sourceReference: 'REPLAY-CROSS-TENANT-SOURCE',
+        },
+        secondTenantContext,
+        randomUUID(),
+      );
+      const otherTenantReceipt = await production.transition(
+        secondTenantOrder.id as string,
+        'RELEASED',
+        input,
+        secondTenantContext,
+        randomUUID(),
+      );
+      expect(otherTenantReceipt.sequence).toBe(2);
+      expect(otherTenantReceipt.receiptId).not.toBe(first.receiptId);
+
+      const evidenceCounts = await db.query<{
+        audit_count: number;
+        outbox_count: number;
+        event_count: number;
+      }>(
+        `SELECT
+          (SELECT count(*)::int FROM audit_events WHERE target_type='production-order' AND target_id=$2 AND action='production-order.released') audit_count,
+          (SELECT count(*)::int FROM domain_event_outbox WHERE tenant_id=$1 AND aggregate_type='production-order' AND aggregate_id=$2 AND event_type='production-order.released') outbox_count,
+          (SELECT count(*)::int FROM production_order_events WHERE tenant_id=$1 AND production_order_id=$2 AND idempotency_key=$3) event_count`,
+        [company, order.id, key],
+      );
+      expect(evidenceCounts.rows).toEqual([{ audit_count: 1, outbox_count: 1, event_count: 1 }]);
+    });
+
     it('executes and freezes order, material, operation, roll, inventory, and state evidence', async () => {
       const order = await production.create(
         {
