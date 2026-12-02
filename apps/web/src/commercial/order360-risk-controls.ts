@@ -1,8 +1,17 @@
 import { el } from '../dom';
 import { openForm } from '../shared/forms';
-import type { FulfillmentViewContext } from './fulfillment-view-ports';
+import type { FinanceRiskViewContext } from './finance-risk-view-ports';
 
-export function createRiskPolicyButton(context: FulfillmentViewContext): HTMLElement {
+type RiskOption = Readonly<{ value: string; label: string }>;
+type RiskControlContext = Pick<FinanceRiskViewContext, 'workspace' | 'status' | 'permissions'> & {
+  controller: Pick<
+    FinanceRiskViewContext['controller'],
+    'load' | 'message' | 'submit' | 'employees'
+  >;
+  ports: Pick<FinanceRiskViewContext['ports'], 'recordText' | 'textValue'>;
+};
+
+export function createRiskPolicyButton(context: RiskControlContext): HTMLElement {
   const { workspace, status, controller } = context;
   const create = el('button', 'secondary', '＋ 新建风险政策');
   create.addEventListener('click', () => {
@@ -63,7 +72,7 @@ export function createRiskPolicyButton(context: FulfillmentViewContext): HTMLEle
 }
 
 export function createOrderRiskPolicyCard(
-  context: FulfillmentViewContext,
+  context: RiskControlContext,
   policy: Record<string, unknown>,
   riskPercent: (value: string) => string,
 ): HTMLElement {
@@ -158,72 +167,85 @@ export function createOrderRiskPolicyCard(
   return policyCard;
 }
 
+export function openRiskEvaluationForm(
+  context: RiskControlContext,
+  orders: readonly RiskOption[],
+  policies: readonly Record<string, unknown>[],
+  assignees: readonly RiskOption[],
+  afterSubmit?: () => Promise<void>,
+): void {
+  const { workspace, status, controller } = context;
+  const { recordText, textValue } = context.ports;
+  openForm(
+    workspace,
+    '运行订单风险评价',
+    '风险分数由订单利润、应收和信用事实推导。日期按 UTC 日终计算。',
+    [
+      { name: 'salesOrderId', label: '销售订单', type: 'select', required: true, options: orders },
+      {
+        name: 'policyVersionId',
+        label: '已发布政策',
+        type: 'select',
+        required: true,
+        options: policies
+          .filter((policy) => policy.status === 'PUBLISHED')
+          .map((policy) => ({
+            value: textValue(policy.id, ''),
+            label: `${recordText(policy, 'code', 'code')} 第 ${recordText(policy, 'version', 'version')} 版`,
+          })),
+      },
+      {
+        name: 'assigneeEmployeeId',
+        label: '责任人',
+        type: 'select',
+        required: true,
+        options: assignees,
+      },
+      { name: 'validUntil', label: '评价有效至', type: 'date', required: true },
+      { name: 'dueAt', label: '任务到期日', type: 'date', required: true },
+    ],
+    '计算风险',
+    async (values) => {
+      await controller.submit('/api/v1/risk-evaluations', {
+        salesOrderId: values.salesOrderId ?? '',
+        policyVersionId: values.policyVersionId ?? '',
+        assigneeEmployeeId: values.assigneeEmployeeId ?? '',
+        validUntil: new Date(`${values.validUntil ?? ''}T23:59:59.000Z`).toISOString(),
+        dueAt: new Date(`${values.dueAt ?? ''}T23:59:59.000Z`).toISOString(),
+      });
+      if (afterSubmit) await afterSubmit();
+      else {
+        await controller.load();
+        status.textContent = controller.message;
+      }
+    },
+  );
+}
+
 export function appendOrderRiskEvaluation(
-  context: FulfillmentViewContext,
+  context: RiskControlContext,
   riskOrders: readonly Record<string, unknown>[],
   riskPolicies: readonly Record<string, unknown>[],
   riskPolicyControls: HTMLElement,
 ): void {
-  const { workspace, status, controller, permissions } = context;
+  const { controller, permissions } = context;
   const { recordText, textValue } = context.ports;
-  if (permissions.has('risk:evaluate') && riskOrders.length && riskPolicies.length) {
-    const evaluate = el('button', 'primary', '运行订单风险评价');
-    evaluate.setAttribute('data-testid', 'kt-risk-evaluate');
-    evaluate.addEventListener('click', () => {
-      openForm(
-        workspace,
-        '运行订单风险评价',
-        '风险分数由订单利润、应收和信用事实推导。',
-        [
-          {
-            name: 'salesOrderId',
-            label: '销售订单',
-            type: 'select',
-            required: true,
-            options: riskOrders.map((order) => ({
-              value: textValue(order.id, ''),
-              label: recordText(order, 'orderNumber', 'order_number'),
-            })),
-          },
-          {
-            name: 'policyVersionId',
-            label: '已发布政策',
-            type: 'select',
-            required: true,
-            options: riskPolicies
-              .filter((policy) => policy.status === 'PUBLISHED')
-              .map((policy) => ({
-                value: textValue(policy.id, ''),
-                label: `${recordText(policy, 'code', 'code')} 第 ${recordText(policy, 'version', 'version')} 版`,
-              })),
-          },
-          {
-            name: 'assigneeEmployeeId',
-            label: '责任人',
-            type: 'select',
-            required: true,
-            options: controller.employees.map((employee) => ({
-              value: employee.id,
-              label: employee.displayName ?? employee.id,
-            })),
-          },
-          { name: 'validUntil', label: '评价有效至', type: 'date', required: true },
-          { name: 'dueAt', label: '任务到期日', type: 'date', required: true },
-        ],
-        '计算风险',
-        async (values) => {
-          await controller.submit('/api/v1/risk-evaluations', {
-            salesOrderId: values.salesOrderId ?? '',
-            policyVersionId: values.policyVersionId ?? '',
-            assigneeEmployeeId: values.assigneeEmployeeId ?? '',
-            validUntil: new Date(`${values.validUntil ?? ''}T23:59:59.000Z`).toISOString(),
-            dueAt: new Date(`${values.dueAt ?? ''}T23:59:59.000Z`).toISOString(),
-          });
-          await controller.load();
-          status.textContent = controller.message;
-        },
-      );
-    });
-    riskPolicyControls.append(evaluate);
-  }
+  if (!permissions.has('risk:evaluate') || !riskOrders.length || !riskPolicies.length) return;
+  const evaluate = el('button', 'primary', '运行订单风险评价');
+  evaluate.setAttribute('data-testid', 'kt-risk-evaluate');
+  evaluate.addEventListener('click', () => {
+    openRiskEvaluationForm(
+      context,
+      riskOrders.map((order) => ({
+        value: textValue(order.id, ''),
+        label: recordText(order, 'orderNumber', 'order_number'),
+      })),
+      riskPolicies,
+      controller.employees.map((employee) => ({
+        value: employee.id,
+        label: employee.displayName ?? employee.id,
+      })),
+    );
+  });
+  riskPolicyControls.append(evaluate);
 }

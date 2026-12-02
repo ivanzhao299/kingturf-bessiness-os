@@ -53,6 +53,7 @@ import { registerQualityRoutes } from './quality.ts';
 import { registerComplaintRoutes } from './complaints.ts';
 import { registerShipmentRoutes } from './shipments.ts';
 import { registerCommissionBeneficiaryOptionRoutes } from './commission-beneficiary-options.ts';
+import { registerRiskEvaluationOrderRoutes } from './risk-evaluation-orders.ts';
 import { ContactRateLimitStore } from '../../middleware/contact-rate-limit-store.ts';
 import {
   writeRateLimitForRoute,
@@ -70,6 +71,7 @@ export type FastifyRouteScope = Readonly<{
 // 不在清单内的请求直接返回 null 落回 legacy 轨。
 const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegExp])[] = [
   ['GET', /^\/api\/v1\/commission-beneficiary-options$/u],
+  ['GET', /^\/api\/v1\/risk-evaluation-order-options$/u],
   ['GET', /^\/api\/v1\/opportunities$/u],
   ['GET', /^\/api\/v1\/technical-solutions$/u],
   ['GET', /^\/api\/v1\/technical-solutions\/[0-9a-f-]+$/u],
@@ -339,6 +341,7 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
       registerComplaintRoutes(app, scope);
       registerShipmentRoutes(app, scope);
       registerCommissionBeneficiaryOptionRoutes(app, scope);
+      registerRiskEvaluationOrderRoutes(app, scope);
     });
   return app;
 };

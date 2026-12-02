@@ -15,6 +15,7 @@ export type FinanceRiskViewContext = Readonly<{
   rememberCommissionFocus?: ((focusId: string) => void) | undefined;
   controller: Pick<SalesViewController, 'customers' | 'views' | 'message' | 'submit' | 'load'> & {
     employees: readonly Employee[];
+    currentEmployeeId?: string | undefined;
     refreshViews?: ((paths: readonly string[]) => Promise<void>) | undefined;
     api?: Readonly<{ get?: (path: string) => Promise<Record<string, unknown>> }>;
   };
