@@ -140,6 +140,8 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
   if (permissions.has('commission:period-manage')) {
     const open = el('button', 'secondary', '＋ 开启佣金期间');
     open.setAttribute('data-testid', 'kt-commission-period-open');
+    open.setAttribute('aria-haspopup', 'dialog');
+    open.setAttribute('data-form-dialog-trigger', 'true');
     open.setAttribute('data-commission-focus-id', 'commission-period-open');
     open.addEventListener('click', () => {
       rememberCommissionFocus(context, 'commission-period-open');

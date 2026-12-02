@@ -39,6 +39,22 @@ async function openAuthenticatedWorkspace(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: '商机阶段看板' })).toBeVisible();
 }
 
+async function checkCommissionPeriodDialog(page: Page): Promise<void> {
+  const trigger = page.getByTestId('kt-commission-period-open');
+  await expect(trigger).toBeVisible();
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '开启佣金期间', exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.and(page.locator('dialog:modal'))).toHaveCount(1);
+  await expect(dialog.locator('[name="period"]')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.locator(':focus')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+}
+
 test('shows approved, rejected, and expired credit evidence', async ({ page }, testInfo) => {
   await openAuthenticatedWorkspace(page);
   await openRoute(page, 'credit-review');
@@ -118,6 +134,7 @@ test('keeps the P1 evidence usable on a mobile viewport', async ({ page }, testI
   await expect(page.getByTestId('kt-payment-page')).toBeVisible();
   await openRoute(page, 'commissions');
   await expect(page.locator('.commission-workbench')).toBeVisible();
+  await checkCommissionPeriodDialog(page);
   await openRoute(page, 'order-360');
   await expect(page.locator('.order-360-workbench')).toBeVisible();
   await openRoute(page, 'business-risks');
@@ -196,6 +213,7 @@ test('shows commission economics and the immutable control ledger', async ({ pag
   await expect(card.getByText(/3 · 已释放/)).toBeVisible();
   await expect(card.getByText(/4 · 已支付/)).toBeVisible();
   await expect(card.getByText(/5 · 已追回/)).toBeVisible();
+  await checkCommissionPeriodDialog(page);
   await testInfo.attach('commission-ledger-desktop', {
     body: await workbench.screenshot(),
     contentType: 'image/png',
@@ -238,21 +256,26 @@ test('shows server-calculated executive KPIs with source and responsibility dril
   await expect(dashboard).toBeVisible();
   await expect(dashboard.getByRole('heading', { name: '管理驾驶舱' })).toBeVisible();
   const metric = (name: string) => dashboard.getByTestId(`dashboard-metric-${name}`);
-  for (const [key, unit, value] of [
-    ['bookedRevenue', 'CNY', '950000'],
-    ['grossMargin', 'CNY', '229000'],
-    ['cashCollected', 'CNY', '950000'],
-    ['openReceivable', 'CNY', '0'],
-    ['activeRisks', 'cases', '0'],
+  for (const [key, hint, value] of [
+    ['bookedRevenue', 'CNY · 按订单创建日期', '950000'],
+    ['grossMargin', 'CNY · 按期间订单绑定的报价估算', '229000'],
+    ['cashCollected', 'CNY · 按核销分录入账日期', '950000'],
+    ['openReceivable', 'CNY · 当前未核销发票余额减未用贷项', '0'],
+    ['activeRisks', '项 · 按当前责任任务状态', '0'],
   ] as const) {
     await expect(metric(key).locator('.stat-card-value')).toHaveText(value);
-    await expect(metric(key).locator('.stat-card-hint')).toHaveText(unit);
+    await expect(metric(key).locator('.stat-card-hint')).toHaveText(hint);
   }
   await expect(
     dashboard.getByTestId('dashboard-source-bookedRevenue').getByText(/来源 sales_orders/u),
   ).toBeVisible();
   await expect(dashboard.getByText(/SO-KT-P1-DEMO/u)).toBeVisible();
-  await expect(dashboard.getByText(/高 \/ 45 分 · 已关闭/u)).toBeVisible();
+  const activeRisks = dashboard.getByRole('article', { name: '风险责任明细（当前活动）' });
+  await expect(activeRisks.getByText('暂无记录', { exact: true })).toBeVisible();
+  await expect(activeRisks.getByRole('link', { name: '进入来源工作台' })).toHaveAttribute(
+    'href',
+    '#/business-risks',
+  );
   await testInfo.attach('executive-dashboard-desktop', {
     body: await dashboard.screenshot(),
     contentType: 'image/png',

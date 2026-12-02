@@ -29,6 +29,24 @@ const LABELS: Readonly<Record<string, string>> = {
   commissionClawedBack: '期间已追回佣金',
 };
 
+const BASIS_LABELS: Readonly<Partial<Record<string, string>>> = {
+  'opportunities created in period × probability': '期间新建商机金额按成交概率加权',
+  'orders created in period': '按订单创建日期',
+  'period order pinned quote margin (estimate)': '按期间订单绑定的报价估算',
+  'allocation posting date': '按核销分录入账日期',
+  'current open invoice balance': '按当前未核销发票余额',
+  'current unapplied credit': '按当前未应用贷项余额',
+  'current invoice balance minus unapplied credit': '当前未核销发票余额减未用贷项',
+  'current overdue invoices only': '仅统计当前逾期发票',
+  'currently released orders created in period': '按创建日期统计当前已释放的订单',
+  'current responsibility-task state': '按当前责任任务状态',
+  'non-cancelled commission cases by attribution month; clawback does not erase original accrual':
+    '按归属月份汇总未取消计提，保留原计提与追回记录',
+  'commission payment ledger events by occurred_at': '按支付事件发生日期',
+  'commission clawback ledger events by occurred_at': '按追回事件发生日期',
+};
+const UNIT_LABELS: Readonly<Partial<Record<string, string>>> = { cases: '项', orders: '单' };
+
 const SOURCE_ROUTES: Readonly<Record<string, string>> = {
   weightedForecast: 'opportunities',
   bookedRevenue: 'sales-orders',
@@ -99,17 +117,22 @@ function renderDashboardBody(
   body.append(
     el('p', 'dashboard-period-note', '计提按佣金归属月份汇总；支付与追回按佣金台账事件日期汇总。'),
   );
-  const entries = Object.entries(metrics).map(([id, raw]) => ({ id, metric: recordValue(raw) }));
+  const entries = Object.entries(metrics).map(([id, raw]) => {
+    const metric = recordValue(raw);
+    const unit = recordText(metric, 'unit', 'unit');
+    const basis = recordText(metric, 'basis', 'basis');
+    return { id, metric, unit: UNIT_LABELS[unit] ?? unit, basis: BASIS_LABELS[basis] ?? basis };
+  });
   const grid = el('div', 'executive-metrics');
   render(
     h(SummaryCards, {
       label: '经营指标汇总',
       testId: 'dashboard-metric',
-      items: entries.map(({ id, metric }) => ({
+      items: entries.map(({ id, metric, unit, basis }) => ({
         id,
         label: LABELS[id] ?? id,
         value: recordText(metric, 'value', 'value', '—'),
-        hint: `${recordText(metric, 'unit', 'unit')} · ${recordText(metric, 'basis', 'basis')}`,
+        hint: `${unit} · ${basis}`,
       })),
     }),
     grid,
@@ -131,7 +154,9 @@ function renderDashboardBody(
     )
       continue;
     const list = el('article', 'dashboard-list');
+    list.setAttribute('aria-label', title);
     list.append(el('h3', '', title));
+    if (rows.length === 0) list.append(el('p', 'empty', '暂无记录'));
     for (const row of rows) {
       const text = drilldownText(key, row, filters, ports);
       list.append(el('p', '', text));
@@ -144,16 +169,12 @@ function renderDashboardBody(
   body.append(details);
   const sources = el('section', 'dashboard-sources');
   const definitions = el('dl');
-  for (const { id, metric } of entries) {
+  for (const { id, metric, basis } of entries) {
     const entry = el('div');
     entry.setAttribute('data-testid', `dashboard-source-${id}`);
     entry.append(
       el('dt', '', LABELS[id] ?? id),
-      el(
-        'dd',
-        '',
-        `${recordText(metric, 'basis', 'basis')} · 来源 ${recordText(metric, 'source', 'source')}`,
-      ),
+      el('dd', '', `${basis} · 来源 ${recordText(metric, 'source', 'source')}`),
     );
     const route = SOURCE_ROUTES[id];
     const capability = route ? SOURCE_PERMISSIONS[route] : undefined;
