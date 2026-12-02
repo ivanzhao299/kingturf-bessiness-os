@@ -121,12 +121,14 @@ def bind(args: argparse.Namespace) -> dict:
     if not recovery_report_path.is_file() or recovery_report_path.is_symlink():
         raise ValueError('compatible_recovery_report_missing')
     recovery_report = read_json(recovery_report_path)
+    legacy_sha = recovery_binding.get('legacy_business_sha')
     recovery_sha = recovery_binding.get('recovery_release_sha')
+    report_binding = {name: value for name, value in recovery_binding.items() if name != 'report_sha256'}
     if (recovery_approval.get('release_sha') != args.candidate_sha
             or recovery_approval.get('image_compatibility_mode') != 'compatible_recovery'
-            or recovery_binding.get('legacy_business_sha') != args.candidate_sha
+            or not isinstance(legacy_sha, str) or not SHA.fullmatch(legacy_sha)
             or not isinstance(recovery_sha, str) or not SHA.fullmatch(recovery_sha)
-            or recovery_sha == args.candidate_sha
+            or recovery_sha in (legacy_sha, args.candidate_sha)
             or not SHA.fullmatch(str(recovery_binding.get('recovery_main_sha', '')))
             or not DIGEST.fullmatch(str(recovery_binding.get('api_digest', '')))
             or not DIGEST.fullmatch(str(recovery_binding.get('web_digest', '')))
@@ -135,11 +137,11 @@ def bind(args: argparse.Namespace) -> dict:
             or recovery_descriptor.get('kind') != 'compatible_application_recovery_v1'
             or recovery_source.get('artifact_name') != 'compatible-recovery-material-' + recovery_sha
             or recovery_source.get('kind') != 'compatible_recovery_transport_source_v1'
-            or recovery_source.get('export_control_sha') != recovery_binding.get('recovery_main_sha')
+            or not SHA.fullmatch(str(recovery_source.get('export_control_sha', '')))
             or recovery_report.get('kind') != 'compatible_application_recovery_drill_v1'
             or recovery_report.get('isolated') is not True
-            or recovery_report.get('bindings', {}).get('recovery_release_sha') != recovery_sha
-            or recovery_report.get('bindings', {}).get('legacy_business_sha') != args.candidate_sha
+            or recovery_report.get('candidate_release_sha') != args.candidate_sha
+            or recovery_report.get('bindings') != report_binding
             or digest(recovery_report_path) != 'sha256:' + str(recovery_binding.get('report_sha256', ''))):
         raise ValueError('compatible_recovery_R_is_not_bound_to_candidate_B')
 
@@ -193,7 +195,9 @@ def bind(args: argparse.Namespace) -> dict:
         'apiImageId': args.api_image_id,
         'recovery': {
             'releaseSha': recovery_sha,
-            'controlSha': recovery_binding['recovery_main_sha'],
+            'legacyBusinessSha': legacy_sha,
+            'mainSha': recovery_binding['recovery_main_sha'],
+            'controlSha': recovery_source['export_control_sha'],
             'apiDigest': recovery_binding['api_digest'],
             'webDigest': recovery_binding['web_digest'],
             'reportSha256': recovery_binding['report_sha256'],

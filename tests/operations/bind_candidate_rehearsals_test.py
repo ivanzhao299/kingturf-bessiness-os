@@ -27,6 +27,7 @@ class CandidateRehearsalBindingTest(unittest.TestCase):
         recovery.mkdir()
         self.candidate = 'a' * 40
         self.control = 'b' * 40
+        self.legacy = '7' * 40
         self.prefix = 'c' * 40
         self.image_id = 'sha256:' + 'd' * 64
         self.args = argparse.Namespace(
@@ -114,40 +115,50 @@ class CandidateRehearsalBindingTest(unittest.TestCase):
         ]})
         recovery_sha = 'f' * 40
         recovery_main_sha = '9' * 40
-        recovery_report = {
-            'kind': 'compatible_application_recovery_drill_v1',
-            'isolated': True,
-            'bindings': {
-                'legacy_business_sha': self.candidate,
-                'recovery_release_sha': recovery_sha,
-            },
+        recovery_binding = {
+            'legacy_business_sha': self.legacy,
+            'recovery_release_sha': recovery_sha,
+            'recovery_main_sha': recovery_main_sha,
+            'api_digest': 'sha256:' + '3' * 64,
+            'web_digest': 'sha256:' + '4' * 64,
+            'target_manifest_sha256': '5' * 64,
+            'recovery_bundle_sha256': '6' * 64,
         }
-        report_bytes = (json.dumps(recovery_report) + '\n').encode()
-        (recovery / 'report.json').write_bytes(report_bytes)
-        self.write('recovery/migration-recovery-approval.json', {
+        self.recovery_approval = {
             'release_sha': self.candidate,
             'image_compatibility_mode': 'compatible_recovery',
-            'compatible_recovery': {
-                'legacy_business_sha': self.candidate,
-                'recovery_release_sha': recovery_sha,
-                'recovery_main_sha': recovery_main_sha,
-                'api_digest': 'sha256:' + '3' * 64,
-                'web_digest': 'sha256:' + '4' * 64,
-                'report_sha256': hashlib.sha256(report_bytes).hexdigest(),
-            },
-        })
+            'compatible_recovery': recovery_binding,
+        }
+        self.recovery_report = {
+            'kind': 'compatible_application_recovery_drill_v1',
+            'isolated': True,
+            'candidate_release_sha': self.candidate,
+            'bindings': recovery_binding,
+        }
+        self.write_recovery(self.recovery_approval, self.recovery_report)
         self.write('recovery/compatible_recovery.json', {
             'kind': 'compatible_application_recovery_v1', 'report_file': 'report.json',
         })
         self.write('recovery/transport-source.json', {
             'kind': 'compatible_recovery_transport_source_v1',
             'artifact_name': 'compatible-recovery-material-' + recovery_sha,
-            'export_control_sha': recovery_main_sha,
+            'export_control_sha': '8' * 40,
             'run_id': 987654,
         })
 
     def write(self, relative, value):
         (self.root / relative).write_text(json.dumps(value) + '\n')
+
+    def write_recovery(self, approval, report):
+        self.write('recovery/report.json', report)
+        report_bytes = (self.root / 'recovery/report.json').read_bytes()
+        self.write('recovery/migration-recovery-approval.json', {
+            **approval,
+            'compatible_recovery': {
+                **approval['compatible_recovery'],
+                'report_sha256': hashlib.sha256(report_bytes).hexdigest(),
+            },
+        })
 
     def test_binds_exact_candidate_control_run_oci_and_successful_isolated_evidence(self):
         report = binding.bind(self.args)
@@ -157,10 +168,36 @@ class CandidateRehearsalBindingTest(unittest.TestCase):
         self.assertEqual(report['workflowRunId'], '123456789')
         self.assertEqual(report['apiDigest'], self.args.api_digest)
         self.assertEqual(report['webDigest'], self.args.web_digest)
+        self.assertEqual(report['recovery']['legacyBusinessSha'], self.legacy)
         self.assertEqual(report['recovery']['releaseSha'], 'f' * 40)
+        self.assertEqual(report['recovery']['controlSha'], '8' * 40)
+        self.assertEqual(report['recovery']['mainSha'], '9' * 40)
         self.assertEqual(report['migrationPrefix']['candidateMigrationCount'], 96)
         self.assertTrue(report['runtime']['databaseDownAlertedAndRecovered'])
         self.assertGreater(len(report['evidenceSha256']), 1)
+
+    def test_rejects_wrong_candidate_or_legacy_in_otherwise_bound_reports(self):
+        correct = self.recovery_approval['compatible_recovery']
+        for name, approval_overrides, report_overrides in (
+            ('approval names another B', {'release_sha': 'e' * 40}, {}),
+            ('successful drill names another B', {}, {'candidate_release_sha': 'e' * 40}),
+            ('successful drill used a different L', {}, {
+                'bindings': {**correct, 'legacy_business_sha': 'e' * 40},
+            }),
+            ('L is not a commit SHA', {
+                'compatible_recovery': {**correct, 'legacy_business_sha': 'main'},
+            }, {'bindings': {**correct, 'legacy_business_sha': 'main'}}),
+            ('L is the recovery application', {
+                'compatible_recovery': {**correct, 'legacy_business_sha': 'f' * 40},
+            }, {'bindings': {**correct, 'legacy_business_sha': 'f' * 40}}),
+        ):
+            with self.subTest(name=name):
+                self.write_recovery(
+                    {**self.recovery_approval, **approval_overrides},
+                    {**self.recovery_report, **report_overrides},
+                )
+                with self.assertRaisesRegex(ValueError, 'compatible_recovery_R_is_not_bound_to_candidate_B'):
+                    binding.bind(self.args)
 
     def test_rejects_wrong_candidate_prefix_image_and_failed_recovery(self):
         cases = (
