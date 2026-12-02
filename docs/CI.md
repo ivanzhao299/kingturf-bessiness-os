@@ -10,7 +10,7 @@
 
 新测试按“真实岗位操作 → API 命令 → PostgreSQL 凭证/台账 → 下游岗位回读”取证。旧用例保留仍适用的不变量，功能替换时登记等价风险和新证据。分批启用依据、独立预期与生产放行口径见[分阶段实施方案](tasks/all-modules-mvp-implementation-2026-12-02.md#ci-实施与发布放行)。实现和运行进度见[实施与验收记录](evidence/all-modules-mvp-delivery-2026-12-02.md)、[旅程清单](../scripts/mvp-journey/manifest.json)、[质量工作流](../.github/workflows/ci.yml)和[发布工作流](../.github/workflows/release.yml)。
 
-GitHub 合并保护须由仓库管理员将 `quality` 和 `Required merged-tree quality and journey summary` 设为 main 必需检查，并在 PR 的测试合并提交上核对两个上下文。2026-12-02 检查时，仓库返回的 main 有效 rules 列表为空，当前账号只有推送权限。草稿 PR 的红灯应先修复再合并。
+GitHub 合并保护须由仓库管理员将 `quality` 和 `Required merged-tree quality and journey summary` 设为 main 必需检查，并在 PR 的测试合并提交上核对两个上下文。2026-12-02 实查 main 的有效规则列表为空，`production` 环境的保护规则列表也为空。当前账号的仓库权限为 `WRITE`。仓库管理员需启用上述必需检查并为生产环境设置审核人，发布时应从实际工作流核验审核结果。
 
 历史记录：2026-11-19（A-F1）当时发布入口为 `recover-application-images.yml`（仅已FULLY_MATCHED的**74**-schema应用发布；迁移计数已于Wave2对齐74）；原 `deploy-production.yml` 文件已于 A-F1 删除（其封闭首步骤的历史描述见 git 历史），以下原部署盘点是历史。新入口保留精确候选与固定控制SHA、完整ci:local、production审批/并发锁；新增批准OCI字节传输、真实API/Web启动、只读schema全等、联合恢复演练及运行身份校验。见[当前生产契约](deployment/PRODUCTION_PARK_HOST.md)。源码CI和模拟传输不代替真实跨daemon及生产验收。
 

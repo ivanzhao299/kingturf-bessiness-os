@@ -47,6 +47,7 @@ export function appendOpportunityConsole(
   permissions: ReadonlySet<string>,
   salesViewPorts: SalesViewPorts,
 ): void {
+  const loadPage = controller.loadOpportunityPage?.bind(controller);
   const ports: OpportunityListPorts = {
     permissions,
     initialOpportunities: controller.opportunities,
@@ -59,9 +60,7 @@ export function appendOpportunityConsole(
     ...(controller.opportunitySummary === undefined
       ? {}
       : { initialSummary: controller.opportunitySummary }),
-    ...(controller.loadOpportunityPage === undefined
-      ? {}
-      : { loadPage: (query, cursor) => controller.loadOpportunityPage(query, cursor) }),
+    ...(loadPage === undefined ? {} : { loadPage }),
     customers: controller.customers,
     today: new Date().toISOString().slice(0, 10),
     displayMoney: salesViewPorts.displayMoney,
