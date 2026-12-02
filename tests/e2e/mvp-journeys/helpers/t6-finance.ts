@@ -1308,6 +1308,16 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         ),
         assertion('commission_order_created_month', current, order.created_month),
         assertion(
+          'commission_case_links_order_policy_and_beneficiary',
+          1,
+          (
+            await db.query<{ count: number }>(
+              `SELECT count(*)::int count FROM commission_cases WHERE tenant_id=$1 AND id=$2 AND sales_order_id=$3 AND policy_version_id=$4 AND beneficiary_employee_id=$5`,
+              [fixture.companyId, commissionId, order.id, policyId, beneficiary],
+            )
+          ).rows[0]!.count,
+        ),
+        assertion(
           'commission_accounting_period_matches_current_month',
           current,
           (
@@ -1396,6 +1406,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
     );
     expect(invoice50.response.status()).toBe(201);
+    const item50 = uuid(invoice50.body.id, '50 percent open item');
     const doc50 = uuid(invoice50.body.arDocumentId, '50 percent invoice');
     await logout(page);
     await signInAsRole(page, 'KT_CASHIER');
@@ -1453,6 +1464,20 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
               [fixture.companyId, order.total, order.id],
             )
           ).rows[0]!.bps,
+        ),
+        assertion(
+          'top_up_reconciliation_applies_to_exact_invoice',
+          topup.toFixed(6),
+          (
+            await db.query<{ amount: string }>(
+              `SELECT coalesce(sum(a.amount),0)::text amount
+                 FROM allocation_entries a
+                 JOIN ar_open_items oi ON oi.tenant_id=a.tenant_id AND oi.id=a.ar_open_item_id
+                WHERE a.tenant_id=$1 AND a.reconciliation_run_id=$2 AND a.bank_payment_id=$3
+                  AND oi.id=$4 AND oi.ar_document_id=$5 AND a.currency=$6`,
+              [fixture.companyId, rr50Id, pay50Id, item50, doc50, order.currency],
+            )
+          ).rows[0]!.amount,
         ),
         assertion(
           'commission_beneficiary_unchanged',

@@ -731,6 +731,7 @@
               "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
               "requiredAssertionNames": [
                 "commission_case_frozen_below_threshold",
+                "commission_case_links_order_policy_and_beneficiary",
                 "commission_accounting_period_matches_current_month",
                 "collection_threshold_bps"
               ]
@@ -752,6 +753,7 @@
               "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
               "requiredAssertionNames": [
                 "threshold_50_percent_exact",
+                "top_up_reconciliation_applies_to_exact_invoice",
                 "commission_beneficiary_unchanged"
               ]
             },
@@ -3895,6 +3897,7 @@
               "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
               "requiredAssertionNames": [
                 "commission_case_frozen_below_threshold",
+                "commission_case_links_order_policy_and_beneficiary",
                 "commission_accounting_period_matches_current_month",
                 "collection_threshold_bps"
               ]
@@ -3916,6 +3919,7 @@
               "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
               "requiredAssertionNames": [
                 "threshold_50_percent_exact",
+                "top_up_reconciliation_applies_to_exact_invoice",
                 "commission_beneficiary_unchanged"
               ]
             },
@@ -4746,6 +4750,7 @@
               "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
               "requiredAssertionNames": [
                 "commission_case_frozen_below_threshold",
+                "commission_case_links_order_policy_and_beneficiary",
                 "commission_accounting_period_matches_current_month",
                 "collection_threshold_bps"
               ]
@@ -4767,6 +4772,7 @@
               "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
               "requiredAssertionNames": [
                 "threshold_50_percent_exact",
+                "top_up_reconciliation_applies_to_exact_invoice",
                 "commission_beneficiary_unchanged"
               ]
             },
