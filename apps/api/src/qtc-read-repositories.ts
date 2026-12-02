@@ -113,8 +113,9 @@ export class PostgresQuoteToCashReadRepository {
         'document_number',
       );
       const customerNameVisible = canReadFinField(read.fields, 'customerName', 'customer_name');
+      const predicate = add([documentNumberVisible, customerNameVisible]);
       clauses.push(
-        `((${add(documentNumberVisible)}::boolean AND d.document_number ILIKE ${parameter}) OR (${add(customerNameVisible)}::boolean AND c.name ILIKE ${parameter}))`,
+        `(((${predicate}::boolean[])[1] AND d.document_number ILIKE ${parameter}) OR ((${predicate}::boolean[])[2] AND c.name ILIKE ${parameter}))`,
       );
     }
     if (filter.from) clauses.push(`b.due_at>=${add(filter.from)}::timestamptz`);
