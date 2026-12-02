@@ -14,6 +14,8 @@ type ValidatedDashboard = Readonly<{
   get: Get;
   input: Input;
   scopeContext: ScopeContext;
+  visibleMetrics: ReadonlySet<string>;
+  visibleDrilldowns: ReadonlySet<string>;
 }>;
 type Context = Readonly<{
   repository: () => Repository;
@@ -24,6 +26,35 @@ type Context = Readonly<{
     currency: (value: unknown) => string;
   }>;
 }>;
+
+const metricSources = {
+  weightedForecast: ['opportunity:read', ['value', 'probabilityBasisPoints']],
+  bookedRevenue: ['sales-order:read', ['total']],
+  grossMargin: ['quote:read', ['margin']],
+  cashCollected: ['reconciliation:read', ['amount']],
+  invoiceOutstanding: ['ar:read', ['remainingAmount', 'documentType']],
+  unappliedCredit: ['ar:read', ['remainingAmount', 'documentType']],
+  openReceivable: ['ar:read', ['remainingAmount', 'documentType']],
+  overdueReceivable: ['ar:read', ['remainingAmount', 'documentType', 'dueAt']],
+  releasedOrders: ['sales-order:read', ['id']],
+  activeRisks: ['risk:read', ['state']],
+  criticalRisks: ['risk:read', ['state', 'severity']],
+  commissionAccrued: ['commission:read', ['commissionAmount']],
+  commissionPaid: ['commission:read', ['amount']],
+  commissionClawedBack: ['commission:read', ['amount']],
+} as const satisfies Record<string, readonly [PermissionKey, readonly string[]]>;
+
+const sourceVisible = (
+  authorization: AuthorizationContext,
+  capability: PermissionKey,
+  fields: readonly string[],
+): boolean => {
+  const grant = authorization.permissions.get(capability);
+  return (
+    grant !== undefined &&
+    (grant.fields === null || fields.every((field) => grant.fields?.includes(field)))
+  );
+};
 
 export function executiveDashboardRoutes(context: Context): readonly RouteDefinition[] {
   return [
@@ -43,12 +74,53 @@ export function executiveDashboardRoutes(context: Context): readonly RouteDefini
           to,
           currency: context.parsers.currency(request.query?.currency),
         };
+        const sources: Record<
+          string,
+          { scopes: ScopeContext['scopes']; anchors: ScopeContext['anchors'] }
+        > = {};
+        for (const [capability, required] of Object.values(metricSources)) {
+          if (!sourceVisible(context.authorization, capability, required) || sources[capability])
+            continue;
+          const source = context.authorizeQuery(context.authorization, capability);
+          sources[capability] = { scopes: source.scopes, anchors: source.anchors };
+        }
         const scopeContext: ScopeContext = {
           actor: context.authorization.actor,
           scopes: grant.scopes,
           anchors: grant.anchors,
+          sources,
         };
-        return { repository, get, input, scopeContext };
+        const visibleMetrics = new Set(
+          Object.entries(metricSources)
+            .filter(([, [capability, fields]]) =>
+              sourceVisible(context.authorization, capability, fields),
+            )
+            .map(([key]) => key),
+        );
+        const visibleDrilldowns = new Set<string>();
+        if (
+          sourceVisible(context.authorization, 'sales-order:read', ['id', 'orderNumber', 'total'])
+        )
+          visibleDrilldowns.add('orders');
+        if (
+          sourceVisible(context.authorization, 'ar:read', [
+            'remainingAmount',
+            'documentType',
+            'dueAt',
+            'documentNumber',
+          ])
+        )
+          visibleDrilldowns.add('overdue');
+        if (
+          sourceVisible(context.authorization, 'risk:read', [
+            'state',
+            'severity',
+            'score',
+            'salesOrderId',
+          ])
+        )
+          visibleDrilldowns.add('risks');
+        return { repository, get, input, scopeContext, visibleMetrics, visibleDrilldowns };
       },
       handler: async (_request, _match, validated) => {
         const result: Aggregate = await validated.get.call(
@@ -58,21 +130,9 @@ export function executiveDashboardRoutes(context: Context): readonly RouteDefini
         );
         const aggregate = result as Record<string, unknown>;
         const metrics = aggregate.metrics as Record<string, unknown>;
-        const metricCapabilities = {
-          weightedForecast: 'opportunity:read',
-          bookedRevenue: 'sales-order:read',
-          grossMargin: 'quote:read',
-          cashCollected: 'reconciliation:read',
-          openReceivable: 'ar:read',
-          overdueReceivable: 'ar:read',
-          releasedOrders: 'sales-order:read',
-          activeRisks: 'risk:read',
-          criticalRisks: 'risk:read',
-          commissionAccrued: 'commission:read',
-        } as const satisfies Record<string, PermissionKey>;
         const visibleMetrics = Object.fromEntries(
-          Object.entries(metricCapabilities)
-            .filter(([, capability]) => context.authorization.permissions.has(capability))
+          Object.entries(metricSources)
+            .filter(([key]) => validated.visibleMetrics.has(key))
             .map(([key]) => [key, metrics[key]]),
         );
         const drilldowns = aggregate.drilldowns as Record<string, unknown>;
@@ -83,15 +143,11 @@ export function executiveDashboardRoutes(context: Context): readonly RouteDefini
             refreshedAt: aggregate.refreshedAt,
             metrics: visibleMetrics,
             drilldowns: {
-              ...(context.authorization.permissions.has('sales-order:read')
-                ? { orders: drilldowns.orders }
-                : {}),
-              ...(context.authorization.permissions.has('ar:read')
+              ...(validated.visibleDrilldowns.has('orders') ? { orders: drilldowns.orders } : {}),
+              ...(validated.visibleDrilldowns.has('overdue')
                 ? { overdue: drilldowns.overdue }
                 : {}),
-              ...(context.authorization.permissions.has('risk:read')
-                ? { risks: drilldowns.risks }
-                : {}),
+              ...(validated.visibleDrilldowns.has('risks') ? { risks: drilldowns.risks } : {}),
             },
           },
         };

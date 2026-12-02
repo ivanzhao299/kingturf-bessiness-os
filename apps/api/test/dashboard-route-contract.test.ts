@@ -19,12 +19,16 @@ const mappings = [
   ['bookedRevenue', 'sales-order:read'],
   ['grossMargin', 'quote:read'],
   ['cashCollected', 'reconciliation:read'],
+  ['invoiceOutstanding', 'ar:read'],
+  ['unappliedCredit', 'ar:read'],
   ['openReceivable', 'ar:read'],
   ['overdueReceivable', 'ar:read'],
   ['releasedOrders', 'sales-order:read'],
   ['activeRisks', 'risk:read'],
   ['criticalRisks', 'risk:read'],
   ['commissionAccrued', 'commission:read'],
+  ['commissionPaid', 'commission:read'],
+  ['commissionClawedBack', 'commission:read'],
 ] as const satisfies readonly (readonly [string, PermissionKey])[];
 const sources = [
   'opportunity:read',
@@ -80,7 +84,8 @@ function fixture(
       { scopes, fields: options.fields === undefined ? null : options.fields },
     ],
   ]);
-  for (const cap of options.sources ?? []) permissions.set(cap, { scopes: [], fields: [] });
+  for (const cap of options.sources ?? [])
+    permissions.set(cap, { scopes: ['COMPANY'], fields: null });
   if (options.denied) permissions.delete('executive-dashboard:read');
   const context: AuthorizationContext = {
     actor,
@@ -144,68 +149,59 @@ function deferred<T>() {
   };
 }
 
-describe('f7f71f2 dashboard existing source-permission contract', () => {
+describe('dashboard source permission, field and scope contract', () => {
   for (let mask = 0; mask < 128; mask += 1) {
-    it(
-      'source presence mask ' + String(mask) + ' uses has only, not scopes or fields',
-      async () => {
-        const selected = sources.filter((_cap, index) => (mask & (1 << index)) !== 0);
-        const f = fixture({ sources: selected, fields: [] });
-        const permissionGet = vi.spyOn(f.permissions, 'get');
-        const response = await f.dispatch();
-        expect(response.statusCode).toBe(200);
-        const body = record(response.body);
-        expect(Object.keys(body)).toEqual(['filters', 'refreshedAt', 'metrics', 'drilldowns']);
-        expect(body.filters).toBe(f.returned.filters);
-        expect(body.refreshedAt).toBe(f.returned.refreshedAt);
-        const metrics = record(body.metrics),
-          drilldowns = record(body.drilldowns);
-        expect(Object.keys(metrics)).toEqual(
-          mappings.filter(([, cap]) => selected.includes(cap)).map(([key]) => key),
-        );
-        expect(Object.keys(drilldowns)).toEqual(
-          drills.filter(([, cap]) => selected.includes(cap)).map(([key]) => key),
-        );
-        for (const [key, cap] of mappings)
-          if (selected.includes(cap)) expect(metrics[key]).toBe(f.returned.metrics[key]);
-        for (const [key, cap] of drills)
-          if (selected.includes(cap)) expect(drilldowns[key]).toBe(f.returned.drilldowns[key]);
-        expect(body.metrics).not.toBe(f.returned.metrics);
-        expect(body.drilldowns).not.toBe(f.returned.drilldowns);
-        expect(permissionGet.mock.calls.map(([cap]) => cap)).toEqual([
-          'executive-dashboard:read',
-          'executive-dashboard:read',
-        ]);
-        expect(f.get).toHaveBeenCalledExactlyOnceWith(validQuery, {
-          actor,
-          scopes: f.scopes,
-          anchors: f.anchors,
-        });
-        expect(f.get.mock.contexts[0]).toBe(f.repository);
-      },
-    );
+    it('source presence mask ' + String(mask) + ' returns only authorized metrics', async () => {
+      const selected = sources.filter((_cap, index) => (mask & (1 << index)) !== 0);
+      const f = fixture({ sources: selected, fields: [] });
+      const response = await f.dispatch();
+      expect(response.statusCode).toBe(200);
+      const body = record(response.body);
+      expect(Object.keys(body)).toEqual(['filters', 'refreshedAt', 'metrics', 'drilldowns']);
+      expect(body.filters).toBe(f.returned.filters);
+      expect(body.refreshedAt).toBe(f.returned.refreshedAt);
+      const metrics = record(body.metrics),
+        drilldowns = record(body.drilldowns);
+      expect(Object.keys(metrics)).toEqual(
+        mappings.filter(([, cap]) => selected.includes(cap)).map(([key]) => key),
+      );
+      expect(Object.keys(drilldowns)).toEqual(
+        drills.filter(([, cap]) => selected.includes(cap)).map(([key]) => key),
+      );
+      for (const [key, cap] of mappings)
+        if (selected.includes(cap)) expect(metrics[key]).toBe(f.returned.metrics[key]);
+      for (const [key, cap] of drills)
+        if (selected.includes(cap)) expect(drilldowns[key]).toBe(f.returned.drilldowns[key]);
+      expect(body.metrics).not.toBe(f.returned.metrics);
+      expect(body.drilldowns).not.toBe(f.returned.drilldowns);
+      expect(f.get).toHaveBeenCalledExactlyOnceWith(validQuery, {
+        actor,
+        scopes: f.scopes,
+        anchors: f.anchors,
+        sources: Object.fromEntries(
+          selected.map((capability) => [capability, { scopes: ['COMPANY'], anchors: [] }]),
+        ),
+      });
+      expect(f.get.mock.contexts[0]).toBe(f.repository);
+    });
   }
 
-  it('source grant fields/scopes are never read; has(undefined grant) still exposes its source', async () => {
-    const f = fixture();
-    for (const cap of sources) {
-      const grant = {} as Grant;
-      property(grant, 'scopes', () => {
-        throw new Error('source scopes must not be read');
-      });
-      property(grant, 'fields', () => {
-        throw new Error('source fields must not be read');
-      });
-      f.permissions.set(cap, grant);
-    }
-    f.permissions.set('commission:read', undefined as unknown as Grant);
-    expect((await f.dispatch()).statusCode).toBe(200);
+  it('hides fields excluded by a source grant and forwards its data scope', async () => {
+    const f = fixture({ sources: ['sales-order:read', 'ar:read'] });
+    f.permissions.set('sales-order:read', { scopes: ['SELF'], fields: ['total'] });
+    f.permissions.set('ar:read', { scopes: ['COMPANY'], fields: [] });
+    const body = record((await f.dispatch()).body);
+    expect(Object.keys(record(body.metrics))).toEqual(['bookedRevenue']);
+    expect(body.drilldowns).toEqual({});
+    expect(f.get.mock.calls[0]?.[1].sources).toEqual({
+      'sales-order:read': { scopes: ['SELF'], anchors: [] },
+    });
   });
   it.each([null, [], ['not-a-dashboard-field']] as const)(
     'dashboard fields %j do not trim its output',
     async (fields) => {
       const f = fixture({ fields, sources });
-      expect(Object.keys(record(record((await f.dispatch()).body).metrics))).toHaveLength(10);
+      expect(Object.keys(record(record((await f.dispatch()).body).metrics))).toHaveLength(14);
     },
   );
   it.each(['SELF', 'TEAM', 'DEPARTMENT', 'REGION', 'COMPANY', 'GROUP'] as const)(
@@ -223,7 +219,12 @@ describe('f7f71f2 dashboard existing source-permission contract', () => {
     await f.dispatch();
     const first = f.get.mock.calls[0]?.[1],
       second = f.get.mock.calls[1]?.[1];
-    expect(first).toEqual({ actor, scopes: f.scopes, anchors: f.anchors });
+    expect(first).toEqual({
+      actor,
+      scopes: f.scopes,
+      anchors: f.anchors,
+      sources: {},
+    });
     expect(first?.actor).toBe(actor);
     expect(first?.anchors).toBe(f.anchors);
     expect(first).not.toBe(second);
@@ -600,7 +601,7 @@ describe('dashboard old short-circuit guard and input/capture contract', () => {
 });
 
 describe('dashboard late aggregate, getters and errors remain unvalidated old behavior', () => {
-  it('all ten has decisions precede selected metric reads, then outer drilldowns/filters/refreshedAt and three drill decisions', async () => {
+  it('uses the validated source snapshot before reading aggregate values', async () => {
     const f = fixture({ sources }),
       events: string[] = [];
     const metrics = f.returned.metrics,
@@ -644,20 +645,16 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
     expect((await f.dispatch()).statusCode).toBe(200);
     expect(events).toEqual([
       'metrics',
-      ...mappings.map(([, cap]) => 'has:' + cap),
       ...mappings.map(([key]) => 'metric:' + key),
       'drilldowns',
       'filters',
       'refreshedAt',
-      'has:sales-order:read',
       'drill:orders',
-      'has:ar:read',
       'drill:overdue',
-      'has:risk:read',
       'drill:risks',
     ]);
   });
-  it('all filtering completes before metric getters change the Map; later drill decisions see those changes', async () => {
+  it('metric getters cannot add new source drilldowns after authorization', async () => {
     const f = fixture({ sources: ['opportunity:read', 'sales-order:read'] });
     const weighted = f.returned.metrics.weightedForecast;
     property(f.returned.metrics, 'weightedForecast', () => {
@@ -672,9 +669,9 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
       'bookedRevenue',
       'releasedOrders',
     ]);
-    expect(body.drilldowns).toEqual({ risks: f.returned.drilldowns.risks });
+    expect(body.drilldowns).toEqual({ orders: f.returned.drilldowns.orders });
   });
-  it('duplicated source capabilities are tested independently in metric-key order, not snapshotted per capability', async () => {
+  it('snapshots a source grant for all metrics using that grant', async () => {
     const f = fixture({ sources: ['sales-order:read'] }),
       has = f.permissions.has.bind(f.permissions);
     vi.spyOn(f.permissions, 'has').mockImplementation((cap) => {
@@ -683,10 +680,10 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
       return result;
     });
     const body = record((await f.dispatch()).body);
-    expect(Object.keys(record(body.metrics))).toEqual(['bookedRevenue']);
-    expect(body.drilldowns).toEqual({});
+    expect(Object.keys(record(body.metrics))).toEqual(['bookedRevenue', 'releasedOrders']);
+    expect(body.drilldowns).toEqual({ orders: f.returned.drilldowns.orders });
   });
-  it('metrics/drilldowns/filters/refreshedAt and each drill getter can change rights at their original distinct moments', async () => {
+  it('aggregate getters cannot introduce grants absent when the request was validated', async () => {
     const f = fixture(),
       metrics = f.returned.metrics,
       drillObject = f.returned.drilldowns,
@@ -719,8 +716,8 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
       return orders;
     });
     const body = record((await f.dispatch()).body);
-    expect(Object.keys(record(body.metrics))).toHaveLength(10);
-    expect(Object.keys(record(body.drilldowns))).toEqual(['orders', 'overdue', 'risks']);
+    expect(Object.keys(record(body.metrics))).toHaveLength(0);
+    expect(Object.keys(record(body.drilldowns))).toEqual([]);
     expect(body.filters).toBe(filters);
     expect(body.refreshedAt).toBe('opaque');
   });
@@ -734,7 +731,7 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
     });
     expect(record(record((await f.dispatch()).body).drilldowns).orders).toBe(old.orders);
   });
-  it('context.permissions can be replaced by the metric getter before filtering, not cached at authorize time', async () => {
+  it('replacing the permission map after validation cannot add metrics', async () => {
     const f = fixture(),
       replacement = new Map<PermissionKey, Grant>([
         ['commission:read', { scopes: [], fields: [] }],
@@ -744,11 +741,9 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
       Object.defineProperty(f.context, 'permissions', { value: replacement });
       return metrics;
     });
-    expect(Object.keys(record(record((await f.dispatch()).body).metrics))).toEqual([
-      'commissionAccrued',
-    ]);
+    expect(Object.keys(record(record((await f.dispatch()).body).metrics))).toEqual([]);
   });
-  it('await completes before output permission lookups and does not reauthorize primary grant', async () => {
+  it('keeps the request authorization snapshot through an awaited aggregate', async () => {
     const f = fixture({ sources }),
       entered = deferred<undefined>(),
       reply = deferred<JsonObject>();
@@ -765,8 +760,8 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
     const response = await pending,
       body = record(response.body);
     expect(response.statusCode).toBe(200);
-    expect(Object.keys(record(body.metrics))).toEqual(['openReceivable', 'overdueReceivable']);
-    expect(body.drilldowns).toEqual({ overdue: f.returned.drilldowns.overdue });
+    expect(Object.keys(record(body.metrics))).toEqual(mappings.map(([key]) => key));
+    expect(body.drilldowns).toEqual(f.returned.drilldowns);
   });
   it('authorization grant field getter can replace root before input parsing and second capture', async () => {
     const f = fixture(),
@@ -954,13 +949,15 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
       expect(f.get).toHaveBeenCalledTimes(1);
     },
   );
-  it('source has throwing after await remains500 rather than reauthorizing or hiding error', async () => {
-    const f = fixture();
-    vi.spyOn(f.permissions, 'has').mockImplementation(() => {
-      throw new Error('has');
+  it('source grant lookup failure rejects before aggregate execution', async () => {
+    const f = fixture({ sources: ['sales-order:read'] });
+    const read = f.permissions.get.bind(f.permissions);
+    vi.spyOn(f.permissions, 'get').mockImplementation((capability) => {
+      if (capability === 'sales-order:read') throw new Error('source grant');
+      return read(capability);
     });
     error(await f.dispatch(), 500, 'internal_error');
-    expect(f.get).toHaveBeenCalledTimes(1);
+    expect(f.get).not.toHaveBeenCalled();
   });
   it.each(['from', 'to', 'currency'] as const)(
     'query %s getter exceptions stay500-C',

@@ -47,6 +47,7 @@ export function commissionAccrueRoutes(context: Context): readonly RouteDefiniti
           'beneficiaryEmployeeId',
           'policyVersionId',
           'accountingPeriod',
+          'supplementAdjustmentId',
         ]);
         const grant = context.authorizeQuery(
           context.authorization,
@@ -66,6 +67,14 @@ export function commissionAccrueRoutes(context: Context): readonly RouteDefiniti
           ),
           policyVersionId: context.parsers.uuid(body.policyVersionId, 'policyVersionId'),
           accountingPeriod,
+          ...(body.supplementAdjustmentId === undefined
+            ? {}
+            : {
+                supplementAdjustmentId: context.parsers.uuid(
+                  body.supplementAdjustmentId,
+                  'supplementAdjustmentId',
+                ),
+              }),
         };
         const key = context.parsers.idempotency(request);
         const scopeContext: ScopeContext = {
