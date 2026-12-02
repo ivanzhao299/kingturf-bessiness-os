@@ -261,7 +261,10 @@ export class PostgresMrpReadRepository {
     const asOf = root.as_of;
     if (typeof asOf !== 'string') throw new Error('MRP run basis date missing');
     const calculations = await this.calculationsOf(scope);
-    const proposals = await this.proposalsOf(context, { runId });
+    const proposalPage = await this.proposalsOf(context, { runId });
+    const proposals = parts.orderSources
+      ? await this.proposalSourcesOf(scope, proposalPage.items)
+      : proposalPage.items;
     const snapshots = await this.demandSnapshotsOf(scope, parts.orderSources);
     const [bom, inventory, receipts, executions, purchaseOrders] = await Promise.all([
       parts.bom ? this.bomEdgesOf(scope, asOf) : Promise.resolve(null),
@@ -273,7 +276,7 @@ export class PostgresMrpReadRepository {
     return {
       ...root,
       calculations,
-      proposals: proposals.items,
+      proposals,
       demandSnapshots: snapshots,
       ...(bom === null ? {} : { bomEdges: bom }),
       ...(inventory === null ? {} : { inventoryOffsets: inventory }),
@@ -281,6 +284,37 @@ export class PostgresMrpReadRepository {
       ...(executions === null ? {} : { executions }),
       ...(purchaseOrders === null ? {} : { purchaseOrders }),
     };
+  }
+
+  // 销售来源逐行追溯只在 sales-order:read 授权时查询并返回。
+  private async proposalSourcesOf(
+    scope: readonly unknown[],
+    proposals: readonly JsonObject[],
+  ): Promise<readonly JsonObject[]> {
+    if (proposals.length === 0) return proposals;
+    const ids = proposals.flatMap((proposal) =>
+      typeof proposal.id === 'string' ? [proposal.id] : [],
+    );
+    const rows = await this.db.query<{ proposal_id: string; item: JsonObject }>(
+      `SELECT a.proposal_id,jsonb_build_object('salesOrderId',o.id,'orderNumber',o.order_number,'salesOrderLineId',l.id,'lineNumber',l.line_number,'description',l.description,'baseQuantity',a.allocated_quantity,'baseUnitCode',a.proposal_unit_code,'trace',a.trace) item
+       FROM mrp_proposal_line_allocations a
+       JOIN sales_order_lines l ON l.id=a.sales_order_line_id AND l.tenant_id=a.tenant_id
+       JOIN sales_orders o ON o.id=l.sales_order_id AND o.tenant_id=l.tenant_id
+       WHERE a.tenant_id=$1 AND a.proposal_id=ANY($2::uuid[])
+       ORDER BY a.proposal_id,o.order_number,l.line_number,l.id`,
+      [scope[0], ids],
+    );
+    const byProposal = new Map<string, JsonObject[]>();
+    for (const row of rows.rows) {
+      const list = byProposal.get(row.proposal_id) ?? [];
+      list.push(row.item);
+      byProposal.set(row.proposal_id, list);
+    }
+    return proposals.map((proposal) => ({
+      ...proposal,
+      salesOrderAllocations:
+        byProposal.get(typeof proposal.id === 'string' ? proposal.id : '') ?? [],
+    }));
   }
 
   // 计算行：与 legacy 批次行里 calculations[] 的元素同一投影（SKU 与名称）。
@@ -404,13 +438,54 @@ export class PostgresMrpReadRepository {
     ).rows.map((row) => row.item);
   }
 
-  // TD-MFG-013：由本批次采购建议建立的采购单（加性只读，procurement:read 门控）。
+  // TD-MFG-013：MRP 计划员仅看建议关联的执行摘要和逐行分配；不带供应商、客户或采购价格。
+  // 采购域完整详情仍由 procurement:read 门控，来源销售订单号仍由 sales-order:read 门控。
   private async purchaseOrdersOf(scope: readonly unknown[]): Promise<JsonObject[]> {
     return (
       await this.db.query<{ item: JsonObject }>(
-        `SELECT jsonb_build_object('proposalId',p.mrp_proposal_id,'orderId',p.id,'poNumber',p.po_number,'status',p.status) item
-       FROM purchase_orders p JOIN mrp_proposals m ON m.id=p.mrp_proposal_id AND m.tenant_id=p.tenant_id
-       WHERE p.tenant_id=$1 AND m.mrp_run_id=$2 ORDER BY p.created_at,p.id`,
+        `SELECT jsonb_build_object(
+          'proposalId',p.mrp_proposal_id,'orderId',p.id,'poNumber',p.po_number,'status',p.status,
+          'lines',coalesce((
+            SELECT jsonb_agg(jsonb_build_object(
+              'lineNumber',pol.line_number,'itemVersionId',pol.item_version_id,'sku',i.sku,
+              'orderedQuantity',pol.quantity,
+              'receivedQuantity',coalesce(receipts.quantity,0),
+              'shortClosedQuantity',coalesce(closures.quantity,0),
+              'openQuantity',pol.quantity-coalesce(receipts.quantity,0)-coalesce(closures.quantity,0),
+              'sourceAllocations',coalesce((
+                SELECT jsonb_agg(jsonb_build_object(
+                  'sourceSalesOrderLineId',a.sales_order_line_id,
+                  'sourceSalesOrderLineNumber',sl.line_number,
+                  'sourceSalesQuantity',sl.quantity,
+                  'sourceSalesUnitCode',sl.sales_unit_code,
+                  'sourceBaseQuantity',sl.base_quantity,
+                  'sourceBaseUnitCode',sl.base_unit_code,
+                  'sourceConversionFactor',sl.conversion_factor,
+                  'allocatedQuantity',a.allocated_quantity,
+                  'releasedQuantity',a.released_quantity,
+                  'activeQuantity',a.active_quantity,
+                  'proposalUnitCode',a.proposal_unit_code,
+                  'mrpTrace',source.trace
+                ) ORDER BY sl.line_number,a.id)
+                FROM purchase_order_mrp_source_allocations a
+                JOIN mrp_proposal_line_allocations source
+                  ON source.id=a.mrp_proposal_line_allocation_id AND source.tenant_id=a.tenant_id
+                JOIN sales_order_lines sl ON sl.id=a.sales_order_line_id AND sl.tenant_id=a.tenant_id
+                WHERE a.tenant_id=pol.tenant_id AND a.purchase_order_line_id=pol.id
+              ),'[]'::jsonb)
+            ) ORDER BY pol.line_number)
+            FROM purchase_order_lines pol
+            JOIN manufacturing_item_versions v ON v.id=pol.item_version_id AND v.tenant_id=pol.tenant_id
+            JOIN manufacturing_items i ON i.id=v.item_id AND i.tenant_id=v.tenant_id
+            LEFT JOIN LATERAL(SELECT sum(grl.quantity) quantity FROM goods_receipt_lines grl
+              WHERE grl.tenant_id=pol.tenant_id AND grl.purchase_order_line_id=pol.id) receipts ON true
+            LEFT JOIN LATERAL(SELECT sum(sc.closed_quantity) quantity FROM purchase_order_line_short_closures sc
+              WHERE sc.tenant_id=pol.tenant_id AND sc.purchase_order_line_id=pol.id) closures ON true
+            WHERE pol.tenant_id=p.tenant_id AND pol.purchase_order_id=p.id
+          ),'[]'::jsonb)
+        ) item
+        FROM purchase_orders p JOIN mrp_proposals m ON m.id=p.mrp_proposal_id AND m.tenant_id=p.tenant_id
+        WHERE p.tenant_id=$1 AND m.mrp_run_id=$2 ORDER BY p.created_at,p.id`,
         scope,
       )
     ).rows.map((row) => row.item);

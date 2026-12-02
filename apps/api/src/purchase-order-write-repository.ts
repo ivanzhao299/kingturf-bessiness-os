@@ -23,12 +23,136 @@ export async function assertPurchaseProposal(
   context: Context,
 ) {
   if (id === undefined) return;
-  const found = await tx.query(
-    "SELECT id FROM mrp_proposals WHERE id=$1 AND tenant_id=$2 AND proposal_type='PURCHASE'",
+  const found = await tx.query<{ id: string; quantity: string; item_version_id: string }>(
+    "SELECT id,quantity::text,item_version_id FROM mrp_proposals WHERE id=$1 AND tenant_id=$2 AND proposal_type='PURCHASE' FOR UPDATE",
     [id, context.actor.companyId],
   );
-  if (!found.rowCount)
-    throw new DomainError('conflict', '来源建议必须是本公司的采购类物料需求建议');
+  const proposal = found.rows[0];
+  if (!proposal) throw new DomainError('conflict', '来源建议必须是本公司的采购类物料需求建议');
+  return proposal;
+}
+
+const decimalMicros = (value: string): bigint => {
+  const match = /^(\d+)(?:\.(\d{1,6}))?$/u.exec(value);
+  if (!match) throw new DomainError('conflict', '采购数量必须是最多六位小数的正数');
+  return BigInt(match[1] ?? '0') * 1_000_000n + BigInt((match[2] ?? '').padEnd(6, '0') || '0');
+};
+const microsDecimal = (value: bigint): string =>
+  `${(value / 1_000_000n).toString()}.${String(value % 1_000_000n).padStart(6, '0')}`;
+
+/** Persist the exact proposal capacity consumed by one PO line, preserving exploded sales-line provenance. */
+export async function allocatePurchaseOrderLineMrpCapacity(
+  tx: SqlClient,
+  input: Readonly<{ proposalId: string; lineId: string; itemVersionId: string; quantity: string }>,
+  context: Context,
+) {
+  const sources = await tx.query<{
+    id: string;
+    sales_order_line_id: string;
+    proposal_unit_code: string;
+    allocated_quantity: string;
+    active_quantity: string;
+  }>(
+    `SELECT source.id,source.sales_order_line_id,source.proposal_unit_code,
+            source.allocated_quantity::text,
+            coalesce(res.active_reserved,0)::text active_quantity
+       FROM mrp_proposal_line_allocations source
+       LEFT JOIN LATERAL(
+         SELECT sum(a.allocated_quantity-coalesce(r.released,0)) active_reserved
+         FROM purchase_order_line_mrp_allocations a
+         LEFT JOIN LATERAL(SELECT sum(x.released_quantity) released
+           FROM purchase_order_line_mrp_releases x
+           WHERE x.tenant_id=a.tenant_id AND x.purchase_order_line_mrp_allocation_id=a.id) r ON true
+         WHERE a.tenant_id=source.tenant_id AND a.mrp_proposal_line_allocation_id=source.id
+       ) res ON true
+      WHERE source.tenant_id=$1 AND source.proposal_id=$2
+      ORDER BY (SELECT l.line_number FROM sales_order_lines l
+                 WHERE l.id=source.sales_order_line_id AND l.tenant_id=source.tenant_id),
+               source.sales_order_line_id
+      FOR UPDATE OF source`,
+    [context.actor.companyId, input.proposalId],
+  );
+  const proposalCapacity = await tx.query<{ quantity: string; reserved: string }>(
+    `SELECT p.quantity::text,
+            coalesce((SELECT sum(a.allocated_quantity-coalesce(r.released,0))
+              FROM purchase_order_line_mrp_allocations a
+              LEFT JOIN LATERAL(SELECT sum(x.released_quantity) released
+                FROM purchase_order_line_mrp_releases x
+                WHERE x.tenant_id=a.tenant_id AND x.purchase_order_line_mrp_allocation_id=a.id) r ON true
+              WHERE a.tenant_id=p.tenant_id AND a.mrp_proposal_id=p.id),0)::text reserved
+       FROM mrp_proposals p WHERE p.id=$1 AND p.tenant_id=$2 FOR UPDATE`,
+    [input.proposalId, context.actor.companyId],
+  );
+  const proposal = proposalCapacity.rows[0];
+  if (!proposal) throw new DomainError('conflict', '来源建议已失效，请重新计算物料需求');
+  const requested = decimalMicros(input.quantity);
+  const proposalRemaining = decimalMicros(proposal.quantity) - decimalMicros(proposal.reserved);
+  if (requested <= 0n || requested > proposalRemaining)
+    throw new DomainError('conflict', '采购数量超过来源建议的剩余可采购量');
+
+  if (sources.rows.length === 0) {
+    const unit = await tx.query<{ code: string }>(
+      `SELECT i.base_unit_code code FROM manufacturing_item_versions v
+        JOIN manufacturing_items i ON i.id=v.item_id AND i.tenant_id=v.tenant_id
+       WHERE v.id=$1 AND v.tenant_id=$2`,
+      [input.itemVersionId, context.actor.companyId],
+    );
+    const unitCode = unit.rows[0]?.code;
+    if (!unitCode) throw new DomainError('conflict', '采购物料单位不可用');
+    await tx.query(
+      `INSERT INTO purchase_order_line_mrp_allocations(
+         tenant_id,purchase_order_line_id,mrp_proposal_id,allocated_quantity,proposal_unit_code,canonical_hash)
+       VALUES($1,$2,$3,$4,$5,$6)`,
+      [
+        context.actor.companyId,
+        input.lineId,
+        input.proposalId,
+        input.quantity,
+        unitCode,
+        hash({
+          lineId: input.lineId,
+          proposalId: input.proposalId,
+          quantity: input.quantity,
+          unitCode,
+        }),
+      ],
+    );
+    return;
+  }
+
+  let remaining = requested;
+  for (const source of sources.rows) {
+    if (remaining === 0n) break;
+    const free = decimalMicros(source.allocated_quantity) - decimalMicros(source.active_quantity);
+    if (free <= 0n) continue;
+    const allocated = free < remaining ? free : remaining;
+    await tx.query(
+      `INSERT INTO purchase_order_line_mrp_allocations(
+         tenant_id,purchase_order_line_id,mrp_proposal_id,mrp_proposal_line_allocation_id,
+         sales_order_line_id,allocated_quantity,proposal_unit_code,canonical_hash)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [
+        context.actor.companyId,
+        input.lineId,
+        input.proposalId,
+        source.id,
+        source.sales_order_line_id,
+        microsDecimal(allocated),
+        source.proposal_unit_code,
+        hash({
+          lineId: input.lineId,
+          proposalId: input.proposalId,
+          sourceId: source.id,
+          salesOrderLineId: source.sales_order_line_id,
+          quantity: microsDecimal(allocated),
+          unitCode: source.proposal_unit_code,
+        }),
+      ],
+    );
+    remaining -= allocated;
+  }
+  if (remaining > 0n)
+    throw new DomainError('conflict', '来源销售订单行的建议数量已被其他采购单占用');
 }
 
 const SUPPLIER_LABELS: Readonly<Record<string, string>> = {

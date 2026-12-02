@@ -18,6 +18,7 @@ export type PoBundle = Readonly<{
   selected: Signal<PurchaseOrderRow | null>;
   activeForm: Signal<PoFormActionKind>;
   activeDocumentForm: Signal<Readonly<{ documentId: string; kind: DocumentFormKind }> | null>;
+  activeShortCloseLineId: Signal<string | null>;
   // TD-WF-014①：最近一次写操作的成功提示（空串 = 没有）。
   notice: Signal<string>;
 }>;
@@ -103,6 +104,32 @@ export function createPurchaseOrderActions(ports: PurchaseOrderConsolePorts, bun
     }
   };
 
+  const runShortClose = async (
+    line: Readonly<Record<string, unknown>>,
+    values: Readonly<Record<string, string>>,
+  ): Promise<void> => {
+    const order = bundle.selected.value;
+    if (!order) return;
+    const orderId = ports.textValue(order.id, '');
+    const lineId = ports.textValue(line.id, '');
+    if (!orderId || !lineId) return;
+    bundle.loading.value = true;
+    bundle.submitError.value = '';
+    try {
+      await ports.submit(
+        `/api/v1/purchase-orders/${encodeURIComponent(orderId)}/lines/${encodeURIComponent(lineId)}/short-close`,
+        { reason: values.reason?.trim() ?? '' },
+      );
+      bundle.activeShortCloseLineId.value = null;
+      applySnapshot(await ports.refresh());
+      bundle.notice.value = `已关闭采购订单 ${orderNumber(order)} 的未收余量`;
+    } catch (error: unknown) {
+      bundle.submitError.value = failureMessage(error, '关闭未收余量失败');
+    } finally {
+      bundle.loading.value = false;
+    }
+  };
+
   const runUpload = async (orderId: string, file: File): Promise<void> => {
     bundle.submitError.value = '';
     try {
@@ -179,5 +206,14 @@ export function createPurchaseOrderActions(ports: PurchaseOrderConsolePorts, bun
     }
   };
 
-  return { fail, closeForm, runRefresh, runCreate, runState, runUpload, runDocumentAction };
+  return {
+    fail,
+    closeForm,
+    runRefresh,
+    runCreate,
+    runState,
+    runShortClose,
+    runUpload,
+    runDocumentAction,
+  };
 }

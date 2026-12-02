@@ -187,6 +187,14 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
          FROM mrp_demand_signals d WHERE d.tenant_id=$1 AND d.required_at BETWEEN $3::date AND $4::date`,
         [context.actor.companyId, run.id, input.asOf, input.horizonEnd],
       );
+      await tx.query(
+        `INSERT INTO mrp_demand_snapshot_line_allocations(tenant_id,mrp_run_id,demand_snapshot_id,sales_order_line_id,base_quantity,base_unit_code,canonical_hash)
+         SELECT $1,$2::uuid,d.id,a.sales_order_line_id,a.base_quantity,a.base_unit_code,
+           encode(sha256(convert_to(concat_ws('|',$2::uuid::text,d.id::text,a.sales_order_line_id::text,a.base_quantity::text,a.base_unit_code),'UTF8')),'hex')
+         FROM mrp_demand_snapshots d JOIN mrp_demand_line_allocations a ON a.tenant_id=d.tenant_id AND a.demand_signal_id=d.demand_signal_id
+         WHERE d.tenant_id=$1 AND d.mrp_run_id=$2 ORDER BY d.id,a.sales_order_line_id`,
+        [context.actor.companyId, run.id],
+      );
       const invalidBom = await tx.query(
         `WITH RECURSIVE graph(item_version_id,path,depth,cycle) AS (
           SELECT d.item_version_id,ARRAY[d.item_version_id],0,false FROM mrp_demand_snapshots d WHERE d.tenant_id=$1 AND d.mrp_run_id=$2
@@ -227,9 +235,9 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
             greatest(0,cumulative_plan-coalesce(lag(cumulative_plan) OVER(PARTITION BY item_version_id ORDER BY required_at),0)) planned_quantity FROM rounded r
         )
         INSERT INTO mrp_item_calculations(tenant_id,mrp_run_id,item_version_id,required_at,gross_demand,on_hand,scheduled_receipts,safety_stock,net_requirement,planned_quantity,make_or_buy,policy_id,trace,canonical_hash)
-        SELECT $1,$2,item_version_id,required_at,gross_demand,on_hand,scheduled_receipts,safety_stock,net_requirement,planned_quantity,make_or_buy,policy_id,
+        SELECT $1,$2::uuid,item_version_id,required_at,gross_demand,on_hand,scheduled_receipts,safety_stock,net_requirement,planned_quantity,make_or_buy,policy_id,
           jsonb_build_object('bomFormulaVersion','KT-MRP-V1.1-BOM-OUTPUT','formula','max(0,cumulativeGross+safetyStock-onHand-scheduledReceipts-priorPlan)','cumulativeGross',cumulative_gross,'cumulativeScheduledReceipts',cumulative_receipts,'minimumOrderQuantity',minimum_order_quantity,'orderMultiple',order_multiple,'leadTimeDays',lead_time_days,'freezeWindowDays',freeze_window_days),
-          encode(sha256(convert_to(concat_ws('|',$2::text,item_version_id::text,required_at::text,gross_demand::text,on_hand::text,scheduled_receipts::text,safety_stock::text,net_requirement::text,planned_quantity::text,make_or_buy),'UTF8')),'hex')
+          encode(sha256(convert_to(concat_ws('|',$2::uuid::text,item_version_id::text,required_at::text,gross_demand::text,on_hand::text,scheduled_receipts::text,safety_stock::text,net_requirement::text,planned_quantity::text,make_or_buy),'UTF8')),'hex')
         FROM bucketed RETURNING id`,
         [context.actor.companyId, run.id, input.asOf],
       );
@@ -243,6 +251,44 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
            encode(sha256(convert_to(concat_ws('|',c.id::text,c.planned_quantity::text,c.required_at::text,c.make_or_buy),'UTF8')),'hex')
          FROM mrp_item_calculations c WHERE c.tenant_id=$1 AND c.mrp_run_id=$2 AND c.planned_quantity>0 RETURNING id`,
         [context.actor.companyId, run.id, run.freeze_until],
+      );
+      await tx.query(
+        `WITH RECURSIVE source_explosion(sales_order_line_id,required_at,item_version_id,quantity,path,bom_paths,depth) AS (
+          SELECT a.sales_order_line_id,d.required_at,d.item_version_id,a.base_quantity,
+            ARRAY[d.item_version_id]::uuid[],ARRAY[]::uuid[],0
+          FROM mrp_demand_snapshots d
+          JOIN mrp_demand_snapshot_line_allocations a ON a.tenant_id=d.tenant_id AND a.demand_snapshot_id=d.id
+          WHERE d.tenant_id=$1 AND d.mrp_run_id=$2
+          UNION ALL
+          SELECT e.sales_order_line_id,e.required_at,l.component_item_version_id,
+            (e.quantity/b.output_quantity*l.quantity*(1+l.scrap_basis_points::numeric/10000))::numeric(24,6),
+            e.path||l.component_item_version_id,e.bom_paths||b.id,e.depth+1
+          FROM source_explosion e
+          JOIN LATERAL(SELECT v.id,v.output_quantity FROM manufacturing_bom_versions v WHERE v.tenant_id=$1 AND v.product_item_version_id=e.item_version_id AND v.status='PUBLISHED' AND v.effective_at<=$3 ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
+          JOIN manufacturing_bom_lines l ON l.bom_version_id=b.id AND l.tenant_id=$1
+          WHERE e.depth<20 AND NOT l.component_item_version_id=ANY(e.path)
+        ), contributions AS (
+          SELECT p.id proposal_id,e.sales_order_line_id,sum(e.quantity)::numeric(24,6) contribution,
+            jsonb_agg(DISTINCT to_jsonb(e.bom_paths)) trace_paths
+          FROM source_explosion e JOIN mrp_item_calculations c ON c.tenant_id=$1 AND c.mrp_run_id=$2 AND c.item_version_id=e.item_version_id AND c.required_at=e.required_at
+          JOIN mrp_proposals p ON p.calculation_id=c.id AND p.tenant_id=c.tenant_id
+          GROUP BY p.id,e.sales_order_line_id
+        ), ordered AS (
+          SELECT c.*,p.quantity proposal_quantity,l.line_number,l.base_unit_code,
+            coalesce(sum(c.contribution) OVER(PARTITION BY c.proposal_id ORDER BY l.line_number,l.id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0)::numeric(24,6) preceding
+          FROM contributions c JOIN mrp_proposals p ON p.id=c.proposal_id AND p.tenant_id=$1
+          JOIN sales_order_lines l ON l.id=c.sales_order_line_id AND l.tenant_id=$1
+        )
+        INSERT INTO mrp_proposal_line_allocations(tenant_id,proposal_id,sales_order_line_id,allocated_quantity,proposal_unit_code,trace,canonical_hash)
+        SELECT $1,o.proposal_id,o.sales_order_line_id,least(o.contribution,greatest(0,o.proposal_quantity-o.preceding)),i.base_unit_code,
+          jsonb_build_object('sourceSalesOrderLineId',o.sales_order_line_id,'bomPaths',o.trace_paths),
+          encode(sha256(convert_to(concat_ws('|',o.proposal_id::text,o.sales_order_line_id::text,least(o.contribution,greatest(0,o.proposal_quantity-o.preceding))::text,i.base_unit_code),'UTF8')),'hex')
+        FROM ordered o JOIN mrp_proposals p ON p.id=o.proposal_id AND p.tenant_id=$1
+        JOIN manufacturing_item_versions v ON v.id=p.item_version_id AND v.tenant_id=p.tenant_id
+        JOIN manufacturing_items i ON i.id=v.item_id AND i.tenant_id=v.tenant_id
+        WHERE least(o.contribution,greatest(0,o.proposal_quantity-o.preceding))>0
+        ORDER BY o.proposal_id,o.line_number,o.sales_order_line_id`,
+        [context.actor.companyId, run.id, input.asOf],
       );
       await tx.query(
         `INSERT INTO mrp_proposal_events(tenant_id,proposal_id,sequence,state,reason,evidence,actor_id,correlation_id,canonical_hash)

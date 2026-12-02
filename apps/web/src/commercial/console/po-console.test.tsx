@@ -658,3 +658,76 @@ it('TD-MFG-013 shows the stored source on list and detail, and only links when M
     render(null, host);
   }
 });
+
+it('renders purchase proposal source sales line, exploded quantity and release history on the PO line', async () => {
+  const source: PurchaseOrderRow = {
+    ...issuedOrder,
+    lines: [
+      {
+        id: 'line-mrp',
+        sku: 'RM-YARN',
+        itemName: '草纱',
+        quantity: '6',
+        receivedQuantity: '0',
+        shortClosedQuantity: '0',
+        openQuantity: '6',
+        mrpAllocations: [
+          {
+            id: 'allocation-1',
+            sourceSalesOrderNumber: 'SO-2026-001',
+            sourceSalesOrderLineNumber: 2,
+            sourceSalesQuantity: '6',
+            sourceSalesUnitCode: 'ROLL',
+            allocated_quantity: '6.000000',
+            released_quantity: '0.000000',
+            active_quantity: '6.000000',
+            proposal_unit_code: 'KG',
+            mrpTrace: { bomPaths: [['bom-1', 'bom-2']] },
+          },
+        ],
+      },
+    ],
+  };
+  const host = await openDetail(portsFor([source]));
+  const lineage = element(host.querySelector('[data-testid="kt-po-mrp-line-sources"]'));
+  expect(lineage.textContent).toContain('SO-2026-001 · 第 2 行');
+  expect(lineage.textContent).toContain('销售需求 6 ROLL');
+  expect(lineage.textContent).toContain('建议分配 6.000000 KG');
+  expect(lineage.textContent).toContain('仍占用 6.000000');
+  expect(lineage.textContent).toContain('BOM 路径 1 条');
+});
+
+it('short-closes only the selected issued line remainder with a reason and refreshes', async () => {
+  const line = {
+    id: 'line-open',
+    sku: 'RM-YARN',
+    itemName: '草纱',
+    quantity: '10',
+    receivedQuantity: '4',
+    shortClosedQuantity: '0',
+    openQuantity: '6',
+  };
+  const source: PurchaseOrderRow = {
+    ...issuedOrder,
+    status: 'PARTIALLY_RECEIVED',
+    lines: [line],
+  };
+  const submit = vi.fn().mockResolvedValue({ closedQuantity: '6' });
+  const refresh = vi.fn().mockResolvedValue({ orders: [source], documents: [] });
+  const host = await openDetail(portsFor([source], ['procurement:manage'], { submit, refresh }));
+  element(host.querySelector('[data-testid="kt-po-short-close-open"]')).click();
+  await flush();
+  expect(host.textContent).toContain('将关闭当前全部未收余量 6');
+  fillField(host, 'reason', '供应商确认该批次无法补交');
+  await submitDrawer(host);
+  expect(submit).not.toHaveBeenCalled();
+  const confirmation = element(host.querySelector('input[data-confirmation="true"]'));
+  confirmation.click();
+  await flush();
+  await submitDrawer(host);
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    '/api/v1/purchase-orders/po-2/lines/line-open/short-close',
+    { reason: '供应商确认该批次无法补交' },
+  );
+  expect(refresh).toHaveBeenCalledTimes(1);
+});

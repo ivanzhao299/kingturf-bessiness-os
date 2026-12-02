@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { MrpPurchaseOrderDrawer } from './mrp-purchase-order';
+import { MrpProductionOrderDrawer } from './mrp-production-order';
 // MFG-6：建议详情抽屉——概要、净需求怎么算（算式原文 + 政策口径 + 扣了哪些库存 + 在途采购）、需求从
 // 哪来（解释树：需求信号及其来源单据 → 经哪些 BOM 层级）、冻结覆盖、流转记录、执行工单。解释树的
 // 数据由前端基于批次详情的行项计算（mrp-explanation.ts），不为呈现新增读端点；详情未到达时回退
@@ -280,8 +281,33 @@ const ExecutionSection = ({
   );
 };
 
+const SourceOrderLinesSection = ({ current }: Readonly<{ current: MrpRow }>) => {
+  const allocations = records(current.salesOrderAllocations);
+  if (current.salesOrderAllocations === undefined) return null;
+  return (
+    <Section title="来源销售订单行" testId="kt-mrp-sales-order-allocations">
+      {allocations.length === 0 ? (
+        <p class="mrp-muted">该建议没有可分配的销售订单行来源。</p>
+      ) : (
+        <ul class="mrp-ledger">
+          {allocations.map((allocation) => (
+            <li
+              key={textOf(allocation.salesOrderLineId)}
+              data-testid="kt-mrp-sales-order-allocation"
+            >
+              <strong>{`销售订单 ${textOf(allocation.orderNumber)} · 行 ${textOf(allocation.lineNumber)}`}</strong>
+              <span>{`${textOf(allocation.description)} · ${textOf(allocation.baseQuantity)} ${textOf(allocation.baseUnitCode)}`}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+};
+
 export const MrpProposalDrawer = ({ state }: Props) => {
   const [creatingPurchase, setCreatingPurchase] = useState(false);
+  const [creatingProduction, setCreatingProduction] = useState(false);
   const row = state.selected;
   if (!row) return null;
   const { ports } = state;
@@ -313,6 +339,20 @@ export const MrpProposalDrawer = ({ state }: Props) => {
         }}
       />
     );
+  if (
+    creatingProduction &&
+    current.proposal_type === 'PRODUCTION' &&
+    state.permissions.has('production:plan')
+  )
+    return (
+      <MrpProductionOrderDrawer
+        state={state}
+        origin={current}
+        close={() => {
+          setCreatingProduction(false);
+        }}
+      />
+    );
   return (
     <DetailDrawer
       title={`物料需求建议 · ${text('sku', 'sku', '—')}`}
@@ -336,6 +376,20 @@ export const MrpProposalDrawer = ({ state }: Props) => {
                 }}
               >
                 建立采购订单
+              </button>
+            ) : null}
+            {current.proposal_type === 'PRODUCTION' &&
+            status === 'RELEASED' &&
+            state.permissions.has('production:plan') ? (
+              <button
+                type="button"
+                class="primary"
+                data-testid="kt-mrp-create-production-order"
+                onClick={() => {
+                  setCreatingProduction(true);
+                }}
+              >
+                建立生产工单
               </button>
             ) : null}
             {actions.map((action) => (
@@ -393,6 +447,7 @@ export const MrpProposalDrawer = ({ state }: Props) => {
       ) : null}
       <NetSection current={current} detail={detail} />
       <TreeSection current={current} detail={detail} label={label} />
+      <SourceOrderLinesSection current={current} />
       <FreezeSection current={current} />
       <LedgerSection current={current} label={label} />
       <ExecutionSection current={current} detail={detail} label={label} />
@@ -408,6 +463,31 @@ export const MrpProposalDrawer = ({ state }: Props) => {
                   <li key={textOf(order.orderId)} data-testid="kt-mrp-purchase">
                     <strong>{textOf(order.poNumber)}</strong>
                     <span>{label(order.status)}</span>
+                    <ul data-testid="kt-mrp-purchase-lines">
+                      {records(order.lines).map((line) => (
+                        <li
+                          key={`${textOf(order.orderId)}-${textOf(line.lineNumber)}`}
+                          data-testid="kt-mrp-purchase-line"
+                        >
+                          <span>{`采购行 ${textOf(line.lineNumber)} · ${textOf(line.sku)} · 建议 ${textOf(line.orderedQuantity)} · 已收 ${textOf(line.receivedQuantity)} · 短交关闭 ${textOf(line.shortClosedQuantity)} · 未到 ${textOf(line.openQuantity)}`}</span>
+                          <ul>
+                            {records(line.sourceAllocations).map((allocation) => {
+                              const trace = allocation.mrpTrace;
+                              const bomPaths =
+                                isRow(trace) && Array.isArray(trace.bomPaths) ? trace.bomPaths : [];
+                              return (
+                                <li
+                                  key={textOf(allocation.sourceSalesOrderLineId)}
+                                  data-testid="kt-mrp-purchase-source-allocation"
+                                >
+                                  {`销售行 ${textOf(allocation.sourceSalesOrderLineNumber)} · 销售量 ${textOf(allocation.sourceSalesQuantity)} ${textOf(allocation.sourceSalesUnitCode)} · 折算 ${textOf(allocation.sourceBaseQuantity)} ${textOf(allocation.sourceBaseUnitCode)}（系数 ${textOf(allocation.sourceConversionFactor)}）· 采购建议分配 ${textOf(allocation.allocatedQuantity)} ${textOf(allocation.proposalUnitCode)} · 已释放 ${textOf(allocation.releasedQuantity)} · 仍占用 ${textOf(allocation.activeQuantity)} · BOM 路径 ${String(bomPaths.length)} 条`}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </li>
+                      ))}
+                    </ul>
                   </li>
                 ))}
             </ul>

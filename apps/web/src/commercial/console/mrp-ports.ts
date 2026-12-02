@@ -19,6 +19,7 @@ export type MrpSnapshot = Readonly<{
   runs: readonly MrpRow[] | null;
 }>;
 export type MrpChoice = Readonly<{ value: string; label: string }>;
+export type MrpRoutingChoice = MrpChoice & Readonly<{ itemVersionId: string }>;
 
 export type MrpConsolePorts = Readonly<{
   permissions: ReadonlySet<string>;
@@ -27,6 +28,7 @@ export type MrpConsolePorts = Readonly<{
   // 按最新视图计算的 getter：写操作之后重读视图，刚发布的物料就能选到（TD-WF-007 同款）。
   itemVersionChoices: readonly MrpChoice[];
   loadPurchaseSuppliers?: () => Promise<readonly MrpChoice[]>;
+  loadProductionRoutings?: () => Promise<readonly MrpRoutingChoice[]>;
   recordText: (record: MrpRow, camel: string, snake: string, fallback?: string) => string;
   textValue: (value: unknown, fallback?: string) => string;
   businessStateLabel: (value: unknown, fallback?: string) => string;

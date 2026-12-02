@@ -149,6 +149,58 @@ it('TD-MFG-013 opens the shared purchase form with a fixed proposal reference an
   render(null, host);
 });
 
+it('opens a source-fixed production-order form and renders per-line sales demand trace', async () => {
+  const production = {
+    ...row('RELEASED'),
+    proposal_type: 'PRODUCTION',
+    salesOrderAllocations: [
+      {
+        salesOrderLineId: 'sales-line-1',
+        orderNumber: 'SO-26-004',
+        lineNumber: 2,
+        description: '50mm 景观草',
+        baseQuantity: '4',
+        baseUnitCode: 'M2',
+      },
+    ],
+  };
+  const { host, submit } = setup(
+    {
+      permissions: new Set(['mrp:read', 'production:plan', 'routing:read', 'sales-order:read']),
+      loadProductionRoutings: () =>
+        Promise.resolve([
+          { value: 'routing-v1', label: 'RT-50 · 50mm 草坪', itemVersionId: 'component' },
+        ]),
+      loadRunDetail: vi.fn().mockResolvedValue({ proposals: [production] }),
+    },
+    production,
+  );
+  await flush();
+  await open(host, 'open');
+  await flush();
+  expect(host.textContent).toContain('销售订单 SO-26-004 · 行 2');
+  await open(host, 'create-production-order');
+  await flush();
+  expect(element(host, '[name="plannedQuantity"]').value).toBe('10');
+  await formValues(host, {
+    orderNumber: 'WO-SO-26-004-1',
+    routingVersionId: 'routing-v1',
+    plannedStartAt: '2026-11-27',
+    plannedDueAt: '2026-12-01',
+  });
+  await submitForm(host);
+  expect(submit).toHaveBeenCalledExactlyOnceWith('/api/v1/production-orders', {
+    orderNumber: 'WO-SO-26-004-1',
+    itemVersionId: 'component',
+    routingVersionId: 'routing-v1',
+    mrpProposalId: 'proposal-1',
+    plannedQuantity: '10',
+    plannedStartAt: '2026-11-27',
+    plannedDueAt: '2026-12-01',
+    sourceReference: 'WO-SO-26-004-1',
+  });
+});
+
 it('TD-MFG-013 purchase creation requires the procurement write permission and a purchase proposal', async () => {
   for (const [permissions, proposal] of [
     [new Set(['mrp:read']), row()],
@@ -168,7 +220,38 @@ it('TD-MFG-013 lists purchase orders linked to the selected proposal', async () 
       Promise.resolve({
         proposals: [row()],
         purchaseOrders: [
-          { proposalId: 'proposal-1', orderId: 'po-1', poNumber: 'PO-LINKED', status: 'DRAFT' },
+          {
+            proposalId: 'proposal-1',
+            orderId: 'po-1',
+            poNumber: 'PO-LINKED',
+            status: 'PARTIALLY_RECEIVED',
+            lines: [
+              {
+                lineNumber: 1,
+                sku: 'RM-RAW',
+                orderedQuantity: 10,
+                receivedQuantity: 4,
+                shortClosedQuantity: 6,
+                openQuantity: 0,
+                sourceAllocations: [
+                  {
+                    sourceSalesOrderLineId: 'sales-line-2',
+                    sourceSalesOrderLineNumber: 2,
+                    sourceSalesQuantity: 6,
+                    sourceSalesUnitCode: 'ROLL',
+                    sourceBaseQuantity: 12,
+                    sourceBaseUnitCode: 'M2',
+                    sourceConversionFactor: 2,
+                    allocatedQuantity: 10,
+                    releasedQuantity: 6,
+                    activeQuantity: 4,
+                    proposalUnitCode: 'KG',
+                    mrpTrace: { bomPaths: [['bom-version-v1']] },
+                  },
+                ],
+              },
+            ],
+          },
           { proposalId: 'other', orderId: 'po-2', poNumber: 'PO-OTHER', status: 'DRAFT' },
         ],
       }),
@@ -177,6 +260,11 @@ it('TD-MFG-013 lists purchase orders linked to the selected proposal', async () 
   await open(host, 'open');
   await flush();
   expect(byId(host, 'purchases').textContent).toContain('PO-LINKED');
+  expect(byId(host, 'purchases').textContent).toContain('建议 10 · 已收 4 · 短交关闭 6 · 未到 0');
+  expect(byId(host, 'purchases').textContent).toContain('销售量 6 ROLL · 折算 12 M2（系数 2）');
+  expect(byId(host, 'purchases').textContent).toContain(
+    '采购建议分配 10 KG · 已释放 6 · 仍占用 4 · BOM 路径 1 条',
+  );
   expect(byId(host, 'purchases').textContent).not.toContain('PO-OTHER');
   render(null, host);
 });

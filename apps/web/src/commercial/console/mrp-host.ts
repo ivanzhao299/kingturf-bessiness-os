@@ -62,6 +62,22 @@ export function appendMrpConsole(
         label: recordText(row, 'name', 'name'),
       }));
     },
+    loadProductionRoutings: async () => {
+      if (!read || !permissions.has('routing:read')) return [];
+      const page = await read('/api/v1/manufacturing-routings');
+      return records(page.items).flatMap((row) => {
+        const itemVersionId = recordText(row, 'productItemVersionId', 'product_item_version_id');
+        const value = recordText(row, 'id', 'id');
+        if (!itemVersionId || !value) return [];
+        return [
+          {
+            value,
+            itemVersionId,
+            label: `${recordText(row, 'code', 'code')} · ${recordText(row, 'name', 'name')}`,
+          },
+        ];
+      });
+    },
     recordText: (record, camel, snake, fallback) => recordText(record, camel, snake, fallback),
     textValue: (value, fallback = '') =>
       typeof value === 'string' || typeof value === 'number' ? String(value) : fallback,

@@ -21,6 +21,7 @@ import {
 } from './procurement-read-repositories.ts';
 import {
   assertPurchaseProposal,
+  allocatePurchaseOrderLineMrpCapacity,
   cancelOpenPurchaseOrder,
   closeShortPurchaseOrderLine,
   issueDraftPurchaseOrder,
@@ -433,7 +434,7 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
-      await assertPurchaseProposal(tx, input.mrpProposalId, context);
+      const proposal = await assertPurchaseProposal(tx, input.mrpProposalId, context);
       const content = { ...input };
       const row = (
         await tx.query<{ id: string }>(
@@ -471,7 +472,7 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
             : 'Purchase order requires an active supplier',
         );
       for (const [index, line] of input.lines.entries()) {
-        const inserted = await tx.query(
+        const inserted = await tx.query<{ id: string }>(
           `INSERT INTO purchase_order_lines(tenant_id,purchase_order_id,line_number,item_version_id,quantity,unit_price,required_at)
            SELECT $1,$2,$3,v.id,$4,$5,$6 FROM manufacturing_item_versions v JOIN supplier_item_qualifications q ON q.item_version_id=v.id AND q.tenant_id=v.tenant_id
            WHERE v.id=$7 AND v.tenant_id=$1 AND v.status='PUBLISHED' AND q.supplier_id=$8 AND q.status IN('APPROVED','CONDITIONAL')
@@ -492,6 +493,22 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
             'conflict',
             'Purchase item requires a valid supplier qualification',
           );
+        if (proposal) {
+          if (proposal.item_version_id !== line.itemVersionId)
+            throw new DomainError('conflict', '采购订单物料必须与来源建议中的物料一致');
+          const insertedLine = inserted.rows[0];
+          if (!insertedLine) throw new Error('Purchase order line insert failed');
+          await allocatePurchaseOrderLineMrpCapacity(
+            tx,
+            {
+              proposalId: proposal.id,
+              lineId: insertedLine.id,
+              itemVersionId: line.itemVersionId,
+              quantity: line.quantity,
+            },
+            context,
+          );
+        }
       }
       if (input.issue) {
         await lockActivePurchaseSupplier(tx, row.id, context);
