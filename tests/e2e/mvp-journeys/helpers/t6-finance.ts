@@ -147,10 +147,15 @@ async function uiPostAr(
     '/api/v1/ar-open-items',
     [
       { label: '销售订单', value: orderId, select: true, locator: 'select[name="salesOrderId"]' },
-      { label: '单据类型', value: documentType, select: true },
-      { label: '应收单据编号', value: documentNumber },
-      { label: '单据金额', value: amount },
-      { label: '到期日', value: dueAt },
+      {
+        label: '单据类型',
+        value: documentType,
+        select: true,
+        locator: 'select[name="documentType"]',
+      },
+      { label: '应收单据编号', value: documentNumber, locator: 'input[name="documentNumber"]' },
+      { label: '单据金额', value: amount, locator: 'input[name="amount"]' },
+      { label: '到期日', value: dueAt, locator: 'input[name="dueAt"]' },
     ],
     '确认过账',
   );
@@ -171,11 +176,11 @@ async function uiReceivePayment(
     '/api/v1/bank-payments',
     [
       { label: '客户', value: customerId, select: true, locator: 'select[name="customerId"]' },
-      { label: '银行流水号', value: bankReference },
-      { label: '到账金额', value: amount },
-      { label: '币种', value: currency, select: true },
-      { label: '到账日期', value: receivedAt.slice(0, 10) },
-      { label: '付款方户名', value: 'MVP 合成付款方' },
+      { label: '银行流水号', value: bankReference, locator: 'input[name="bankReference"]' },
+      { label: '到账金额', value: amount, locator: 'input[name="amount"]' },
+      { label: '币种', value: currency, select: true, locator: 'select[name="currency"]' },
+      { label: '到账日期', value: receivedAt.slice(0, 10), locator: 'input[name="receivedAt"]' },
+      { label: '付款方户名', value: 'MVP 合成付款方', locator: 'input[name="payer"]' },
     ],
     '保存收款',
   );
@@ -817,8 +822,8 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           'unapplied_credit_note_remains_separate',
           0,
           (
-            await db.query<{ count: string }>(
-              `SELECT count(*)::text count FROM allocation_entries WHERE tenant_id=$1 AND ar_open_item_id=$2`,
+            await db.query<{ count: number }>(
+              `SELECT count(*)::int count FROM allocation_entries WHERE tenant_id=$1 AND ar_open_item_id=$2`,
               [fixture.companyId, creditOpen],
             )
           ).rows[0]!.count,
@@ -879,8 +884,8 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           'credit_note_has_no_collection_case',
           0,
           (
-            await db.query<{ count: string }>(
-              `SELECT count(*)::text count FROM collection_cases WHERE tenant_id=$1 AND ar_open_item_id=$2`,
+            await db.query<{ count: number }>(
+              `SELECT count(*)::int count FROM collection_cases WHERE tenant_id=$1 AND ar_open_item_id=$2`,
               [fixture.companyId, creditOpen],
             )
           ).rows[0]!.count,
@@ -895,11 +900,13 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       )
     ).rows[0];
     if (!riskPolicy) throw new Error('T6 requires an effective published risk policy');
-    await signInAsRole(page, 'KT_RISK_MANAGER');
+    const riskActor = await signInAsRole(page, 'KT_RISK_MANAGER');
+    expect(riskActor.employeeId).toBe(fixture.riskAssigneeEmployeeId);
+    const nextBusinessDay = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
     const risk = await uiFormPost(
       page,
-      'order-360',
-      'kt-order360-page',
+      'business-risks',
+      'kt-risk-page',
       { testId: 'kt-risk-evaluate' },
       '/api/v1/risk-evaluations',
       [
@@ -909,15 +916,42 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           select: true,
           locator: 'select[name="salesOrderId"]',
         },
-        { label: '已发布政策', value: riskPolicy.id, select: true },
-        { label: '责任人', value: fixture.riskAssigneeEmployeeId, select: true },
         {
-          label: '评价有效至',
-          value: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+          label: '已发布政策',
+          value: riskPolicy.id,
+          select: true,
+          locator: 'select[name="policyVersionId"]',
         },
-        { label: '任务到期日', value: new Date(Date.now() + 3600000).toISOString().slice(0, 10) },
+        {
+          label: '责任人',
+          value: riskActor.employeeId,
+          select: true,
+          locator: 'select[name="assigneeEmployeeId"]',
+        },
+        { label: '评价有效至', value: nextBusinessDay, locator: 'input[name="validUntil"]' },
+        { label: '任务到期日', value: nextBusinessDay, locator: 'input[name="dueAt"]' },
       ],
       '计算风险',
+      async () => {
+        const lookup = page.locator('dialog[open]');
+        await lookup.locator('input[name="query"]').fill(fixture.targetOrderNumber);
+        const query = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname === '/api/v1/risk-evaluation-order-options' &&
+            url.searchParams.get('query') === fixture.targetOrderNumber
+          );
+        });
+        await lookup.getByRole('button', { name: '查找订单', exact: true }).click();
+        const response = await query;
+        expect(response.status()).toBe(200);
+        expect(obj(await response.json()).items).toContainEqual({
+          id: source!.id,
+          orderNumber: fixture.targetOrderNumber,
+        });
+        await page.getByRole('heading', { name: '运行订单风险评价', exact: true }).waitFor();
+      },
     );
     expect(risk.response.status()).toBe(201);
     const riskId = uuid(risk.body.id, 'risk evaluation');
@@ -1446,14 +1480,12 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         assertion(
           'rejected_closed_period_accrual_leaves_no_commission_case',
           0,
-          Number(
-            (
-              await db.query<{ count: string }>(
-                `SELECT count(*)::text count FROM commission_cases WHERE tenant_id=$1 AND sales_order_id=$2 AND beneficiary_employee_id=$3 AND policy_version_id=$4`,
-                [fixture.companyId, source!.id, beneficiary, policyId],
-              )
-            ).rows[0]!.count,
-          ),
+          (
+            await db.query<{ count: number }>(
+              `SELECT count(*)::int count FROM commission_cases WHERE tenant_id=$1 AND sales_order_id=$2 AND beneficiary_employee_id=$3 AND policy_version_id=$4`,
+              [fixture.companyId, source!.id, beneficiary, policyId],
+            )
+          ).rows[0]!.count,
         ),
       ],
     );
