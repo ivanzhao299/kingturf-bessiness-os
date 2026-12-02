@@ -702,7 +702,7 @@ async function submitShipmentFormViaUi(
   };
   page.on('response', captureResponse);
   try {
-    await page.goto('/#/shipments');
+    if (new URL(page.url()).hash !== '#/shipments') await page.goto('/#/shipments');
     await expect(page.getByTestId('kt-shipment-console')).toBeVisible();
   } catch (error: unknown) {
     throw new Error(
