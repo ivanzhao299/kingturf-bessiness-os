@@ -1,8 +1,13 @@
 import type { PermissionKey } from '@kingturf/types';
 import {
   allow,
+  boundedString,
+  calendarDate,
+  currency,
+  decimal,
   error,
   expectedVersion,
+  integer,
   mutationDto,
   objectBody,
   permittedDto,
@@ -20,6 +25,8 @@ import { customerLifecycleRoutes } from '../customer-lifecycle.ts';
 import { customerOwnershipRoutes } from '../customer-ownership.ts';
 import { leadCreateRoutes, leadListRoutes, leadPoolRoutes } from '../lead-base.ts';
 import { leadClaimRoutes } from '../lead-claim.ts';
+import { leadConversionRoutes } from '../lead-conversion.ts';
+import { leadSourceInquiryRoutes } from '../lead-source-inquiry.ts';
 import { leadCommandRoutes } from '../lead-commands.ts';
 import { dispatchRoutes } from '../types.ts';
 import {
@@ -28,7 +35,7 @@ import {
   type RouteAttempts,
   type RouteDispatchContext,
 } from './context.ts';
-export function* crmAttempts(scope: RouteDispatchContext): RouteAttempts {
+function* customerAttempts(scope: RouteDispatchContext): RouteAttempts {
   const { request, dependencies, context, correlationId } = scope;
   const customerMatch =
     /^\/api\/v1\/customers(?:\/([0-9a-f-]+))?(?:\/(contacts|ownership|activities|360))?$/u.exec(
@@ -126,6 +133,11 @@ export function* crmAttempts(scope: RouteDispatchContext): RouteAttempts {
     );
     yield routeReply(dispatchRoutes(customerDetailRoutes(customerBaseContext), request), 'truthy');
   }
+}
+
+export function* crmAttempts(scope: RouteDispatchContext): RouteAttempts {
+  yield* customerAttempts(scope);
+  const { request, dependencies, context, correlationId } = scope;
   if (request.method === 'GET' && request.pathname === '/api/v1/leads') {
     if (!dependencies.crm) {
       yield directReply(error(503, 'internal_error', 'CRM dependency unavailable', correlationId));
@@ -176,6 +188,61 @@ export function* crmAttempts(scope: RouteDispatchContext): RouteAttempts {
           authorization: context,
           authorize: (capability) => authorizeQuery(context, capability),
           permittedDto,
+        }),
+        request,
+      ),
+      'truthy',
+    );
+  }
+  if (
+    (request.method === 'GET' &&
+      /^\/api\/v1\/leads\/[0-9a-f-]+\/conversion-customers$/u.test(request.pathname)) ||
+    (request.method === 'POST' && /^\/api\/v1\/leads\/[0-9a-f-]+\/convert$/u.test(request.pathname))
+  ) {
+    if (!dependencies.crm) {
+      yield directReply(error(503, 'internal_error', 'CRM dependency unavailable', correlationId));
+      return;
+    }
+    yield routeReply(
+      dispatchRoutes(
+        leadConversionRoutes({
+          repository: dependencies.crm,
+          authorization: context,
+          correlationId,
+          authorize: (capability) => authorizeQuery(context, capability),
+          parsers: {
+            objectBody,
+            allow,
+            boundedString,
+            calendarDate,
+            uuid,
+            expectedVersion,
+            string,
+            decimal,
+            currency,
+            integer,
+          },
+        }),
+        request,
+      ),
+      'truthy',
+    );
+  }
+  if (
+    request.method === 'GET' &&
+    /^\/api\/v1\/leads\/[0-9a-f-]+\/website-inquiry$/u.test(request.pathname)
+  ) {
+    if (!dependencies.crm) {
+      yield directReply(error(503, 'internal_error', 'CRM dependency unavailable', correlationId));
+      return;
+    }
+    yield routeReply(
+      dispatchRoutes(
+        leadSourceInquiryRoutes({
+          repository: dependencies.crm,
+          authorization: context,
+          authorize: (capability) => authorizeQuery(context, capability),
+          parsers: { uuid },
         }),
         request,
       ),

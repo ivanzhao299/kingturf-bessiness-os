@@ -43,15 +43,25 @@ const opportunityDtoSchema = z
   .partial();
 const listQuerySchema = z.object({
   // 默认 100 = legacy LIMIT 100（行为守恒：无参请求两侧 items 完全一致）。
-  limit: z.coerce.number().int().min(1).max(100).default(100),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
   cursor: z.uuid().optional(),
   status: z.enum(OPPORTUNITY_STATUSES).optional(),
   customerId: z.uuid().optional(),
+  q: z.string().trim().max(200).optional(),
 });
 const listResponseSchema = z.object({
   items: z.array(opportunityDtoSchema),
   // 无游标时字段缺省（与 legacy { items } 逐键一致），仅在超出页长时出现。
   nextCursor: z.string().optional(),
+  total: z.number().int().nonnegative().optional(),
+  summary: z
+    .object({
+      active: z.number().int().nonnegative(),
+      overdue: z.number().int().nonnegative(),
+      closingSoon: z.number().int().nonnegative(),
+      customerMissing: z.number().int().nonnegative(),
+    })
+    .optional(),
 });
 
 // pg 将 timestamp 列解析为 Date 对象；legacy 轨经 JSON.stringify 隐式转 ISO 串，
@@ -81,11 +91,23 @@ export function registerCommercialOpportunitiesRoutes(
       // 与 node:http 轨同一授权助手与字段遮蔽：capability/scopes/anchors/permittedDto 单一口径。
       const grant = authorizeQuery(scope.authorization, 'opportunity:read');
       const query = request.query;
+      const explicitPage =
+        query.limit !== undefined || query.cursor !== undefined || query.q !== undefined;
       const filter: OpportunityPageFilter = {
-        limit: query.limit,
+        limit: query.limit ?? 100,
         ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
         ...(query.status === undefined ? {} : { status: query.status }),
         ...(query.customerId === undefined ? {} : { customerId: query.customerId }),
+        ...(query.q === undefined
+          ? {}
+          : {
+              query: query.q,
+              searchName:
+                scope.authorization.permissions.get('opportunity:read')?.fields === null ||
+                scope.authorization.permissions
+                  .get('opportunity:read')
+                  ?.fields?.includes('name') === true,
+            }),
       };
       const page = await repository.listOpportunityPage(
         scope.authorization.actor,
@@ -99,6 +121,17 @@ export function registerCommercialOpportunitiesRoutes(
           permittedDto(normalizeTimestamps(item) as unknown as Record<string, unknown>, fields),
         ),
         ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+        ...(explicitPage
+          ? {
+              total: page.total ?? page.items.length,
+              summary: page.summary ?? {
+                active: 0,
+                overdue: 0,
+                closingSoon: 0,
+                customerMissing: 0,
+              },
+            }
+          : {}),
       };
     },
   );

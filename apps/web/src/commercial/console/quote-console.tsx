@@ -23,14 +23,16 @@ import { failureMessage } from '../../shared/api-error-message';
 import { FocusAnchor } from './focus-anchor';
 import { ConsoleNotice } from './console-notice';
 import { syncSelected } from './selected-sync';
+import { QuoteApprovalQueue } from './quote-approval-queue';
+import { useQuoteConsoleLifecycle } from './quote-console-lifecycle';
+import { createQuoteApprovalActions } from './quote-console-approval-actions';
+import type { QuoteFormKind, QuoteStatusFilter } from './quote-console-types';
+import { quoteRecordOf as recordOf } from './quote-console-value';
+import './quote-approval-queue.css';
 
 // U3-COM-3（ADR-0014 分域重写）：报价控制台——原 vanilla quote workbench 能力面
 // 等价迁移（新建含政策预校验、修订、批准、签发、打印；列表/筛选/客户端分页）。
 // COM-UX：毛利列附毛利率仪表条，详情抽屉以水平版本时间线承载版本历史（节点可切换版本）。
-type QuoteStatusFilter = 'ALL' | 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'ISSUED';
-
-type QuoteFormKind = 'create' | 'revise' | 'approve' | 'issue';
-
 export type QuotePageState = Readonly<{
   snapshot: QuoteSnapshot;
   shownCount: number;
@@ -45,6 +47,12 @@ export type QuotePageState = Readonly<{
   activeForm: QuoteFormKind | null;
   permissions: ReadonlySet<string>;
   ports: QuoteConsolePorts;
+  approvalTasks: readonly QuoteRow[];
+  approvalTaskTotal: number;
+  approvalTaskNextCursor: string | null;
+  approvalTaskQuery: string;
+  approvalTaskError: string;
+  approvalTaskLoading: boolean;
   open: (quote: QuoteRow | null) => void;
   openForm: (kind: QuoteFormKind) => void;
   closeCreate: () => void;
@@ -59,10 +67,10 @@ export type QuotePageState = Readonly<{
     kind: 'approve' | 'issue',
     values: Readonly<Record<string, string>>,
   ) => Promise<void>;
+  setApprovalTaskQuery: (query: string) => void;
+  loadApprovalTasks: (more?: boolean, focusId?: string) => Promise<void>;
+  openApprovalTask: (task: QuoteRow) => void;
 }>;
-
-const recordOf = (value: unknown): Readonly<Record<string, unknown>> =>
-  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 
 // 毛利金额 + 毛利率文案（列表与详情同一口径）；毛利率不可见时显示「—」。
 const marginText = (ports: QuoteConsolePorts, row: QuoteRow): string => {
@@ -234,8 +242,14 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
   const { ports, permissions } = state;
   const status = ports.textValue(quote.status, 'DRAFT');
   const mayRevise = permissions.has('quote:update') && ['ISSUED', 'REJECTED'].includes(status);
-  const mayApprove = status === 'DRAFT' && permissions.has('quote:approve');
-  const mayIssue = status === 'APPROVED' && permissions.has('quote:issue');
+  const approvalRequired = quote.approvalRequired === true;
+  const mayApprove =
+    ['DRAFT', 'PENDING_APPROVAL'].includes(status) &&
+    approvalRequired &&
+    permissions.has('quote:approve');
+  const mayIssue =
+    permissions.has('quote:issue') &&
+    (status === 'APPROVED' || (status === 'DRAFT' && !approvalRequired));
   return (
     <DetailDrawer
       title={`报价详情 · ${ports.textValue(quote.quoteNumber, '报价')} · 第 ${ports.textValue(quote.revision, '1')} 版`}
@@ -434,13 +448,11 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
         ports.textValue(cost.total, '0'),
       );
       const policyEvaluation = recordOf(
-        await ports.submit('/api/v1/sales-policy-evaluations', {
+        await ports.submit('/api/v1/quotes/policy-evaluation', {
           policyVersionId: values.policyVersionId ?? '',
           costDecisionId: values.costDecisionId ?? '',
-          context: {
-            marginBasisPoints: economics.marginBasisPoints,
-            discountBasisPoints: economics.discountBasisPoints,
-          },
+          discount: economics.discount,
+          lines: lines.map(({ quantity, unitPrice }) => ({ quantity, unitPrice })),
         }),
       );
       if (policyEvaluation.passed !== true || typeof policyEvaluation.id !== 'string') {
@@ -493,13 +505,11 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
         ports.textValue(quote.costTotal, '0'),
       );
       const policyEvaluation = recordOf(
-        await ports.submit('/api/v1/sales-policy-evaluations', {
+        await ports.submit('/api/v1/quotes/policy-evaluation', {
           policyVersionId: ports.textValue(quote.policyVersionId, ''),
           costDecisionId: ports.textValue(quote.costDecisionId, ''),
-          context: {
-            marginBasisPoints: economics.marginBasisPoints,
-            discountBasisPoints: economics.discountBasisPoints,
-          },
+          discount: economics.discount,
+          lines: lines.map(({ quantity, unitPrice }) => ({ quantity, unitPrice })),
         }),
       );
       if (policyEvaluation.passed !== true || typeof policyEvaluation.id !== 'string')
@@ -607,6 +617,24 @@ const QuoteView = (state: QuotePageState) => {
       />
       {/* TD-WF-014①：详情抽屉没开着时，写成功的提示显示在页头下方。 */}
       {state.selected ? null : <ConsoleNotice message={state.notice} />}
+      <QuoteApprovalQueue
+        canApprove={state.permissions.has('quote:approve')}
+        tasks={state.approvalTasks}
+        total={state.approvalTaskTotal}
+        nextCursor={state.approvalTaskNextCursor}
+        query={state.approvalTaskQuery}
+        error={state.approvalTaskError}
+        loading={state.approvalTaskLoading}
+        textValue={state.ports.textValue}
+        onQuery={state.setApprovalTaskQuery}
+        onSearch={() => {
+          void state.loadApprovalTasks(false);
+        }}
+        onMore={() => {
+          void state.loadApprovalTasks(true);
+        }}
+        onOpen={state.openApprovalTask}
+      />
       <div class="commercial-console-filters">
         {(['ALL', 'DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'ISSUED'] as const).map((option) => (
           <button
@@ -674,6 +702,26 @@ export function QuoteConsolePage(ports: QuoteConsolePorts) {
   const shownCount = signal(20);
   const statusFilter = signal<QuoteStatusFilter>('ALL');
   const search = signal('');
+  const approvalTasks = signal<readonly QuoteRow[]>([]);
+  const approvalTaskTotal = signal(0);
+  const approvalTaskNextCursor = signal<string | null>(null);
+  const approvalTaskQuery = signal('');
+  const approvalTaskError = signal('');
+  const approvalTaskLoading = signal(false);
+  const actions = quoteActions(ports, bundle);
+
+  const { openApprovalTask, loadApprovalTasks } = createQuoteApprovalActions(ports, {
+    selected: bundle.selected,
+    activeForm: bundle.activeForm,
+    submitError: bundle.submitError,
+    notice: bundle.notice,
+    tasks: approvalTasks,
+    total: approvalTaskTotal,
+    nextCursor: approvalTaskNextCursor,
+    query: approvalTaskQuery,
+    error: approvalTaskError,
+    loading: approvalTaskLoading,
+  });
 
   const state = (): QuotePageState => ({
     snapshot: bundle.snapshot.value,
@@ -688,6 +736,12 @@ export function QuoteConsolePage(ports: QuoteConsolePorts) {
     activeForm: bundle.activeForm.value,
     permissions: ports.permissions,
     ports,
+    approvalTasks: approvalTasks.value,
+    approvalTaskTotal: approvalTaskTotal.value,
+    approvalTaskNextCursor: approvalTaskNextCursor.value,
+    approvalTaskQuery: approvalTaskQuery.value,
+    approvalTaskError: approvalTaskError.value,
+    approvalTaskLoading: approvalTaskLoading.value,
     // 开始下一个动作时清掉上一次的成功提示（与 submitError 同一处）。
     open: (quote) => {
       bundle.selected.value = quote;
@@ -714,9 +768,29 @@ export function QuoteConsolePage(ports: QuoteConsolePorts) {
     showMore: () => {
       shownCount.value = shownCount.value + 20;
     },
-    ...quoteActions(ports, bundle),
+    ...actions,
+    runRefresh: async () => {
+      await actions.runRefresh();
+      await loadApprovalTasks();
+    },
+    runCommand: async (quote, kind, values) => {
+      await actions.runCommand(quote, kind, values);
+      if (kind === 'approve') await loadApprovalTasks();
+    },
+    setApprovalTaskQuery: (query) => {
+      approvalTaskQuery.value = query;
+    },
+    loadApprovalTasks,
+    openApprovalTask,
   });
 
-  const Page = () => QuoteView(state());
+  const Page = () => {
+    useQuoteConsoleLifecycle(
+      ports.permissions.has('quote:approve'),
+      loadApprovalTasks,
+      actions.runRefresh,
+    );
+    return QuoteView(state());
+  };
   return Page;
 }

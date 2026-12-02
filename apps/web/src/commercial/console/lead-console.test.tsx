@@ -95,7 +95,7 @@ const fillField = (host: TestElement, name: string, value: string): void => {
     .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
   if (select) {
     select.value = value;
-    select.dispatchEvent(new Event('input', { bubbles: true }));
+    select.dispatchEvent(new TestEvent('input'));
     return;
   }
   const input = drawer
@@ -103,7 +103,7 @@ const fillField = (host: TestElement, name: string, value: string): void => {
     .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
   if (!input) throw new Error(`missing field ${name}`);
   input.value = value;
-  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new TestEvent('input'));
 };
 
 const submitDrawer = async (host: TestElement): Promise<void> => {
@@ -533,6 +533,87 @@ describe('CRM-UX 抽屉随刷新同步', () => {
     element(host.querySelector('[role="alertdialog"] button.primary')).click();
     await flush();
     expect(host.querySelector('[data-testid="kt-lead-detail"]')).toBeNull();
+  });
+
+  it('owned lead conversion selects an authorized customer and reuses its intent key after retry', async () => {
+    const searchConversionCustomers = vi
+      .fn()
+      .mockResolvedValue([{ id: 'customer-1', customerNumber: 'C-001', name: '学校客户' }]);
+    const convertLead = vi
+      .fn<NonNullable<LeadConsolePorts['convertLead']>>()
+      .mockRejectedValueOnce(new Error('temporary response failure'))
+      .mockResolvedValue({
+        leadId: 'lead-2',
+        customerId: 'customer-1',
+        opportunityId: 'opportunity-1',
+        status: 'CONVERTED',
+      } satisfies Awaited<ReturnType<NonNullable<LeadConsolePorts['convertLead']>>>);
+    const ports = portsFor([claimedLead], ['lead:convert'], {
+      searchConversionCustomers,
+      convertLead,
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-lead-open"]')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-lead-convert"]')).click();
+    await flush();
+    const customerSearch = element(host.querySelector('input[aria-label="搜索可关联客户"]'));
+    customerSearch.value = '学校';
+    customerSearch.dispatchEvent(new TestEvent('input'));
+    await flush();
+    expect(searchConversionCustomers).toHaveBeenCalledWith(claimedLead.id, '学校');
+    await flush();
+    for (const [name, value] of [
+      ['customerId', 'customer-1'],
+      ['opportunityName', '学校运动场商机'],
+      ['value', '0.000000'],
+      ['currency', 'CNY'],
+      ['probabilityBasisPoints', '0'],
+      ['expectedCloseDate', '2027-06-30'],
+      ['reason', '已确认客户和首个商机'],
+    ] as const) {
+      fillField(host, name, value);
+      await flush();
+    }
+    element(host.querySelector('.detail-drawer form.form-section')).dispatchEvent(
+      new TestEvent('submit'),
+    );
+    await flush();
+    const firstKey = convertLead.mock.calls[0]?.[2];
+    expect(firstKey).toBeTruthy();
+    await submitDrawer(host);
+    expect(convertLead).toHaveBeenCalledTimes(2);
+    expect(convertLead.mock.calls[1]?.[2]).toBe(firstKey);
+    expect(noticeOf(host).text).toContain('opportunity-1');
+  });
+
+  it('owned website lead shows its protected source inquiry details', async () => {
+    const websiteLeadInquiry = vi.fn().mockResolvedValue({
+      externalRef: 'WEB-001',
+      contactName: '联系人甲',
+      companyName: '学校客户',
+      contact: 'sales@example.test',
+      country: 'CN',
+      application: '运动场',
+      projectBrief: '校园草坪改造',
+      locale: 'zh',
+      sourcePage: '/contact',
+      receivedAt: '2026-11-30T08:00:00.000Z',
+    });
+    const host = mount(
+      portsFor([{ ...claimedLead, source: 'WEBSITE' }], ['lead-website-inquiry:read'], {
+        websiteLeadInquiry,
+      }),
+    );
+    element(host.querySelector('[data-testid="kt-lead-open"]')).click();
+    await flush();
+    expect(websiteLeadInquiry).toHaveBeenCalledExactlyOnceWith(claimedLead.id);
+    expect(host.querySelector('[data-testid="kt-lead-source-inquiry"]')?.textContent).toContain(
+      'sales@example.test',
+    );
+    expect(host.querySelector('[data-testid="kt-lead-source-inquiry"]')?.textContent).toContain(
+      '校园草坪改造',
+    );
   });
 
   it('新建线索后切到公海分栏让结果可见', async () => {

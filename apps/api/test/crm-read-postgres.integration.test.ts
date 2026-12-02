@@ -135,4 +135,92 @@ describe('CRM additive reads on the real PostgreSQL schema', () => {
       await repository.findActivity(activityId, customerId, actor, scopes, anchors),
     ).toMatchObject({ id: activityId, type: 'CALL' });
   });
+
+  it('pages and searches customers on PostgreSQL with equal sort keys, exact aggregates, and SELF scope', async () => {
+    if (!fixture) throw new Error('Owned fixture not initialized');
+    const { actor, scopes } = fixture.context;
+    const rows = await Promise.all(
+      Array.from({ length: 55 }, (_, index) =>
+        repository.createCustomer(
+          {
+            name: `Page marker ${String(index).padStart(2, '0')}`,
+            customerNumber: `C-PAGE-${String(index).padStart(3, '0')}`,
+            tags: [],
+          },
+          actor,
+          randomUUID(),
+        ),
+      ),
+    );
+    const ids = rows.map((row) => id(row.id));
+    const sameTimestamp = '2026-11-15T12:00:00.000Z';
+    await fixture.db.query(
+      'UPDATE customers SET updated_at=$2 WHERE tenant_id=$1 AND id=ANY($3::uuid[])',
+      [actor.companyId, sameTimestamp, ids],
+    );
+    await fixture.db.query("UPDATE customers SET status='ACTIVE' WHERE tenant_id=$1 AND id=$2", [
+      actor.companyId,
+      ids[0],
+    ]);
+
+    const first = await repository.listCustomerPage(actor, scopes, [], {
+      limit: 50,
+      query: 'Page marker',
+      searchName: true,
+      searchNumber: true,
+    });
+    expect(first.items).toHaveLength(50);
+    expect(first.summary).toMatchObject({ total: 55, active: 1 });
+    expect(first.nextCursor).toEqual(first.items[49]?.id);
+    const second = await repository.listCustomerPage(actor, scopes, [], {
+      limit: 50,
+      query: 'Page marker',
+      ...(first.nextCursor ? { cursor: first.nextCursor } : {}),
+      searchName: true,
+      searchNumber: true,
+    });
+    expect(second.items).toHaveLength(5);
+    expect(second.nextCursor).toBeNull();
+    expect(new Set([...first.items, ...second.items].map((row) => id(row.id))).size).toBe(55);
+    expect(first.items.map((row) => row.id)).toEqual(
+      [...first.items].map((row) => row.id).sort((left, right) => left.localeCompare(right)),
+    );
+
+    const hiddenEmployee = randomUUID();
+    await fixture.db.query(
+      'INSERT INTO employees(id,company_id,organization_id,employee_number,display_name,normalized_email) VALUES($1,$2,$3,$4,$5,$6)',
+      [
+        hiddenEmployee,
+        actor.companyId,
+        fixture.team,
+        `OUT-${hiddenEmployee.slice(0, 8)}`,
+        'Restricted owner',
+        `${hiddenEmployee}@owned.test`,
+      ],
+    );
+    const hidden = await repository.createCustomer(
+      { name: 'Hidden page marker', customerNumber: 'C-HIDDEN-PAGE', tags: [] },
+      actor,
+      randomUUID(),
+    );
+    await fixture.db.query('UPDATE customers SET owner_id=$2 WHERE id=$1', [
+      hidden.id,
+      hiddenEmployee,
+    ]);
+    const restricted = await repository.listCustomerPage(actor, ['SELF'], [], {
+      limit: 10,
+      query: 'Hidden page marker',
+      searchName: true,
+      searchNumber: false,
+    });
+    expect(restricted.items).toEqual([]);
+    expect(restricted.summary.total).toBe(0);
+    const hiddenNameSearch = await repository.listCustomerPage(actor, scopes, [], {
+      limit: 10,
+      query: 'Hidden page marker',
+      searchName: false,
+      searchNumber: true,
+    });
+    expect(hiddenNameSearch.items).toEqual([]);
+  });
 });

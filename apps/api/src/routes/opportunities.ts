@@ -10,6 +10,7 @@ type OpportunityRepository = Pick<
   | 'findOpportunity'
   | 'createOpportunity'
   | 'updateOpportunity'
+  | 'linkLegacyOpportunityCustomer'
   | 'transitionOpportunity'
 >;
 type OpportunityContext = Readonly<{
@@ -30,6 +31,7 @@ type OpportunityContext = Readonly<{
     currency: (value: unknown) => string;
     integer: (value: unknown, name: string, minimum: number, maximum: number) => number;
     expectedVersion: (value: unknown) => number;
+    idempotency: (request: ApiRequest) => string;
   }>;
 }>;
 type PatchInput = Readonly<{
@@ -39,6 +41,15 @@ type PatchInput = Readonly<{
 }> &
   (
     | Readonly<{ kind: 'update'; patch: Parameters<OpportunityRepository['updateOpportunity']>[1] }>
+    | Readonly<{
+        kind: 'customer-link';
+        customerId: string;
+        reason: string;
+        idempotencyKey: string;
+        grant: AuthorizedQuery;
+        opportunityId: string;
+        expectedVersion: number;
+      }>
     | Readonly<{
         kind: 'lifecycle';
         status: Parameters<OpportunityRepository['transitionOpportunity']>[1];
@@ -144,6 +155,44 @@ function writeRoutes(
     }),
     defineRoute({
       method: 'PATCH',
+      match: (pathname) => {
+        const match = /^\/api\/v1\/opportunities\/([0-9a-f-]+)\/customer-link$/u.exec(pathname);
+        return match ? { params: match.slice(1) } : null;
+      },
+      validate: (request, match) => {
+        p.allow(body, ['customerId', 'reason', 'expectedVersion']);
+        const grant = context.authorize('opportunity:update', ['customerId']);
+        return {
+          kind: 'customer-link',
+          grant,
+          opportunityId: p.uuid(match.params[0], 'opportunityId'),
+          customerId: p.uuid(body.customerId, 'customerId'),
+          reason: p.string(body.reason, 'reason'),
+          idempotencyKey: p.idempotency(request),
+          expectedVersion: p.expectedVersion(body.expectedVersion),
+        };
+      },
+      handler: async (_request, _match, input) => ({
+        statusCode: 200,
+        body: context.mutationDto(
+          await repository.linkLegacyOpportunityCustomer(
+            input.opportunityId,
+            {
+              customerId: input.customerId,
+              reason: input.reason,
+              expectedVersion: input.expectedVersion,
+              idempotencyKey: input.idempotencyKey,
+            },
+            context.authorization.actor,
+            input.grant.scopes,
+            input.grant.anchors,
+            context.correlationId,
+          ),
+        ),
+      }),
+    }),
+    defineRoute({
+      method: 'PATCH',
       match: itemMatch,
       validate: (_request, match): PatchInput => {
         const transition = body.status !== undefined;
@@ -205,26 +254,40 @@ function writeRoutes(
       },
       handler: async (_request, _match, input) => {
         const result =
-          input.kind === 'lifecycle'
-            ? await repository.transitionOpportunity(
+          input.kind === 'customer-link'
+            ? await repository.linkLegacyOpportunityCustomer(
                 input.opportunityId,
-                input.status,
-                input.reason,
-                input.expectedVersion,
+                {
+                  customerId: input.customerId,
+                  reason: input.reason,
+                  expectedVersion: input.expectedVersion,
+                  idempotencyKey: input.idempotencyKey,
+                },
                 context.authorization.actor,
                 input.grant.scopes,
                 input.grant.anchors,
                 context.correlationId,
               )
-            : await repository.updateOpportunity(
-                input.opportunityId,
-                input.patch,
-                input.expectedVersion,
-                context.authorization.actor,
-                input.grant.scopes,
-                input.grant.anchors,
-                context.correlationId,
-              );
+            : input.kind === 'lifecycle'
+              ? await repository.transitionOpportunity(
+                  input.opportunityId,
+                  input.status,
+                  input.reason,
+                  input.expectedVersion,
+                  context.authorization.actor,
+                  input.grant.scopes,
+                  input.grant.anchors,
+                  context.correlationId,
+                )
+              : await repository.updateOpportunity(
+                  input.opportunityId,
+                  input.patch,
+                  input.expectedVersion,
+                  context.authorization.actor,
+                  input.grant.scopes,
+                  input.grant.anchors,
+                  context.correlationId,
+                );
         return { statusCode: 200, body: context.mutationDto(result) };
       },
     }),
@@ -236,7 +299,9 @@ export async function dispatchOpportunityRoutes(
   request: ApiRequest,
 ): Promise<ApiResponse | null> {
   // The broad matcher also owns dependency/body checks for unsupported method/item combinations.
-  const match = /^\/api\/v1\/opportunities(?:\/([0-9a-f-]+))?$/u.exec(request.pathname);
+  const match = /^\/api\/v1\/opportunities(?:\/([0-9a-f-]+)(?:\/customer-link)?)?$/u.exec(
+    request.pathname,
+  );
   if (!match) return null;
   const repository = context.repository;
   if (!repository) return context.unavailable();

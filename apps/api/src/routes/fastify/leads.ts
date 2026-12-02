@@ -88,7 +88,8 @@ function mutation(
 ): Record<string, unknown> {
   const read = authorization.permissions.get(readCapability);
   if (!read) return permitted(value, ['version']);
-  return permitted(value, read.fields);
+  const result = permitted(value, read.fields);
+  return typeof value.receiptId === 'string' ? { ...result, receiptId: value.receiptId } : result;
 }
 
 function permitted(row: Record<string, unknown>, fields: readonly string[] | null) {

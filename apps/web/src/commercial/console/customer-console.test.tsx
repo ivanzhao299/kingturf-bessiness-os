@@ -217,6 +217,31 @@ describe('U3-CRM-2 客户控制台', () => {
   });
 });
 
+describe('客户服务端分页', () => {
+  it('只在请求下一页时取下一游标页，并使用服务端汇总总数', async () => {
+    const second: CustomerRow = { ...customer, id: 'customer-2', customerNumber: 'C-2026-002' };
+    const loadPage = vi.fn().mockResolvedValue({
+      items: [second],
+      nextCursor: null,
+      summary: { total: 2, active: 1, newThisMonth: 2 },
+    });
+    const host = mount(
+      portsFor([], {
+        initialNextCursor: 'customer-1',
+        initialSummary: { total: 2, active: 1, newThisMonth: 2 },
+        loadPage,
+      }),
+    );
+    expect(section(host, 'kt-customer-stat-total').textContent).toContain('2');
+    expect(loadPage).not.toHaveBeenCalled();
+    element(host.querySelector('.data-table-footer button')).click();
+    await flush();
+    expect(loadPage).toHaveBeenCalledWith('', 'customer-1', 'ALL');
+    expect(host.textContent).toContain('C-2026-002');
+    expect(host.textContent).toContain('已加载 2 条记录');
+  });
+});
+
 describe('U3-CRM-4 活动时间线增强', () => {
   it('创建入口经权限门呈现；提交走桥轨端口（五字段载荷）并刷新 360、收起表单', async () => {
     const ports = portsFor(['customer-activity:create']);

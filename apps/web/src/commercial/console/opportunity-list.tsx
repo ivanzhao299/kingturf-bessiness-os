@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals';
+import { signal, type Signal } from '@preact/signals';
 import {
   DataTable,
   DetailDrawer,
@@ -33,6 +33,20 @@ export type OpportunityCreator = Readonly<{ id: string; name?: string | null }>;
 export type OpportunityListPorts = Readonly<{
   permissions: ReadonlySet<string>;
   initialOpportunities: readonly Opportunity[];
+  initialNextCursor?: string | null;
+  initialTotal?: number;
+  initialSummary?: OpportunityPipelineSummary;
+  loadPage?: (
+    query: string,
+    cursor?: string,
+  ) => Promise<
+    Readonly<{
+      items: readonly Opportunity[];
+      nextCursor: string | null;
+      total: number;
+      summary: OpportunityPipelineSummary;
+    }>
+  >;
   customers: readonly OpportunityCreator[];
   /** 逾期判定的「今天」（YYYY-MM-DD）；测试注入固定值保证确定性。 */
   today: string;
@@ -47,6 +61,11 @@ export type OpportunityListPorts = Readonly<{
     status: string,
     reason: string,
   ) => Promise<readonly Opportunity[]>;
+  linkLegacyCustomer?: (
+    opportunity: Opportunity,
+    customerId: string,
+    reason: string,
+  ) => Promise<readonly Opportunity[]>;
   refresh: () => Promise<readonly Opportunity[]>;
 }>;
 
@@ -56,6 +75,9 @@ export type OpportunityViewMode = 'pipeline' | 'list';
 
 export type OpportunityPageState = Readonly<{
   items: readonly Opportunity[];
+  query: string;
+  nextCursor: string | null;
+  total: number;
   summary: OpportunityPipelineSummary;
   loading: boolean;
   loadError: string;
@@ -65,6 +87,8 @@ export type OpportunityPageState = Readonly<{
   createError: string;
   /** 详情抽屉里「推进商机阶段」表单的提交错误（WFD）：显示在该表单的提示区，不进 loadError。 */
   drawerError: string;
+  customerLinkError: string;
+  canLinkCustomer: boolean;
   /** TD-WF-014①（WFD 补齐）：最近一次写操作的成功提示（同时是读屏播报的内容）。 */
   notice: string;
   permissions: ReadonlySet<string>;
@@ -95,9 +119,131 @@ export type OpportunityPageState = Readonly<{
   openCreate: () => void;
   closeCreate: () => void;
   runTransition: (opportunity: Opportunity, status: string, reason: string) => Promise<void>;
+  runCustomerLink: (opportunity: Opportunity, customerId: string, reason: string) => Promise<void>;
   runCreate: (payload: Record<string, unknown>) => Promise<void>;
   runRefresh: () => Promise<void>;
+  setQuery: (query: string) => void;
+  loadMore: () => Promise<void>;
 }>;
+
+type OpportunityMutationSignals = Readonly<{
+  loading: Signal<boolean>;
+  drawerError: Signal<string>;
+  moveError: Signal<string>;
+  pendingMove: Signal<PendingMove | null>;
+  focusTarget: Signal<string>;
+  selected: Signal<Opportunity | null>;
+  customerLinkError: Signal<string>;
+  createError: Signal<string>;
+  creating: Signal<boolean>;
+  notice: Signal<string>;
+  items: Signal<readonly Opportunity[]>;
+}>;
+
+const createOpportunityMutationActions = (
+  ports: OpportunityListPorts,
+  state: OpportunityMutationSignals,
+  applyItems: (next: readonly Opportunity[]) => void,
+  runRefresh: () => Promise<void>,
+  messageOf: typeof failureMessage,
+) => {
+  const runTransition = async (
+    opportunity: Opportunity,
+    status: string,
+    reason: string,
+  ): Promise<void> => {
+    state.loading.value = true;
+    state.drawerError.value = '';
+    state.moveError.value = '';
+    try {
+      applyItems(await ports.transitionOpportunity(opportunity, status, reason));
+      if (ports.loadPage) await runRefresh();
+      state.selected.value = null;
+      state.moveError.value = '';
+      state.notice.value = `已将「${opportunity.name ?? opportunity.id}」移动到「${stageLabel(status)}」`;
+      if (state.pendingMove.value?.opportunity.id === opportunity.id) {
+        state.pendingMove.value = null;
+        state.focusTarget.value = opportunity.id;
+      }
+    } catch (error: unknown) {
+      if (state.pendingMove.value?.opportunity.id === opportunity.id)
+        state.moveError.value = messageOf(error, '商机阶段推进失败');
+      else state.drawerError.value = messageOf(error, '商机阶段推进失败');
+    } finally {
+      state.loading.value = false;
+    }
+  };
+
+  const runCustomerLink = async (
+    opportunity: Opportunity,
+    customerId: string,
+    reason: string,
+  ): Promise<void> => {
+    if (!ports.linkLegacyCustomer) return;
+    state.loading.value = true;
+    state.customerLinkError.value = '';
+    try {
+      applyItems(await ports.linkLegacyCustomer(opportunity, customerId, reason));
+      if (ports.loadPage) await runRefresh();
+      state.selected.value = state.items.value.find((item) => item.id === opportunity.id) ?? null;
+      state.notice.value = '已补充客户关联并记录审计回执';
+    } catch (error: unknown) {
+      state.customerLinkError.value = messageOf(error, '补关联客户失败');
+    } finally {
+      state.loading.value = false;
+    }
+  };
+
+  const runCreate = async (payload: Record<string, unknown>): Promise<void> => {
+    state.loading.value = true;
+    state.createError.value = '';
+    try {
+      applyItems(await ports.createOpportunity(payload));
+      if (ports.loadPage) await runRefresh();
+      state.creating.value = false;
+      state.notice.value =
+        typeof payload.name === 'string' ? `已创建商机「${payload.name}」` : '已创建商机';
+    } catch (error: unknown) {
+      state.createError.value = messageOf(error, '商机创建失败');
+    } finally {
+      state.loading.value = false;
+    }
+  };
+
+  return { runTransition, runCustomerLink, runCreate } as const;
+};
+
+const loadMoreOpportunities = async (
+  ports: OpportunityListPorts,
+  state: Readonly<{
+    items: Signal<readonly Opportunity[]>;
+    query: Signal<string>;
+    nextCursor: Signal<string | null>;
+    total: Signal<number>;
+    summary: Signal<OpportunityPipelineSummary | null>;
+    loading: Signal<boolean>;
+    loadError: Signal<string>;
+  }>,
+  sequenceRef: { current: number },
+  fail: (error: unknown, fallback: string) => void,
+): Promise<void> => {
+  if (!ports.loadPage || !state.nextCursor.value || state.loading.value) return;
+  const sequence = sequenceRef.current;
+  state.loading.value = true;
+  try {
+    const page = await ports.loadPage(state.query.value, state.nextCursor.value);
+    if (sequence !== sequenceRef.current) return;
+    state.items.value = [...state.items.value, ...page.items];
+    state.nextCursor.value = page.nextCursor;
+    state.total.value = page.total;
+    state.summary.value = page.summary;
+    state.loadError.value = '';
+  } catch (error: unknown) {
+    if (sequence === sequenceRef.current) fail(error, '商机列表加载失败');
+  } finally {
+    if (sequence === sequenceRef.current) state.loading.value = false;
+  }
+};
 
 const summaryMetrics = (
   summary: OpportunityPipelineSummary,
@@ -215,6 +361,35 @@ const OpportunityDrawer = ({ state }: Readonly<{ state: OpportunityPageState }>)
           {String(opportunity.version ?? '—')}
         </p>
       </div>
+      {!opportunity.customerId &&
+      Boolean(opportunity.leadId) &&
+      state.permissions.has('opportunity:update') &&
+      state.canLinkCustomer ? (
+        <div data-testid="kt-opportunity-customer-link">
+          <FormSection
+            title="补关联客户"
+            description="仅用于修复历史商机缺少客户关联；请核对客户并填写依据。"
+            fields={[
+              {
+                name: 'customerId',
+                label: '客户',
+                type: 'select',
+                required: true,
+                options: state.customers.map((customer) => ({
+                  value: customer.id,
+                  label: customer.name ?? customer.id,
+                })),
+              },
+              { name: 'reason', label: '修复依据', type: 'textarea', required: true },
+            ]}
+            submitLabel="补关联客户"
+            error={state.customerLinkError}
+            onSubmit={(values) =>
+              state.runCustomerLink(opportunity, values.customerId ?? '', values.reason ?? '')
+            }
+          />
+        </div>
+      ) : null}
       {nextStage && state.permissions.has('opportunity:lifecycle') ? (
         <div data-testid="kt-opportunity-transition">
           <FormSection
@@ -393,7 +568,35 @@ const OpportunityView = (state: OpportunityPageState) => (
     />
     <ConsoleNotice message={state.notice} />
     <OpportunitySummary state={state} />
+    <div class="commercial-console-filters">
+      <input
+        type="search"
+        maxLength={200}
+        aria-label="搜索商机"
+        placeholder="按商机名称搜索"
+        value={state.query}
+        data-testid="kt-opportunity-search"
+        onInput={(event) => {
+          state.setQuery((event.target as HTMLInputElement).value);
+        }}
+      />
+    </div>
     {OpportunityBody(state)}
+    <div class="data-table-footer" data-testid="kt-opportunity-page-footer">
+      <span class="table-footnote">
+        已加载 {String(state.items.length)} / {String(state.total)} 条记录
+      </span>
+      {state.nextCursor === null ? null : (
+        <button
+          type="button"
+          class="secondary compact"
+          disabled={state.loading}
+          onClick={() => void state.loadMore()}
+        >
+          {state.loading ? '加载中…' : '继续加载'}
+        </button>
+      )}
+    </div>
     {state.selected ? <OpportunityDrawer state={state} /> : null}
     {state.creating ? <CreateDrawer state={state} /> : null}
   </div>
@@ -401,6 +604,10 @@ const OpportunityView = (state: OpportunityPageState) => (
 
 export function OpportunityListPage(ports: OpportunityListPorts) {
   const items = signal<readonly Opportunity[]>([...ports.initialOpportunities]);
+  const query = signal('');
+  const nextCursor = signal(ports.initialNextCursor ?? null);
+  const total = signal(ports.initialTotal ?? ports.initialOpportunities.length);
+  const serverSummary = signal<OpportunityPipelineSummary | null>(ports.initialSummary ?? null);
   const loading = signal(false);
   const loadError = signal('');
   const selected = signal<Opportunity | null>(null);
@@ -408,6 +615,7 @@ export function OpportunityListPage(ports: OpportunityListPorts) {
   const createError = signal('');
   // WFD：详情抽屉里推进表单的提交错误。
   const drawerError = signal('');
+  const customerLinkError = signal('');
   const view = signal<OpportunityViewMode>('pipeline');
   const pendingMove = signal<PendingMove | null>(null);
   const moveError = signal('');
@@ -424,6 +632,8 @@ export function OpportunityListPage(ports: OpportunityListPorts) {
     items.value = next;
     loadError.value = '';
   };
+  let searchTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+  const pageSequence = { current: 0 };
   const fail = (error: unknown, fallback: string): void => {
     loadError.value = messageOf(error, fallback);
   };
@@ -431,61 +641,54 @@ export function OpportunityListPage(ports: OpportunityListPorts) {
   const draggedItem = (): Opportunity | undefined =>
     items.value.find((item) => item.id === dragging.value);
 
-  const runTransition = async (
-    opportunity: Opportunity,
-    status: string,
-    reason: string,
-  ): Promise<void> => {
+  const runRefresh = async (): Promise<void> => {
+    const sequence = ++pageSequence.current;
     loading.value = true;
-    drawerError.value = '';
-    moveError.value = '';
     try {
-      applyItems(await ports.transitionOpportunity(opportunity, status, reason));
-      selected.value = null;
-      moveError.value = '';
-      notice.value = `已将「${opportunity.name ?? opportunity.id}」移动到「${stageLabel(status)}」`;
-      // 卡片发起的移动：确认卡卸载，焦点交给已落入新列的同一张卡片。
-      if (pendingMove.value?.opportunity.id === opportunity.id) {
-        pendingMove.value = null;
-        focusTarget.value = opportunity.id;
+      if (ports.loadPage) {
+        const page = await ports.loadPage(query.value);
+        if (sequence !== pageSequence.current) return;
+        applyItems(page.items);
+        nextCursor.value = page.nextCursor;
+        total.value = page.total;
+        serverSummary.value = page.summary;
+      } else {
+        applyItems(await ports.refresh());
+        nextCursor.value = null;
+        total.value = items.value.length;
       }
     } catch (error: unknown) {
-      // 卡片流失败就地呈现并保留已输入依据；抽屉流失败（WFD）同样显示在抽屉里那张表单的提示区。
-      if (pendingMove.value?.opportunity.id === opportunity.id)
-        moveError.value = messageOf(error, '商机阶段推进失败');
-      else drawerError.value = messageOf(error, '商机阶段推进失败');
+      if (sequence === pageSequence.current) fail(error, '商机列表加载失败');
     } finally {
-      loading.value = false;
+      if (sequence === pageSequence.current) loading.value = false;
     }
   };
-
-  const runCreate = async (payload: Record<string, unknown>): Promise<void> => {
-    loading.value = true;
-    // 提交失败的原因只给新建表单（TD-WF-005）。此前它走 fail → loadError：管道视图下整个看板被
-    // 一条错误替换，而创建抽屉还开着挡在前面，用户看到的是「点了没反应」。
-    createError.value = '';
-    try {
-      applyItems(await ports.createOpportunity(payload));
-      creating.value = false;
-      notice.value =
-        typeof payload.name === 'string' ? `已创建商机「${payload.name}」` : '已创建商机';
-    } catch (error: unknown) {
-      createError.value = messageOf(error, '商机创建失败');
-    } finally {
-      loading.value = false;
-    }
-  };
-
-  const runRefresh = async (): Promise<void> => {
-    loading.value = true;
-    try {
-      applyItems(await ports.refresh());
-    } catch (error: unknown) {
-      fail(error, '商机列表加载失败');
-    } finally {
-      loading.value = false;
-    }
-  };
+  const { runTransition, runCustomerLink, runCreate } = createOpportunityMutationActions(
+    ports,
+    {
+      loading,
+      drawerError,
+      moveError,
+      pendingMove,
+      focusTarget,
+      selected,
+      customerLinkError,
+      createError,
+      creating,
+      notice,
+      items,
+    },
+    applyItems,
+    runRefresh,
+    messageOf,
+  );
+  const loadMore = (): Promise<void> =>
+    loadMoreOpportunities(
+      ports,
+      { items, query, nextCursor, total, summary: serverSummary, loading, loadError },
+      pageSequence,
+      fail,
+    );
 
   const endDrag = (): void => {
     dragging.value = '';
@@ -504,13 +707,18 @@ export function OpportunityListPage(ports: OpportunityListPorts) {
 
   const state = (): OpportunityPageState => ({
     items: items.value,
-    summary: ports.pipelineSummary(items.value, ports.today),
+    query: query.value,
+    nextCursor: nextCursor.value,
+    total: total.value,
+    summary: serverSummary.value ?? ports.pipelineSummary(items.value, ports.today),
     loading: loading.value,
     loadError: loadError.value,
     selected: selected.value,
     creating: creating.value,
     createError: createError.value,
     drawerError: drawerError.value,
+    customerLinkError: customerLinkError.value,
+    canLinkCustomer: ports.linkLegacyCustomer !== undefined,
     notice: notice.value,
     permissions: ports.permissions,
     today: ports.today,
@@ -577,8 +785,18 @@ export function OpportunityListPage(ports: OpportunityListPorts) {
       notice.value = '';
     },
     runTransition,
+    runCustomerLink,
     runCreate,
     runRefresh,
+    setQuery: (next) => {
+      query.value = next;
+      if (ports.loadPage) {
+        pageSequence.current += 1;
+        globalThis.clearTimeout(searchTimer);
+        searchTimer = globalThis.setTimeout(() => void runRefresh(), 250);
+      }
+    },
+    loadMore,
   });
 
   const Page = () => OpportunityView(state());

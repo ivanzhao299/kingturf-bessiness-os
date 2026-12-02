@@ -4,13 +4,16 @@ import type { ApiDependencies, ApiRequest } from '../app.ts';
 import type { AuthorizedQuery } from '../policy.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
 
-type QuoteRepository = Pick<NonNullable<ApiDependencies['commercial']>, 'createQuote'>;
+type QuoteRepository = Pick<
+  NonNullable<ApiDependencies['commercial']>,
+  'createQuote' | 'evaluateQuotePolicy'
+>;
 type QuoteContext = Readonly<{
   repository: QuoteRepository;
   authorization: AuthorizationContext;
   correlationId: string;
   authorize: (capability: PermissionKey, fields: readonly string[]) => AuthorizedQuery;
-  mutationDto: (value: Record<string, unknown>) => unknown;
+  mutationDto: (value: Record<string, unknown>, capability?: PermissionKey) => unknown;
   parsers: Readonly<{
     objectBody: (body: unknown) => Record<string, unknown>;
     allow: (body: Record<string, unknown>, fields: readonly string[]) => void;
@@ -22,6 +25,7 @@ type QuoteContext = Readonly<{
     timestamp: (value: unknown, name: string) => string;
     array: (value: unknown, name: string) => readonly unknown[];
     jsonObject: (value: unknown, name: string) => Record<string, never>;
+    idempotency: (request: ApiRequest) => string;
   }>;
 }>;
 // U3-COM-3（ADR-0015）：三助手导出供 fastify/quotes.ts 复用——同一解析链保证
@@ -92,7 +96,48 @@ export function quoteValues(context: QuoteContext, body: Record<string, unknown>
 }
 
 export function quoteWriteRoutes(context: QuoteContext): readonly RouteDefinition[] {
+  const p = context.parsers;
   return [
+    defineRoute({
+      method: 'POST',
+      match: (pathname) =>
+        pathname === '/api/v1/quotes/policy-evaluation' ? { params: [] } : null,
+      validate: (request) => {
+        const body = p.objectBody(request.body);
+        p.allow(body, ['policyVersionId', 'costDecisionId', 'discount', 'lines']);
+        const grant = context.authorize('quote:create', Object.keys(body));
+        const lines = p.array(body.lines, 'lines').map((entry, index) => {
+          const line = p.jsonObject(entry, `lines[${String(index)}]`);
+          return {
+            quantity: p.decimal(line.quantity, 'quantity'),
+            unitPrice: p.decimal(line.unitPrice, 'unitPrice'),
+          };
+        });
+        return {
+          grant,
+          input: {
+            policyVersionId: p.uuid(body.policyVersionId, 'policyVersionId'),
+            costDecisionId: p.uuid(body.costDecisionId, 'costDecisionId'),
+            discount: p.decimal(body.discount, 'discount'),
+            lines,
+            idempotencyKey: p.idempotency(request),
+          },
+        };
+      },
+      handler: async (_request, _match, input) => ({
+        statusCode: 201,
+        body: context.mutationDto(
+          await context.repository.evaluateQuotePolicy(
+            input.input,
+            context.authorization.actor,
+            input.grant.scopes,
+            input.grant.anchors,
+            context.correlationId,
+          ),
+          'sales-policy:read',
+        ),
+      }),
+    }),
     defineRoute({
       method: 'POST',
       match: (pathname) => (pathname === '/api/v1/quotes' ? { params: [] } : null),

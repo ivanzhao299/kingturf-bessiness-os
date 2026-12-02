@@ -35,6 +35,7 @@ const quote = (overrides: Record<string, unknown> = {}): Record<string, unknown>
   technicalSolutionRevisionId: 'solution-1-aa',
   costDecisionId: 'cost-1-aaaa',
   policyVersionId: 'policy-1-aa',
+  approvalRequired: true,
   currency: 'CNY',
   subtotal: '1000000',
   discount: '0',
@@ -110,7 +111,8 @@ const eventually = async (condition: () => boolean, what: string): Promise<void>
 };
 
 const mount = (ports: QuoteConsolePorts): TestElement => {
-  const host = installGlobalTestDom().document.createElement('div');
+  const dom = installGlobalTestDom();
+  const host = dom.document.createElement('div');
   render(h(QuoteConsolePage(ports) as ComponentType, {}), host);
   return host;
 };
@@ -198,13 +200,15 @@ describe('U3-COM-3 报价控制台', () => {
     ).click();
     await flush();
     expect(ports.submit).toHaveBeenCalledTimes(2);
-    expect(ports.submit).toHaveBeenNthCalledWith(1, '/api/v1/sales-policy-evaluations', {
+    expect(ports.submit).toHaveBeenNthCalledWith(1, '/api/v1/quotes/policy-evaluation', {
       policyVersionId: 'policy-1',
       costDecisionId: 'cost-1',
-      context: {
-        marginBasisPoints: expect.any(Number) as number,
-        discountBasisPoints: expect.any(Number) as number,
-      },
+      discount: '0',
+      lines: [
+        { quantity: '8050', unitPrice: '108' },
+        { quantity: '8050', unitPrice: '28' },
+        { quantity: '1', unitPrice: '60000' },
+      ],
     });
     expect(ports.submit).toHaveBeenNthCalledWith(
       2,

@@ -360,6 +360,186 @@ describe('JTF-P1-E01..E04 PostgreSQL acceptance', () => {
     ).toBe('1');
   });
 
+  it('converts an owned lead and customer once with an atomic, idempotent opportunity receipt', async () => {
+    const customer = await crm.createCustomer(
+      { customerNumber: 'C-CONVERT', name: 'Conversion Customer', tags: [] },
+      actor,
+      randomUUID(),
+    );
+    const createdLead = await crm.createLead(
+      { title: 'School sports field', source: 'website', customerId: null, pool: true },
+      actor,
+      randomUUID(),
+      ['COMPANY'],
+      [],
+    );
+    const claimed = await crm.claimLead(
+      createdLead.id,
+      createdLead.version,
+      actor,
+      randomUUID(),
+      'convert-lead-claim',
+      ['COMPANY'],
+      [],
+    );
+    const qualified = await crm.transitionLead(
+      claimed.id,
+      'QUALIFIED',
+      claimed.version,
+      'Qualified by lead owner',
+      actor,
+      randomUUID(),
+      ['COMPANY'],
+      [],
+    );
+    await db.query(
+      `INSERT INTO website_lead_ingests
+       (tenant_id,lead_id,external_ref,contact_name,company_name,contact,country,application,project_brief,locale,source_page)
+       VALUES($1,$2,'WEB-CRM-1','A. Contact','School District','contact@example.test','US','Sports field','Replace the school turf','en','/contact')`,
+      [company, qualified.id],
+    );
+    expect(await crm.ownedWebsiteInquiry(qualified.id, actor, ['COMPANY'], [])).toMatchObject({
+      externalRef: 'WEB-CRM-1',
+      contactName: 'A. Contact',
+      companyName: 'School District',
+      contact: 'contact@example.test',
+      application: 'Sports field',
+    });
+    expect(
+      await crm.ownedWebsiteInquiry(
+        qualified.id,
+        { companyId: company, employeeId: outsiderId },
+        ['COMPANY'],
+        [],
+      ),
+    ).toBeNull();
+    expect(await crm.listConversionCustomers(qualified.id, 'Con', actor, ['COMPANY'], [])).toEqual([
+      expect.objectContaining({
+        id: customer.id,
+        customerNumber: customer.customerNumber,
+        name: customer.name,
+      }),
+    ]);
+
+    const input = {
+      customerId: customer.id,
+      expectedVersion: qualified.version,
+      opportunityName: 'School sports field project',
+      value: '0.000000',
+      currency: 'CNY',
+      probabilityBasisPoints: 0,
+      expectedCloseDate: '2027-06-30',
+      reason: 'Qualified sales lead converted to its primary opportunity',
+    };
+    const attempts = await Promise.allSettled([
+      crm.convertLead(
+        qualified.id,
+        input,
+        actor,
+        'lead-convert-a',
+        'convert-once-a',
+        ['COMPANY'],
+        [],
+      ),
+      crm.convertLead(
+        qualified.id,
+        input,
+        actor,
+        'lead-convert-b',
+        'convert-once-b',
+        ['COMPANY'],
+        [],
+      ),
+    ]);
+    const successes = attempts.filter(
+      (result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof crm.convertLead>>> =>
+        result.status === 'fulfilled',
+    );
+    expect(successes).toHaveLength(1);
+    expect(attempts.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    const winner = attempts.findIndex((result) => result.status === 'fulfilled');
+    const converted = successes[0]?.value;
+    if (!converted) throw new Error('Concurrent lead conversion did not return a receipt');
+    const successfulCorrelationId = winner === 0 ? 'lead-convert-a' : 'lead-convert-b';
+    const successfulIdempotencyKey = winner === 0 ? 'convert-once-a' : 'convert-once-b';
+    const replayed = await Promise.all([
+      crm.convertLead(
+        qualified.id,
+        input,
+        actor,
+        'lead-convert-replay-a',
+        successfulIdempotencyKey,
+        ['COMPANY'],
+        [],
+      ),
+      crm.convertLead(
+        qualified.id,
+        input,
+        actor,
+        'lead-convert-replay-b',
+        successfulIdempotencyKey,
+        ['COMPANY'],
+        [],
+      ),
+    ]);
+    expect(replayed).toEqual([converted, converted]);
+    expect(converted).toMatchObject({
+      leadId: qualified.id,
+      customerId: customer.id,
+      leadVersion: qualified.version + 1,
+      status: 'CONVERTED',
+    });
+    await expect(
+      crm.convertLead(
+        qualified.id,
+        { ...input, reason: 'A different request' },
+        actor,
+        randomUUID(),
+        successfulIdempotencyKey,
+        ['COMPANY'],
+        [],
+      ),
+    ).rejects.toThrow(/different command/u);
+    await expect(
+      crm.transitionLead(
+        qualified.id,
+        'CONVERTED',
+        qualified.version,
+        'status only',
+        actor,
+        randomUUID(),
+        ['COMPANY'],
+        [],
+      ),
+    ).rejects.toThrow(/atomic conversion command/u);
+
+    const persisted = await db.query<{
+      leads: string;
+      conversions: string;
+      opportunities: string;
+      transitions: string;
+      audits: string;
+      events: string;
+    }>(
+      'SELECT ' +
+        "(SELECT count(*)::text FROM leads WHERE tenant_id=$1 AND id=$2 AND customer_id=$3 AND status='CONVERTED') leads, " +
+        '(SELECT count(*)::text FROM lead_conversions WHERE tenant_id=$1 AND lead_id=$2) conversions, ' +
+        '(SELECT count(*)::text FROM opportunities WHERE tenant_id=$1 AND lead_id=$2 AND customer_id=$3) opportunities, ' +
+        "(SELECT count(*)::text FROM lead_transitions WHERE tenant_id=$1 AND lead_id=$2 AND to_status='CONVERTED') transitions, " +
+        '(SELECT count(*)::text FROM audit_events WHERE organization_id=$1 AND correlation_id=$4) audits, ' +
+        '(SELECT count(*)::text FROM domain_event_outbox WHERE tenant_id=$1 AND correlation_id=$4) events',
+      [company, qualified.id, customer.id, successfulCorrelationId],
+    );
+    expect(persisted.rows[0]).toEqual({
+      leads: '1',
+      conversions: '1',
+      opportunities: '1',
+      transitions: '1',
+      audits: '2',
+      events: '2',
+    });
+  });
+
   it('rejects malformed contact identities, deduplicates normalized values, and isolates tenants', async () => {
     const customer = await crm.createCustomer(
       { customerNumber: 'C-CONTACT', name: 'Contact validation', tags: [] },
@@ -596,11 +776,12 @@ describe('JTF-P1-E01..E04 PostgreSQL acceptance', () => {
 
   it('atomically couples every CRM mutation to audit/outbox and emits nothing on rollback or replay', async () => {
     const createCorrelation = randomUUID();
-    let customer = await crm.createCustomer(
-      { customerNumber: 'C-BOUNDARY', name: 'Boundary customer', tags: [] },
-      actor,
-      createCorrelation,
-    );
+    let customer: Awaited<ReturnType<PostgresCrmRepository['transitionCustomer']>> =
+      await crm.createCustomer(
+        { customerNumber: 'C-BOUNDARY', name: 'Boundary customer', tags: [] },
+        actor,
+        createCorrelation,
+      );
     await expectBoundary(createCorrelation, 'customer.created');
 
     const lifecycleCorrelation = randomUUID();

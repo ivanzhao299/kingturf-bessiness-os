@@ -11,6 +11,12 @@ export type QuoteSnapshot = Readonly<{
   preferredCostDecisionId: string;
 }>;
 
+export type QuoteApprovalTaskPage = Readonly<{
+  items: readonly QuoteRow[];
+  nextCursor: string | null;
+  total: number;
+}>;
+
 export type QuoteConsolePorts = Readonly<{
   permissions: ReadonlySet<string>;
   initialSnapshot: QuoteSnapshot;
@@ -31,4 +37,7 @@ export type QuoteConsolePorts = Readonly<{
     payload?: Record<string, unknown>,
   ) => Promise<void>;
   refresh: () => Promise<QuoteSnapshot>;
+  loadApprovalTasks?: (
+    input: Readonly<{ query?: string; cursor?: string }>,
+  ) => Promise<QuoteApprovalTaskPage>;
 }>;

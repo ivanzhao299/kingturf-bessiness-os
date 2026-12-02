@@ -2,7 +2,11 @@ import type { SessionContext } from '../session';
 import { json, requestId } from '../http';
 import type { CrmApi, Customer, Employee, Lead } from '../crm/types';
 import { parseResponseRecord, type ResponseParser } from './response-parser';
-import { parseResponseItems, parseCustomer360Response } from './api-response-parser';
+import {
+  parseResponseItems,
+  parseCustomer360Response,
+  parseCustomerPage,
+} from './api-response-parser';
 
 export function createFetchCrmApi(context: SessionContext): CrmApi {
   const post = <T>(
@@ -53,6 +57,33 @@ export function createFetchCrmApi(context: SessionContext): CrmApi {
         )
       ).items;
     },
+    async listLeadConversionCustomers(leadId, query) {
+      const params = new URLSearchParams({ q: query });
+      const result = await json<{ items: { id: string; customerNumber: string; name: string }[] }>(
+        `/api/v1/leads/${encodeURIComponent(leadId)}/conversion-customers?${params.toString()}`,
+        context,
+        undefined,
+        parseResponseItems,
+      );
+      return result.items;
+    },
+    async convertLead(lead, input, idempotencyKey) {
+      return post(
+        `/api/v1/leads/${encodeURIComponent(lead.id)}/convert`,
+        { ...input, expectedVersion: lead.version },
+        { 'Idempotency-Key': idempotencyKey },
+        parseResponseRecord,
+      );
+    },
+    async websiteLeadInquiry(leadId) {
+      const result = await json<{ item: import('../crm/types').LeadWebsiteInquiry | null }>(
+        `/api/v1/leads/${encodeURIComponent(leadId)}/website-inquiry`,
+        context,
+        undefined,
+        parseResponseRecord,
+      );
+      return result.item;
+    },
     async listCustomers() {
       return (
         await json<{ items: Customer[] }>(
@@ -62,6 +93,17 @@ export function createFetchCrmApi(context: SessionContext): CrmApi {
           parseResponseItems,
         )
       ).items;
+    },
+    async listCustomerPage(queryText, cursor, status, limit = 50) {
+      const query = new URLSearchParams({ limit: String(limit) });
+      if (queryText.trim()) query.set('q', queryText.trim());
+      if (cursor) query.set('cursor', cursor);
+      if (status && status !== 'ALL') query.set('status', status);
+      return json<{
+        items: readonly Customer[];
+        nextCursor: string | null;
+        summary: Readonly<{ total: number; active: number; newThisMonth: number }>;
+      }>(`/api/v1/customers?${query.toString()}`, context, undefined, parseCustomerPage);
     },
     customer360: (id) =>
       json(`/api/v1/customers/${id}/360`, context, undefined, parseCustomer360Response),

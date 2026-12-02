@@ -10,6 +10,9 @@ export type CostMatrixConsolePorts = Readonly<{
   /** 首绘数据（flat 视图行，与 vanilla ledger 首屏同语义）；后续经 summaries 查询。 */
   initialPage: CostMatrixPage;
   itemVersions: readonly Readonly<{ value: string; label: string }>[];
+  /** Readable published cost-model versions; only ids and display labels cross into this console. */
+  costModelVersions?: readonly Readonly<{ value: string; label: string }>[];
+  approvedSolutions?: readonly Readonly<{ value: string; label: string }>[];
   roleGuidance: (permissions: ReadonlySet<string>) => string;
   textValue: (value: unknown, fallback?: string) => string;
   recordValue: (value: unknown) => Readonly<Record<string, unknown>>;
@@ -21,6 +24,6 @@ export type CostMatrixConsolePorts = Readonly<{
     payload: Record<string, unknown>,
     method?: 'POST' | 'PATCH' | 'PUT',
   ) => Promise<Readonly<Record<string, unknown>> | null>;
-  navigateToQuotes: () => void;
+  navigateToQuotes: (costDecisionId: string) => void;
   refresh: () => Promise<CostMatrixPage>;
 }>;

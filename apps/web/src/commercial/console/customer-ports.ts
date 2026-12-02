@@ -29,6 +29,19 @@ export type CustomerConsolePorts = Readonly<{
     payload: Record<string, unknown>,
   ) => Promise<Readonly<Record<string, unknown>> | null>;
   refresh: () => Promise<readonly CustomerRow[]>;
+  loadPage?: (
+    query: string,
+    cursor?: string,
+    status?: string,
+  ) => Promise<
+    Readonly<{
+      items: readonly CustomerRow[];
+      nextCursor: string | null;
+      summary: Readonly<{ total: number; active: number; newThisMonth: number }>;
+    }>
+  >;
+  initialNextCursor?: string | null;
+  initialSummary?: Readonly<{ total: number; active: number; newThisMonth: number }>;
   now?: () => number;
   loadCredit?: (customerId: string) => Promise<CustomerCreditSummary | null>;
   highValue?: Readonly<{

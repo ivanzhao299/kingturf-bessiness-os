@@ -43,6 +43,10 @@ export type MatrixPageState = Readonly<{
   editingFactor: CostMatrixRow | null;
   permissions: ReadonlySet<string>;
   ports: CostMatrixConsolePorts;
+  selectedCostModelVersionId: string;
+  setCostModelVersionId: (id: string) => void;
+  selectedTechnicalSolutionRevisionId: string;
+  setTechnicalSolutionRevisionId: (id: string) => void;
   open: (matrix: CostMatrixRow | null) => void;
   openAsync: (matrix: CostMatrixRow) => Promise<void>;
   openForm: (kind: MatrixFormKind, factor?: CostMatrixRow) => void;
@@ -245,16 +249,66 @@ const MatrixDrawer = ({ state }: Readonly<{ state: MatrixPageState }>) => {
             </button>
           ) : null}
           {mayEvaluate && latest && typeof latest.id === 'string' ? (
-            <button
-              type="button"
-              class="primary"
-              data-testid="kt-matrix-quote-decision"
-              onClick={() => {
-                void state.runQuoteCostDecision();
-              }}
-            >
-              生成报价成本决策
-            </button>
+            <>
+              <label class="field-label">
+                报价成本模型版本
+                <select
+                  aria-label="报价成本模型版本"
+                  data-testid="kt-matrix-cost-model-version"
+                  value={state.selectedCostModelVersionId}
+                  onInput={(event) => {
+                    state.setCostModelVersionId((event.target as HTMLSelectElement).value);
+                  }}
+                >
+                  <option value="">请选择已发布成本模型版本</option>
+                  {(state.ports.costModelVersions ?? []).map((version) => (
+                    <option key={version.value} value={version.value}>
+                      {version.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label class="field-label">
+                已定稿技术方案
+                <select
+                  aria-label="已定稿技术方案"
+                  data-testid="kt-matrix-technical-solution"
+                  value={state.selectedTechnicalSolutionRevisionId}
+                  onInput={(event) => {
+                    state.setTechnicalSolutionRevisionId((event.target as HTMLSelectElement).value);
+                  }}
+                >
+                  <option value="">请选择已定稿技术方案</option>
+                  {(state.ports.approvedSolutions ?? []).map((solution) => (
+                    <option key={solution.value} value={solution.value}>
+                      {solution.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(state.ports.costModelVersions ?? []).length === 0 ? (
+                <p class="field-hint" role="status" data-testid="kt-matrix-cost-model-empty">
+                  当前账号没有可用的已发布成本模型版本；请联系成本模型管理员发布后再生成报价成本决策。
+                </p>
+              ) : null}
+              {(state.ports.approvedSolutions ?? []).length === 0 ? (
+                <p class="field-hint" role="status" data-testid="kt-matrix-solution-empty">
+                  当前账号没有可用的已定稿技术方案；请先完成技术方案定稿，再生成报价成本决策。
+                </p>
+              ) : null}
+              <button
+                type="button"
+                class="primary"
+                data-testid="kt-matrix-quote-decision"
+                disabled={
+                  state.selectedCostModelVersionId === '' ||
+                  state.selectedTechnicalSolutionRevisionId === ''
+                }
+                onClick={() => void state.runQuoteCostDecision()}
+              >
+                生成报价成本决策
+              </button>
+            </>
           ) : null}
           {mayManage && factors.length > 0 && !matrix.isSystemPreset ? (
             <span class="console-hint">点击因子行可编辑（见下方因子表单选择）</span>
@@ -473,6 +527,8 @@ export function CostMatrixConsolePage(ports: CostMatrixConsolePorts) {
     selected: signal<CostMatrixRow | null>(null),
     activeForm: signal<MatrixFormKind>(null),
     editingFactor: signal<CostMatrixRow | null>(null),
+    selectedCostModelVersionId: signal(ports.costModelVersions?.[0]?.value ?? ''),
+    selectedTechnicalSolutionRevisionId: signal(ports.approvedSolutions?.[0]?.value ?? ''),
     selectedIds: signal<ReadonlySet<string>>(new Set()),
     compareLimitNotice: signal(false),
     comparison: signal<ComparisonState | null>(null),
@@ -497,6 +553,14 @@ export function CostMatrixConsolePage(ports: CostMatrixConsolePorts) {
     editingFactor: bundle.editingFactor.value,
     permissions: ports.permissions,
     ports,
+    selectedCostModelVersionId: bundle.selectedCostModelVersionId.value,
+    selectedTechnicalSolutionRevisionId: bundle.selectedTechnicalSolutionRevisionId.value,
+    setTechnicalSolutionRevisionId: (id) => {
+      bundle.selectedTechnicalSolutionRevisionId.value = id;
+    },
+    setCostModelVersionId: (id) => {
+      bundle.selectedCostModelVersionId.value = id;
+    },
     // 开始下一个动作时清掉上一次的成功提示（与 submitError 同一处）。
     open: (matrix) => {
       bundle.selected.value = matrix;
