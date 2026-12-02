@@ -722,7 +722,8 @@
               "requiredAssertionNames": [
                 "credit_note_amount",
                 "unapplied_credit_note_remains_separate",
-                "overdue_invoice_balance_remains_60"
+                "overdue_invoice_balance_remains_60",
+                "invoice_net_of_unapplied_credit_is_30"
               ]
             },
             {
@@ -870,7 +871,10 @@
               "id": "handoff.find-receipt",
               "outcomes": ["observed"],
               "actorRoles": ["KT_QUOTE_EDITOR"],
-              "requiredAssertionNames": ["receipt_targets_exact_T1_quote"]
+              "requiredAssertionNames": [
+                "receipt_targets_exact_T1_quote",
+                "original_creation_audit_receipt_exists"
+              ]
             },
             {
               "id": "quote.approve-source-task",
@@ -901,7 +905,13 @@
             {
               "id": "documents.read-queued-receipt",
               "outcomes": ["observed"],
-              "actorRoles": ["KT_ORDER_OPERATOR"]
+              "actorRoles": ["KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "receipt_belongs_to_t1_quote_revision",
+                "receipt_status",
+                "readback_matches_saved_queue_receipt",
+                "audit_only_dispatch_projection_absent"
+              ]
             },
             {
               "id": "documents.archive",
@@ -1033,7 +1043,8 @@
             {
               "id": "session.logout",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_EXECUTIVE_VIEWER"]
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": ["login_form_restored", "server_session_revoked"]
             }
           ],
           "distinctActorSteps": [
@@ -3955,7 +3966,8 @@
               "requiredAssertionNames": [
                 "credit_note_amount",
                 "unapplied_credit_note_remains_separate",
-                "overdue_invoice_balance_remains_60"
+                "overdue_invoice_balance_remains_60",
+                "invoice_net_of_unapplied_credit_is_30"
               ]
             },
             {
@@ -4829,7 +4841,8 @@
               "requiredAssertionNames": [
                 "credit_note_amount",
                 "unapplied_credit_note_remains_separate",
-                "overdue_invoice_balance_remains_60"
+                "overdue_invoice_balance_remains_60",
+                "invoice_net_of_unapplied_credit_is_30"
               ]
             },
             {
@@ -4977,7 +4990,10 @@
               "id": "handoff.find-receipt",
               "outcomes": ["observed"],
               "actorRoles": ["KT_QUOTE_EDITOR"],
-              "requiredAssertionNames": ["receipt_targets_exact_T1_quote"]
+              "requiredAssertionNames": [
+                "receipt_targets_exact_T1_quote",
+                "original_creation_audit_receipt_exists"
+              ]
             },
             {
               "id": "quote.approve-source-task",
@@ -5008,7 +5024,13 @@
             {
               "id": "documents.read-queued-receipt",
               "outcomes": ["observed"],
-              "actorRoles": ["KT_ORDER_OPERATOR"]
+              "actorRoles": ["KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "receipt_belongs_to_t1_quote_revision",
+                "receipt_status",
+                "readback_matches_saved_queue_receipt",
+                "audit_only_dispatch_projection_absent"
+              ]
             },
             {
               "id": "documents.archive",
@@ -5140,7 +5162,8 @@
             {
               "id": "session.logout",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_EXECUTIVE_VIEWER"]
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": ["login_form_restored", "server_session_revoked"]
             }
           ],
           "distinctActorSteps": [

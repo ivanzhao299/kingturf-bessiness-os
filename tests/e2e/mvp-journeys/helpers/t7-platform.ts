@@ -453,7 +453,6 @@ export async function runT7ReadQueuedReceipt(
         source.documentId,
         correlation(response),
         response.status(),
-        receipt?.receiptId,
       ),
     ],
     [
@@ -463,6 +462,7 @@ export async function runT7ReadQueuedReceipt(
         String(detail.subjectId),
       ),
       assertion('receipt_status', 'QUEUED', receipt?.status ?? ''),
+      assertion('readback_matches_saved_queue_receipt', source.receiptId, receipt?.receiptId ?? ''),
       assertion('audit_only_dispatch_projection_absent', 0, detail.dispatches?.length ?? 0),
     ],
   );
@@ -792,9 +792,36 @@ export async function runT7Logout(context: JourneyRunContext): Promise<void> {
   const requestId = correlation(response);
   const session = await page.context().request.get(`${origin}/api/v1/auth/session`);
   expect(session.status()).toBe(401);
+  const connection = process.env.E2E_LOCAL_DATABASE_URL;
+  if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for the logout receipt');
+  const database = await openJourneyOracleDatabase(connection, context);
+  let auditId: string;
+  try {
+    const audit = await database.query<{ id: string }>(
+      `SELECT id FROM audit_events WHERE organization_id=$1 AND actor_id=$2 AND correlation_id=$3
+        AND action='auth.logout' AND outcome='SUCCESS' AND target_type='session'`,
+      [fixture.companyId, employeeId, requestId],
+    );
+    expect(audit.rows, 'logout must record the authenticated employee audit receipt').toHaveLength(
+      1,
+    );
+    auditId = audit.rows[0]?.id ?? '';
+    expect(auditId).toMatch(uuidPattern);
+  } finally {
+    await database.close();
+  }
   recordStep(
     'session.logout',
-    [observed('committed', 'KT_EXECUTIVE_VIEWER', employeeId, requestId, response.status())],
+    [
+      observed(
+        'committed',
+        'KT_EXECUTIVE_VIEWER',
+        employeeId,
+        requestId,
+        response.status(),
+        auditId,
+      ),
+    ],
     [
       assertion('login_form_restored', true, await page.getByPlaceholder('账号').isVisible()),
       assertion('server_session_revoked', 401, session.status()),

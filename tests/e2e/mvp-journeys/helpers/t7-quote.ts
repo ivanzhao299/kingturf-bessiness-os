@@ -70,10 +70,12 @@ async function observeQuoteSource(
           objectId: pending.quoteId,
           requestId: responseCorrelation(response),
           statusCode: response.status(),
-          receiptId,
         },
       ],
-      [assertion('receipt_targets_exact_T1_quote', pending.quoteId, text(revision.quoteId))],
+      [
+        assertion('receipt_targets_exact_T1_quote', pending.quoteId, text(revision.quoteId)),
+        assertion('original_creation_audit_receipt_exists', true, uuidPattern.test(receiptId)),
+      ],
     );
   } finally {
     await editor.close();
@@ -193,15 +195,14 @@ export async function runT7QuoteApproval(context: JourneyRunContext): Promise<Pe
     await taskCard.getByTestId('kt-quote-approval-open').click();
     const approval = page.getByRole('dialog', { name: `报价详情 · ${quoteNumber} · 第 1 版` });
     await expect(approval).toBeVisible();
-    await approval.getByTestId('kt-quote-approve').click();
-    await page.getByLabel('审批意见').fill('T7 独立岗位复核 T1 审批来源');
+    await approval.getByRole('textbox', { name: /^审批意见/u }).fill('T7 独立岗位复核 T1 审批来源');
     const approveResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
         new URL(response.url()).pathname ===
           `/api/v1/quote-revisions/${pending.revisionId}/approve`,
     );
-    await page.getByRole('button', { name: '确认批准', exact: true }).click();
+    await approval.getByRole('button', { name: '确认批准', exact: true }).click();
     const approveResponse = await approveResponsePromise;
     expect(approveResponse.status()).toBe(200);
     const approved = (await approveResponse.json()) as { id?: unknown; status?: unknown };

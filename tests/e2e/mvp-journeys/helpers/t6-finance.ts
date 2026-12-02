@@ -1877,7 +1877,13 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
     );
     await logout(page);
-    await signInAsRole(page, 'KT_EXECUTIVE_VIEWER');
+    const executive = await signInAsRole(page, 'KT_EXECUTIVE_VIEWER');
+    const dashboardScope = await db.query<{ company_id: string }>(
+      'SELECT company_id FROM employees WHERE id=$1 AND company_id=$2',
+      [executive.employeeId, fixture.companyId],
+    );
+    expect(dashboardScope.rows).toEqual([{ company_id: fixture.companyId }]);
+    const dashboardCompanyId = uuid(dashboardScope.rows[0]?.company_id, 'dashboard company');
     const from = `${current}-01T00:00:00.000Z`,
       to = `${dashboardTo}-01T00:00:00.000Z`;
     const throughDate = new Date(`${dashboardTo}-01T00:00:00.000Z`);
@@ -1927,7 +1933,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         {
           outcome: 'observed',
           actorRole: 'KT_EXECUTIVE_VIEWER',
-          objectId: 'executive-dashboard',
+          objectId: dashboardCompanyId,
           requestId: dashboard.requestId,
           statusCode: dashboard.response.status(),
         },
