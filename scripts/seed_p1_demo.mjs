@@ -570,6 +570,7 @@ const quoteLines = [...(quote.lines ?? [])].sort(
     Number(left.line_number ?? left.lineNumber) - Number(right.line_number ?? right.lineNumber),
 );
 const lineNet = allocateQuoteDiscount(quoteLines, quote.discount ?? quote.discount_amount ?? '0');
+const planningDemandDate = '2026-11-15';
 const itemVersions = releaseOptions.itemVersions ?? [];
 const unitConversions = releaseOptions.unitConversions ?? [];
 const orderLines = quoteLines.map((line) => {
@@ -602,7 +603,7 @@ const orderLines = quoteLines.map((line) => {
           baseUnitCode: itemBaseUnit,
           conversionFactor: factor,
           baseQuantity: multiplyQ6ByQ12(quantity, factor),
-          requiredAt: '2099-06-30',
+          requiredAt: planningDemandDate,
         }
       : {}),
   };
@@ -1224,9 +1225,11 @@ assert(
   mrpDemands.some(
     (item) =>
       ['SALES_ORDER', 'SALES-ORDER'].includes(item.source_type ?? item.sourceType) &&
-      (item.source_id ?? item.sourceId) === order.id,
+      (item.source_id ?? item.sourceId) === order.id &&
+      (item.required_at ?? item.requiredAt) === planningDemandDate &&
+      Number(item.quantity) === 8000,
   ),
-  'released P1 order must create its own line-allocated MRP demand',
+  'released P1 order must own the 8,000 m² planning demand inside the demo horizon',
 );
 let mrpRun = (await list('/api/v1/mrp-runs')).find(
   (item) => (item.run_number ?? item.runNumber) === 'MRP-KT-2026-001',
