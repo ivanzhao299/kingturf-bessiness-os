@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { stripTypeScriptTypes, createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const appUrl = new URL('../../apps/api/src/app.ts', import.meta.url);
 const metadata = JSON.parse(
@@ -349,6 +351,18 @@ async function execute(build, scenario) {
         'x-correlation-id': actor.employeeId,
       },
     });
+    if (scenario.name.startsWith('legacy shipments.request ')) {
+      // D7: the old request payload is intentionally no longer a valid way to create a shipment.
+      // Keep the frozen implementation's old success/failure outcomes, while recording the new
+      // current validation response so the preservation test can prove the bypass is closed.
+      const reachedLegacyRequest = trace.some(
+        (row) => row[0] === 'call' && row[1] === 'shipments' && row[2] === 'request',
+      );
+      if (!reachedLegacyRequest) {
+        assert.equal(response.statusCode, 400);
+        return { name: scenario.name, response: canonical(response), trace };
+      }
+    }
     if (scenario.repository) {
       assert(
         trace.some(
@@ -371,7 +385,7 @@ async function execute(build, scenario) {
     return { name: scenario.name, rejection: error.constructor.name, trace };
   }
 }
-if (process.argv[1] && new URL('file://' + process.argv[1]).href === import.meta.url) {
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const which = process.argv[2];
   assert(['baseline', 'current'].includes(which));
   const build =

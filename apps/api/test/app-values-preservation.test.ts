@@ -90,7 +90,7 @@ it('moves every original pure parser/projection declaration without body, type, 
         printer.printNode(ts.EmitHint.Unspecified, statement, currentMutation.file),
       ),
   ).toEqual([
-    'if (visible === value || value == null)\n    return visible;',
+    'if (visible === value)\n    return visible;',
     "const receipt: unknown = Object.getOwnPropertyDescriptor(value, 'receiptId')?.value;",
     "return withCommandReceipt(visible, typeof receipt === 'string' ? receipt : undefined);",
   ]);

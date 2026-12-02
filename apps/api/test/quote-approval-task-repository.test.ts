@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Actor, ScopeAnchor } from '@kingturf/domain';
 import type { Database } from '@kingturf/database';
+import type { AuthorizedQuery } from '../src/policy.ts';
 import type { DataScope } from '@kingturf/types';
 import { PostgresQuoteApprovalTaskRepository } from '../src/quote-approval-task-repositories.ts';
 import { quoteApprovalTaskRoutes } from '../src/routes/quote-approval-tasks.ts';
@@ -66,7 +67,7 @@ describe('PostgresQuoteApprovalTaskRepository', () => {
   it('forwards the public q search parameter as repository query', async () => {
     const list = vi.fn().mockResolvedValue({ items: [], nextCursor: null, total: 0 });
     const actor = { companyId: 'company-1', employeeId: 'employee-1' } as Actor;
-    const grant = {
+    const grant: AuthorizedQuery = {
       context: {
         actor,
         permissions: new Map([

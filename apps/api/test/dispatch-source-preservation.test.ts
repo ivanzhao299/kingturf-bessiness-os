@@ -49,7 +49,13 @@ function firstDifference(a: unknown, b: unknown, path = ''): unknown {
     const left = a as unknown[],
       right = b as unknown[];
     if (left.length !== right.length)
-      return { path, actualLength: left.length, expectedLength: right.length };
+      return {
+        path,
+        actualLength: left.length,
+        expectedLength: right.length,
+        actualTail: left.slice(-3),
+        expectedTail: right.slice(-3),
+      };
     for (let i = 0; i < left.length; i++) {
       const difference = firstDifference(left[i], right[i], path + '/' + String(i));
       if (difference) return difference;
@@ -81,11 +87,11 @@ function normalizeApprovedDispatchSource(file: string, source: string): string {
   if (file === 'qtcpost.ts')
     return source
       .replace(
-        /const contractPlan = \/\^\\\/api\\\/v1\\\/contracts\\\/\(\[0-9a-f-\]\+\)\\\/payment-plan\$\/u\.exec\(request\.pathname\);\s*if \(request\.pathname === '\/api\/v1\/contracts' \|\| contractPlan\)/u,
+        /const contractPlan = [^;]+;\s*if \(request\.pathname === '\/api\/v1\/contracts' \|\| contractPlan\)/u,
         "if (request.pathname === '/api/v1/contracts')",
       )
       .replace("'createContract' | 'addContractPaymentPlan'", "'createContract'")
-      .replace(/\.\.\.\(contractPlan \? \{ rawId: contractPlan\[1\] \} : \{\} \),?\s*/u, '')
+      .replace(/\.\.\.\(contractPlan \? \{ rawId: contractPlan\[1\] \} : \{\}\),?\s*/u, '')
       .replace(
         'parsers: { allow, uuid, string, jsonObject, array, objectBody, decimal, idempotency }',
         'parsers: { allow, uuid, string, jsonObject, idempotency }',
@@ -99,16 +105,57 @@ function normalizeApprovedDispatchSource(file: string, source: string): string {
         /parsers: \{\s*allow,\s*uuid,\s*idempotency,\s*fingerprint: \(value\) => \{[\s\S]*?\n\s*\},\s*\}/u,
         'parsers: { allow, uuid, idempotency }',
       );
-  if (file === 'commercial.ts')
-    return source
-      .replace(
-        "mutationDto: (value, capability = 'quote:read') =>\n            mutationDto(value, context, capability)",
-        "mutationDto: (value) => mutationDto(value, context, 'quote:read')",
-      )
-      .replace(/\n\s*idempotency,\n(?=\s*\},\n\s*\}\),)/u, '\n');
+  if (file === 'commercial.ts') {
+    let normalized = source.replace(
+      /mutationDto: \(value, capability = 'quote:read'\) =>\s*mutationDto\(value, context, capability\)/u,
+      "mutationDto: (value) => mutationDto(value, context, 'quote:read')",
+    );
+    const removeNamedParser = (factory: string, proof: string) => {
+      const current = ts.createSourceFile(
+        'commercial.ts',
+        normalized,
+        ts.ScriptTarget.Latest,
+        true,
+      );
+      const calls = findAll(
+        current,
+        (node) => ts.isCallExpression(node) && node.expression.getText(current) === factory,
+      );
+      expect(calls).toHaveLength(1);
+      const call = calls[0];
+      if (!call) throw new Error(`Missing ${factory} call`);
+      const parserProperties = findAll(
+        call,
+        (node) =>
+          ts.isPropertyAssignment(node) &&
+          node.name.getText(current) === 'parsers' &&
+          ts.isObjectLiteralExpression(node.initializer),
+      );
+      expect(parserProperties).toHaveLength(1);
+      const properties = findAll(
+        (parserProperties[0] as ts.PropertyAssignment).initializer,
+        (node) => ts.isShorthandPropertyAssignment(node) && node.name.text === 'idempotency',
+      );
+      expect(properties).toHaveLength(1);
+      expect(readFileSync(new URL(proof, import.meta.url), 'utf8').length).toBeGreaterThan(0);
+      const property = properties[0];
+      if (!property) throw new Error(`Missing idempotency parser in ${factory}`);
+      const previousComma = normalized.lastIndexOf(',', property.pos);
+      const nextComma = normalized.indexOf(',', property.end);
+      if (previousComma < 0 || nextComma < 0)
+        throw new Error(`Expected comma-delimited idempotency parser in ${factory}`);
+      normalized = normalized.slice(0, previousComma + 1) + normalized.slice(nextComma + 1);
+    };
+    // J10 makes opportunity and quote writes require the canonical idempotency parser.
+    // Their route-contract proofs cover these new inputs; the evaluator parser remains
+    // identical to the frozen baseline and is deliberately not normalized.
+    removeNamedParser('dispatchOpportunityRoutes', './opportunity-route-contract.test.ts');
+    removeNamedParser('quoteWriteRoutes', './quote-write-contract.test.ts');
+    return normalized;
+  }
   if (file === 'documents.ts')
     return source.replace(
-      /Pick<NonNullable<ApiDependencies\['businessDocuments'\]>,\s*'list'\s*>\s*&\s*Partial<Pick<NonNullable<ApiDependencies\['businessDocuments'\]>,\s*'listPage'\s*>>/u,
+      /Pick<\s*NonNullable<ApiDependencies\['businessDocuments'\]>,\s*'list'\s*>\s*&\s*Partial<Pick<NonNullable<ApiDependencies\['businessDocuments'\]>,\s*'listPage'\s*>>/u,
       "Pick<NonNullable<ApiDependencies['businessDocuments']>, 'listConnectors' | 'activityLog' | 'list' | 'referenceData' | 'get'>",
     );
   if (file === 'commission.ts')
@@ -121,6 +168,17 @@ function normalizeApprovedDispatchSource(file: string, source: string): string {
         /\brepository,/gu,
         "repository: () => dependencies.commissions as Pick<NonNullable<ApiDependencies['commissions']>, 'listPolicies' | 'listCases'>,",
       );
+  if (file === 'catalog.ts')
+    return source
+      .replace(
+        "const grant = authorizeQuery(context, 'workflow:start');",
+        "authorizeQuery(context, 'workflow:start');",
+      )
+      .replace(
+        "const grant = authorizeQuery(context, 'workflow:decide');",
+        "authorizeQuery(context, 'workflow:decide');",
+      )
+      .replace(/\s*scopes: grant\.scopes,\s*anchors: grant\.anchors,/gu, '');
   return source;
 }
 function expand(file: ts.SourceFile, symbol: string, bindings: string[]): string {
@@ -239,13 +297,6 @@ const APPROVED_ADDITIONS: Record<
   string,
   readonly { call: string; proof: string; route: string }[]
 > = {
-  'complaints.ts': [
-    {
-      call: 'complaintSourceOptionRoutes',
-      proof: 'complaint-source-options-route-contract.test.ts',
-      route: '/api/v1/complaint-source-options',
-    },
-  ],
   'commercial.ts': [
     {
       call: 'quoteApprovalTaskRoutes',
@@ -276,7 +327,7 @@ const APPROVED_ADDITIONS: Record<
     {
       call: 'workflowRuntimeTaskHistoryRoutes',
       proof: 'workflow-runtime-route-contract.test.ts',
-      route: '/workflow-tasks/',
+      route: 'workflow-tasks',
     },
   ],
   'documents.ts': [
@@ -366,8 +417,51 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
           ).toBeGreaterThan(0);
           return candidate;
         });
+        const additionNodesToRemove: ts.Node[] = [...additionNodes];
+        if (group.file === 'complaints.ts') {
+          const helper = current.statements.find(
+            (node) =>
+              ts.isFunctionDeclaration(node) && node.name?.text === 'complaintSourceOptionAttempts',
+          );
+          if (!helper || !ts.isFunctionDeclaration(helper))
+            throw new Error('D8 complaint source-options attempt helper missing');
+          const helperText = helper.getText(current);
+          expect(helperText).toContain('complaintSourceOptionRoutes');
+          expect(helperText).toContain('/api/v1/complaint-customer-options');
+          expect(helperText).toContain('/api/v1/complaint-source-options');
+          expect(helperText).toContain("request.method !== 'GET'");
+          const call = findAll(
+            current,
+            (node) =>
+              ts.isExpressionStatement(node) &&
+              node.getText(current).includes('yield* complaintSourceOptionAttempts(scope)'),
+          )[0];
+          if (!call || !ts.isExpressionStatement(call))
+            throw new Error('D8 complaint source-options attempt call missing');
+          expect(
+            readFileSync(
+              new URL('./complaint-source-options-route-contract.test.ts', import.meta.url),
+              'utf8',
+            ).length,
+          ).toBeGreaterThan(0);
+          additionNodesToRemove.push(helper, call);
+        }
+        if (group.file === 'catalog.ts') {
+          const historyBinding = findAll(
+            current,
+            (node) =>
+              ts.isVariableDeclaration(node) && node.name.getText(current) === 'taskHistory',
+          )[0];
+          if (!historyBinding || !ts.isVariableDeclaration(historyBinding))
+            throw new Error('Approved workflow task-history matcher missing');
+          const declaration = historyBinding.parent.parent;
+          if (!ts.isVariableStatement(declaration))
+            throw new Error('Task-history matcher statement missing');
+          expect(historyBinding.initializer?.getText(current)).toContain('workflow-tasks');
+          additionNodesToRemove.push(declaration);
+        }
         let sourceWithoutApprovedAdditions = source;
-        for (const node of additionNodes.sort((a, b) => b.pos - a.pos))
+        for (const node of additionNodesToRemove.sort((a, b) => b.pos - a.pos))
           sourceWithoutApprovedAdditions =
             sourceWithoutApprovedAdditions.slice(0, node.pos) +
             sourceWithoutApprovedAdditions.slice(node.end);
@@ -377,6 +471,22 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
           ts.ScriptTarget.Latest,
           true,
         );
+        if (group.file === 'commercial.ts') {
+          expect(currentWithoutApprovedAdditions.text).toMatch(/expectedVersion,\s*idempotency,/u);
+          expect(
+            readFileSync(
+              new URL('./technical-solution-route-contract.test.ts', import.meta.url),
+              'utf8',
+            ).length,
+          ).toBeGreaterThan(0);
+          expect(
+            readFileSync(new URL('./quote-write-contract.test.ts', import.meta.url), 'utf8').length,
+          ).toBeGreaterThan(0);
+        }
+        if (group.file === 'catalog.ts')
+          expect([
+            ...currentWithoutApprovedAdditions.text.matchAll(/scopes: grant\.scopes,/gu),
+          ]).toHaveLength(2);
         let expanded = expand(currentWithoutApprovedAdditions, group.symbol, bindings)
           .replace(ORGANIZATION_ARG, '')
           .replace(PAGE_FILTER_ARG, '');

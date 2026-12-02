@@ -46,7 +46,17 @@ export type FormSectionProps = Readonly<{
 
 // 与 apps/web/src/shared/forms.ts 相同的敏感词集合（B3 语义兼容，不另立口径）。
 const SENSITIVE_SUBMIT = /删除|停用|取消|撤销|驳回|拒绝|追回|关闭|释放/u;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+function isEmail(value: string): boolean {
+  const separator = value.indexOf('@');
+  const dot = value.indexOf('.', separator + 2);
+  return (
+    separator > 0 &&
+    separator === value.lastIndexOf('@') &&
+    dot >= 0 &&
+    dot < value.length - 1 &&
+    !/\s/u.test(value)
+  );
+}
 
 const controlTag = (field: FormSectionField): 'input' | 'textarea' | 'select' => {
   if (field.type === 'textarea') return 'textarea';
@@ -84,7 +94,7 @@ const validateField = (field: FormSectionField, value: string): string | null =>
   if (field.required === true && value.trim() === '')
     return field.type === 'select' ? `请选择${field.label}` : `请填写${field.label}`;
   if (value === '') return null;
-  if (field.type === 'email' && !EMAIL_PATTERN.test(value)) return `${field.label}格式不正确`;
+  if (field.type === 'email' && !isEmail(value)) return `${field.label}格式不正确`;
   if (field.maxLength !== undefined && value.length > field.maxLength)
     return `${field.label}不能超过 ${String(field.maxLength)} 个字符`;
   if (field.minLength !== undefined && value.length < field.minLength)
