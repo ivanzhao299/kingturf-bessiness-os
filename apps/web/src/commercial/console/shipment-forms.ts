@@ -1,4 +1,5 @@
 import type { CommercialPermission } from '../permissions';
+import { boundedCommandKey } from '../../shared/command-idempotency-key';
 import type { Choice } from './console-choices';
 import { finRows, finText, type FinRow } from './fin-kit';
 import { opsForm, type OpsForm } from './ops-form';
@@ -79,6 +80,8 @@ export function cancelWarehouseIssue(issueId: string) {
 
 export function shipmentDecision(row: FinRow, action: 'approve-exception' | 'release') {
   const approve = action === 'approve-exception';
+  const id = finText(row, 'id');
+  const requestNumber = finText(row, 'request_number', 'requestNumber');
   return opsForm(
     approve ? '批准发货例外' : '执行仓库放行',
     '复核门禁结果并填写审批依据。',
@@ -87,14 +90,22 @@ export function shipmentDecision(row: FinRow, action: 'approve-exception' | 'rel
       { name: 'evidenceReference', label: '审批凭证编号', required: true },
     ],
     approve ? '确认批准例外' : '确认仓库放行',
-    (values) => [
-      `${shipmentPath}/${finText(row, 'id')}/${action}`,
-      {
-        reason: values.reason,
-        evidence: { reference: values.evidenceReference },
-        idempotencyKey: `${finText(row, 'request_number', 'requestNumber')}-${String(values.evidenceReference)}`,
-      },
-    ],
+    (values) => {
+      const reference = String(values.evidenceReference);
+      const idempotencyKey = boundedCommandKey(
+        `${requestNumber}-${reference}`,
+        approve ? 'SHIP-EXCEPTION' : 'SHIP-RELEASE',
+        [id, action, reference],
+      );
+      return [
+        `${shipmentPath}/${id}/${action}`,
+        {
+          reason: values.reason,
+          evidence: { reference: values.evidenceReference },
+          idempotencyKey,
+        },
+      ];
+    },
     '该决定将写入不可变发货证据链。',
   );
 }

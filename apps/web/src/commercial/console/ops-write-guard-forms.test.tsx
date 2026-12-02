@@ -9,6 +9,7 @@ import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/p
 import { operationsContext } from '../../../test/fixtures/operations-context';
 import { complaintCreate, complaintNcr } from './complaint-forms';
 import { newQualityPlan, qualityResult } from './quality-forms';
+import { shipmentDecision } from './shipment-forms';
 import { trimOpsValues, type OpsForm } from './ops-form';
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -68,6 +69,25 @@ const ncrRequired: Values = {
   investigatorId: 'employee-1',
   evidenceReference: 'E-1',
 };
+
+it('keeps shipment decision evidence and bounds its stable command key', () => {
+  const row = { id: 'request-1', requestNumber: 'REL-1' };
+  const release = shipmentDecision(row, 'release');
+  const reference = 'APPROVAL-'.padEnd(64, 'X');
+  const values = { reason: '审核通过', evidenceReference: reference };
+  const [path, body] = release.payload(values);
+
+  expect(path).toBe('/api/v1/shipment-releases/request-1/release');
+  expect(body).toMatchObject({ reason: values.reason, evidence: { reference } });
+  expect(body.idempotencyKey).toMatch(/^SHIP-RELEASE-[A-Z0-9]{32}$/u);
+  expect(release.payload(values)[1].idempotencyKey).toBe(body.idempotencyKey);
+  expect(shipmentDecision(row, 'approve-exception').payload(values)[1].idempotencyKey).not.toBe(
+    body.idempotencyKey,
+  );
+  expect(release.payload({ ...values, evidenceReference: 'APPROVAL-1' })[1].idempotencyKey).toBe(
+    'REL-1-APPROVAL-1',
+  );
+});
 
 it('TD-OPS-006: blank limits, result notes and temporary containment are optional and leave as empty strings', async () => {
   const { context } = operationsContext();
