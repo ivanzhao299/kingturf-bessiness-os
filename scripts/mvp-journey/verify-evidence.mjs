@@ -153,6 +153,16 @@ function validateStep(step, contract, label) {
       `${label} assertion ${assertion.name} failed`,
     );
   }
+  if (contract.requiredAssertionNames !== undefined) {
+    assert.ok(
+      Array.isArray(contract.requiredAssertionNames) && contract.requiredAssertionNames.length > 0,
+      `${label} manifest requiredAssertionNames must be a non-empty array`,
+    );
+    const actualNames = new Set(step.assertions.map((assertion) => assertion.name));
+    for (const name of contract.requiredAssertionNames) {
+      assert.ok(actualNames.has(name), `${label} is missing required assertion ${name}`);
+    }
+  }
 }
 
 function validateDistinctActors(result, journey, label) {

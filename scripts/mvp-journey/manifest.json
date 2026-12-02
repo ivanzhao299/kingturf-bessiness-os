@@ -466,7 +466,17 @@
             {
               "id": "shipment.release-credit-sale",
               "outcomes": ["committed", "committed"],
-              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
             }
           ],
           "distinctActorSteps": []
@@ -2323,7 +2333,17 @@
             {
               "id": "shipment.release-credit-sale",
               "outcomes": ["committed", "committed"],
-              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
             }
           ],
           "distinctActorSteps": []
@@ -2359,7 +2379,10 @@
         "KT_SHOPFLOOR_OPERATOR",
         "KT_SOLUTION_ENGINEER",
         "KT_WAREHOUSE_SHIPMENT_RELEASER",
-        "KT_MRP_APPROVER"
+        "KT_MRP_APPROVER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_SALES_POLICY_ADMIN"
       ]
     },
     "mvp-t5-batch": {
@@ -2805,7 +2828,17 @@
             {
               "id": "shipment.release-credit-sale",
               "outcomes": ["committed", "committed"],
-              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
             }
           ],
           "distinctActorSteps": []
@@ -3002,7 +3035,9 @@
         "KT_SHOPFLOOR_OPERATOR",
         "KT_SOLUTION_ENGINEER",
         "KT_WAREHOUSE_SHIPMENT_RELEASER",
-        "KT_MRP_APPROVER"
+        "KT_MRP_APPROVER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_SALES_POLICY_ADMIN"
       ]
     },
     "mvp-t6-batch": {
@@ -3449,7 +3484,17 @@
             {
               "id": "shipment.release-credit-sale",
               "outcomes": ["committed", "committed"],
-              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
             }
           ],
           "distinctActorSteps": []
@@ -3759,7 +3804,9 @@
         "KT_SOLUTION_ENGINEER",
         "KT_SYSTEM_AUDITOR",
         "KT_WAREHOUSE_SHIPMENT_RELEASER",
-        "KT_MRP_APPROVER"
+        "KT_MRP_APPROVER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_SALES_POLICY_ADMIN"
       ]
     },
     "mvp-t7-batch": {
@@ -4207,7 +4254,17 @@
             {
               "id": "shipment.release-credit-sale",
               "outcomes": ["committed", "committed"],
-              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
             }
           ],
           "distinctActorSteps": []
@@ -4639,7 +4696,9 @@
         "KT_SOLUTION_ENGINEER",
         "KT_SYSTEM_AUDITOR",
         "KT_WAREHOUSE_SHIPMENT_RELEASER",
-        "KT_MRP_APPROVER"
+        "KT_MRP_APPROVER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_SALES_POLICY_ADMIN"
       ]
     }
   }

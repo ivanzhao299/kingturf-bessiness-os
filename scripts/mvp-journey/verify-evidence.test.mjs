@@ -78,7 +78,14 @@ function validReport() {
               observation.receiptId = outcome === 'replayed' ? id(nextId - 2) : id(nextId++);
             return observation;
           }),
-          assertions: [{ name: 'status', expected: 'verified', actual: 'verified' }],
+          assertions: [
+            { name: 'status', expected: 'verified', actual: 'verified' },
+            ...(contract.requiredAssertionNames ?? []).map((name) => ({
+              name,
+              expected: 'verified',
+              actual: 'verified',
+            })),
+          ],
         })),
       };
     }),

@@ -6,6 +6,7 @@ import {
   type JourneyRunContext,
 } from '../../journey-driver';
 import { findLogisticsSourceByWorkOrder } from './logistics-source';
+import { ensureT4CreditShipmentSource } from './t4-credit-source';
 import { writeT4ShipmentHandoff } from './t4-shipment-handoff';
 import { openJourneyOracleDatabase } from './local-database';
 
@@ -264,6 +265,7 @@ async function uiReleaseShipment(
     .getByRole('button', { name: '确认仓库放行', exact: true })
     .click();
   const response = await responsePromise;
+  await page.getByRole('button', { name: '关闭详情', exact: true }).click();
   return {
     response,
     body: obj(await response.json().catch(() => ({}))),
@@ -1030,42 +1032,18 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       releaseCorrelationId: release.requestId,
     });
 
-    // Use the seeded, signed zero-prepayment credit-sale order and its actual finished roll.
-    const creditSource = await db.query<{
-      orderId: string;
-      orderNumber: string;
-      orderLineId: string;
-      rollId: string;
-      rollNumber: string;
-      gate: { eligible: boolean; requiredAmount: string };
-      decisionStatus: string;
-    }>(
-      `SELECT o.id AS "orderId",o.order_number AS "orderNumber",l.id AS "orderLineId",r.id AS "rollId",r.roll_number AS "rollNumber",
-              shipment_payment_gate(o.tenant_id,o.id,'ORDER_RELEASE') AS gate,cd.effective_status AS "decisionStatus"
-         FROM sales_orders o JOIN effective_credit_decisions cd ON cd.tenant_id=o.tenant_id AND cd.id=o.credit_decision_id
-         JOIN sales_order_lines l ON l.tenant_id=o.tenant_id AND l.sales_order_id=o.id AND l.line_kind='PRODUCT'
-         JOIN production_roll_line_allocations ra ON ra.tenant_id=l.tenant_id AND ra.sales_order_line_id=l.id
-         JOIN production_rolls r ON r.tenant_id=ra.tenant_id AND r.id=ra.production_roll_id
-        WHERE o.tenant_id=$1 AND o.order_number LIKE 'SO-KT-P1-DEMO%' AND o.status='RELEASED'
-          AND cd.effective_status='APPROVED'
-          AND EXISTS(SELECT 1 FROM contract_signature_evidence se WHERE se.tenant_id=o.tenant_id AND se.id=o.signature_evidence_id)
-          AND NOT EXISTS(SELECT 1 FROM contract_payment_plan_stages x WHERE x.tenant_id=o.tenant_id AND x.plan_version_id=o.payment_plan_version_id AND x.due_event='ORDER_RELEASE' AND x.cumulative_due_amount>0)
-        ORDER BY o.created_at DESC,l.line_number LIMIT 1`,
-      [fixture.companyId],
-    );
-    expect(
-      creditSource.rows,
-      'T4 needs the P1 signed valid-credit zero-threshold order and allocated roll',
-    ).toHaveLength(1);
-    expect(creditSource.rows[0]!.gate.eligible).toBe(true);
-    expect(Number(creditSource.rows[0]!.gate.requiredAmount)).toBe(0);
+    const creditScenario = await ensureT4CreditShipmentSource(journey, {
+      companyId: fixture.companyId,
+      targetOrderNumber: fixture.targetOrderNumber,
+    });
+    const creditSource = creditScenario.source;
     await logout(page);
     await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
     const creditRequestNumber = `T4-CREDIT-${run}-${viewport.id}`.toUpperCase();
     const creditRequest = await uiRequestShipment(
       page,
-      creditSource.rows[0]!.orderLineId,
-      creditSource.rows[0]!.rollId,
+      creditSource.salesOrderLineId,
+      creditSource.productionRollId,
       creditRequestNumber,
       '有效信用且签署计划订单释放门槛为零的赊销放行',
     );
@@ -1080,6 +1058,34 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       `T4-CREDIT-APPROVED-${run}-${viewport.id}`.toUpperCase(),
     );
     expect(creditRelease.response.status()).toBe(201);
+    const creditLineage = await db.query<{
+      sales_order_id: string;
+      sales_order_line_id: string;
+      production_order_id: string;
+      production_roll_id: string;
+      finished_lot_id: string;
+      requested_quantity: string;
+      state: string;
+    }>(
+      `SELECT r.sales_order_id,alloc.sales_order_line_id,r.production_order_id,
+              roll.id AS production_roll_id,r.finished_lot_id,
+              r.requested_quantity::text AS requested_quantity,e.state::text AS state
+         FROM shipment_release_requests r
+         JOIN shipment_release_effective_states e
+           ON e.tenant_id=r.tenant_id AND e.release_request_id=r.id
+         JOIN production_rolls roll
+           ON roll.tenant_id=r.tenant_id AND roll.production_order_id=r.production_order_id
+          AND roll.lot_id=r.finished_lot_id
+         JOIN production_roll_line_allocations alloc
+           ON alloc.tenant_id=roll.tenant_id AND alloc.production_roll_id=roll.id
+        WHERE r.tenant_id=$1 AND r.id=$2`,
+      [fixture.companyId, creditRequestId],
+    );
+    expect(
+      creditLineage.rows,
+      'credit shipment must resolve one persisted source lineage',
+    ).toHaveLength(1);
+    const creditPersisted = creditLineage.rows[0]!;
     recordStep(
       'shipment.release-credit-sale',
       [
@@ -1101,17 +1107,44 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
         ),
       ],
       [
-        assertion('approved_credit_decision', 'APPROVED', creditSource.rows[0]!.decisionStatus),
-        assertion(
-          'zero_order_release_cash_threshold',
-          '0',
-          creditSource.rows[0]!.gate.requiredAmount,
-        ),
+        ...creditScenario.setupAssertions,
         assertion(
           'credit_sale_actual_source_order',
-          creditSource.rows[0]!.orderNumber,
-          creditSource.rows[0]!.orderNumber,
+          creditScenario.orderNumber,
+          (
+            await db.query<{ order_number: string }>(
+              `SELECT order_number FROM sales_orders WHERE tenant_id=$1 AND id=$2`,
+              [fixture.companyId, creditSource.salesOrderId],
+            )
+          ).rows[0]!.order_number,
         ),
+        assertion(
+          'credit_sale_request_order',
+          creditSource.salesOrderId,
+          creditPersisted.sales_order_id,
+        ),
+        assertion(
+          'credit_sale_request_order_line',
+          creditSource.salesOrderLineId,
+          creditPersisted.sales_order_line_id,
+        ),
+        assertion(
+          'credit_sale_request_production_order',
+          creditSource.productionOrderId,
+          creditPersisted.production_order_id,
+        ),
+        assertion(
+          'credit_sale_request_roll',
+          creditSource.productionRollId,
+          creditPersisted.production_roll_id,
+        ),
+        assertion('credit_sale_request_lot', creditSource.lotId, creditPersisted.finished_lot_id),
+        assertion(
+          'credit_sale_request_quantity',
+          creditSource.quantity,
+          creditPersisted.requested_quantity,
+        ),
+        assertion('credit_sale_request_released', 'RELEASED', creditPersisted.state),
       ],
     );
   } finally {
