@@ -465,9 +465,35 @@ describe('U3-MFG-4 production order page and detail real PostgreSQL contracts', 
       materialRequirements: true,
     });
     if (!found) throw new Error('Detail missing');
-    // 根行与 legacy 列表行同投影、逐字节一致。
-    const { operationProgress, reportTimeline, materialRequirements, ...root } = found;
+    // 原有根投影与 legacy 列表行逐字节一致；新增领域聚合各自独立核对。
+    const {
+      operationProgress,
+      reportTimeline,
+      materialRequirements,
+      bomVersion,
+      salesOrderAllocations,
+      outputAllocations,
+      ...root
+    } = found;
     expect(JSON.stringify(root)).toBe(JSON.stringify(legacy));
+    const pinnedBom = (
+      await state().db.query<{ id: string; version: number; effective_at: string }>(
+        `SELECT b.id,b.version,b.effective_at::text FROM production_orders o
+         JOIN manufacturing_bom_versions b ON b.tenant_id=o.tenant_id AND b.id=o.bom_version_id
+         WHERE o.tenant_id=$1 AND o.id=$2`,
+        [context.actor.companyId, identifier(closedOrder)],
+      )
+    ).rows[0];
+    if (!pinnedBom) throw new Error('The completed order must retain its pinned BOM');
+    expect(bomVersion).toMatchObject({
+      id: pinnedBom.id,
+      version: pinnedBom.version,
+      frozen: true,
+    });
+    const bomProjection = isRecord(bomVersion) ? bomVersion : {};
+    expect(Date.parse(text(bomProjection, 'effectiveAt'))).toBe(Date.parse(pinnedBom.effective_at));
+    expect(salesOrderAllocations).toBeUndefined();
+    expect(outputAllocations).toEqual([]);
     expect(text(found, 'state')).toBe('CLOSED');
     expect(rows(found.events).map((event) => [event.state, event.sequence])).toEqual([
       ['DRAFT', 1],

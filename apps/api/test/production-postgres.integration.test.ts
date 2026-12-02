@@ -351,6 +351,36 @@ describe.each([
         randomUUID(),
       );
       if (typeof order.id !== 'string') throw new Error('Order ID missing');
+      expect(
+        (
+          await db.query<{ bom_version_id: string }>(
+            'SELECT bom_version_id FROM production_orders WHERE tenant_id=$1 AND id=$2',
+            [company, order.id],
+          )
+        ).rows[0]?.bom_version_id,
+      ).toBe(duplicateBomVersion);
+      const laterBomVersion = randomUUID();
+      await db.query(
+        "INSERT INTO manufacturing_bom_versions(id,tenant_id,bom_id,version,product_item_version_id,status,output_quantity,effective_at,canonical_hash,created_by) VALUES($1,$2,$3,3,$4,'DRAFT',$5,now(),repeat('f',64),$6)",
+        [laterBomVersion, company, bom, finishedVersion, outputQuantity, employee],
+      );
+      await db.query(
+        'INSERT INTO manufacturing_bom_lines(tenant_id,bom_version_id,line_number,component_item_version_id,quantity) VALUES($1,$2,1,$3,100)',
+        [company, laterBomVersion, materialVersion],
+      );
+      await db.query(
+        "UPDATE manufacturing_bom_versions SET status='PUBLISHED',published_at=now() WHERE id=$1 AND tenant_id=$2",
+        [laterBomVersion, company],
+      );
+      const orderDetail = await production.findProductionOrder(order.id, context, {
+        materialRequirements: true,
+      });
+      expect(orderDetail?.bomVersion).toMatchObject({
+        id: duplicateBomVersion,
+        version: 2,
+        frozen: true,
+      });
+      expect(orderDetail?.materialRequirements).toHaveLength(2);
       for (const state of ['RELEASED', 'IN_PROGRESS'] as const)
         await production.transition(
           order.id,
@@ -447,9 +477,98 @@ describe.each([
       expect(costRun.materialSnapshot).toHaveLength(2);
       expect(costRun.materialSnapshot[0]?.actual_quantity).toBe('8.000000');
       expect(costRun.materialSnapshot[1]?.actual_quantity).toBe('8.000000');
+      expect(costRun.bomVersionId).toBe(duplicateBomVersion);
       expect(costRun.actualTotal).toBe('43.500000');
+      expect(
+        (
+          await db.query<{ bom_version_id: string; order_bom_version_id: string }>(
+            'SELECT bom_version_id,order_bom_version_id FROM production_cost_current_runs WHERE tenant_id=$1 AND production_order_id=$2',
+            [company, order.id],
+          )
+        ).rows,
+      ).toEqual([
+        { bom_version_id: duplicateBomVersion, order_bom_version_id: duplicateBomVersion },
+      ]);
     });
-    it('TD-COST-002: records rejected cost revision uniqueness and blocked close without changing history', async () => {
+    it('TD-MFG-016: keeps no-effective-BOM orders nullable and preserves their dynamic read fallback', async () => {
+      const noBomItemVersion = randomUUID();
+      const noBomRoutingVersion = randomUUID();
+      await db.query(
+        "INSERT INTO manufacturing_item_versions(id,tenant_id,item_id,version,status,specification,effective_at,canonical_hash,published_at,created_by) VALUES($1,$2,$3,2,'PUBLISHED','{}',now(),repeat('1',64),now(),$4)",
+        [noBomItemVersion, company, finishedItem, employee],
+      );
+      await db.query(
+        "INSERT INTO manufacturing_routing_versions(id,tenant_id,routing_id,version,product_item_version_id,status,effective_at,canonical_hash,created_by) VALUES($1,$2,$3,2,$4,'DRAFT',now(),repeat('2',64),$5)",
+        [noBomRoutingVersion, company, routing, noBomItemVersion, employee],
+      );
+      await db.query(
+        "INSERT INTO manufacturing_routing_operations(tenant_id,routing_version_id,sequence,operation_code,name,work_center_code,setup_minutes,run_minutes_per_unit,instructions) VALUES($1,$2,10,'MAKE','Make','WC-1',1,1,'{}')",
+        [company, noBomRoutingVersion],
+      );
+      await db.query(
+        "UPDATE manufacturing_routing_versions SET status='PUBLISHED',published_at=now() WHERE tenant_id=$1 AND id=$2",
+        [company, noBomRoutingVersion],
+      );
+      const order = await production.create(
+        {
+          orderNumber: `NO-BOM-${outputQuantity}`,
+          itemVersionId: noBomItemVersion,
+          routingVersionId: noBomRoutingVersion,
+          plannedQuantity: '1',
+          plannedStartAt: '2026-08-16',
+          plannedDueAt: '2026-08-20',
+          sourceReference: 'TD-MFG-016-NO-BOM',
+        },
+        context,
+        randomUUID(),
+      );
+      expect(
+        (
+          await db.query<{ bom_version_id: string | null }>(
+            'SELECT bom_version_id FROM production_orders WHERE tenant_id=$1 AND id=$2',
+            [company, order.id],
+          )
+        ).rows[0]?.bom_version_id,
+      ).toBeNull();
+      const emptyDetail = await production.findProductionOrder(order.id as string, context, {
+        materialRequirements: true,
+      });
+      expect(emptyDetail?.bomVersion).toMatchObject({
+        id: null,
+        version: null,
+        frozen: false,
+      });
+      expect(emptyDetail?.materialRequirements).toEqual([]);
+
+      const noBom = randomUUID();
+      const dynamicBomVersion = randomUUID();
+      await db.query(
+        "INSERT INTO manufacturing_boms(id,tenant_id,code,name,product_item_id,created_by) VALUES($1,$2,$3,'Later BOM',$4,$5)",
+        [noBom, company, `DYNAMIC-${outputQuantity}`, finishedItem, employee],
+      );
+      await db.query(
+        "INSERT INTO manufacturing_bom_versions(id,tenant_id,bom_id,version,product_item_version_id,status,output_quantity,effective_at,canonical_hash,created_by) VALUES($1,$2,$3,1,$4,'DRAFT',1,now(),repeat('3',64),$5)",
+        [dynamicBomVersion, company, noBom, noBomItemVersion, employee],
+      );
+      await db.query(
+        'INSERT INTO manufacturing_bom_lines(tenant_id,bom_version_id,line_number,component_item_version_id,quantity) VALUES($1,$2,1,$3,2)',
+        [company, dynamicBomVersion, materialVersion],
+      );
+      await db.query(
+        "UPDATE manufacturing_bom_versions SET status='PUBLISHED',published_at=now() WHERE tenant_id=$1 AND id=$2",
+        [company, dynamicBomVersion],
+      );
+      const dynamicDetail = await production.findProductionOrder(order.id as string, context, {
+        materialRequirements: true,
+      });
+      expect(dynamicDetail?.bomVersion).toMatchObject({
+        id: dynamicBomVersion,
+        version: 1,
+        frozen: false,
+      });
+      expect(dynamicDetail?.materialRequirements).toHaveLength(1);
+    });
+    it('TD-COST-002: allows one serialized revision after rejection and keeps close gated on the latest approval', async () => {
       const order = await production.create(
         {
           orderNumber: 'REJECT-WO',
@@ -479,7 +598,7 @@ describe.each([
         )
       ).rows[0];
       if (!operation) throw new Error('Operation missing');
-      await production.reportOperation(
+      const report = await production.reportOperation(
         order.id,
         {
           operationId: operation.id,
@@ -491,6 +610,20 @@ describe.each([
           completedAt: '2026-08-17T09:01:00Z',
           notes: 'Synthetic report',
           idempotencyKey: randomUUID(),
+        },
+        context,
+        randomUUID(),
+      );
+      await production.createOutput(
+        order.id,
+        {
+          operationReportId: report.id as string,
+          itemVersionId: finishedVersion,
+          rollNumber: `REJECT-ROLL-${outputQuantity}`,
+          lotNumber: `REJECT-LOT-${outputQuantity}`,
+          locationId: location,
+          quantity: '1',
+          manufacturedAt: '2026-08-17',
         },
         context,
         randomUUID(),
@@ -524,8 +657,18 @@ describe.each([
         runNumber: 'REJECT-COST-1',
         idempotencyKey: randomUUID(),
       };
-      const first = await costs.calculate(input, context, randomUUID());
-      await costs.decide(
+      const firstCorrelationId = randomUUID();
+      const first = await costs.calculate(input, context, firstCorrelationId);
+      const firstEvent = (
+        await db.query<{ id: string; correlation_id: string }>(
+          "SELECT id,correlation_id FROM production_cost_run_events WHERE tenant_id=$1 AND cost_run_id=$2 AND state='CALCULATED'",
+          [company, first.id],
+        )
+      ).rows[0];
+      expect(firstEvent).toEqual({ id: first.receiptId, correlation_id: firstCorrelationId });
+      const orderBomVersionId = first.bomVersionId;
+      const rejectionCorrelationId = randomUUID();
+      const rejectionDecision = await costs.decide(
         first.id,
         'REJECTED',
         {
@@ -534,15 +677,78 @@ describe.each([
           idempotencyKey: randomUUID(),
         },
         { ...context, actor: { companyId: company, employeeId: approver } },
-        randomUUID(),
+        rejectionCorrelationId,
       );
+      const rejectionEvent = (
+        await db.query<{ id: string; correlation_id: string }>(
+          "SELECT id,correlation_id FROM production_cost_run_events WHERE tenant_id=$1 AND cost_run_id=$2 AND state='REJECTED'",
+          [company, first.id],
+        )
+      ).rows[0];
+      expect(rejectionEvent).toEqual({
+        id: rejectionDecision.receiptId,
+        correlation_id: rejectionCorrelationId,
+      });
+      expect(
+        (
+          await db.query<{ id: string; revision_number: number; state: string }>(
+            'SELECT id,revision_number,state FROM production_cost_current_runs WHERE tenant_id=$1 AND production_order_id=$2',
+            [company, order.id],
+          )
+        ).rows,
+      ).toEqual([{ id: first.id, revision_number: 1, state: 'REJECTED' }]);
       await expect(
-        costs.calculate(
-          { ...input, runNumber: 'REJECT-COST-2', idempotencyKey: randomUUID() },
+        production.transition(
+          order.id,
+          'CLOSED',
+          { reason: 'Current cost revision rejected', evidence: {}, idempotencyKey: randomUUID() },
           context,
           randomUUID(),
         ),
-      ).rejects.toMatchObject({ code: '23505' });
+      ).rejects.toThrow(/approved/u);
+      const revisionInput = {
+        ...input,
+        runNumber: 'REJECT-COST-R2',
+        idempotencyKey: randomUUID(),
+        expectedRejectedRunId: first.id,
+      };
+      const raceCorrelationIds = [randomUUID(), randomUUID()] as const;
+      const attempts = await Promise.allSettled([
+        costs.calculate(revisionInput, context, raceCorrelationIds[0]),
+        costs.calculate(
+          { ...revisionInput, runNumber: 'REJECT-COST-R2-RACE', idempotencyKey: randomUUID() },
+          context,
+          raceCorrelationIds[1],
+        ),
+      ]);
+      const successful = attempts.filter((result) => result.status === 'fulfilled');
+      expect(successful).toHaveLength(1);
+      const rejected = attempts.filter((result) => result.status === 'rejected');
+      expect(rejected).toHaveLength(1);
+      const rejectedAttempt = attempts.find((result) => result.status === 'rejected');
+      const successfulAttempt = attempts.find((result) => result.status === 'fulfilled');
+      if (!rejectedAttempt || !successfulAttempt)
+        throw new Error('Expected one successful cost revision and one conflict');
+      expect(rejectedAttempt.reason).toMatchObject({ code: 'conflict' });
+      const revision = successfulAttempt.value;
+      expect(revision.revisionNumber).toBe(2);
+      expect(revision.supersedesCostRunId).toBe(first.id);
+      expect(revision.bomVersionId).toBe(orderBomVersionId);
+      const revisionEvent = (
+        await db.query<{ id: string; correlation_id: string }>(
+          `SELECT id,correlation_id FROM production_cost_run_events
+            WHERE tenant_id=$1 AND cost_run_id=$2 AND state='CALCULATED'`,
+          [company, revision.id],
+        )
+      ).rows[0];
+      expect(revisionEvent?.id).toBe(revision.receiptId);
+      expect(raceCorrelationIds).toContain(revisionEvent?.correlation_id);
+      await expect(costs.calculate(revisionInput, context, randomUUID())).resolves.toMatchObject({
+        id: revision.id,
+        receiptId: revision.receiptId,
+        revisionNumber: 2,
+        supersedesCostRunId: first.id,
+      });
       await expect(
         production.transition(
           order.id,
@@ -552,6 +758,36 @@ describe.each([
           randomUUID(),
         ),
       ).rejects.toThrow(/approved/u);
+      const history = await db.query<{
+        id: string;
+        revision_number: number;
+        state: string;
+        supersedes_cost_run_id: string | null;
+        bom_version_id: string | null;
+        order_bom_version_id: string | null;
+      }>(
+        `SELECT r.id,r.revision_number,r.state,r.supersedes_cost_run_id,r.bom_version_id,r.order_bom_version_id
+         FROM production_cost_current_runs r WHERE r.tenant_id=$1 AND r.production_order_id=$2`,
+        [company, order.id],
+      );
+      expect(history.rows).toEqual([
+        {
+          id: revision.id,
+          revision_number: 2,
+          state: 'CALCULATED',
+          supersedes_cost_run_id: first.id,
+          bom_version_id: orderBomVersionId,
+          order_bom_version_id: orderBomVersionId,
+        },
+      ]);
+      expect(
+        (
+          await db.query<{ n: number }>(
+            "SELECT count(*)::int n FROM production_cost_runs r JOIN production_cost_run_effective_states s ON s.tenant_id=r.tenant_id AND s.cost_run_id=r.id WHERE r.tenant_id=$1 AND r.production_order_id=$2 AND s.state='REJECTED'",
+            [company, order.id],
+          )
+        ).rows,
+      ).toEqual([{ n: 1 }]);
       expect(
         (
           await db.query<{ n: number }>(
@@ -559,10 +795,47 @@ describe.each([
             [order.id],
           )
         ).rows,
-      ).toEqual([{ n: 1 }]);
+      ).toEqual([{ n: 2 }]);
+      const approvalCorrelationId = randomUUID();
+      const approved = await costs.decide(
+        revision.id,
+        'APPROVED',
+        {
+          reason: 'Revised cost verified',
+          evidence: { review: 'PASS' },
+          idempotencyKey: randomUUID(),
+        },
+        { ...context, actor: { companyId: company, employeeId: approver } },
+        approvalCorrelationId,
+      );
+      const approvalEvent = (
+        await db.query<{ id: string; correlation_id: string }>(
+          "SELECT id,correlation_id FROM production_cost_run_events WHERE tenant_id=$1 AND cost_run_id=$2 AND state='APPROVED'",
+          [company, revision.id],
+        )
+      ).rows[0];
+      expect(approvalEvent).toEqual({
+        id: approved.receiptId,
+        correlation_id: approvalCorrelationId,
+      });
+      const closeCorrelationId = randomUUID();
+      const closed = await production.transition(
+        order.id,
+        'CLOSED',
+        { reason: 'Latest cost revision approved', evidence: {}, idempotencyKey: randomUUID() },
+        context,
+        closeCorrelationId,
+      );
+      const closeEvent = (
+        await db.query<{ id: string; correlation_id: string }>(
+          "SELECT id,correlation_id FROM production_order_events WHERE tenant_id=$1 AND production_order_id=$2 AND state='CLOSED'",
+          [company, order.id],
+        )
+      ).rows[0];
+      expect(closeEvent).toEqual({ id: closed.receiptId, correlation_id: closeCorrelationId });
     });
 
-    it('TD-COST-001: characterizes independent component rounding rejected by the exact total constraint', async () => {
+    it('TD-COST-001: rounds each component to six places before summing the accepted total', async () => {
       const order = await production.create(
         {
           orderNumber: 'ROUND-WO',
@@ -637,25 +910,31 @@ describe.each([
         )
       ).rows[0];
       expect(reference).toEqual({ parts: '0.099999', total: '0.100000' });
-      const guard = (
-        await db.query<{ conname: string }>(
-          "SELECT conname FROM pg_constraint WHERE conrelid='production_cost_runs'::regclass AND pg_get_constraintdef(oid) LIKE '%planned_total%planned_material%' ",
-        )
-      ).rows[0];
-      if (!guard) throw new Error('Existing planned component total constraint missing');
-      const correlation = randomUUID();
-      await expect(
-        costs.calculate(
-          {
-            productionOrderId: order.id,
-            policyId: policy.id,
-            runNumber: 'ROUND-COST',
-            idempotencyKey: randomUUID(),
-          },
-          context,
-          correlation,
-        ),
-      ).rejects.toMatchObject({ code: '23514', constraint: guard.conname });
+      const result = await costs.calculate(
+        {
+          productionOrderId: order.id,
+          policyId: policy.id,
+          runNumber: 'ROUND-COST',
+          idempotencyKey: randomUUID(),
+        },
+        context,
+        randomUUID(),
+      );
+      expect(result.plannedTotal).toBe(outputQuantity === '1' ? '500.099999' : '50.099999');
+      expect(result.actualTotal).toBe('0.050001');
+      expect(result.laborSnapshot[0]).toMatchObject({
+        plannedLaborCost: '0.033333',
+        plannedMachineCost: '0.033333',
+        plannedOverheadCost: '0.033333',
+        actualLaborCost: '0.016667',
+        actualMachineCost: '0.016667',
+        actualOverheadCost: '0.016667',
+      });
+      expect(result.calculationTrace).toMatchObject({
+        roundingScale: 6,
+        roundingMode: 'HALF_AWAY_FROM_ZERO',
+        componentAggregation: 'ROUND_EACH_COMPONENT_THEN_SUM',
+      });
       expect(
         (
           await db.query<{ n: number }>(
@@ -663,15 +942,7 @@ describe.each([
             [order.id],
           )
         ).rows,
-      ).toEqual([{ n: 0 }]);
-      expect(
-        (
-          await db.query<{ n: number }>(
-            'SELECT count(*)::int n FROM audit_events WHERE correlation_id=$1',
-            [correlation],
-          )
-        ).rows,
-      ).toEqual([{ n: 0 }]);
+      ).toEqual([{ n: 1 }]);
     });
 
     it('R1 bounds cumulative returns, preserves idempotency, and rejects direct orphan movements', async () => {

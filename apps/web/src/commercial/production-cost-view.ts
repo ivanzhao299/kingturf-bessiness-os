@@ -3,6 +3,35 @@ import { openForm } from '../shared/forms';
 import type { FulfillmentViewContext } from './fulfillment-view-ports';
 import { createProductionCostPolicyButton } from './production-cost-policy';
 
+const calculationInput = (
+  productionOrderId: string,
+  policyId: string,
+  runNumber: string,
+  rejectedRunId: string | null,
+) => ({
+  productionOrderId,
+  policyId,
+  runNumber,
+  idempotencyKey: runNumber,
+  ...(rejectedRunId === null ? {} : { expectedRejectedRunId: rejectedRunId }),
+});
+
+const runCostCalculation = async (
+  context: FulfillmentViewContext,
+  orderId: string,
+  policyId: string,
+  revisionNumber: number,
+  rejectedRunId: string | null,
+): Promise<void> => {
+  const runNumber = `COST-${orderId.replaceAll('-', '')}-R${String(revisionNumber)}`;
+  await context.controller.submit(
+    '/api/v1/production-cost-runs',
+    calculationInput(orderId, policyId, runNumber, rejectedRunId),
+  );
+  await context.controller.load();
+  context.status.textContent = context.controller.message;
+};
+
 function createProductionCostCard(
   context: FulfillmentViewContext,
   run: Record<string, unknown>,
@@ -15,7 +44,7 @@ function createProductionCostCard(
     el(
       'h3',
       '',
-      `${recordText(run, 'run_number', 'runNumber')} · ${businessStateLabel(recordText(run, 'state', 'state'))}`,
+      `${recordText(run, 'run_number', 'runNumber')} · 第 ${recordText(run, 'revision_number', 'revisionNumber')} 版 · ${businessStateLabel(recordText(run, 'state', 'state'))}`,
     ),
     el(
       'p',
@@ -53,12 +82,36 @@ function createProductionCostCard(
       );
     });
     card.append(approve);
+    const reject = el('button', 'secondary', '驳回成本');
+    reject.setAttribute('data-testid', 'kt-cost-reject');
+    reject.addEventListener('click', () => {
+      openForm(
+        workspace,
+        '驳回制造成本',
+        '说明核算差异或依据存在的问题；驳回后核算员可以追加修订版本。',
+        [
+          { name: 'reason', label: '驳回理由', type: 'textarea', required: true },
+          { name: 'evidenceReference', label: '复核凭证编号', required: true },
+        ],
+        '确认驳回',
+        async (values) => {
+          await controller.submit(`/api/v1/production-cost-runs/${String(run.id)}/reject`, {
+            reason: values.reason,
+            evidence: { reference: values.evidenceReference },
+            idempotencyKey: `REJECT-${String(run.id)}-${String(values.evidenceReference)}`,
+          });
+          await controller.load();
+          status.textContent = controller.message;
+        },
+      );
+    });
+    card.append(reject);
   }
   return card;
 }
 
 export function appendProductionCostView(context: FulfillmentViewContext): void {
-  const { workspace, status, controller, permissions } = context;
+  const { workspace, controller, permissions } = context;
   const { recordText } = context.ports;
   const panel = el('section', 'production-workbench');
   panel.setAttribute('data-testid', 'manufacturing-cost-workbench');
@@ -98,26 +151,41 @@ export function appendProductionCostView(context: FulfillmentViewContext): void 
     }
   }
   if (permissions.has('manufacturing-cost:calculate') && policies.length) {
-    for (const order of orders.filter(
-      (x) =>
-        recordText(x, 'state', 'state') === 'COMPLETED' &&
-        !runs.some(
-          (r) => recordText(r, 'production_order_id', 'productionOrderId') === String(x.id),
-        ),
-    )) {
+    const latestRunByOrder = new Map<string, Record<string, unknown>>();
+    for (const run of runs) {
+      const orderId = recordText(run, 'production_order_id', 'productionOrderId');
+      const previous = latestRunByOrder.get(orderId);
+      if (
+        !previous ||
+        Number(recordText(run, 'revision_number', 'revisionNumber')) >
+          Number(recordText(previous, 'revision_number', 'revisionNumber'))
+      )
+        latestRunByOrder.set(orderId, run);
+    }
+    for (const order of orders.filter((x) => recordText(x, 'state', 'state') === 'COMPLETED')) {
       const orderNumber = recordText(order, 'orderNumber', 'order_number');
-      const button = el('button', 'secondary', `核算 ${orderNumber}`);
+      const previous = latestRunByOrder.get(String(order.id));
+      const previousState = previous ? recordText(previous, 'state', 'state') : '';
+      if (previous && previousState !== 'REJECTED') continue;
+      const previousRevision = previous
+        ? Number(recordText(previous, 'revision_number', 'revisionNumber'))
+        : 0;
+      const revisionNumber = previousRevision + 1;
+      const button = el(
+        'button',
+        'secondary',
+        previous
+          ? `修订核算 ${orderNumber} · 第 ${String(revisionNumber)} 版`
+          : `核算 ${orderNumber}`,
+      );
       button.addEventListener('click', () => {
-        void (async () => {
-          await controller.submit('/api/v1/production-cost-runs', {
-            productionOrderId: String(order.id),
-            policyId: String(policies[0]?.id),
-            runNumber: `COST-${orderNumber}`,
-            idempotencyKey: `COST-${orderNumber}`,
-          });
-          await controller.load();
-          status.textContent = controller.message;
-        })();
+        void runCostCalculation(
+          context,
+          String(order.id),
+          String(policies[0]?.id),
+          revisionNumber,
+          previous ? String(previous.id) : null,
+        );
       });
       panel.append(button);
     }

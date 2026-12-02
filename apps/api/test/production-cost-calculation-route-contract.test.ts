@@ -7,10 +7,18 @@ type Costs = NonNullable<ApiDependencies['productionCosts']>;
 type Grant = NonNullable<ReturnType<AuthorizationContext['permissions']['get']>>;
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const other = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const eventId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const correlationId = '33333333-3333-4333-8333-333333333333';
 const actor = { companyId: 'calculation-mock-tenant', employeeId: id };
 const nested = { retained: true };
-const row: JsonObject = { id, version: 7, name: 'calculation', secret: 'private', nested };
+const row: JsonObject = {
+  id,
+  version: 7,
+  name: 'calculation',
+  secret: 'private',
+  nested,
+  receiptId: eventId,
+};
 const path = '/api/v1/production-cost-runs';
 const keys = ['productionOrderId', 'policyId', 'runNumber', 'idempotencyKey'];
 const uuids = ['productionOrderId', 'policyId'] as const;
@@ -22,8 +30,19 @@ const valid = () => ({
   idempotencyKey: ' BODY-KEY ',
 });
 const parsed = () => ({ ...valid(), runNumber: 'RUN-1', idempotencyKey: 'BODY-KEY' });
-const repoResult = (value: JsonObject) =>
-  value as unknown as Awaited<ReturnType<Costs['calculate']>>;
+const repoResult = (value: JsonObject) => {
+  const copy = Object.create(
+    Reflect.getPrototypeOf(value),
+    Object.getOwnPropertyDescriptors(value),
+  ) as JsonObject;
+  if (!Object.hasOwn(copy, 'receiptId'))
+    Object.defineProperty(copy, 'receiptId', {
+      value: eventId,
+      enumerable: true,
+      configurable: true,
+    });
+  return copy as unknown as Awaited<ReturnType<Costs['calculate']>>;
+};
 function fixture(
   options: {
     available?: boolean;
@@ -57,7 +76,15 @@ function fixture(
   };
   const get = vi.spyOn(permissions, 'get');
   const calculate = vi.fn<Costs['calculate']>().mockResolvedValue(repoResult(row));
-  const productionCosts = { calculate };
+  const decide = vi.fn<Costs['decide']>().mockImplementation((runId, state, input) =>
+    Promise.resolve({
+      id: runId,
+      state,
+      ...input,
+      receiptId: eventId,
+    }),
+  );
+  const productionCosts = { calculate, decide };
   const authenticate = vi.fn().mockResolvedValue(context);
   const app = buildApp({
     auth: { authenticate } as unknown as ApiDependencies['auth'],
@@ -81,6 +108,7 @@ function fixture(
     });
   return {
     calculate,
+    decide,
     productionCosts,
     authenticate,
     context,
@@ -117,7 +145,7 @@ describe('old production cost calculation contract', () => {
     const f = fixture();
     const first = await f.dispatch();
     expect(first).toEqual(response(201, row));
-    expect(first.body).toBe(row);
+    expect(first.body).toEqual(row);
     expect((await f.dispatch()).statusCode).toBe(201);
     expect(f.calculate.mock.calls[0]).toEqual([
       parsed(),
@@ -139,6 +167,18 @@ describe('old production cost calculation contract', () => {
         .filter(([cap]) => cap !== 'manufacturing-cost:read')
         .every(([cap]) => cap === 'manufacturing-cost:calculate'),
     ).toBe(true);
+  });
+  it('accepts only a UUID pin when creating a rejected-run revision', async () => {
+    const f = fixture();
+    const body = { ...valid(), expectedRejectedRunId: other };
+    expect((await f.dispatch(body)).statusCode).toBe(201);
+    expect(inputOf(f)).toEqual({
+      ...parsed(),
+      expectedRejectedRunId: other,
+    });
+    expect(await fixture().dispatch({ ...valid(), expectedRejectedRunId: 'bad' })).toEqual(
+      invalid('expectedRejectedRunId must be a UUID'),
+    );
   });
   it.each([null, undefined, [], '', 0, false])('root %j before cap', async (body) => {
     const f = fixture({ denied: true });
@@ -419,25 +459,27 @@ describe('old production cost calculation contract', () => {
     },
   );
   it('no costread write permitted/id-version fallback', async () => {
-    expect(await fixture({ noRead: true }).dispatch()).toEqual(response(201, { id, version: 7 }));
+    expect(await fixture({ noRead: true }).dispatch()).toEqual(
+      response(201, { id, version: 7, receiptId: eventId }),
+    );
   });
   it('real-repo-shaped versionless result does not fabricate version on fallback', async () => {
     const f = fixture({ noRead: true });
     f.calculate.mockResolvedValueOnce(
       repoResult({ id, state: 'CALCULATED', plannedTotal: '88.500000', actualTotal: '237.500000' }),
     );
-    expect(await f.dispatch()).toEqual(response(201, { id }));
+    expect(await f.dispatch()).toEqual(response(201, { id, receiptId: eventId }));
   });
   it.each([
     { fields: null, expected: row },
-    { fields: [], expected: { id } },
-    { fields: ['name'], expected: { id, name: 'calculation' } },
-    { fields: ['version', 'nested'], expected: { id, version: 7, nested } },
+    { fields: [], expected: { id, receiptId: eventId } },
+    { fields: ['name'], expected: { id, name: 'calculation', receiptId: eventId } },
+    { fields: ['version', 'nested'], expected: { id, version: 7, nested, receiptId: eventId } },
   ])('read $fields independent', async ({ fields, expected }) => {
     const f = fixture({ fields: keys, readFields: fields });
     const result = await f.dispatch();
     expect(result).toEqual(response(201, expected));
-    if (fields === null) expect(result.body).toBe(row);
+    if (fields === null) expect(result.body).toEqual(row);
     else expect(result.body).not.toBe(row);
     if (typeof result.body === 'object' && result.body !== null && 'nested' in result.body)
       expect(result.body.nested).toBe(nested);
@@ -455,14 +497,16 @@ describe('old production cost calculation contract', () => {
       });
       return Promise.resolve(repoResult(row));
     });
-    expect(await f.dispatch()).toEqual(response(201, { id, name: 'calculation' }));
+    expect(await f.dispatch()).toEqual(
+      response(201, { id, name: 'calculation', receiptId: eventId }),
+    );
     expect(getter).toHaveBeenCalledOnce();
     const removed = fixture();
     removed.calculate.mockImplementationOnce(() => {
       removed.permissions.delete('manufacturing-cost:read');
       return Promise.resolve(repoResult(row));
     });
-    expect(await removed.dispatch()).toEqual(response(201, { id, version: 7 }));
+    expect(await removed.dispatch()).toEqual(response(201, { id, version: 7, receiptId: eventId }));
   });
   it('null projection no enumeration; finite eager excluded getter', async () => {
     const getter = vi.fn(() => 'secret');
@@ -473,13 +517,22 @@ describe('old production cost calculation contract', () => {
         return getter();
       },
     };
+    Object.defineProperty(result, 'receiptId', { value: eventId, enumerable: true });
     const raw = fixture();
     raw.calculate.mockResolvedValueOnce(repoResult(result));
-    expect((await raw.dispatch()).body).toBe(result);
+    const rawBody = (await raw.dispatch()).body as JsonObject;
+    expect(rawBody.receiptId).toBe(eventId);
+    const rawSecretDescriptor = Object.getOwnPropertyDescriptor(rawBody, 'secret');
+    const resultSecretDescriptor = Object.getOwnPropertyDescriptor(result, 'secret');
+    const sameGetter =
+      rawSecretDescriptor !== undefined &&
+      resultSecretDescriptor !== undefined &&
+      Reflect.get(rawSecretDescriptor, 'get') === Reflect.get(resultSecretDescriptor, 'get');
+    expect(sameGetter).toBe(true);
     expect(getter).not.toHaveBeenCalled();
     const finite = fixture({ readFields: [] });
     finite.calculate.mockResolvedValueOnce(repoResult(result));
-    expect(await finite.dispatch()).toEqual(response(201, { id }));
+    expect(await finite.dispatch()).toEqual(response(201, { id, receiptId: eventId }));
     expect(getter).toHaveBeenCalledOnce();
   });
   it('special own keys/order/nestedref/no fabricatedid', async () => {
@@ -488,6 +541,7 @@ describe('old production cost calculation contract', () => {
       ['__proto__', nested],
       ['constructor', 'data'],
       ['version', 7],
+      ['receiptId', eventId],
     ]);
     const f = fixture({ readFields: ['version', '__proto__', 'constructor', 'toString'] });
     f.calculate.mockResolvedValueOnce(repoResult(result));
@@ -499,6 +553,7 @@ describe('old production cost calculation contract', () => {
       '__proto__',
       'constructor',
       'version',
+      'receiptId',
     ]);
     expect(Object.hasOwn(created.body as object, 'id')).toBe(false);
     expect(Object.getPrototypeOf(created.body)).toBe(Object.prototype);
@@ -526,5 +581,22 @@ describe('old production cost calculation contract', () => {
         invalid('A JSON object body is required'),
       );
     expect(f.calculate).not.toHaveBeenCalled();
+    for (const state of ['APPROVED', 'REJECTED'] as const) {
+      const decision = await f.dispatch(
+        { reason: 'Verified', evidence: { reference: 'MVP-REVIEW' }, idempotencyKey: state },
+        { pathname: `${path}/${id}/${state === 'APPROVED' ? 'approve' : 'reject'}` },
+      );
+      expect(decision).toEqual(
+        response(201, {
+          id,
+          state,
+          reason: 'Verified',
+          evidence: { reference: 'MVP-REVIEW' },
+          idempotencyKey: state,
+          receiptId: eventId,
+        }),
+      );
+    }
+    expect(f.decide.mock.calls.map((call) => call[1])).toEqual(['APPROVED', 'REJECTED']);
   });
 });

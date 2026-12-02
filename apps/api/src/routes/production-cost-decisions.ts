@@ -2,6 +2,7 @@ import type { AuthorizationContext } from '@kingturf/domain';
 import type { PermissionKey } from '@kingturf/types';
 import type { ApiDependencies } from '../app.ts';
 import type { authorizeQuery } from '../policy.ts';
+import { withCommandReceipt } from './command-receipt.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
 
 type Costs = NonNullable<ApiDependencies['productionCosts']>;
@@ -89,7 +90,10 @@ export function productionCostDecisionRoutes(context: Context): readonly RouteDe
         );
         return {
           statusCode: 201,
-          body: context.mutationDto(result, context.authorization, 'manufacturing-cost:read'),
+          body: withCommandReceipt(
+            context.mutationDto(result, context.authorization, 'manufacturing-cost:read'),
+            result.receiptId,
+          ),
         };
       },
     }),

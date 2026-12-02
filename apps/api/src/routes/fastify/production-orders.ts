@@ -10,7 +10,7 @@
 // 与能力键同值），写路径已存在，零新写语义；legacy POST /:id/<command> 轨逐字不动
 //（双轨并行）。
 import { z } from 'zod';
-import { assertStableCode } from '@kingturf/domain';
+import { assertStableCode, DomainError } from '@kingturf/domain';
 import type { PermissionKey } from '@kingturf/types';
 import type { ApiDependencies } from '../../app.ts';
 import {
@@ -25,6 +25,8 @@ import {
 } from '../../app-values.ts';
 import type { ProductionOrderPageFilter } from '../../production-read-repositories.ts';
 import { authorizeQuery } from '../../policy.ts';
+import { guardRejection } from '../../pg-rejections.ts';
+import { withCommandReceipt } from '../command-receipt.ts';
 import type { FastifyRouteGroupApp, FastifyRouteScope } from './registry.ts';
 
 export type { ProductionOrderPageFilter };
@@ -38,6 +40,10 @@ export type ProductionOrderRepository = Pick<
 type Create = ProductionOrderRepository['create'];
 type CreateInput = Readonly<Parameters<Create>[0]>;
 type Transition = ProductionOrderRepository['transition'];
+const CLOSE_GUARD_HINTS = {
+  'production order close requires approved actual manufacturing cost':
+    '工单最新成本版本尚未批准，暂不能关闭工单',
+} as const;
 type TransitionState = Parameters<Transition>[1];
 type TransitionInput = Readonly<Parameters<Transition>[2]>;
 
@@ -160,7 +166,36 @@ const MATERIAL_REQUIREMENT_SCHEMA = z
 const detailSchema = ORDER_ROW_SCHEMA.extend({
   operationProgress: z.array(OPERATION_PROGRESS_SCHEMA),
   reportTimeline: z.array(REPORT_TIMELINE_SCHEMA),
+  outputAllocations: z
+    .array(
+      z
+        .looseObject({
+          salesOrderLineId: z.string(),
+          lineNumber: z.number(),
+          baseUnitCode: z.string(),
+          allocatedQuantity: z.number(),
+          assignedQuantity: z.number(),
+          remainingQuantity: z.number(),
+        })
+        .partial(),
+    )
+    .optional(),
   materialRequirements: z.array(MATERIAL_REQUIREMENT_SCHEMA).optional(),
+  salesOrderAllocations: z
+    .array(
+      z
+        .object({
+          salesOrderId: z.string(),
+          orderNumber: z.string(),
+          salesOrderLineId: z.string(),
+          lineNumber: z.number(),
+          description: z.string().nullable(),
+          baseQuantity: z.number(),
+          baseUnitCode: z.string(),
+        })
+        .strict(),
+    )
+    .optional(),
 }).partial();
 const notFoundSchema = z.object({
   error: z.object({ code: z.string(), message: z.string(), correlationId: z.string() }),
@@ -172,7 +207,10 @@ export function mutation(
   authorization: FastifyRouteScope['authorization'],
 ): Record<string, unknown> {
   const read = authorization.permissions.get('production:read');
-  return permittedDto(value, read ? read.fields : ['version']);
+  const projection = permittedDto(value, read ? read.fields : ['version']);
+  return typeof value.receiptId === 'string'
+    ? withCommandReceipt(projection, value.receiptId)
+    : projection;
 }
 
 // 能力键 → 作用域上下文（legacy 各路由的 scopeContext 同式：actor + grant.scopes +
@@ -232,6 +270,13 @@ export function registerProductionOrderRoutes(
       );
       const found = await repo.findProductionOrder(orderId, context, {
         materialRequirements: scope.authorization.permissions.has('bom:read'),
+        salesOrderAllocations: (() => {
+          const grant = scope.authorization.permissions.get('sales-order:read');
+          return (
+            grant?.fields === null &&
+            (grant.scopes.includes('COMPANY') || grant.scopes.includes('GROUP'))
+          );
+        })(),
       });
       if (!found) {
         void reply.code(404).send({
@@ -303,13 +348,14 @@ export function registerProductionOrderRoutes(
       evidence: jsonObject(body.evidence ?? {}, 'evidence'),
       idempotencyKey: assertStableCode(string(body.idempotencyKey, 'idempotencyKey')),
     };
-    const result = await repo.transition(
-      orderId,
-      action.state,
-      input,
-      context,
-      scope.correlationId,
-    );
+    let result: Awaited<ReturnType<Transition>>;
+    try {
+      result = await repo.transition(orderId, action.state, input, context, scope.correlationId);
+    } catch (error: unknown) {
+      const hint = action.state === 'CLOSED' ? guardRejection(error, CLOSE_GUARD_HINTS) : null;
+      if (hint === null) throw error;
+      throw new DomainError('conflict', hint);
+    }
     void reply.code(201);
     return mutation(result, scope.authorization);
   });

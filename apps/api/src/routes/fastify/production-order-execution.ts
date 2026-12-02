@@ -170,6 +170,7 @@ export function registerProductionOrderExecutionRoutes(
         'itemVersionId',
         'rollNumber',
         'lotNumber',
+        'salesOrderLineId',
         'locationId',
         'quantity',
         'manufacturedAt',
@@ -181,6 +182,9 @@ export function registerProductionOrderExecutionRoutes(
         itemVersionId: uuid(body.itemVersionId, 'itemVersionId'),
         rollNumber: assertStableCode(string(body.rollNumber, 'rollNumber')),
         lotNumber: assertStableCode(string(body.lotNumber, 'lotNumber')),
+        ...(body.salesOrderLineId === undefined
+          ? {}
+          : { salesOrderLineId: uuid(body.salesOrderLineId, 'salesOrderLineId') }),
         locationId: uuid(body.locationId, 'locationId'),
         quantity: decimal(body.quantity, 'quantity'),
         manufacturedAt: calendarDate(body.manufacturedAt, 'manufacturedAt'),

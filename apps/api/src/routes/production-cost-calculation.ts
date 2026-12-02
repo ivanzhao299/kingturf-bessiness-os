@@ -2,6 +2,7 @@ import type { AuthorizationContext } from '@kingturf/domain';
 import type { PermissionKey } from '@kingturf/types';
 import type { ApiDependencies } from '../app.ts';
 import type { authorizeQuery } from '../policy.ts';
+import { withCommandReceipt } from './command-receipt.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
 
 type Costs = NonNullable<ApiDependencies['productionCosts']>;
@@ -44,6 +45,7 @@ export function productionCostCalculationRoutes(context: Context): readonly Rout
           'policyId',
           'runNumber',
           'idempotencyKey',
+          'expectedRejectedRunId',
         ]);
         const grant = context.authorizeQuery(
           context.authorization,
@@ -60,6 +62,14 @@ export function productionCostCalculationRoutes(context: Context): readonly Rout
           idempotencyKey: context.parsers.stableCode(
             context.parsers.string(body.idempotencyKey, 'idempotencyKey'),
           ),
+          ...(body.expectedRejectedRunId !== undefined
+            ? {
+                expectedRejectedRunId: context.parsers.uuid(
+                  body.expectedRejectedRunId,
+                  'expectedRejectedRunId',
+                ),
+              }
+            : {}),
         };
         const scopeContext: ScopeContext = {
           actor: context.authorization.actor,
@@ -77,7 +87,10 @@ export function productionCostCalculationRoutes(context: Context): readonly Rout
         );
         return {
           statusCode: 201,
-          body: context.mutationDto(result, context.authorization, 'manufacturing-cost:read'),
+          body: withCommandReceipt(
+            context.mutationDto(result, context.authorization, 'manufacturing-cost:read'),
+            result.receiptId,
+          ),
         };
       },
     }),

@@ -52,6 +52,7 @@ export function productionOutputRoutes(context: Context): readonly RouteDefiniti
           'itemVersionId',
           'rollNumber',
           'lotNumber',
+          'salesOrderLineId',
           'locationId',
           'quantity',
           'manufacturedAt',
@@ -72,6 +73,11 @@ export function productionOutputRoutes(context: Context): readonly RouteDefiniti
           lotNumber: context.parsers.stableCode(
             context.parsers.string(body.lotNumber, 'lotNumber'),
           ),
+          ...(body.salesOrderLineId === undefined
+            ? {}
+            : {
+                salesOrderLineId: context.parsers.uuid(body.salesOrderLineId, 'salesOrderLineId'),
+              }),
           locationId: context.parsers.uuid(body.locationId, 'locationId'),
           quantity: context.parsers.decimal(body.quantity, 'quantity'),
           manufacturedAt: context.parsers.calendarDate(body.manufacturedAt, 'manufacturedAt'),

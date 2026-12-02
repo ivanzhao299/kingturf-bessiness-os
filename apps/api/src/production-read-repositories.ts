@@ -25,7 +25,7 @@ const company = (context: Context) => {
 // U3-MFG-4：工单行投影（to_jsonb 工单列 + sku/itemName + 生效状态 + 工序/物料/报工/
 // 成品卷/事件五个聚合）——legacy list、additive 分页与详情根行共用同一片段（SQL 字节与
 // 提取前逐字一致，行为守恒）。
-export const PRODUCTION_ORDER_PROJECTION = `to_jsonb(o)||jsonb_build_object('sku',i.sku,'itemName',i.name,'state',s.state,'stateSequence',s.sequence,
+export const PRODUCTION_ORDER_PROJECTION = `(to_jsonb(o)-'bom_version_id')||jsonb_build_object('sku',i.sku,'itemName',i.name,'state',s.state,'stateSequence',s.sequence,
       'operations',coalesce((SELECT jsonb_agg(to_jsonb(x) ORDER BY x.sequence) FROM production_order_operations x WHERE x.tenant_id=o.tenant_id AND x.production_order_id=o.id),'[]'::jsonb),
       'materials',coalesce((SELECT jsonb_agg(to_jsonb(x) ORDER BY x.occurred_at) FROM production_material_transactions x WHERE x.tenant_id=o.tenant_id AND x.production_order_id=o.id),'[]'::jsonb),
       'reports',coalesce((SELECT jsonb_agg(to_jsonb(x) ORDER BY x.completed_at) FROM production_operation_reports x WHERE x.tenant_id=o.tenant_id AND x.production_order_id=o.id),'[]'::jsonb),
@@ -56,7 +56,10 @@ export type ProductionOrderPage = Readonly<{
 }>;
 
 // 详情聚合按调用方读权限门控：物料需求取自已发布 BOM 行（bom:read），未授权不查询。
-export type ProductionOrderDetailParts = Readonly<{ materialRequirements: boolean }>;
+export type ProductionOrderDetailParts = Readonly<{
+  materialRequirements: boolean;
+  salesOrderAllocations?: boolean;
+}>;
 
 const PAGE_LIMIT_MAX = 100;
 // 键集游标 = 末行工单 id（不透明令牌）；行序键经子查询取该行自身，避免时间戳精度损失。
@@ -135,16 +138,29 @@ export class PostgresProductionReadRepository {
       )
     ).rows[0]?.item;
     if (!root) return null;
-    const [operationProgress, reportTimeline, materialRequirements] = await Promise.all([
+    const [
+      operationProgress,
+      reportTimeline,
+      materialRequirements,
+      bomVersion,
+      salesOrderAllocations,
+      outputAllocations,
+    ] = await Promise.all([
       this.orderOperationProgress(scope),
       this.orderReportTimeline(scope),
       parts.materialRequirements ? this.orderMaterialRequirements(scope) : Promise.resolve(null),
+      parts.materialRequirements ? this.orderBomVersion(scope) : Promise.resolve(null),
+      parts.salesOrderAllocations ? this.orderSalesOrderAllocations(scope) : Promise.resolve(null),
+      this.orderOutputAllocations(scope),
     ]);
     return {
       ...root,
       operationProgress,
       reportTimeline,
       ...(materialRequirements === null ? {} : { materialRequirements }),
+      ...(bomVersion === null ? {} : { bomVersion }),
+      ...(salesOrderAllocations === null ? {} : { salesOrderAllocations }),
+      outputAllocations,
     };
   }
 
@@ -182,7 +198,11 @@ export class PostgresProductionReadRepository {
       await this.db.query<{ item: JsonObject }>(
         `WITH chosen_bom AS(
           SELECT b.id,b.output_quantity FROM manufacturing_bom_versions b JOIN production_orders o ON o.tenant_id=b.tenant_id AND o.item_version_id=b.product_item_version_id
-          WHERE o.tenant_id=$1 AND o.id=$2 AND b.status='PUBLISHED' ORDER BY b.published_at DESC LIMIT 1)
+          WHERE o.tenant_id=$1 AND o.id=$2 AND b.status='PUBLISHED'
+          AND b.id=coalesce(o.bom_version_id,(
+          SELECT d.id FROM manufacturing_bom_versions d
+          WHERE d.tenant_id=o.tenant_id AND d.product_item_version_id=o.item_version_id AND d.status='PUBLISHED'
+          ORDER BY d.published_at DESC LIMIT 1)))
         ,actual_material AS(
           SELECT t.item_version_id,trunc(sum(CASE WHEN t.transaction_type='ISSUE' THEN t.quantity ELSE -t.quantity END),6) actual_quantity
           FROM production_material_transactions t WHERE t.tenant_id=$1 AND t.production_order_id=$2 GROUP BY t.item_version_id)
@@ -197,5 +217,66 @@ export class PostgresProductionReadRepository {
         scope,
       )
     ).rows.map((row) => row.item);
+  }
+
+  private async orderSalesOrderAllocations(scope: readonly unknown[]): Promise<JsonObject[]> {
+    return (
+      await this.db.query<{ item: JsonObject }>(
+        `SELECT jsonb_build_object('salesOrderId',o.id,'orderNumber',o.order_number,'salesOrderLineId',l.id,'lineNumber',l.line_number,'description',l.description,'baseQuantity',a.base_quantity,'baseUnitCode',a.base_unit_code) item
+         FROM production_order_line_allocations a
+         JOIN sales_order_lines l ON l.id=a.sales_order_line_id AND l.tenant_id=a.tenant_id
+         JOIN sales_orders o ON o.id=l.sales_order_id AND o.tenant_id=l.tenant_id
+         WHERE a.tenant_id=$1 AND a.production_order_id=$2
+         ORDER BY o.order_number,l.line_number,l.id`,
+        scope,
+      )
+    ).rows.map((row) => row.item);
+  }
+
+  // 车间登记成品卷所需的最小销售行来源与剩余量。对 production:read 可见，不含客户或订单描述；
+  // 来源键由操作者显式选择并在成品卷收货事务中锁定持久化。
+  private async orderOutputAllocations(scope: readonly unknown[]): Promise<JsonObject[]> {
+    return (
+      await this.db.query<{ item: JsonObject }>(
+        `SELECT jsonb_build_object(
+           'salesOrderLineId',l.id,'lineNumber',l.line_number,'baseUnitCode',a.base_unit_code,
+           'allocatedQuantity',a.base_quantity,
+           'assignedQuantity',coalesce(sum(roll_allocation.allocated_quantity),0),
+           'remainingQuantity',least(
+           l.base_quantity-coalesce((SELECT sum(all_line.allocated_quantity) FROM production_roll_line_allocations all_line WHERE all_line.tenant_id=a.tenant_id AND all_line.sales_order_line_id=a.sales_order_line_id),0),
+           a.base_quantity-coalesce(sum(roll_allocation.allocated_quantity),0)
+           )) item
+         FROM production_order_line_allocations a
+         JOIN sales_order_lines l ON l.tenant_id=a.tenant_id AND l.id=a.sales_order_line_id
+         LEFT JOIN production_roll_line_allocations roll_allocation ON roll_allocation.tenant_id=a.tenant_id AND roll_allocation.production_order_id=a.production_order_id AND roll_allocation.sales_order_line_id=a.sales_order_line_id
+         WHERE a.tenant_id=$1 AND a.production_order_id=$2
+         GROUP BY l.id,l.line_number,l.base_quantity,a.base_quantity,a.base_unit_code,a.tenant_id,a.sales_order_line_id
+         ORDER BY l.line_number,l.id`,
+        scope,
+      )
+    ).rows.map((row) => row.item);
+  }
+
+  private async orderBomVersion(scope: readonly unknown[]): Promise<JsonObject | null> {
+    return (
+      (
+        await this.db.query<{ item: JsonObject }>(
+          `SELECT jsonb_build_object(
+          'id',b.id,'version',b.version,'effectiveAt',b.effective_at,
+          'frozen',o.bom_version_id IS NOT NULL) item
+         FROM production_orders o
+         LEFT JOIN LATERAL (
+           SELECT v.id,v.version,v.effective_at FROM manufacturing_bom_versions v
+           WHERE v.tenant_id=o.tenant_id AND v.product_item_version_id=o.item_version_id
+           AND v.status='PUBLISHED'
+           AND (o.bom_version_id IS NULL OR v.id=o.bom_version_id)
+           ORDER BY CASE WHEN o.bom_version_id IS NULL THEN v.published_at END DESC,
+           v.effective_at DESC,v.version DESC,v.id LIMIT 1
+         ) b ON true
+         WHERE o.tenant_id=$1 AND o.id=$2`,
+          scope,
+        )
+      ).rows[0]?.item ?? null
+    );
   }
 }

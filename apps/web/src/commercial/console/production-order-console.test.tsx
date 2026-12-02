@@ -349,6 +349,33 @@ describe('U3-MFG-4 工单控制台：默认视图与 e2e 文案契约', () => {
 });
 
 describe('U3-MFG-4 工单控制台：详情抽屉', () => {
+  it('按销售订单读取权限展示逐行工单来源及基本单位数量', async () => {
+    const loadDetail = vi.fn().mockResolvedValue(
+      detailRow({
+        salesOrderAllocations: [
+          {
+            salesOrderId: 'so-1',
+            orderNumber: 'SO-KT-2026-001',
+            salesOrderLineId: 'line-1',
+            lineNumber: 2,
+            description: '50mm 景观草',
+            baseQuantity: 125.5,
+            baseUnitCode: 'M2',
+          },
+        ],
+      }),
+    );
+    const host = mount(portsFor([order({ state: 'IN_PROGRESS' })], [], { loadDetail }));
+    byTestId(host, 'kt-wo-open').click();
+    await flush();
+    await flush();
+    const section = byTestId(host, 'kt-wo-sales-order-allocations');
+    expect(section.textContent).toContain('SO-KT-2026-001');
+    expect(section.textContent).toContain('行 2');
+    expect(section.textContent).toContain('50mm 景观草');
+    expect(section.textContent).toContain('125.5 M2');
+  });
+
   it('打开详情读 additive 接口；步骤视图按序、完成态、物料分配徽章、报工时间线与轨迹', async () => {
     const row = order({ state: 'IN_PROGRESS' });
     const loadDetail = vi.fn().mockResolvedValue(detailRow());
