@@ -399,7 +399,7 @@ export async function runCostT3Steps(
         },
         {
           name: 'close_rejection_error_code',
-          expected: 'conflict',
+          expected: 'CONFLICT',
           actual: closeRejected.errorCode ?? '',
         },
       ],
