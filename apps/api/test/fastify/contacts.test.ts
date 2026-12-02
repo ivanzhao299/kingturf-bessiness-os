@@ -93,7 +93,8 @@ describe('contacts fastify bridge track', () => {
     }
 
     expect(last?.statusCode).toBe(429);
-    expect(last?.headers).toMatchObject({ 'retry-after': '60' });
+    expect(Number(last?.headers?.['retry-after'])).toBeGreaterThan(0);
+    expect(Number(last?.headers?.['retry-after'])).toBeLessThanOrEqual(60);
     expect(last?.body).toMatchObject({
       error: { code: 'rate_limited', correlationId: scope.correlationId },
     });

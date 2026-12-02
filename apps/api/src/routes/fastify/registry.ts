@@ -7,6 +7,7 @@
 // ≈毫秒级，且生产仅认领少量低频读端点），后续子批如需可换共享实例+上下文绑定。
 // 错误形状对齐 legacy ApiResponse 信封（code/message/correlationId）。
 import Fastify from 'fastify';
+import rateLimit from '@fastify/rate-limit';
 import {
   serializerCompiler,
   validatorCompiler,
@@ -48,6 +49,7 @@ import { registerCollectionCaseRoutes } from './collection-cases.ts';
 import { registerQualityRoutes } from './quality.ts';
 import { registerComplaintRoutes } from './complaints.ts';
 import { registerShipmentRoutes } from './shipments.ts';
+import { ContactRateLimitStore } from '../../middleware/contact-rate-limit-store.ts';
 
 export type FastifyRouteScope = Readonly<{
   authorization: AuthorizationContext;
@@ -205,7 +207,7 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
   app.setValidatorCompiler(validatorCompiler);
   app.setErrorHandler((cause, request, reply) => {
     const errorBody = (
-      code: DomainError['code'] | 'invalid_request' | 'internal_error',
+      code: DomainError['code'] | 'invalid_request' | 'internal_error' | 'rate_limited',
       message: string,
     ) => ({ error: { code, message, correlationId: scope.correlationId } });
     if (cause instanceof DomainError) {
@@ -219,6 +221,10 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
     const statusCode = (cause as { statusCode?: unknown }).statusCode;
     if (statusCode === 400) {
       void reply.code(400).send(errorBody('invalid_request', message));
+      return;
+    }
+    if (statusCode === 429) {
+      void reply.code(429).send(errorBody('rate_limited', message));
       return;
     }
     // 5xx：响应信封不含内部细节，异常本身记入服务端日志（TD-API-004）。
@@ -239,37 +245,54 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
     failed(500);
     void reply.code(500).send(errorBody('internal_error', 'Internal server error'));
   });
-  registerCommercialOpportunitiesRoutes(app, scope);
-  registerTechnicalSolutionRoutes(app, scope);
-  registerQuoteRoutes(app, scope);
-  registerCostMatrixRoutes(app, scope);
-  registerCtrRoutes(app, scope);
-  registerSalesPolicyRoutes(app, scope);
-  registerCreditReviewRoutes(app, scope);
-  registerLeadRoutes(app, scope);
-  registerCustomerRoutes(app, scope);
-  registerContactRoutes(app, scope);
-  registerActivityRoutes(app, scope);
-  registerSupplierRoutes(app, scope);
-  registerRfqRoutes(app, scope);
-  registerPurchaseOrderRoutes(app, scope);
-  registerGoodsReceiptRoutes(app, scope);
-  registerSupplierQuoteRoutes(app, scope);
-  registerInventoryLedgerRoutes(app, scope);
-  registerManufacturingItemRoutes(app, scope);
-  registerManufacturingBomRoutes(app, scope);
-  registerManufacturingRoutingRoutes(app, scope);
-  registerManufacturingVersionRoutes(app, scope);
-  registerProductionOrderRoutes(app, scope);
-  registerProductionOrderExecutionRoutes(app, scope);
-  registerMrpReadRoutes(app, scope);
-  registerMrpWriteRoutes(app, scope);
-  registerArOpenItemRoutes(app, scope);
-  registerBankPaymentRoutes(app, scope);
-  registerCollectionCaseRoutes(app, scope);
-  registerQualityRoutes(app, scope);
-  registerComplaintRoutes(app, scope);
-  registerShipmentRoutes(app, scope);
+  app
+    .register(rateLimit, {
+      global: false,
+      hook: 'preHandler',
+      max: 120,
+      timeWindow: 60_000,
+      keyGenerator: () =>
+        `${scope.authorization.actor.companyId}:${scope.authorization.actor.employeeId}`,
+      store: ContactRateLimitStore,
+      errorResponseBuilder: (_request, context) => ({
+        statusCode: context.statusCode,
+        message: 'Too many contact requests',
+      }),
+    })
+    .after((error) => {
+      if (error) throw error;
+      registerCommercialOpportunitiesRoutes(app, scope);
+      registerTechnicalSolutionRoutes(app, scope);
+      registerQuoteRoutes(app, scope);
+      registerCostMatrixRoutes(app, scope);
+      registerCtrRoutes(app, scope);
+      registerSalesPolicyRoutes(app, scope);
+      registerCreditReviewRoutes(app, scope);
+      registerLeadRoutes(app, scope);
+      registerCustomerRoutes(app, scope);
+      registerContactRoutes(app, scope);
+      registerActivityRoutes(app, scope);
+      registerSupplierRoutes(app, scope);
+      registerRfqRoutes(app, scope);
+      registerPurchaseOrderRoutes(app, scope);
+      registerGoodsReceiptRoutes(app, scope);
+      registerSupplierQuoteRoutes(app, scope);
+      registerInventoryLedgerRoutes(app, scope);
+      registerManufacturingItemRoutes(app, scope);
+      registerManufacturingBomRoutes(app, scope);
+      registerManufacturingRoutingRoutes(app, scope);
+      registerManufacturingVersionRoutes(app, scope);
+      registerProductionOrderRoutes(app, scope);
+      registerProductionOrderExecutionRoutes(app, scope);
+      registerMrpReadRoutes(app, scope);
+      registerMrpWriteRoutes(app, scope);
+      registerArOpenItemRoutes(app, scope);
+      registerBankPaymentRoutes(app, scope);
+      registerCollectionCaseRoutes(app, scope);
+      registerQualityRoutes(app, scope);
+      registerComplaintRoutes(app, scope);
+      registerShipmentRoutes(app, scope);
+    });
   return app;
 };
 
