@@ -308,7 +308,7 @@ describe('FIN-1 AR open item page and detail real PostgreSQL contracts', () => {
     {
       name: 'state=OVERDUE',
       query: { state: 'OVERDUE' },
-      where: 'b.remaining_amount>0 AND b.due_at<now()',
+      where: "d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at<now()",
       values: [],
     },
     {
@@ -363,7 +363,9 @@ describe('FIN-1 AR open item page and detail real PostgreSQL contracts', () => {
     const authz = authorization(['COMPANY']);
     const bridged = await bridge(request({ query: { state: 'NOT_DUE' } }), authz);
     expect(bridged?.statusCode).toBe(200);
-    expect(ids(itemsOf(bridged))).toEqual(await sqlIds('b.remaining_amount>0 AND b.due_at>=now()'));
+    expect(ids(itemsOf(bridged))).toEqual(
+      await sqlIds("d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at>=now()"),
+    );
     expect(numbers(itemsOf(bridged))).toEqual(
       expect.arrayContaining([documents.soon, documents.openB, documents.month, documents.later]),
     );
@@ -371,6 +373,65 @@ describe('FIN-1 AR open item page and detail real PostgreSQL contracts', () => {
     expect(ids(itemsOf(open))).not.toEqual(ids(itemsOf(bridged)));
     const viaRepository = await repository.listArPage(state().context, { state: 'NOT_DUE' });
     expect(ids(viaRepository.items)).toEqual(ids(itemsOf(bridged)));
+  });
+
+  it('AR 汇总分列发票、未用贷项与净额，贷项不计入逾期；隐藏类型时不返回类型推导状态或汇总', async () => {
+    const visible = authorization(['COMPANY'], {
+      fields: [
+        'currency',
+        'remaining_amount',
+        'due_at',
+        'document_type',
+        'documentNumber',
+        'agingState',
+        'overdueDays',
+      ],
+    });
+    const result = await bridge(request({ query: { summary: '1' } }), visible);
+    const cny = rowsOf(bodyOf(result).summary).find((item) => item.currency === 'CNY');
+    expect(cny).toMatchObject({
+      invoiceOpenCount: 6,
+      invoiceOutstandingAmount: '857320.500000',
+      unappliedCreditAmount: '500.000000',
+      netReceivableAmount: '856820.500000',
+      outstandingAmount: '857820.500000',
+      overdueCount: 2,
+      overdueAmount: '850250.000000',
+    });
+
+    const hiddenType = authorization(['COMPANY'], {
+      fields: [
+        'currency',
+        'remaining_amount',
+        'due_at',
+        'documentNumber',
+        'agingState',
+        'overdueDays',
+      ],
+    });
+    const hidden = await bridge(
+      request({ query: { search: 'CN-A-NOTE', summary: '1' } }),
+      hiddenType,
+    );
+    const note = itemsOf(hidden).find((item) => item.documentNumber === documents.note);
+    expect(note).not.toHaveProperty('agingState');
+    expect(note).not.toHaveProperty('overdueDays');
+    expect(bodyOf(hidden)).not.toHaveProperty('summary');
+  });
+
+  it('legacy query 只搜索获准字段，金额过滤要求金额字段授权', async () => {
+    const documentOnly = authorization(['COMPANY'], { fields: ['documentNumber'] });
+    const documentMatch = await bridge(request({ query: { query: 'INV-A' } }), documentOnly);
+    expect(numbers(itemsOf(documentMatch))).toEqual([
+      documents.usd,
+      documents.soon,
+      documents.month,
+      documents.later,
+    ]);
+    const hiddenCustomer = await bridge(request({ query: { query: '客户乙' } }), documentOnly);
+    expect(itemsOf(hiddenCustomer)).toEqual([]);
+    const forbiddenAmount = await bridge(request({ query: { minAmount: '1' } }), documentOnly);
+    expect(forbiddenAmount?.statusCode).toBe(403);
   });
 
   it('加性 search：单据号 / 客户名称 / 销售订单号的大小写不敏感子串，无通配符语义；可叠加 legacy 过滤', async () => {
@@ -702,6 +763,10 @@ describe('FIN-1 AR open item page and detail real PostgreSQL contracts', () => {
     }
     expect(byCurrency.EUR).toEqual({
       currency: 'EUR',
+      invoiceOpenCount: 2,
+      invoiceOutstandingAmount: '9007199254740993.000002',
+      netReceivableAmount: '9007199254740993.000002',
+      unappliedCreditAmount: '0.000000',
       openCount: 2,
       outstandingAmount: '9007199254740993.000002',
       overdueCount: 0,

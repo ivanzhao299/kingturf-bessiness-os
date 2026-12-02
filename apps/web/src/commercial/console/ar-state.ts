@@ -20,6 +20,7 @@ export const AR_DOCUMENT_TYPES: Readonly<Record<string, string>> = {
 };
 export const AR_STATES: Readonly<Record<string, string>> = {
   OPEN: '未逾期',
+  UNAPPLIED_CREDIT: '未用贷项',
   OVERDUE: '已逾期',
   CLEARED: '已结清',
 };
@@ -38,10 +39,14 @@ export const arDocumentType = (row: ArRow): string => {
 /** 行状态：服务端给的 agingState；没有时按余额与到期时间就地推算（同一口径）。 */
 export const arState = (row: ArRow): string => {
   const state = finText(row, 'agingState');
+  if (state === 'CLEARED') return state;
+  if (finText(row, 'documentType') === 'CREDIT_NOTE' && (state === 'OPEN' || state === 'OVERDUE'))
+    return 'UNAPPLIED_CREDIT';
   if (state !== '') return state;
   const remaining = finDecimal(row.remainingAmount);
   if (remaining === '') return '—';
   if (remaining === '0') return 'CLEARED';
+  if (finText(row, 'documentType') === 'CREDIT_NOTE') return 'UNAPPLIED_CREDIT';
   const due = Date.parse(finText(row, 'dueAt', 'due_at'));
   return Number.isFinite(due) && due < Date.now() ? 'OVERDUE' : 'OPEN';
 };
@@ -53,6 +58,7 @@ export const arStateTone = (state: string): StatusTone =>
 export const arAgingText = (row: ArRow, now: number): string => {
   const state = arState(row);
   if (state === 'CLEARED') return '已结清';
+  if (state === 'UNAPPLIED_CREDIT') return '不计账龄';
   const due = Date.parse(finText(row, 'dueAt', 'due_at'));
   if (state === '—' || !Number.isFinite(due)) return '—';
   if (state === 'OVERDUE')

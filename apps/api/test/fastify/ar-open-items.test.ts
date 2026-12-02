@@ -572,12 +572,29 @@ describe('ar-open-items fastify bridge track', () => {
   it('GET 加性行同样按 ar:read 字段授权裁剪（加性键随顶层 allowlist 一并裁掉）', async () => {
     const response = await dispatchFastifyRouteGroup(
       requestFor({ query: { state: 'NOT_DUE' } }),
-      scopeFor(repository(), { fields: ['documentNumber', 'remainingAmount'] }),
+      scopeFor(repository(), { fields: ['documentNumber', 'remainingAmount', 'due_at'] }),
     );
     expect(response?.body).toEqual({
-      items: [{ id: itemId, documentNumber: 'INV-KT-2026-001', remainingAmount: '850000.500000' }],
+      items: [
+        {
+          id: itemId,
+          documentNumber: 'INV-KT-2026-001',
+          due_at: '2099-07-31T23:59:59+00:00',
+          remainingAmount: '850000.500000',
+        },
+      ],
       nextCursor: null,
     });
+  });
+
+  it('GET 不允许通过无权日期字段筛出未到期应收', async () => {
+    const response = await dispatchFastifyRouteGroup(
+      requestFor({ query: { state: 'NOT_DUE' } }),
+      scopeFor(repository(), { fields: ['documentNumber', 'remainingAmount'] }),
+    );
+    expect(response?.statusCode).toBe(403);
+    expect(response?.body).toMatchObject({ error: { code: 'forbidden' } });
+    expect(calls).toEqual([]);
   });
 
   it('GET 详情：根行 + 销售订单摘要 + 核销分配；404 信封；非 uuid 400', async () => {

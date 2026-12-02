@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { JsonObject } from '@kingturf/types';
 import { PostgresRiskRepository } from '../src/risk-repositories.js';
+import { PostgresQuoteToCashRepository } from '../src/qtc-repositories.js';
 import { ownedCommercialGraph } from './fixtures/owned-commercial-graph.js';
+import { applyFinancialCreditGuardMigration } from './fixtures/apply-financial-credit-guards.js';
 
 const identifier = (item: JsonObject, key = 'id'): string => {
   const value = item[key];
@@ -51,6 +53,7 @@ describe('risk repository real PostgreSQL contracts', () => {
   beforeEach(async () => {
     fixture = await ownedCommercialGraph();
     repository = new PostgresRiskRepository(fixture.db);
+    await applyFinancialCreditGuardMigration(fixture.db);
   }, 30_000);
   afterEach(async () => {
     await fixture?.close();
@@ -650,6 +653,43 @@ describe('risk repository real PostgreSQL contracts', () => {
       evaluations: (before?.evaluations ?? 0) + 1,
       tasks: (before?.tasks ?? 0) + 1,
       events: (before?.events ?? 0) + 1,
+    });
+  });
+
+  it('nets an order credit note against exposure while only overdue invoices trigger the overdue finding', async () => {
+    const { context, db, graph } = state();
+    const qtc = new PostgresQuoteToCashRepository(db);
+    await qtc.postAr(
+      {
+        customerId: graph.customerId,
+        salesOrderId: graph.orderId,
+        documentNumber: 'CN-RISK-30',
+        documentType: 'CREDIT_NOTE',
+        currency: 'CNY',
+        amount: '30.000000',
+        dueAt: '2026-01-01T00:00:00Z',
+      },
+      randomUUID(),
+      context,
+      randomUUID(),
+    );
+    const policy = await repository.createPolicy(
+      policyInput('CREDIT-NOTE-RISK'),
+      context,
+      randomUUID(),
+    );
+    const result = await repository.evaluate(
+      evaluationInput(identifier(policy)),
+      randomUUID(),
+      context,
+      randomUUID(),
+    );
+    expect(result).toMatchObject({
+      canonicalInput: {
+        openAr: '849970.000000',
+        overdueAr: '850000.000000',
+      },
+      findings: [{ code: 'LOW_MARGIN' }, { code: 'OVERDUE_AR', amount: '850000.000000' }],
     });
   });
 });

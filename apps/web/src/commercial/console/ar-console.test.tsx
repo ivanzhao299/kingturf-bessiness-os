@@ -200,3 +200,42 @@ it('reloads a mounted AR list when a sibling ledger console writes', async () =>
     expect(byId(host, 'kt-ar-remaining').textContent).toBe('¥90');
   });
 });
+
+it('separates unpaid invoices, unused credits and the signed net receivable in each currency', async () => {
+  const summary = [
+    {
+      currency: 'CNY',
+      outstandingAmount: '90',
+      invoiceOutstandingAmount: '60',
+      unappliedCreditAmount: '30',
+      netReceivableAmount: '30',
+    },
+    {
+      currency: 'USD',
+      outstandingAmount: '7',
+      invoiceOutstandingAmount: '0',
+      unappliedCreditAmount: '7',
+      netReceivableAmount: '-7',
+    },
+  ];
+  const host = await mount(
+    portsFor({
+      fetchPage: vi.fn().mockResolvedValue({ items: [], nextCursor: null, summary }),
+    }),
+  );
+  expect(byId(host, 'kt-ar-summary-invoice-CNY').textContent).toContain('60');
+  expect(byId(host, 'kt-ar-summary-credit-CNY').textContent).toContain('30');
+  expect(byId(host, 'kt-ar-summary-outstanding-CNY').textContent).toContain('30');
+  expect(byId(host, 'kt-ar-summary-outstanding-USD').textContent).toMatch(/-.*7/);
+});
+
+it('shows an open credit without aging it as an overdue invoice', async () => {
+  const credit = { ...invoice, documentType: 'CREDIT_NOTE', agingState: 'UNAPPLIED_CREDIT' };
+  const host = await mount(
+    portsFor({
+      fetchPage: vi.fn().mockResolvedValue({ items: [credit], nextCursor: null }),
+    }),
+  );
+  expect(byId(host, 'kt-ar-aging').textContent).toBe('不计账龄');
+  expect(host.textContent).toContain('未用贷项');
+});

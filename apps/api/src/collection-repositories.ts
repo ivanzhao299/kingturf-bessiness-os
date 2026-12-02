@@ -65,20 +65,28 @@ export class PostgresCollectionRepository extends PostgresCollectionReadReposito
         await tx.query<{
           remaining_amount: string;
           due_at: string;
+          document_type: string;
           currency: string;
           document_number: string;
           customer_id: string;
           sales_order_id: string | null;
         }>(
-          `SELECT b.remaining_amount,b.due_at,b.currency,d.document_number,b.customer_id,d.sales_order_id
+          `SELECT b.remaining_amount,b.due_at,b.currency,d.document_number,d.document_type,b.customer_id,d.sales_order_id
            FROM ar_open_item_balances b JOIN ar_documents d ON d.tenant_id=b.tenant_id AND d.id=b.ar_document_id
            WHERE b.tenant_id=$1 AND b.id=$2`,
           [context.actor.companyId, input.arOpenItemId],
         )
       ).rows[0];
       if (!receivable) throw new DomainError('not_found', 'Receivable not found');
-      if (Number(receivable.remaining_amount) <= 0 || new Date(receivable.due_at) >= new Date())
-        throw new DomainError('conflict', 'Collection case requires overdue positive balance');
+      if (
+        receivable.document_type !== 'INVOICE' ||
+        Number(receivable.remaining_amount) <= 0 ||
+        new Date(receivable.due_at) >= new Date()
+      )
+        throw new DomainError(
+          'conflict',
+          'Collection case requires overdue positive invoice balance',
+        );
       const snapshot = {
         formulaVersion: 'KT-L19-COLLECTION-V1',
         arOpenItemId: input.arOpenItemId,

@@ -77,6 +77,10 @@ const AR_ROW_SCHEMA = z
 const AR_SUMMARY_SCHEMA = z
   .looseObject({
     currency: z.string(),
+    invoiceOpenCount: z.number(),
+    invoiceOutstandingAmount: z.string(),
+    unappliedCreditAmount: z.string(),
+    netReceivableAmount: z.string(),
     openCount: z.number(),
     outstandingAmount: z.string(),
     overdueCount: z.number(),
@@ -177,7 +181,24 @@ export function registerArOpenItemRoutes(
   scope: FastifyRouteScope,
 ): void {
   const repository: ArRepository | null = scope.dependencies.quoteToCash ?? null;
-  const readFields = scope.authorization.permissions.get('ar:read')?.fields ?? null;
+  const grantedFields = scope.authorization.permissions.get('ar:read')?.fields ?? null;
+  const readFields =
+    grantedFields === null
+      ? null
+      : grantedFields.filter((field) => {
+          if (
+            field === 'agingState' ||
+            field === 'overdueDays' ||
+            field === 'aging_state' ||
+            field === 'overdue_days'
+          )
+            return (
+              canReadFinField(grantedFields, 'documentType', 'document_type') &&
+              canReadFinField(grantedFields, 'remaining_amount', 'remainingAmount') &&
+              canReadFinField(grantedFields, 'due_at')
+            );
+          return true;
+        });
   const requireRepository = (): ArRepository => {
     if (!repository)
       throw Object.assign(new Error('QuoteToCash dependency unavailable'), { statusCode: 503 });
@@ -203,7 +224,8 @@ export function registerArOpenItemRoutes(
   const canSummarize =
     canReadFinField(readFields, 'currency') &&
     canReadFinField(readFields, 'remaining_amount', 'remainingAmount') &&
-    canReadFinField(readFields, 'due_at');
+    canReadFinField(readFields, 'due_at') &&
+    canReadFinField(readFields, 'documentType', 'document_type');
 
   // GET 列表：未带加性参数时与 legacy GET 同链（listOperationalPage('ar', filter, scope)）。
   app.get(
@@ -213,8 +235,34 @@ export function registerArOpenItemRoutes(
       // 与 legacy 同序：授权先于任何查询值、仓储方法与 actor 的读取。
       const context = scoped('ar:read');
       const query = parseListQuery((request.query ?? {}) as Readonly<Record<string, unknown>>);
+      if (
+        (query.window.minAmount !== undefined || query.window.maxAmount !== undefined) &&
+        !canReadFinField(readFields, 'remaining_amount', 'remainingAmount')
+      )
+        throw new DomainError('forbidden', 'Field permission denied');
+      if (
+        (query.window.from !== undefined || query.window.to !== undefined) &&
+        !canReadFinField(readFields, 'due_at')
+      )
+        throw new DomainError('forbidden', 'Field permission denied');
+      if (
+        (query.state === 'OVERDUE' || query.state === 'NOT_DUE') &&
+        (!canReadFinField(readFields, 'remaining_amount', 'remainingAmount') ||
+          !canReadFinField(readFields, 'due_at'))
+      )
+        throw new DomainError('forbidden', 'Field permission denied');
+      if (
+        (query.state === 'OPEN' || query.state === 'CLEARED') &&
+        !canReadFinField(readFields, 'remaining_amount', 'remainingAmount')
+      )
+        throw new DomainError('forbidden', 'Field permission denied');
       const repo = requireRepository();
-      if (query.search !== '' || query.state === ADDITIVE_STATE || query.summary) {
+      if (
+        query.search !== '' ||
+        query.state === ADDITIVE_STATE ||
+        (query.window.query !== undefined && readFields !== null) ||
+        query.summary
+      ) {
         const [page, summary] = await Promise.all([
           repo.listArPage(
             context,

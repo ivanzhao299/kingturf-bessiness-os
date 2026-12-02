@@ -64,6 +64,8 @@ export const asAllocationGuard = (error: unknown): unknown => {
 export const asCollectionGuard = (error: unknown): unknown => {
   const hint = guardRejection(error, {
     'collection case requires overdue positive balance': '应收单须已逾期且有剩余余额才能建案',
+    'collection case requires overdue positive invoice balance':
+      '仅已逾期且有剩余余额的发票可以建立催收案件',
     'case state does not allow a payment promise': '当前案件阶段不能登记付款承诺',
     'payment promise exceeds or mismatches receivable balance': '承诺金额超过应收余额或币种不一致',
     'payment promise is terminal after decision': '该付款承诺已有处理结果，请刷新后核对',

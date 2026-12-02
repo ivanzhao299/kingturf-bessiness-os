@@ -31,13 +31,13 @@ export class PostgresPaymentReadRepository extends PostgresQuoteToCashReadReposi
     read: FinancialRelatedRead,
     filter: PaymentPageFilter,
   ): Promise<Page<JsonObject>> {
-    const secured = recordScopeSql(read.scopes, read.anchors, read.actor, 'c', 13);
+    const secured = recordScopeSql(read.scopes, read.anchors, read.actor, 'c', 15);
     const limit = filter.limit ?? 50;
     const rows = await this.db.query<Row>(
       `SELECT p.id,${PAYMENT_PROJECTION} AS item${PAYMENT_FROM}
        WHERE p.tenant_id=$1 AND ${secured.sql}
          AND ($2::text IS NULL OR strpos(lower(concat_ws(' ',CASE WHEN $3::boolean THEN p.bank_reference END,CASE WHEN $4::boolean THEN c.name END)),$2)>0)
-         AND ($5::text IS NULL OR p.bank_reference ILIKE $5 OR c.name ILIKE $5)
+         AND ($5::text IS NULL OR ($13::boolean AND p.bank_reference ILIKE $5) OR ($14::boolean AND c.name ILIKE $5))
          AND ($6::text IS NULL OR ($6='OPEN' AND p.remaining_amount>0) OR ($6='CLEARED' AND p.remaining_amount=0))
          AND ($7::timestamptz IS NULL OR p.received_at >= $7)
          AND ($8::timestamptz IS NULL OR p.received_at <= $8)
@@ -58,6 +58,8 @@ export class PostgresPaymentReadRepository extends PostgresQuoteToCashReadReposi
         filter.maxAmount ?? null,
         filter.cursor ?? null,
         limit + 1,
+        canReadFinField(read.fields, 'bankReference', 'bank_reference'),
+        canReadFinField(read.fields, 'customerName', 'customer_name'),
         ...secured.values,
       ],
     );

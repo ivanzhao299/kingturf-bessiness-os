@@ -59,7 +59,11 @@ describe('read-only production migration compatibility', () => {
     ).toBe('on');
     await assertMigrationsCurrent(reader);
     const status = await migrationStatus(reader);
-    expect(status).toHaveLength(82);
+    const registry = await db.query<{ name: string }>(
+      'SELECT name FROM schema_migrations ORDER BY name',
+    );
+    expect(status.map((item) => item.name)).toEqual(registry.rows.map((row) => row.name));
+    expect(status[82]?.name).toBe('0083_financial_credit_projection_guards.sql');
     expect(status.every((item) => item.state === 'applied')).toBe(true);
     await expect(
       reader.query('CREATE TABLE forbidden_readonly_write(id integer)'),

@@ -9,9 +9,11 @@ import { PostgresManufacturingRepository } from '../src/manufacturing-repositori
 import { PostgresProductionRepository } from '../src/production-repositories.js';
 import { PostgresProcurementRepository } from '../src/procurement-repositories.js';
 import { PostgresShipmentRepository } from '../src/shipment-repositories.js';
+import { PostgresQuoteToCashRepository } from '../src/qtc-repositories.js';
 import { PostgresOrder360Repository } from '../src/order-360-repositories.js';
 import { ownedCommercialGraph } from './fixtures/owned-commercial-graph.js';
 import { ownedHttpApi } from './fixtures/owned-http-api.js';
+import { applyFinancialCreditGuardMigration } from './fixtures/apply-financial-credit-guards.js';
 
 const id = (value: JsonObject, key = 'id'): string => {
   const result = value[key];
@@ -80,6 +82,7 @@ describe('shipment exception release and Order360 shipment source on real Postgr
   };
   beforeEach(async () => {
     fixture = await ownedCommercialGraph();
+    await applyFinancialCreditGuardMigration(fixture.db);
     const { db, context } = fixture;
     shipment = new PostgresShipmentRepository(db);
     const manufacturing = new PostgresManufacturingRepository(db);
@@ -620,5 +623,44 @@ describe('shipment exception release and Order360 shipment source on real Postgr
       randomUUID(),
     );
     expect(await shipment.list(context)).toMatchObject([{ shipments: [{}, {}] }]);
+  });
+
+  it('an overdue credit note does not block an order after its overdue invoice is paid', async () => {
+    const { db, context, graph } = owned();
+    const qtc = new PostgresQuoteToCashRepository(db);
+    await qtc
+      .intakePayment(
+        {
+          customerId: graph.customerId,
+          currency: 'CNY',
+          amount: '850000.000000',
+          receivedAt: '2026-12-01T00:00:00Z',
+          bankReference: `BANK-CREDIT-GATE-${randomUUID()}`,
+          rawPayload: { source: 'FINANCE-CREDIT-GATE-TEST' },
+        },
+        randomUUID(),
+        context,
+        randomUUID(),
+      )
+      .then(async (payment) => {
+        await qtc.reconcile({ paymentId: id(payment) }, randomUUID(), context, randomUUID());
+      });
+    await qtc.postAr(
+      {
+        customerId: graph.customerId,
+        salesOrderId: graph.orderId,
+        documentNumber: `CN-CREDIT-GATE-${randomUUID()}`,
+        documentType: 'CREDIT_NOTE',
+        currency: 'CNY',
+        amount: '30.000000',
+        dueAt: '2026-01-01T00:00:00Z',
+      },
+      randomUUID(),
+      context,
+      randomUUID(),
+    );
+    await expect(shipment.request(requestInput(), context, randomUUID())).resolves.toMatchObject({
+      gateSnapshot: { overdue_ok: true, payment_ok: true },
+    });
   });
 });
