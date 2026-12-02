@@ -51,7 +51,7 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
       {
         capaNumber: values.capaNumber,
         ownerId: values.ownerId,
-        targetAt: values.targetAt,
+        targetAt: new Date(values.targetAt ?? '').toISOString(),
         riskLevel: recordText(complaint, 'severity', 'severity'),
         rootCauseSnapshot: { conclusion: values.rootCause },
         complaintExpectedVersion: complaint.version,
@@ -95,6 +95,7 @@ export function capaAction(context: ComplaintContext, capaId: string, capaVersio
       `/api/v1/capas/${capaId}/actions`,
       {
         ...values,
+        dueAt: new Date(values.dueAt ?? '').toISOString(),
         expectedVersion: capaVersion,
         idempotencyKey: complaintCommandKey(requestId),
       },
@@ -159,7 +160,7 @@ export function capaVerify(
         verifiedAt: new Date().toISOString(),
         standard: values.standard,
         sampleScope: values.sampleScope,
-        observationUntil: values.observationUntil,
+        observationUntil: new Date(values.observationUntil ?? '').toISOString(),
         result: values.result,
         evidence: { reference: values.evidenceReference },
         expectedVersion: capaVersion,
