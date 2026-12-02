@@ -1018,6 +1018,7 @@ it.each([
   ['生产报工员', ['production:report'], ['overview', 'production-orders']],
   ['质量检验员', ['quality:inspect'], ['overview', 'quality-inspection']],
   ['客诉协调员', ['complaint:triage'], ['overview', 'quality-inspection']],
+  ['整改工作者', ['capa:read'], ['overview', 'quality-inspection']],
   ['仓库调拨员', ['inventory:move'], ['overview', 'procurement']],
   ['物流跟踪员', ['shipment:track'], ['overview', 'shipments']],
   ['权限管理员', ['authorization:manage'], ['overview', 'governance']],

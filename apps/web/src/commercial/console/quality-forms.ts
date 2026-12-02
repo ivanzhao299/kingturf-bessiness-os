@@ -10,6 +10,7 @@ export const qualityPaths = {
   complaints: '/api/v1/complaints',
   lots: '/api/v1/lot-traceability',
   sla: '/api/v1/complaint-sla-policies',
+  capa: '/api/v1/capa-work',
 } as const;
 
 export const qualityChoiceField = (

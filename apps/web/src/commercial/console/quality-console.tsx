@@ -21,6 +21,8 @@ import {
   complaintTransition,
 } from './complaint-forms';
 import { complaintClosure } from './complaint-closure';
+import { CapaWorkDetail } from './quality-capa-work-detail';
+import { capaAction } from './complaint-capa-forms';
 import {
   ComplaintDetail,
   LotDetail,
@@ -44,6 +46,7 @@ const tables = {
     number: ['complaintNumber', 'complaint_number'],
   },
   lots: { title: '批次追溯', capability: 'traceability:read', number: ['lotNumber', 'lot_number'] },
+  capa: { title: 'CAPA 整改工作', capability: 'capa:read', number: ['ncrNumber', 'ncr_number'] },
 } as const;
 const details = {
   plans: QualityPlanDetail,
@@ -52,7 +55,11 @@ const details = {
   lots: LotDetail,
 };
 const idOf = (row: FinRow) => finText(row, 'id', 'lotId');
-const viewKeys: readonly QualityView[] = ['plans', 'inspections', 'complaints', 'lots'];
+const viewKeys: readonly QualityView[] = ['plans', 'inspections', 'complaints', 'lots', 'capa'];
+const capaWorkRow = (value: FinRow): FinRow => {
+  const ncr = finRecord(value.ncr);
+  return { ...value, ncr: { ...ncr, capa: value.capa ?? ncr.capa ?? null } };
+};
 
 function createQualityModel(context: OperationsViewContext) {
   const { controller, permissions, ports } = context;
@@ -68,13 +75,18 @@ function createQualityModel(context: OperationsViewContext) {
   const selected = signal<FinRow | null>(null);
   const detailLoading = signal(false);
   const picked = signal<ReadonlyMap<string, FinRow>>(new Map());
+  const complaintAssignees = () =>
+    controller.views.get('/api/v1/complaint-assignment-options') ?? [];
   const canBatch = () =>
     permissions.has('complaint:triage') &&
     permissions.has('complaint:assign') &&
-    controller.employees.length > 0;
+    complaintAssignees().length > 0;
   const model = (view: QualityView) =>
     createOpsList(
-      (query) => finReadPage(read, qualityPaths[view], query),
+      async (query) => {
+        const page = await finReadPage(read, qualityPaths[view], query);
+        return view === 'capa' ? { ...page, items: page.items.map(capaWorkRow) } : page;
+      },
       view === 'inspections' || view === 'lots' ? { summary: 'true' } : {},
     );
   const lists = {
@@ -82,6 +94,7 @@ function createQualityModel(context: OperationsViewContext) {
     inspections: model('inspections'),
     complaints: model('complaints'),
     lots: model('lots'),
+    capa: model('capa'),
   };
   const itemChoices = perView(controller.views, ITEM_VERSIONS_PATH, (rows) =>
     itemVersionChoicesOf(rows, ports.recordText),
@@ -90,8 +103,11 @@ function createQualityModel(context: OperationsViewContext) {
     selected,
     rows: lists[active.peek()].rows.peek(),
     idOf,
-    loadDetail: async (id: string) =>
-      read ? await read(finDetailUrl(qualityPaths[active.peek()], id)) : null,
+    loadDetail: async (id: string) => {
+      if (!read) return null;
+      const detail = await read(finDetailUrl(qualityPaths[active.peek()], id));
+      return active.peek() === 'capa' ? capaWorkRow(finRecord(detail)) : detail;
+    },
   });
   const reload = async () => {
     await Promise.all(visible.map((view) => lists[view].reload()));
@@ -182,6 +198,22 @@ function rowForms(
   const { controller, permissions } = context;
   const id = idOf(row);
   if (!id || view === 'lots') return [];
+  if (view === 'capa') {
+    const complaint = finRecord(row.complaint);
+    const ncr = finRecord(row.ncr);
+    const capa = finRecord(ncr.capa);
+    const actions = finRows(capa.actions);
+    if (
+      finText(capa, 'state') === 'ACTIONS_IN_PROGRESS' &&
+      actions.length > 0 &&
+      actions.every((action) => Boolean(finRecord(action.completion).id)) &&
+      permissions.has('capa:manage')
+    ) {
+      return [capaAction(context, finText(capa, 'id'), Number(capa.version ?? 0))];
+    }
+    const form = complaintClosure(context, complaint, { ncr: row.ncr });
+    return form ? [form] : [];
+  }
   if (view === 'plans')
     return row.status === 'DRAFT' && permissions.has('quality-plan:manage')
       ? [publishQualityPlan(id)]
@@ -207,7 +239,11 @@ function rowForms(
         '确认责任人已接单，并填写启动调查的依据。',
       ),
     ];
-  if (state === 'INVESTIGATING' && permissions.has('ncr:manage') && controller.employees.length)
+  if (
+    state === 'INVESTIGATING' &&
+    permissions.has('ncr:manage') &&
+    (controller.employees.length > 0 || context.currentEmployeeId)
+  )
     return [complaintNcr(context, row, id)];
   const closure = ['NCR_OPEN', 'CAPA_ACTIVE', 'VERIFIED'].includes(state)
     ? complaintClosure(context, row, row)
@@ -222,6 +258,15 @@ function stateLabels(
   if (view === 'complaints') return context.ports.COMPLAINT_STATE_LABELS;
   if (view === 'plans') return { DRAFT: '草稿', PUBLISHED: '已发布' };
   if (view === 'lots') return { QUARANTINE: '待检隔离', RELEASED: '已放行', REJECTED: '已拒收' };
+  if (view === 'capa')
+    return {
+      PENDING_CAPA: '待建立整改',
+      OPEN: '待制定措施',
+      ACTIONS_IN_PROGRESS: '整改进行中',
+      READY_FOR_VERIFICATION: '待效果验证',
+      VERIFIED: '已验证',
+      CLOSED: '已归档',
+    };
   return {
     OPEN: '待抽样',
     SAMPLED: '检验进行中',
@@ -236,6 +281,7 @@ const statusFields = {
   inspections: ['state'],
   complaints: ['state'],
   lots: ['qualityStatus', 'quality_status'],
+  capa: ['state'],
 } as const;
 const supportColumns: Readonly<Record<QualityView, readonly DataTableColumn<FinRow>[]>> = {
   plans: [opsColumn('名称', 'name'), opsColumn('物料', 'sku'), opsColumn('版本', 'version')],
@@ -245,6 +291,7 @@ const supportColumns: Readonly<Record<QualityView, readonly DataTableColumn<FinR
   ],
   complaints: [opsColumn('客户', 'customerName', 'customer_name')],
   lots: [opsColumn('物料', 'sku'), opsColumn('名称', 'itemName', 'item_name')],
+  capa: [],
 };
 
 function qualityColumns(
@@ -256,6 +303,62 @@ function qualityColumns(
   const prefix = `kt-qi-${view}`;
   const label = stateLabels(context, view);
   const status = (row: FinRow) => finText(row, ...statusFields[view]);
+  if (view === 'capa') {
+    return [
+      {
+        ...opsColumn('整改编号', 'ncrNumber', 'ncr_number'),
+        render: (row) => finText(row, 'ncrNumber', 'ncr_number') || '—',
+      },
+      {
+        key: 'capaNumber',
+        header: '整改单号',
+        render: (row) =>
+          finText(finRecord(finRecord(row.ncr).capa), 'capaNumber', 'capa_number') ||
+          (status(row) === 'PENDING_CAPA' ? '待建立' : '—'),
+      },
+      opsColumn('风险等级', 'severity'),
+      {
+        key: 'ownerId',
+        header: '责任人',
+        render: (row) => finText(finRecord(finRecord(row.ncr).capa), 'ownerId', 'owner_id') || '—',
+      },
+      {
+        key: 'targetAt',
+        header: '目标日期',
+        render: (row) =>
+          finText(row, 'targetAt', 'target_at') ||
+          finText(finRecord(finRecord(row.ncr).capa), 'targetAt', 'target_at') ||
+          '—',
+      },
+      {
+        key: 'status',
+        header: '状态',
+        sortable: true,
+        field: status,
+        render: (row) => (
+          <span class={`console-chip state-${status(row).toLowerCase()}`}>
+            {label[status(row)] ?? ports.businessStateLabel(status(row))}
+          </span>
+        ),
+      },
+      {
+        key: 'action',
+        header: '操作',
+        render: (row) => (
+          <button
+            type="button"
+            class="secondary compact"
+            data-testid="kt-qi-capa-open"
+            onClick={() => {
+              void state.open(row);
+            }}
+          >
+            查看整改
+          </button>
+        ),
+      },
+    ];
+  }
   const columns: DataTableColumn<FinRow>[] = [
     {
       ...opsColumn('编号', ...tables[view].number),
@@ -400,6 +503,8 @@ function topForms(
   const policies = () => controller.views.get(qualityPaths.sla) ?? [];
   const complaintCustomers = () => controller.views.get('/api/v1/complaint-customer-options') ?? [];
   const shipmentSources = () => controller.views.get('/api/v1/complaint-source-options') ?? [];
+  const complaintAssignees = () =>
+    controller.views.get('/api/v1/complaint-assignment-options') ?? [];
   if (permissions.has('complaint:create') && policies().length && complaintCustomers().length)
     forms.push({
       label: '＋ 登记投诉',
@@ -412,7 +517,7 @@ function topForms(
       label: model.picked.value.size
         ? `批量分派（${String(model.picked.value.size)}）`
         : '批量分派',
-      form: () => complaintBatch(context, model.picked.peek()),
+      form: () => complaintBatch(context, model.picked.peek(), complaintAssignees()),
       disabled: model.picked.value.size === 0,
     });
   return forms;
@@ -467,7 +572,7 @@ function QualityDrawer({
   const title = row
     ? finText(row, ...tables[view].number) || tables[view].title
     : (form?.title ?? '');
-  const Detail = details[view];
+  const Detail = view === 'capa' ? CapaWorkDetail : details[view];
   const labels = stateLabels(context, view);
   const label = (value: string) => labels[value] ?? context.ports.businessStateLabel(value);
   return (
@@ -476,7 +581,11 @@ function QualityDrawer({
       onClose={model.close}
       footer={<ConsoleNotice message={writer.notice.value} />}
     >
-      {row ? <Detail row={row} label={label} /> : null}
+      {row ? (
+        <div data-testid={view === 'capa' ? 'kt-qi-capa-detail' : undefined}>
+          <Detail row={row} label={label} />
+        </div>
+      ) : null}
       {row && !form && !model.detailLoading.value ? (
         <div class="console-row-actions">
           {rowForms(context, view, row).map((action) => (
@@ -511,7 +620,7 @@ export function mountQualityConsole(host: HTMLElement, context: OperationsViewCo
         {model.selected.value || model.writer.form.value ? null : (
           <ConsoleNotice message={model.writer.notice.value} />
         )}
-        <QualityOverview model={model} />
+        {view !== 'capa' ? <QualityOverview model={model} /> : null}
         <nav aria-label="质量台账" class="console-filters fin-filters">
           {model.visible.map((key) => (
             <button

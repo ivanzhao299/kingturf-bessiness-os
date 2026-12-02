@@ -51,6 +51,7 @@ export class CommercialController {
   public constructor(
     public readonly api: CommercialApi,
     public readonly permissions: ReadonlySet<CommercialPermission> = new Set(),
+    public readonly currentEmployeeId?: string,
   ) {}
   public async load(): Promise<void> {
     const finish = beginCommercialRead(this);

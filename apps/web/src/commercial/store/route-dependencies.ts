@@ -84,7 +84,9 @@ const routeSources: Readonly<Partial<Record<AppRoute, readonly string[]>>> = {
     'complaints',
     'complaint-source-options',
     'complaint-customer-options',
+    'complaint-assignment-options',
     'complaint-sla-policies',
+    'capa-work',
   ],
   shipments: ['shipment-releases', 'sales-orders', 'production-orders', 'lot-traceability'],
 };

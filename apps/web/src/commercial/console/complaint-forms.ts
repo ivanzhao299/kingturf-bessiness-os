@@ -2,7 +2,10 @@ import type { OperationsViewContext } from '../operations-view-ports';
 import { type FinRow } from './fin-kit';
 import { opsForm } from './ops-form';
 
-type ComplaintContext = Pick<OperationsViewContext, 'controller' | 'ports' | 'permissions'>;
+type ComplaintContext = Pick<
+  OperationsViewContext,
+  'controller' | 'ports' | 'permissions' | 'currentEmployeeId'
+>;
 
 // Complaint command validators require a stable code; the random UUID remains opaque.
 export const complaintCommandKey = (requestId: () => string): string =>
@@ -15,6 +18,30 @@ export function complaintCreate(
   sourceShipments: readonly FinRow[],
 ) {
   const { recordText, COMPLAINT_SEVERITY_LABELS, requestId } = context.ports;
+  const shipmentValue = (shipment: FinRow) => recordText(shipment, 'shipmentId', 'shipment_id');
+  const shipmentChoices = sourceShipments.map((shipment) => {
+    const inspectionNumber = recordText(
+      shipment,
+      'qualityInspectionNumber',
+      'quality_inspection_number',
+    );
+    return {
+      value: shipmentValue(shipment),
+      label: [
+        recordText(shipment, 'shipmentNumber', 'shipment_number'),
+        recordText(shipment, 'salesOrderNumber', 'sales_order_number'),
+        recordText(shipment, 'customerName', 'customer_name'),
+        recordText(shipment, 'lotNumber', 'lot_number'),
+        inspectionNumber
+          ? `放行检验 ${inspectionNumber}`
+          : shipment.historicalWithoutRoll === true
+            ? '历史交付 · 缺原卷记录'
+            : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    };
+  });
   return opsForm(
     '登记客户投诉',
     '选择已发布的服务时限策略后，系统自动计算响应、遏制、根因和关闭期限。',
@@ -34,13 +61,8 @@ export function complaintCreate(
         name: 'shipmentId',
         label: '关联已交付出库单',
         type: 'select',
-        options: [
-          { value: '', label: '不关联出库单' },
-          ...sourceShipments.map((shipment) => ({
-            value: recordText(shipment, 'shipmentId', 'shipment_id'),
-            label: `${recordText(shipment, 'shipmentNumber', 'shipment_number')} · ${recordText(shipment, 'salesOrderNumber', 'sales_order_number')} · ${recordText(shipment, 'customerName', 'customer_name')} · ${recordText(shipment, 'lotNumber', 'lot_number')}`,
-          })),
-        ],
+        hint: '出库单有发车前的放行检验时，系统一并关联。',
+        options: [{ value: '', label: '不关联出库单' }, ...shipmentChoices],
       },
       {
         name: 'slaPolicyVersionId',
@@ -86,12 +108,19 @@ export function complaintCreate(
     (values) => {
       const policy = slaPolicies.find((item) => String(item.id) === values.slaPolicyVersionId);
       if (!policy) throw new Error('所选投诉处理时限策略不可用');
+      const shipment = sourceShipments.find((item) => shipmentValue(item) === values.shipmentId);
+      if (values.shipmentId && !shipment) throw new Error('所选出库单不可用');
+      if (shipment && recordText(shipment, 'customerId', 'customer_id') !== values.customerId)
+        throw new Error('所选出库单与投诉客户不一致');
+      const inspectionId =
+        shipment && recordText(shipment, 'qualityInspectionId', 'quality_inspection_id');
       return [
         '/api/v1/complaints',
         {
           complaintNumber: values.complaintNumber,
           customerId: values.customerId,
           ...(values.shipmentId ? { shipmentId: values.shipmentId } : {}),
+          ...(inspectionId ? { qualityInspectionId: inspectionId } : {}),
           slaPolicyVersionId: values.slaPolicyVersionId,
           channel: values.channel,
           defectCategory: values.defectCategory,
@@ -156,8 +185,11 @@ export function complaintSla() {
   );
 }
 
-export function complaintBatch(context: ComplaintContext, selected: ReadonlyMap<string, FinRow>) {
-  const { controller } = context;
+export function complaintBatch(
+  context: ComplaintContext,
+  selected: ReadonlyMap<string, FinRow>,
+  assigneeOptions: readonly FinRow[],
+) {
   const { requestId } = context.ports;
   return opsForm(
     '批量分派投诉',
@@ -168,10 +200,17 @@ export function complaintBatch(context: ComplaintContext, selected: ReadonlyMap<
         label: '调查负责人',
         type: 'select',
         required: true,
-        options: controller.employees.map((employee) => ({
-          value: employee.id,
-          label: `${employee.displayName ?? '未命名员工'} · ${employee.employeeNumber ?? '无工号'}`,
-        })),
+        options: assigneeOptions.flatMap((employee) => {
+          const id = context.ports.recordText(employee, 'id', 'id');
+          return id
+            ? [
+                {
+                  value: id,
+                  label: `${context.ports.recordText(employee, 'name', 'name') || '未命名员工'} · ${context.ports.recordText(employee, 'employeeNumber', 'employee_number') || '无工号'}`,
+                },
+              ]
+            : [];
+        }),
       },
       { name: 'reason', label: '分派说明', type: 'textarea', required: true },
     ],
@@ -224,6 +263,15 @@ export function complaintTransition(
 export function complaintNcr(context: ComplaintContext, complaint: FinRow, id: string) {
   const { controller } = context;
   const { requestId } = context.ports;
+  const investigators = controller.employees.map((employee) => ({
+    value: employee.id,
+    label: employee.displayName ?? employee.employeeNumber ?? '未命名员工',
+  }));
+  if (
+    context.currentEmployeeId &&
+    !investigators.some((investigator) => investigator.value === context.currentEmployeeId)
+  )
+    investigators.unshift({ value: context.currentEmployeeId, label: '我（当前登录员工）' });
   return opsForm(
     '开立不合格报告',
     '不合格报告将锁定当前投诉版本，并把质量调查、临时遏制和后续整改串成同一证据链。',
@@ -236,10 +284,7 @@ export function complaintNcr(context: ComplaintContext, complaint: FinRow, id: s
         label: '质量调查员',
         type: 'select',
         required: true,
-        options: controller.employees.map((employee) => ({
-          value: employee.id,
-          label: employee.displayName ?? employee.employeeNumber ?? '未命名员工',
-        })),
+        options: investigators,
       },
       {
         name: 'quarantinedQuantity',

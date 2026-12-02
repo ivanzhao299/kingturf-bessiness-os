@@ -11,7 +11,9 @@ export type ManufacturingDefinition = Readonly<{
 export type OperationsViewContext = Readonly<{
   workspace: HTMLElement;
   status: HTMLElement;
+  currentEmployeeId?: string | undefined;
   controller: Pick<SalesViewController, 'customers' | 'views' | 'message' | 'submit' | 'load'> & {
+    readonly currentEmployeeId?: string | undefined;
     employees: readonly Employee[];
     submitReturningRecord?(
       ...args: Parameters<SalesViewController['submit']>

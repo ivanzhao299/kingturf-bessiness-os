@@ -677,10 +677,11 @@ export async function mountWorkspace(
   const allPermissions = new Set(session.permissions);
   const controller = new CrmController(permissions, createFetchCrmApi(context));
   const commercialPermissions = new Set(session.permissions.filter(isCommercialPermission));
+  const commercialApi = () => createFetchCommercialApi(context);
   const commercialController = Object.values(visibleCommercialSections(commercialPermissions)).some(
     Boolean,
   )
-    ? new CommercialController(createFetchCommercialApi(context), commercialPermissions)
+    ? new CommercialController(commercialApi(), commercialPermissions, session.employeeId)
     : null;
   const governanceController =
     visibleGovernanceSurfaces(allPermissions).length > 0

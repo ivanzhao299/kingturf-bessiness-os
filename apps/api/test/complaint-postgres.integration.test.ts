@@ -343,6 +343,29 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
     await expect(db.query('DELETE FROM ncr_events WHERE ncr_id=$1', [ncr])).rejects.toThrow(
       /immutable/u,
     );
+    const readContext = {
+      actor: { companyId: company, employeeId: owner },
+      scopes: ['COMPANY'] as const,
+      anchors: [],
+    };
+    expect((await repository.listCapaWork({ limit: 100 }, readContext)).items).toEqual([]);
+    expect(await repository.getCapaWork(ncr, readContext)).toBeNull();
+    const pending = await repository.listCapaWork({ limit: 100 }, readContext, readContext);
+    expect(pending.items).toHaveLength(1);
+    expect(pending.items[0]).toMatchObject({
+      id: ncr,
+      ncrNumber: 'NCR-1',
+      state: 'PENDING_CAPA',
+      targetAt: null,
+      complaint: { id: complaint, version: 3, severity: 'MAJOR' },
+      ncr: {
+        id: ncr,
+        state: 'DISPOSITIONED',
+        version: 4,
+        rootCause: { summary: 'tufting setup' },
+      },
+      capa: null,
+    });
   });
 
   it('hides depth-2 sub-team complaints from a TEAM anchor (A1-P1-1)', async () => {
@@ -508,6 +531,52 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
     );
     await verify(verifier, 'verify-independent');
     await expect(verify(verifier, 'verify-independent')).rejects.toThrow(/unique|duplicate/iu);
+    const workContext = {
+      actor: { companyId: company, employeeId: verifier },
+      scopes: ['COMPANY'] as const,
+      anchors: [],
+    };
+    const list = await repository.listCapaWork({ limit: 100 }, workContext);
+    const listed = list.items.find((item) => item.id === ncr);
+    expect(listed?.capa).toMatchObject({
+      id: capa,
+      capaNumber: 'CAPA-1',
+      state: 'READY_FOR_VERIFICATION',
+    });
+    expect(listed?.capa).not.toHaveProperty('actions');
+    expect(listed?.capa).not.toHaveProperty('verifications');
+    expect(listed).not.toHaveProperty('customerName');
+    expect(listed).not.toHaveProperty('description');
+    const detail = await repository.getCapaWork(ncr, workContext);
+    expect(detail?.capa).toMatchObject({ id: capa });
+    const detailCapa = detail?.capa as Record<string, unknown> | undefined;
+    const actions = detailCapa?.actions as Record<string, unknown>[] | undefined;
+    const completion = actions?.[0]?.completion as Record<string, unknown> | null;
+    expect(actions?.[0]).toMatchObject({
+      id: action,
+      description: 'Reset tufting process controls',
+    });
+    expect(completion?.evidenceText).toBe('implemented');
+    expect(typeof completion?.id).toBe('string');
+    expect(detailCapa?.verifications).toMatchObject([
+      { result: 'PASSED', evidenceText: 'CAPA-VERIFY-1' },
+    ]);
+    const bridgeScope = {
+      authorization: {
+        actor: workContext.actor,
+        // Deliberately no complaint:read and no capa:manage.
+        permissions: new Map([['capa:read', { scopes: ['COMPANY'], fields: null }]]),
+      } as unknown as AuthorizationContext,
+      dependencies: { complaints: repository, commercial: {} } as unknown as ApiDependencies,
+      correlationId: randomUUID(),
+    };
+    const detailResponse = await dispatchFastifyRouteGroup(
+      { method: 'GET', pathname: `/api/v1/capa-work/${ncr}` },
+      bridgeScope,
+    );
+    expect(detailResponse?.statusCode).toBe(200);
+    expect(detailResponse?.body).toMatchObject({ id: ncr, capa: { actions: [{ id: action }] } });
+    expect(detailResponse?.body).not.toHaveProperty('customerName');
     await addCapaEvent(4, 'VERIFIED', 'capa-verified');
     await addComplaintEvent(complaint, 5, 'CAPA_ACTIVE', approver, 'complaint-3-capa-active');
     await addComplaintEvent(complaint, 6, 'VERIFIED', verifier, 'complaint-3-verified');

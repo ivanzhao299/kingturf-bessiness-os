@@ -15,8 +15,10 @@ import {
 import { authorizeQuery } from '../../policy.ts';
 import { capaActionRoutes } from '../capa-actions.ts';
 import { capaCreateRoutes } from '../capa-create.ts';
+import { capaWorkRoutes } from '../capa-work.ts';
 import { capaLifecycleRoutes } from '../capa-lifecycle.ts';
 import { complaintBatchTriageRoutes } from '../complaint-batch-triage.ts';
+import { complaintAssignmentOptionRoutes } from '../complaint-assignment-options.ts';
 import { complaintCreateRoutes } from '../complaint-create.ts';
 import { complaintSourceOptionRoutes } from '../complaint-source-options.ts';
 import { complaintReadRoutes } from '../complaint-reads.ts';
@@ -57,6 +59,7 @@ function* complaintsPart1(scope: DependencyScope<'complaints'>): RouteAttempts {
     'truthy',
   );
   yield* complaintSourceOptionAttempts(scope);
+  yield* complaintAssignmentOptionAttempts(scope);
   yield routeReply(
     dispatchRoutes(
       complaintReadRoutes({
@@ -70,6 +73,7 @@ function* complaintsPart1(scope: DependencyScope<'complaints'>): RouteAttempts {
     ),
     'truthy',
   );
+  yield* capaWorkAttempts(scope);
   yield routeReply(
     dispatchRoutes(
       complaintCreateRoutes({
@@ -228,6 +232,28 @@ function* complaintsPart1(scope: DependencyScope<'complaints'>): RouteAttempts {
   );
 }
 
+function* capaWorkAttempts(scope: DependencyScope<'complaints'>): RouteAttempts {
+  const { request, dependencies, context } = scope;
+  if (
+    request.method !== 'GET' ||
+    !/^\/api\/v1\/capa-work(?:\/[0-9a-f-]+)?$/u.test(request.pathname)
+  )
+    return;
+  yield routeReply(
+    dispatchRoutes(
+      capaWorkRoutes({
+        repository: dependencies.complaints,
+        authorization: context,
+        authorize: (capability) => authorizeQuery(context, capability),
+        permittedDto,
+        parsers: { string, uuid, integer },
+      }),
+      request,
+    ),
+    'truthy',
+  );
+}
+
 function* complaintSourceOptionAttempts(scope: DependencyScope<'complaints'>): RouteAttempts {
   const { request, dependencies, context } = scope;
   if (
@@ -248,6 +274,24 @@ function* complaintSourceOptionAttempts(scope: DependencyScope<'complaints'>): R
     'truthy',
   );
 }
+
+function* complaintAssignmentOptionAttempts(scope: DependencyScope<'complaints'>): RouteAttempts {
+  const { request, dependencies, context } = scope;
+  if (request.method !== 'GET' || request.pathname !== '/api/v1/complaint-assignment-options')
+    return;
+  yield routeReply(
+    dispatchRoutes(
+      complaintAssignmentOptionRoutes({
+        repository: dependencies.complaints,
+        authorization: context,
+        authorize: (capability) => authorizeQuery(context, capability),
+      }),
+      request,
+    ),
+    'truthy',
+  );
+}
+
 function* complaintsPart2(scope: DependencyScope<'complaints'>): RouteAttempts {
   const { request, dependencies, context, correlationId } = scope;
   yield routeReply(

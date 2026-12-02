@@ -802,9 +802,20 @@
               "actorRoles": ["KT_ORDER_OPERATOR"]
             },
             {
+              "id": "quality.publish-complaint-sla",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"]
+            },
+            {
               "id": "quality.create-complaint",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMPLAINT_REGISTRAR"]
+              "actorRoles": ["KT_COMPLAINT_REGISTRAR"],
+              "requiredAssertionNames": [
+                "complaint_source_is_delivered_T5_ticket",
+                "complaint_source_customer_matches_quote",
+                "complaint_source_lot_matches_shipped_roll",
+                "complaint_source_inspection_matches_delivered_roll"
+              ]
             },
             {
               "id": "quality.triage-complaint",
@@ -844,7 +855,37 @@
             {
               "id": "quality.link-capa",
               "outcomes": ["observed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["complaint_detail_links_real_NCR_and_CAPA"]
+            },
+            {
+              "id": "quality.add-capa-action",
+              "outcomes": ["committed"],
               "actorRoles": ["KT_CAPA_OWNER"]
+            },
+            {
+              "id": "quality.complete-capa-action",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"]
+            },
+            {
+              "id": "quality.verify-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_VERIFIER"]
+            },
+            {
+              "id": "quality.close-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"]
+            },
+            {
+              "id": "quality.close-complaint-chain",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": [
+                "all_quality_cases_archived",
+                "separate_verifier_on_original_inspected_roll"
+              ]
             },
             {
               "id": "directory.search-page",
@@ -866,7 +907,11 @@
             ["documents.submit", 0, "documents.approve", 0],
             ["quality.triage-complaint", 0, "quality.create-ncr", 0],
             ["quality.create-ncr", 0, "quality.approve-ncr-disposition", 0],
-            ["quality.approve-ncr-disposition", 0, "quality.create-capa", 0]
+            ["quality.approve-ncr-disposition", 0, "quality.create-capa", 0],
+            ["quality.complete-capa-action", 0, "quality.verify-capa", 0],
+            ["quality.verify-capa", 0, "quality.close-capa", 0],
+            ["quality.create-complaint", 0, "quality.close-complaint-chain", 1],
+            ["quality.publish-complaint-sla", 0, "quality.create-complaint", 0]
           ]
         }
       ],
@@ -4590,9 +4635,20 @@
               "actorRoles": ["KT_ORDER_OPERATOR"]
             },
             {
+              "id": "quality.publish-complaint-sla",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"]
+            },
+            {
               "id": "quality.create-complaint",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COMPLAINT_REGISTRAR"]
+              "actorRoles": ["KT_COMPLAINT_REGISTRAR"],
+              "requiredAssertionNames": [
+                "complaint_source_is_delivered_T5_ticket",
+                "complaint_source_customer_matches_quote",
+                "complaint_source_lot_matches_shipped_roll",
+                "complaint_source_inspection_matches_delivered_roll"
+              ]
             },
             {
               "id": "quality.triage-complaint",
@@ -4632,7 +4688,37 @@
             {
               "id": "quality.link-capa",
               "outcomes": ["observed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["complaint_detail_links_real_NCR_and_CAPA"]
+            },
+            {
+              "id": "quality.add-capa-action",
+              "outcomes": ["committed"],
               "actorRoles": ["KT_CAPA_OWNER"]
+            },
+            {
+              "id": "quality.complete-capa-action",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"]
+            },
+            {
+              "id": "quality.verify-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_VERIFIER"]
+            },
+            {
+              "id": "quality.close-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"]
+            },
+            {
+              "id": "quality.close-complaint-chain",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": [
+                "all_quality_cases_archived",
+                "separate_verifier_on_original_inspected_roll"
+              ]
             },
             {
               "id": "directory.search-page",
@@ -4654,13 +4740,18 @@
             ["documents.submit", 0, "documents.approve", 0],
             ["quality.triage-complaint", 0, "quality.create-ncr", 0],
             ["quality.create-ncr", 0, "quality.approve-ncr-disposition", 0],
-            ["quality.approve-ncr-disposition", 0, "quality.create-capa", 0]
+            ["quality.approve-ncr-disposition", 0, "quality.create-capa", 0],
+            ["quality.complete-capa-action", 0, "quality.verify-capa", 0],
+            ["quality.verify-capa", 0, "quality.close-capa", 0],
+            ["quality.create-complaint", 0, "quality.close-complaint-chain", 1],
+            ["quality.publish-complaint-sla", 0, "quality.create-complaint", 0]
           ]
         }
       ],
       "roles": [
         "KT_AR_ACCOUNTANT",
         "KT_CAPA_OWNER",
+        "KT_CAPA_VERIFIER",
         "KT_CASHIER",
         "KT_COLLECTION_SPECIALIST",
         "KT_COMMISSION_ACCOUNTANT",

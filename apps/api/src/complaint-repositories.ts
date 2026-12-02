@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { canonicalize, DomainError, type Actor, type ScopeAnchor } from '@kingturf/domain';
 import type { Database, SqlClient } from '@kingturf/database';
-import { recordScopeSql, type RecordScopeOptions } from './scope-sql.ts';
+import { employeeScopedPredicate, recordScopeSql, type RecordScopeOptions } from './scope-sql.ts';
+import { PostgresCapaWorkReadRepository } from './complaint-capa-read-repository.ts';
 import { writeComplaintEvidence as evidence } from './audit-outbox.ts';
 import type { BatchCommandResult, DataScope, JsonObject, Page } from '@kingturf/types';
 
@@ -45,7 +46,6 @@ const json = (value: unknown) => value as JsonObject;
 // A1-P1-1（A-F2）：TEAM 锚点补齐 depth<=1——relationshipOnly 兼容形态退役，complaint
 // 与其他域对齐缺省 organizationJoin 形态（锚点组织校验+深度限制），TD-SEC-006 关闭。
 const COMPLAINT_SCOPE: RecordScopeOptions = {};
-
 const assertReplay = (storedHash: string, payload: unknown) => {
   if (storedHash !== digest(payload))
     throw new DomainError('conflict', 'Idempotency key was already used with different input');
@@ -56,16 +56,35 @@ const commandLock = (tx: SqlClient, context: Context, namespace: string, key: st
   ]);
 
 export class PostgresComplaintRepository {
-  public constructor(private readonly db: Db) {}
+  private readonly capaWork: PostgresCapaWorkReadRepository;
+
+  public constructor(private readonly db: Db) {
+    this.capaWork = new PostgresCapaWorkReadRepository(db);
+  }
+
+  public listCapaWork(
+    input: { query?: string; cursor?: string; limit: number; ncrId?: string },
+    readContext: Context,
+    createContext?: Context,
+  ) {
+    return this.capaWork.listCapaWork(input, readContext, createContext);
+  }
+
+  public getCapaWork(ncrId: string, readContext: Context, createContext?: Context) {
+    return this.capaWork.getCapaWork(ncrId, readContext, createContext);
+  }
 
   /** Minimal selectable delivered shipment sources for complaint intake, gated by complaint scope. */
-  public async listSourceOptions(context: Context): Promise<readonly JsonObject[]> {
+  public async listSourceOptions(
+    context: Context,
+    includeInspection = true,
+  ): Promise<readonly JsonObject[]> {
     const secured = recordScopeSql(
       context.scopes,
       context.anchors,
       context.actor,
       'cu',
-      2,
+      3,
       COMPLAINT_SCOPE,
     );
     return (
@@ -75,8 +94,11 @@ export class PostgresComplaintRepository {
            'salesOrderId',so.id,'salesOrderNumber',so.order_number,
            'customerId',cu.id,'customerName',cu.name,
            'inventoryLotId',lot.id,'lotNumber',lot.lot_number,
-           'rollNumber',r.roll_number,'deliveredAt',ss.occurred_at
-         ) AS item
+           'rollNumber',r.roll_number,'deliveredAt',ss.occurred_at,
+           'historicalWithoutRoll',sr.production_roll_id IS NULL
+         ) || CASE WHEN inspection.id IS NULL THEN '{}'::jsonb ELSE
+           jsonb_build_object('qualityInspectionId',inspection.id,'qualityInspectionNumber',inspection.inspection_number)
+         END AS item
          FROM shipments sh
          JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id
          JOIN shipment_release_requests sr ON sr.tenant_id=sh.tenant_id AND sr.id=sh.release_request_id
@@ -84,14 +106,26 @@ export class PostgresComplaintRepository {
          JOIN sales_orders so ON so.tenant_id=sr.tenant_id AND so.id=sr.sales_order_id
          JOIN customers cu ON cu.tenant_id=so.tenant_id AND cu.id=so.customer_id
          JOIN inventory_lots lot ON lot.tenant_id=sr.tenant_id AND lot.id=sr.finished_lot_id
-         JOIN production_rolls r ON r.tenant_id=sr.tenant_id AND r.production_order_id=sr.production_order_id AND r.lot_id=sr.finished_lot_id
-         JOIN production_roll_line_allocations ra ON ra.tenant_id=r.tenant_id AND ra.production_roll_id=r.id
+         LEFT JOIN production_rolls r ON r.tenant_id=sr.tenant_id AND r.id=sr.production_roll_id
+           AND r.production_order_id=sr.production_order_id AND r.lot_id=sr.finished_lot_id
+         LEFT JOIN production_roll_line_allocations ra ON ra.tenant_id=r.tenant_id AND ra.production_roll_id=r.id
            AND ra.sales_order_line_id=sr.sales_order_line_id
+         LEFT JOIN LATERAL (
+           SELECT qi.id,qi.inspection_number
+           FROM inventory_lot_quality_events qe
+           JOIN quality_inspections qi ON qi.tenant_id=qe.tenant_id AND qi.id=qe.inspection_id
+           AND qi.lot_id=sr.finished_lot_id AND qi.source_type='PRODUCTION_ROLL' AND qi.source_id=r.id
+           WHERE qe.tenant_id=sh.tenant_id AND qe.lot_id=sr.finished_lot_id AND qe.state='RELEASED'
+           AND qe.created_at <= (SELECT min(se.created_at) FROM shipment_events se
+           WHERE se.tenant_id=sh.tenant_id AND se.shipment_id=sh.id AND se.state='DISPATCHED')
+           ORDER BY qe.sequence DESC LIMIT 1
+         ) inspection ON $2::boolean
          WHERE sh.tenant_id=$1 AND ss.state='DELIVERED' AND srs.state='RELEASED'
            AND ss.evidence ? 'proofReference' AND ss.evidence ? 'receiverName' AND ss.evidence ? 'receivedAt'
+           AND (sr.production_roll_id IS NULL OR ra.production_roll_id IS NOT NULL)
            AND ${secured.sql}
          ORDER BY ss.occurred_at DESC,sh.id LIMIT 100`,
-        [context.actor.companyId, ...secured.values],
+        [context.actor.companyId, includeInspection, ...secured.values],
       )
     ).rows.map((row) => row.item);
   }
@@ -113,6 +147,36 @@ export class PostgresComplaintRepository {
           WHERE cu.tenant_id=$1 AND cu.deleted_at IS NULL AND cu.status IN ('PROSPECT','ACTIVE') AND ${secured.sql}
           ORDER BY cu.name,cu.customer_number,cu.id LIMIT 1000`,
         [context.actor.companyId, ...secured.values],
+      )
+    ).rows.map((row) => row.item);
+  }
+
+  /** Minimal same-tenant assignees visible to the caller and authorized to manage NCRs. */
+  public async listAssignmentOptions(context: Context): Promise<readonly JsonObject[]> {
+    const scoped = employeeScopedPredicate(
+      context.scopes,
+      context.actor.employeeId,
+      context.actor.companyId,
+      context.anchors,
+      2,
+    );
+    return (
+      await this.db.query<{ item: JsonObject }>(
+        `SELECT jsonb_build_object('id',e.id,'name',e.display_name,'employeeNumber',e.employee_number) item
+           FROM employees e
+           JOIN organization_memberships membership
+             ON membership.organization_id=e.company_id AND membership.employee_id=e.id AND membership.active
+          WHERE e.company_id=$1 AND e.active AND e.deleted_at IS NULL AND ${scoped.predicate}
+            AND EXISTS (
+              SELECT 1
+                FROM employee_role_assignments era
+                JOIN roles r ON r.id=era.role_id AND r.organization_id=e.company_id AND r.deleted_at IS NULL
+                JOIN role_permission_grants g ON g.role_id=r.id
+                JOIN permissions p ON p.id=g.permission_id AND p.capability='ncr:manage'
+               WHERE era.employee_id=e.id
+            )
+          ORDER BY e.display_name,e.employee_number,e.id LIMIT 1000`,
+        [context.actor.companyId, ...scoped.values],
       )
     ).rows.map((row) => row.item);
   }
@@ -365,7 +429,11 @@ export class PostgresComplaintRepository {
       if (!input.shipmentId && hasOptionalSource)
         throw new DomainError('invalid_request', 'Source details require a linked shipment');
       let linkedSource:
-        | Readonly<{ salesOrderId: string; inventoryLotId: string; productionRollId: string }>
+        | Readonly<{
+            salesOrderId: string;
+            inventoryLotId: string;
+            productionRollId: string | null;
+          }>
         | undefined;
       if (input.shipmentId) {
         const source = (
@@ -373,21 +441,34 @@ export class PostgresComplaintRepository {
             sales_order_id: string;
             customer_id: string;
             inventory_lot_id: string;
-            production_roll_id: string;
+            production_roll_id: string | null;
+            quality_inspection_id: string | null;
           }>(
-            `SELECT sr.sales_order_id,so.customer_id,sr.finished_lot_id AS inventory_lot_id,sr.production_roll_id
+            `SELECT sr.sales_order_id,so.customer_id,sr.finished_lot_id AS inventory_lot_id,
+                    sr.production_roll_id,inspection.id AS quality_inspection_id
                FROM shipments sh
                JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id
                JOIN shipment_release_requests sr ON sr.tenant_id=sh.tenant_id AND sr.id=sh.release_request_id
                JOIN shipment_release_effective_states srs ON srs.tenant_id=sr.tenant_id AND srs.release_request_id=sr.id
                JOIN sales_orders so ON so.tenant_id=sr.tenant_id AND so.id=sr.sales_order_id
                JOIN customers cu ON cu.tenant_id=so.tenant_id AND cu.id=so.customer_id
-               JOIN production_rolls r ON r.tenant_id=sr.tenant_id AND r.id=sr.production_roll_id
+               LEFT JOIN production_rolls r ON r.tenant_id=sr.tenant_id AND r.id=sr.production_roll_id
                  AND r.production_order_id=sr.production_order_id AND r.lot_id=sr.finished_lot_id
-               JOIN production_roll_line_allocations ra ON ra.tenant_id=r.tenant_id AND ra.production_roll_id=r.id
+               LEFT JOIN production_roll_line_allocations ra ON ra.tenant_id=r.tenant_id AND ra.production_roll_id=r.id
                  AND ra.sales_order_line_id=sr.sales_order_line_id
+               LEFT JOIN LATERAL (
+                 SELECT qi.id,qi.inspection_number
+                 FROM inventory_lot_quality_events qe
+                 JOIN quality_inspections qi ON qi.tenant_id=qe.tenant_id AND qi.id=qe.inspection_id
+                 AND qi.lot_id=sr.finished_lot_id AND qi.source_type='PRODUCTION_ROLL' AND qi.source_id=r.id
+                 WHERE qe.tenant_id=sh.tenant_id AND qe.lot_id=sr.finished_lot_id AND qe.state='RELEASED'
+                 AND qe.created_at <= (SELECT min(se.created_at) FROM shipment_events se
+                 WHERE se.tenant_id=sh.tenant_id AND se.shipment_id=sh.id AND se.state='DISPATCHED')
+                 ORDER BY qe.sequence DESC LIMIT 1
+               ) inspection ON true
               WHERE sh.tenant_id=$1 AND sh.id=$2 AND ss.state='DELIVERED' AND srs.state='RELEASED'
                 AND ss.evidence ? 'proofReference' AND ss.evidence ? 'receiverName' AND ss.evidence ? 'receivedAt'
+                AND (sr.production_roll_id IS NULL OR ra.production_roll_id IS NOT NULL)
                 AND cu.id=$3 AND ${secured.sql}
               FOR UPDATE OF sh`,
             [context.actor.companyId, input.shipmentId, input.customerId, ...secured.values],
@@ -402,14 +483,8 @@ export class PostgresComplaintRepository {
             'conflict',
             'Complaint source does not match the delivered shipment',
           );
-        if (input.qualityInspectionId) {
-          const inspection = await tx.query<{ id: string }>(
-            `SELECT id FROM quality_inspections WHERE tenant_id=$1 AND id=$2 AND lot_id=$3`,
-            [context.actor.companyId, input.qualityInspectionId, source.inventory_lot_id],
-          );
-          if (inspection.rows.length !== 1)
-            throw new DomainError('not_found', 'Complaint quality source not found');
-        }
+        if (input.qualityInspectionId && input.qualityInspectionId !== source.quality_inspection_id)
+          throw new DomainError('not_found', 'Complaint quality source not found');
         linkedSource = {
           salesOrderId: source.sales_order_id,
           inventoryLotId: source.inventory_lot_id,

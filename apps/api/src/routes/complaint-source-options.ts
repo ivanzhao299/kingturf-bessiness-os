@@ -41,13 +41,21 @@ export function complaintSourceOptionRoutes(context: Context): readonly RouteDef
       handler: async (_request, _match, input) => ({
         statusCode: 200,
         body: {
-          items: await context.repository.listSourceOptions({
-            actor: context.authorization.actor,
-            scopes: input.grant.scopes,
-            anchors: input.grant.anchors,
-          }),
+          items: await context.repository.listSourceOptions(
+            {
+              actor: context.authorization.actor,
+              scopes: input.grant.scopes,
+              anchors: input.grant.anchors,
+            },
+            inspectionFieldAllowed(input.grant),
+          ),
         },
       }),
     }),
   ];
+}
+
+function inspectionFieldAllowed(grant: AuthorizedQuery): boolean {
+  const fields = grant.context.permissions.get('complaint:create')?.fields;
+  return fields === null || fields?.includes('qualityInspectionId') === true;
 }

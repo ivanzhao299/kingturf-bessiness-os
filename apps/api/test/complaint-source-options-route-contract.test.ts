@@ -23,6 +23,10 @@ const source = {
   rollNumber: 'ROLL-1',
   deliveredAt: '2026-12-02T10:00:00Z',
 };
+const inspection = {
+  qualityInspectionId: '88888888-8888-4888-8888-888888888888',
+  qualityInspectionNumber: 'QI-ROLL-1',
+};
 
 function fixture(permissions: readonly (readonly [PermissionKey, Grant])[]) {
   const authorization: AuthorizationContext = {
@@ -31,7 +35,9 @@ function fixture(permissions: readonly (readonly [PermissionKey, Grant])[]) {
     scopeAnchors: new Map(permissions.map(([capability]) => [capability, anchors])),
   };
   const repository = {
-    listSourceOptions: vi.fn().mockResolvedValue([source]),
+    listSourceOptions: vi.fn((_context: unknown, includeInspection: boolean) =>
+      Promise.resolve([includeInspection ? { ...source, ...inspection } : source]),
+    ),
     listCustomerOptions: vi
       .fn()
       .mockResolvedValue([
@@ -58,12 +64,28 @@ describe('complaint source options route', () => {
       headers: { authorization: 'Bearer fixture' },
     });
     expect(response.statusCode).toBe(200);
-    expect(response.body).toEqual({ items: [source] });
-    expect(repository.listSourceOptions).toHaveBeenCalledExactlyOnceWith({
-      actor: contextActor,
-      scopes: ['TEAM'],
-      anchors,
+    expect(response.body).toEqual({ items: [{ ...source, ...inspection }] });
+    expect(repository.listSourceOptions).toHaveBeenCalledExactlyOnceWith(
+      { actor: contextActor, scopes: ['TEAM'], anchors },
+      true,
+    );
+  });
+
+  it('omits the inspection reference from scoped registrars without that field grant', async () => {
+    const { app, repository } = fixture([
+      ['complaint:create', { ...grant, fields: ['customerId', 'shipmentId'] }],
+    ]);
+    const response = await app.dispatch({
+      method: 'GET',
+      pathname: '/api/v1/complaint-source-options',
+      headers: { authorization: 'Bearer fixture' },
     });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toEqual({ items: [source] });
+    expect(repository.listSourceOptions).toHaveBeenCalledExactlyOnceWith(
+      { actor: contextActor, scopes: ['TEAM'], anchors },
+      false,
+    );
   });
 
   it('does not expose sources to a complaint reader without create authority', async () => {

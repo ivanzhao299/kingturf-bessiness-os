@@ -197,6 +197,8 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
     /^\/api\/v1\/quality-inspections(?:\/[0-9a-f-]+\/(?:sample|complete|cancel|results|release|reject))?$/u,
   ],
   ['GET', /^\/api\/v1\/(?:complaints(?:\/[0-9a-f-]+)?|complaint-sla-policies)$/u],
+  ['GET', /^\/api\/v1\/capa-work(?:\/[0-9a-f-]+)?$/u],
+  ['GET', /^\/api\/v1\/complaint-assignment-options$/u],
   [
     'POST',
     /^\/api\/v1\/(?:complaints(?:\/batch-triage|\/[0-9a-f-]+\/(?:triage|investigate|reject|close|ncrs))?|complaint-sla-policies)$/u,

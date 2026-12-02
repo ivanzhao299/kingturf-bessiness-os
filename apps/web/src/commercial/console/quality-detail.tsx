@@ -10,7 +10,7 @@ import {
 } from './fin-kit';
 import { OpsTimeline } from './ops-ledger';
 
-export type QualityView = 'plans' | 'inspections' | 'complaints' | 'lots';
+export type QualityView = 'plans' | 'inspections' | 'complaints' | 'lots' | 'capa';
 type DetailProps = Readonly<{ row: FinRow; label: (value: string) => string }>;
 
 const evidence = (value: unknown): string => {

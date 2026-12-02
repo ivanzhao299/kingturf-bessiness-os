@@ -165,8 +165,11 @@ it('TD-OPS-007: the complaint description states the 10-character minimum; 9 are
         shipmentId: 'shipment-1',
         shipmentNumber: 'SHIP-1',
         salesOrderNumber: 'SO-1',
+        customerId: 'customer-1',
         customerName: '客户甲',
         lotNumber: 'LOT-1',
+        qualityInspectionId: 'inspection-1',
+        qualityInspectionNumber: 'QI-1',
       },
     ],
   );
@@ -180,7 +183,7 @@ it('TD-OPS-007: the complaint description states the 10-character minimum; 9 are
       { value: '', label: '不关联出库单' },
       {
         value: 'shipment-1',
-        label: 'SHIP-1 · SO-1 · 客户甲 · LOT-1',
+        label: 'SHIP-1 · SO-1 · 客户甲 · LOT-1 · 放行检验 QI-1',
       },
     ],
   });
@@ -209,7 +212,10 @@ it('TD-OPS-007: the complaint description states the 10-character minimum; 9 are
   const ten = await attempt(form, { ...values, description: ' 客户反映新草坪有起球 ' });
   expect(ten.alert).toBe('');
   if (!ten.submitted) throw new Error('submit did not reach onSubmit');
+  expect(() => form.payload({ ...ten.submitted, customerId: 'other-customer' })).toThrow(
+    '所选出库单与投诉客户不一致',
+  );
   expect(JSON.stringify(form.payload(trimOpsValues(ten.submitted)))).toBe(
-    '["/api/v1/complaints",{"complaintNumber":"CMP-1","customerId":"customer-1","shipmentId":"shipment-1","slaPolicyVersionId":"policy-1","channel":"EMAIL","defectCategory":"OTHER","severity":"MAJOR","occurredAt":"2026-11-26T12:00:00.000Z","reportedAt":"2026-11-26T12:00:00.000Z","description":"客户反映新草坪有起球","customerRequest":"请更换","initialSnapshot":{"customerReference":"E-1"},"idempotencyKey":"CMP-FIXED-COMMAND-KEY"}]',
+    '["/api/v1/complaints",{"complaintNumber":"CMP-1","customerId":"customer-1","shipmentId":"shipment-1","qualityInspectionId":"inspection-1","slaPolicyVersionId":"policy-1","channel":"EMAIL","defectCategory":"OTHER","severity":"MAJOR","occurredAt":"2026-11-26T12:00:00.000Z","reportedAt":"2026-11-26T12:00:00.000Z","description":"客户反映新草坪有起球","customerRequest":"请更换","initialSnapshot":{"customerReference":"E-1"},"idempotencyKey":"CMP-FIXED-COMMAND-KEY"}]',
   );
 });

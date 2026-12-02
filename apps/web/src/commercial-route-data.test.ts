@@ -154,8 +154,10 @@ const matrix: readonly (readonly [AppRoute, readonly string[]])[] = [
       'lot-traceability',
       'complaints',
       'complaint-sla-policies',
+      'capa-work',
       'complaint-source-options',
       'complaint-customer-options',
+      'complaint-assignment-options',
     ],
   ],
   ['shipments', ['shipment-releases', 'sales-orders', 'production-orders', 'lot-traceability']],
@@ -172,7 +174,7 @@ it.each(matrix)(
 it('keeps overview full-domain dependencies and never promotes missing read permissions', () => {
   const { controller } = setup(allPermissions);
   const overview = commercialRoutePlan(controller, 'overview').paths;
-  expect(overview).toHaveLength(50);
+  expect(overview).toHaveLength(52);
   expect(overview).toEqual(
     expect.arrayContaining([
       path('sales-order-release-options'),

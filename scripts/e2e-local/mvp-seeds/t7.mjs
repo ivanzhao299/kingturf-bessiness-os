@@ -41,6 +41,7 @@ export async function seedMvpJourneyFixture(
   const qualityInvestigatorEmployeeId = roleEmployee(accounts, 'KT_QUALITY_INVESTIGATOR');
   const qualityManagerEmployeeId = roleEmployee(accounts, 'KT_QUALITY_MANAGER');
   const capaOwnerEmployeeId = roleEmployee(accounts, 'KT_CAPA_OWNER');
+  const capaVerifierEmployeeId = roleEmployee(accounts, 'KT_CAPA_VERIFIER');
   const revokeeEmployeeId = roleEmployee(accounts, 'KT_SYSTEM_AUDITOR');
   const unaffectedEmployeeId = roleEmployee(accounts, 'KT_EXECUTIVE_VIEWER');
   assert.match(orderOperatorId ?? '', UUID, 'T7 requires the order operator fixture');
@@ -61,6 +62,8 @@ export async function seedMvpJourneyFixture(
   );
   assert.match(qualityManagerEmployeeId ?? '', UUID, 'T7 requires the quality manager fixture');
   assert.match(capaOwnerEmployeeId ?? '', UUID, 'T7 requires the CAPA owner fixture');
+  assert.match(capaVerifierEmployeeId ?? '', UUID, 'T7 requires the independent CAPA verifier');
+  assert.notEqual(capaOwnerEmployeeId, capaVerifierEmployeeId, 'T7 requires distinct CAPA actors');
   assert.match(revokeeEmployeeId ?? '', UUID, 'T7 requires the auditor fixture');
   assert.match(unaffectedEmployeeId ?? '', UUID, 'T7 requires the unaffected viewer fixture');
 
@@ -100,6 +103,7 @@ export async function seedMvpJourneyFixture(
       qualityInvestigatorEmployeeId,
       qualityManagerEmployeeId,
       capaOwnerEmployeeId,
+      capaVerifierEmployeeId,
     },
   };
 }

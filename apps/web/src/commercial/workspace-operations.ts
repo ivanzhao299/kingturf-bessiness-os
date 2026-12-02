@@ -63,11 +63,13 @@ export function appendWorkspaceOperations(
     (permissions.has('quality-plan:read') ||
       permissions.has('quality:read') ||
       permissions.has('traceability:read') ||
-      permissions.has('complaint:read'))
+      permissions.has('complaint:read') ||
+      permissions.has('capa:read'))
   ) {
     appendQualityConsole({
       workspace,
       status,
+      currentEmployeeId: controller.currentEmployeeId,
       controller,
       permissions,
       ports: operationsViewPorts,

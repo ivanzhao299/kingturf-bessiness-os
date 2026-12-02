@@ -4,11 +4,24 @@ import { opsForm } from './ops-form';
 import { complaintCommandKey } from './complaint-forms';
 import type { FormSectionField } from '@kingturf/ui';
 
-type ComplaintContext = Pick<OperationsViewContext, 'controller' | 'ports' | 'permissions'>;
+type ComplaintContext = Pick<
+  OperationsViewContext,
+  'controller' | 'ports' | 'permissions' | 'currentEmployeeId'
+>;
+
+function capaOwnerOptions(context: ComplaintContext) {
+  const options = context.controller.employees.map((employee) => ({
+    value: employee.id,
+    label: employee.displayName ?? employee.employeeNumber ?? '未命名员工',
+  }));
+  const currentEmployeeId = context.currentEmployeeId;
+  if (currentEmployeeId && !options.some((option) => option.value === currentEmployeeId))
+    options.unshift({ value: currentEmployeeId, label: '我（当前登录员工）' });
+  return options;
+}
 
 export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: string) {
   const {
-    controller,
     ports: { recordText, requestId },
   } = context;
   return opsForm(
@@ -21,10 +34,7 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
         label: '整改责任人',
         type: 'select',
         required: true,
-        options: controller.employees.map((employee) => ({
-          value: employee.id,
-          label: employee.displayName ?? employee.employeeNumber ?? '未命名员工',
-        })),
+        options: capaOwnerOptions(context),
       },
       {
         name: 'targetAt',
@@ -54,7 +64,6 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
 
 export function capaAction(context: ComplaintContext, capaId: string, capaVersion: number) {
   const {
-    controller,
     ports: { requestId },
   } = context;
   return opsForm(
@@ -77,10 +86,7 @@ export function capaAction(context: ComplaintContext, capaId: string, capaVersio
         label: '责任人',
         type: 'select',
         required: true,
-        options: controller.employees.map((employee) => ({
-          value: employee.id,
-          label: employee.displayName ?? employee.employeeNumber ?? '未命名员工',
-        })),
+        options: capaOwnerOptions(context),
       },
       { name: 'dueAt', label: '完成期限', type: 'datetime-local', required: true },
     ],

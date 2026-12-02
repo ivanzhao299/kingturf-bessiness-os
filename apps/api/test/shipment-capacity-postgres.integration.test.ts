@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PostgresComplaintRepository } from '../src/complaint-repositories.js';
+import { PostgresQualityRepository } from '../src/quality-repositories.js';
 import { PostgresShipmentRepository } from '../src/shipment-repositories.js';
 import { ownedCommercialGraph } from './fixtures/owned-commercial-graph.js';
 import { createShipmentProductionSource } from './fixtures/shipment-production-source.js';
+
+const idOf = (row: Readonly<Record<string, unknown>>): string => {
+  if (typeof row.id !== 'string') throw new Error('Expected a shipment fixture ID');
+  return row.id;
+};
 
 describe('ten-unit product shipment capacity on real PostgreSQL', () => {
   let fixture: Awaited<ReturnType<typeof ownedCommercialGraph>> | undefined;
@@ -24,7 +31,7 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
     fixture = undefined;
   });
 
-  it('prevents concurrent double allocation and dispatches the posted seven-unit roll', async () => {
+  it('prevents concurrent double allocation and traces the winning delivery to its actual inspection', async () => {
     const { db, context, graph, reviewerEmployee } = requiredFixture();
     expect(graph.orderLineId).toMatch(/^[0-9a-f-]{36}$/iu);
     expect(graph.itemVersionId).toMatch(/^[0-9a-f-]{36}$/iu);
@@ -261,10 +268,31 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
         rejected_outbox: 0,
       },
     ]);
+    await expectDeliveredComplaintSource(winner.value.id, sevenUnitRoll.id, sevenUnitRoll.lotId);
+  }, 60_000);
+
+  async function expectDeliveredComplaintSource(shipmentId: string, rollId: string, lotId: string) {
+    const { db, context, graph, otherContext } = requiredFixture();
+    const warehouse = new PostgresShipmentRepository(db);
+    const complaints = new PostgresComplaintRepository(db);
+    const quality = new PostgresQualityRepository(db);
+    const tenant = context.actor.companyId;
+    const inspection = (
+      await db.query<{ id: string; inspection_number: string }>(
+        `SELECT q.id,q.inspection_number
+         FROM quality_inspections q JOIN inventory_lot_quality_events e
+           ON e.tenant_id=q.tenant_id AND e.inspection_id=q.id AND e.state='RELEASED'
+         WHERE q.tenant_id=$1 AND q.source_id=$2 AND q.lot_id=$3`,
+        [tenant, rollId, lotId],
+      )
+    ).rows[0];
+    if (!inspection) throw new Error('Expected the shipment roll’s real release inspection');
+    expect(await complaints.listSourceOptions(context)).toEqual([]);
+    const now = new Date().toISOString();
     const dispatchedAt = new Date().toISOString();
     const dispatchCorrelation = randomUUID();
     const dispatch = await warehouse.dispatchConfirmedShipment(
-      winner.value.id,
+      shipmentId,
       {
         dispatchedAt,
         location: 'Synthetic warehouse',
@@ -274,7 +302,7 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
       context,
       dispatchCorrelation,
     );
-    expect(dispatch).toMatchObject({ shipmentId: winner.value.id, state: 'DISPATCHED' });
+    expect(dispatch).toMatchObject({ shipmentId: shipmentId, state: 'DISPATCHED' });
     expect(
       await db.query(
         `SELECT s.state,
@@ -285,12 +313,163 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
                 (SELECT count(*)::int FROM domain_event_outbox WHERE tenant_id=$1 AND aggregate_id=$2
                    AND event_type='shipment.dispatched' AND correlation_id=$3) AS outbox
              FROM shipment_effective_states s WHERE s.tenant_id=$1 AND s.shipment_id=$2`,
-        [context.actor.companyId, winner.value.id, dispatchCorrelation],
+        [context.actor.companyId, shipmentId, dispatchCorrelation],
       ),
     ).toMatchObject({
       rows: [{ state: 'DISPATCHED', dispatched_events: 1, audits: 1, outbox: 1 }],
     });
-  }, 60_000);
+    await warehouse.track(
+      shipmentId,
+      'DELIVERED',
+      {
+        occurredAt: new Date(Date.now() + 1000).toISOString(),
+        location: 'destination',
+        evidence: { receiverName: 'Synthetic receiver', receivedAt: now, proofReference: 'POD-01' },
+        idempotencyKey: randomUUID(),
+      },
+      context,
+      randomUUID(),
+    );
+    const [source] = await complaints.listSourceOptions(context);
+    expect(source).toMatchObject({
+      shipmentId,
+      inventoryLotId: lotId,
+      salesOrderId: graph.orderId,
+      qualityInspectionId: inspection.id,
+      qualityInspectionNumber: inspection.inspection_number,
+    });
+    const [restricted] = await complaints.listSourceOptions(context, false);
+    expect(restricted).toMatchObject({ shipmentId });
+    expect(restricted).not.toHaveProperty('qualityInspectionId');
+    expect(await complaints.listSourceOptions(otherContext)).toEqual([]);
+
+    const latePlan = await quality.createPlan(
+      {
+        code: 'QP-POST-DISPATCH',
+        name: 'Synthetic later inspection',
+        itemVersionId: graph.itemVersionId,
+        inspectionStage: 'FINAL',
+        samplingMethod: '100_PERCENT',
+        acceptanceRule: { minimumPassCount: 1 },
+        effectiveAt: '2026-01-01T00:00:00Z',
+        characteristics: [
+          {
+            code: 'IDENTITY',
+            name: 'Identity',
+            dataType: 'BOOLEAN',
+            required: true,
+            instructions: '',
+          },
+        ],
+        publish: true,
+      },
+      context,
+      randomUUID(),
+    );
+    const unrelated = await quality.openInspection(
+      {
+        inspectionNumber: 'QI-UNRELEASED-ON-SAME-ROLL',
+        planVersionId: idOf(latePlan),
+        lotId,
+        sourceType: 'PRODUCTION_ROLL',
+        sourceId: rollId,
+        sampleSize: '1',
+      },
+      context,
+      randomUUID(),
+    );
+    const policy = await complaints.createSlaPolicy(
+      {
+        policyCode: 'SLA-TRACE-DELIVERY',
+        version: 1,
+        severity: 'MAJOR',
+        responseHours: 4,
+        containmentHours: 8,
+        rootCauseHours: 72,
+        closureHours: 240,
+        effectiveAt: '2026-01-01T00:00:00Z',
+      },
+      context,
+      randomUUID(),
+    );
+    const input = {
+      complaintNumber: 'CMP-TRACE-DELIVERY',
+      customerId: graph.customerId,
+      shipmentId,
+      slaPolicyVersionId: idOf(policy),
+      channel: 'CUSTOMER_SERVICE' as const,
+      severity: 'MAJOR' as const,
+      defectCategory: 'OTHER',
+      occurredAt: now,
+      reportedAt: now,
+      description: 'Record the specific inspected roll in the actual delivery.',
+      customerRequest: 'Verify the delivered roll quality.',
+      initialSnapshot: { customerReference: 'POD-01' },
+      idempotencyKey: randomUUID(),
+    };
+    const rejectedCorrelation = randomUUID();
+    await expect(
+      complaints.createComplaint(
+        { ...input, qualityInspectionId: idOf(unrelated) },
+        context,
+        rejectedCorrelation,
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const created = await complaints.createComplaint(
+      { ...input, qualityInspectionId: inspection.id },
+      context,
+      randomUUID(),
+    );
+    expect(await complaints.getById(idOf(created), context)).toMatchObject({
+      shipment_id: shipmentId,
+      inventory_lot_id: lotId,
+      quality_inspection_id: inspection.id,
+    });
+    expect(
+      await db.query(
+        `SELECT (SELECT count(*)::int FROM customer_complaints WHERE tenant_id=$1 AND correlation_id=$2) writes,
+                (SELECT count(*)::int FROM audit_events WHERE organization_id=$1 AND correlation_id=$2) audits,
+                (SELECT count(*)::int FROM domain_event_outbox WHERE tenant_id=$1 AND correlation_id=$2) events`,
+        [tenant, rejectedCorrelation],
+      ),
+    ).toMatchObject({ rows: [{ writes: 0, audits: 0, events: 0 }] });
+
+    // Reproduce the missing source IDs of a pre-0091 shipment in this owned schema.
+    // The originally recorded delivery, order and lot remain intact.
+    await db.transaction(async (tx) => {
+      await tx.query(
+        'ALTER TABLE shipment_release_requests DISABLE TRIGGER shipment_release_request_immutable',
+      );
+      await tx.query(
+        'ALTER TABLE shipment_release_requests DISABLE TRIGGER shipment_request_roll_source_guard',
+      );
+      await tx.query(
+        `UPDATE shipment_release_requests r SET production_roll_id=NULL,sales_order_line_id=NULL
+           FROM shipments sh WHERE r.tenant_id=$1 AND sh.tenant_id=r.tenant_id
+             AND sh.id=$2 AND sh.release_request_id=r.id`,
+        [tenant, shipmentId],
+      );
+      await tx.query(
+        'ALTER TABLE shipment_release_requests ENABLE TRIGGER shipment_request_roll_source_guard',
+      );
+      await tx.query(
+        'ALTER TABLE shipment_release_requests ENABLE TRIGGER shipment_release_request_immutable',
+      );
+    });
+    const [legacy] = await complaints.listSourceOptions(context);
+    expect(legacy).toMatchObject({ shipmentId, historicalWithoutRoll: true, rollNumber: null });
+    expect(legacy).not.toHaveProperty('qualityInspectionId');
+    const historical = await complaints.createComplaint(
+      { ...input, complaintNumber: 'CMP-HISTORICAL-DELIVERY', idempotencyKey: randomUUID() },
+      context,
+      randomUUID(),
+    );
+    expect(await complaints.getById(idOf(historical), context)).toMatchObject({
+      shipment_id: shipmentId,
+      inventory_lot_id: lotId,
+      quality_inspection_id: null,
+    });
+  }
 
   function requiredFixture() {
     if (!fixture) throw new Error('Shipment capacity commercial fixture missing');
