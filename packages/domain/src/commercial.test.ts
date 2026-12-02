@@ -18,6 +18,8 @@ describe('commercial domain', () => {
     expect(addDecimal('0.1', '0.2')).toBe('0.3');
     expect(multiplyDecimal('12.5', '3')).toBe('37.5');
     expect(multiplyDecimal('1.000001', '2.000001')).toBe('2.000003');
+    expect(multiplyDecimal('0.333333', '0.333333')).toBe('0.11111');
+    expect(multiplyDecimal('-0.333333', '0.333333')).toBe('-0.11111');
     expect(calculateBasisPoints('0.000001', '0.000003')).toBe(3333);
     expect(calculateBasisPoints('-1', '3')).toBe(-3333);
     expect(() => calculateBasisPoints('1', '0')).toThrow(/positive/u);

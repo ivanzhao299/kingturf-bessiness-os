@@ -1,11 +1,12 @@
 import { el } from '../dom';
 import { openForm } from '../shared/forms';
 import { registerRelatedRecord } from './related-record';
+import { normalizePricingDecimal, multiplyPricingDecimals } from './decimal';
 import type { FulfillmentViewContext } from './fulfillment-view-ports';
 
 export function appendSalesOrdersView(context: FulfillmentViewContext): void {
   const { workspace, status, controller, permissions } = context;
-  const { recordText, textValue, decimalValue, displayMoney } = context.ports;
+  const { recordText, textValue, displayMoney } = context.ports;
   const panel = el('section', 'qtc-workbench order-workbench');
   const heading = el('div', 'pipeline-heading');
   const copy = el('div');
@@ -111,9 +112,9 @@ export function appendSalesOrdersView(context: FulfillmentViewContext): void {
           );
           if (!quote || !contract || typeof opportunity?.customerId !== 'string')
             throw new Error('订单依据未形成完整客户链');
-          const quantity = Number(values.quantity ?? '0');
-          const unitPrice = Number(values.unitPrice ?? '0');
-          const total = decimalValue(quantity * unitPrice);
+          const quantity = normalizePricingDecimal(values.quantity ?? '0');
+          const unitPrice = normalizePricingDecimal(values.unitPrice ?? '0');
+          const total = multiplyPricingDecimals(quantity, unitPrice);
           await controller.submit('/api/v1/sales-orders', {
             customerId: opportunity.customerId,
             opportunityId: textValue(quote.opportunityId, ''),
@@ -128,8 +129,8 @@ export function appendSalesOrdersView(context: FulfillmentViewContext): void {
             lines: [
               {
                 description: values.description ?? '',
-                quantity: decimalValue(quantity),
-                unitPrice: decimalValue(unitPrice),
+                quantity,
+                unitPrice,
                 total,
               },
             ],

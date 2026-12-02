@@ -392,9 +392,10 @@ export class PostgresMrpReadRepository {
     return (
       await this.db.query<{ item: JsonObject }>(
         `SELECT jsonb_build_object('itemVersionId',pol.item_version_id,'sku',i.sku,'itemName',i.name,'purchaseOrderId',p.id,'poNumber',p.po_number,'lineNumber',pol.line_number,'orderedQuantity',pol.quantity,
-          'receivedQuantity',coalesce(rc.received,0),'openQuantity',pol.quantity-coalesce(rc.received,0),'requiredAt',pol.required_at,'poStatus',p.status) item
+          'receivedQuantity',coalesce(rc.received,0),'shortClosedQuantity',coalesce(sc.closed,0),'openQuantity',pol.quantity-coalesce(rc.received,0)-coalesce(sc.closed,0),'requiredAt',pol.required_at,'poStatus',p.status) item
         FROM purchase_order_lines pol JOIN purchase_orders p ON p.id=pol.purchase_order_id AND p.tenant_id=pol.tenant_id
         LEFT JOIN LATERAL(SELECT sum(grl.quantity) received FROM goods_receipt_lines grl WHERE grl.purchase_order_line_id=pol.id AND grl.tenant_id=pol.tenant_id)rc ON true
+        LEFT JOIN LATERAL(SELECT sum(c.closed_quantity) closed FROM purchase_order_line_short_closures c WHERE c.purchase_order_line_id=pol.id AND c.tenant_id=pol.tenant_id)sc ON true
         JOIN manufacturing_item_versions v ON v.id=pol.item_version_id AND v.tenant_id=pol.tenant_id JOIN manufacturing_items i ON i.id=v.item_id AND i.tenant_id=v.tenant_id
         WHERE pol.tenant_id=$1 AND p.status IN('ISSUED','PARTIALLY_RECEIVED') AND pol.item_version_id IN(SELECT c.item_version_id FROM mrp_item_calculations c WHERE c.tenant_id=$1 AND c.mrp_run_id=$2)
         ORDER BY i.sku,p.po_number,pol.line_number`,

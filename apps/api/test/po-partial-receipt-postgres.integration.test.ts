@@ -38,7 +38,7 @@ const bodyOf = (response: { body: unknown }): Record<string, unknown> => {
   return response.body as Record<string, unknown>;
 };
 
-type Target = Readonly<{ id: string; lineId: string }>;
+type Target = Readonly<{ id: string; lineId: string; lineIds: readonly string[] }>;
 
 describe('TD-PROC-001 a purchase order can be received in more than two partial deliveries (real guard trigger)', () => {
   let fixture: Awaited<ReturnType<typeof ownedProcurementApp>> | undefined;
@@ -59,7 +59,7 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
     return lineId;
   };
   // 一张数量 10 的采购单（供应商已准入该物料）；issue=false 留作草稿。
-  const newOrder = async (poNumber: string, issue = true): Promise<Target> => {
+  const newOrder = async (poNumber: string, issue = true, lineCount = 1): Promise<Target> => {
     const { repository, context } = state();
     const created = await repository.createPurchaseOrder(
       {
@@ -68,23 +68,33 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
         supplierQuoteId: null,
         currency: 'CNY',
         issue,
-        lines: [
-          {
-            itemVersionId: identifier(material),
-            quantity: '10',
-            unitPrice: '2.5',
-            requiredAt: '2026-02-01',
-          },
-        ],
+        lines: Array.from({ length: lineCount }, () => ({
+          itemVersionId: identifier(material),
+          quantity: '10',
+          unitPrice: '2.5',
+          requiredAt: '2026-02-01',
+        })),
       },
       context,
       randomUUID(),
     );
     const id = identifier(created);
-    return { id, lineId: await lineIdOf(id) };
+    const lineIds = (
+      await state().db.query<{ id: string }>(
+        'SELECT id FROM purchase_order_lines WHERE purchase_order_id=$1 ORDER BY line_number',
+        [id],
+      )
+    ).rows.map((row) => row.id);
+    return { id, lineId: lineIds[0] ?? (await lineIdOf(id)), lineIds };
   };
   // 控制台「登记批次收货」表单的同一条请求：POST /api/v1/goods-receipts。
-  const receive = (target: Target, receiptNumber: string, quantity: string, as = token) =>
+  const receive = (
+    target: Target,
+    receiptNumber: string,
+    quantity: string,
+    as = token,
+    lineId = target.lineId,
+  ) =>
     state().dispatch({
       token: as,
       method: 'POST',
@@ -96,7 +106,7 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
         sourceReference: `DELIVERY-${receiptNumber}`,
         lines: [
           {
-            purchaseOrderLineId: target.lineId,
+            purchaseOrderLineId: lineId,
             lotNumber: `LOT-${receiptNumber}`,
             locationCode: 'RECV',
             quantity,
@@ -253,6 +263,101 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
     });
   });
 
+  it('short-closes only the locked remainder, rejects later receipts on that line, and excludes it from MRP in-transit supply', async () => {
+    const { db, context } = state();
+    const target = await newOrder('PO-SHORT-CLOSE', true, 2);
+    expect(target.lineIds).toHaveLength(2);
+    const [lineId] = target.lineIds;
+    if (!lineId) throw new Error('Missing purchase order line');
+    expect((await receive(target, 'GR-SHORT-PART', '4')).statusCode).toBe(201);
+    const key = 'PO-SHORT-LINE-1';
+    const close = () =>
+      state().dispatch({
+        token,
+        method: 'POST',
+        pathname: `/api/v1/purchase-orders/${target.id}/lines/${lineId}/short-close`,
+        body: { reason: 'Supplier confirmed the remaining quantity is unavailable' },
+        key,
+      });
+    const closed = await close();
+    expect(closed.statusCode).toBe(201);
+    expect(bodyOf(closed)).toMatchObject({
+      closedQuantity: '6.000000',
+      status: 'PARTIALLY_RECEIVED',
+    });
+    expect(bodyOf(await close())).toEqual(bodyOf(closed));
+    const ledgerBefore = await ledger(target.id);
+    const late = await receive(target, 'GR-SHORT-LATE', '1', token, target.lineIds[0]);
+    expect(late.statusCode).toBe(409);
+    expect(await ledger(target.id)).toEqual(ledgerBefore);
+    await expect(
+      db.query(
+        `INSERT INTO purchase_order_line_short_closures(tenant_id,purchase_order_id,purchase_order_line_id,closed_quantity,reason,actor_id,correlation_id,idempotency_key,canonical_hash)
+       VALUES($1,$2,$3,1,'duplicate close',$4,$5,'PO-SHORT-DIRECT',repeat('a',64))`,
+        [
+          context.actor.companyId,
+          target.id,
+          target.lineIds[0],
+          context.actor.employeeId,
+          randomUUID(),
+        ],
+      ),
+    ).rejects.toMatchObject({
+      code: 'P0001',
+      message: 'Short close quantity must equal the remaining open purchase order quantity',
+    });
+    const mrp = new (await import('../src/mrp-repositories.js')).PostgresMrpRepository(db);
+    await mrp.createDemand(
+      {
+        itemVersionId: identifier(material),
+        sourceType: 'TEST_SHORT_CLOSE',
+        sourceId: randomUUID(),
+        requiredAt: '2026-02-01',
+        quantity: '30',
+        priority: 100,
+      },
+      context,
+      randomUUID(),
+    );
+    const run = await mrp.run(
+      { runNumber: 'SHORT-CLOSE-MRP', asOf: '2026-01-01T00:00:00Z', horizonEnd: '2026-03-01' },
+      context,
+      randomUUID(),
+    );
+    const supply = await db.query<{ scheduled_receipts: string }>(
+      'SELECT scheduled_receipts::text FROM mrp_item_calculations WHERE mrp_run_id=$1 AND item_version_id=$2',
+      [identifier(run), identifier(material)],
+    );
+    // Includes the fixture's original open PO (10) plus the target's second still-open line (10);
+    // the short-closed remainder contributes zero (without it, the sum would be 26).
+    expect(supply.rows[0]?.scheduled_receipts).toBe('20.000000');
+  });
+
+  it('serializes a competing receipt and short close so their combined quantity never exceeds ordered', async () => {
+    const target = await newOrder('PO-SHORT-RACE');
+    expect((await receive(target, 'GR-SHORT-RACE-SEED', '4')).statusCode).toBe(201);
+    const closePromise = state().dispatch({
+      token,
+      method: 'POST',
+      pathname: `/api/v1/purchase-orders/${target.id}/lines/${target.lineId}/short-close`,
+      body: { reason: 'Concurrent supplier shortage confirmation' },
+      key: 'PO-SHORT-RACE-CLOSE',
+    });
+    const receiptPromise = receive(target, 'GR-SHORT-RACE-RECEIPT', '5');
+    const [closed, received] = await Promise.all([closePromise, receiptPromise]);
+    expect(closed.statusCode).toBe(201);
+    expect([201, 409]).toContain(received.statusCode);
+    const quantities = (
+      await state().db.query<{ received: string; closed: string }>(
+        `SELECT coalesce((SELECT sum(quantity) FROM goods_receipt_lines WHERE purchase_order_line_id=$1),0)::text received,
+              coalesce((SELECT sum(closed_quantity) FROM purchase_order_line_short_closures WHERE purchase_order_line_id=$1),0)::text closed`,
+        [target.lineId],
+      )
+    ).rows[0];
+    expect(Number(quantities?.received) + Number(quantities?.closed)).toBe(10);
+    expect(await statusOf(target.id)).toBe('RECEIVED');
+  });
+
   it('is really the 0038 rule that stood in the way: re-asserting PARTIALLY_RECEIVED fails under the old function and passes under 0077', async () => {
     const { db } = state();
     await receive(order, 'GR-1', '4');
@@ -332,7 +437,7 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
     }
   });
 
-  it('a partially received order can still move to RECEIVED or CANCELLED (the two targets 0038 already allowed)', async () => {
+  it('a partially received order cannot close before line quantities are settled, but can still be cancelled', async () => {
     const { db } = state();
     const received = await newOrder('PO-TO-RECEIVED');
     const cancelled = await newOrder('PO-TO-CANCELLED');
@@ -343,15 +448,20 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
       expect((await receive(target, receiptNumber, '4')).statusCode).toBe(201);
       expect(await statusOf(target.id)).toBe('PARTIALLY_RECEIVED');
     }
-    expect(
-      (await db.query("UPDATE purchase_orders SET status='RECEIVED' WHERE id=$1", [received.id]))
-        .rowCount,
-    ).toBe(1);
+    await expect(
+      db.query("UPDATE purchase_orders SET status='RECEIVED' WHERE id=$1", [received.id]),
+    ).rejects.toMatchObject({
+      code: 'P0001',
+      message: 'purchase order cannot close while line quantities remain open',
+    });
+    expect(await statusOf(received.id)).toBe('PARTIALLY_RECEIVED');
+    const rest = await receive(received, 'GR-TO-RECEIVED-REST', '6');
+    expect(rest.statusCode).toBe(201);
+    expect(await statusOf(received.id)).toBe('RECEIVED');
     expect(
       (await db.query("UPDATE purchase_orders SET status='CANCELLED' WHERE id=$1", [cancelled.id]))
         .rowCount,
     ).toBe(1);
-    expect(await statusOf(received.id)).toBe('RECEIVED');
     expect(await statusOf(cancelled.id)).toBe('CANCELLED');
   });
 
@@ -548,14 +658,24 @@ describe('TD-PROC-001 a purchase order can be received in more than two partial 
         )
       ).rows,
     ).toEqual([{ range: ['DRAFT', 'ISSUED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CANCELLED'] }]);
-    // 表上仍只有那一个更新守卫触发器。
+    // 0084 adds one independent status guard; replaying 0077 must preserve both.
+    const triggersBefore = (
+      await db.query<{ tgname: string }>(
+        "SELECT tgname FROM pg_trigger WHERE tgrelid='purchase_orders'::regclass AND NOT tgisinternal ORDER BY tgname",
+      )
+    ).rows.map((row) => row.tgname);
+    expect(triggersBefore).toEqual([
+      'purchase_order_update_guard',
+      'zz_purchase_order_received_settlement_guard',
+    ]);
+    // Historical 0077 changes neither triggers nor the new 0084 independent settlement guard.
     expect(
       (
         await db.query<{ tgname: string }>(
           "SELECT tgname FROM pg_trigger WHERE tgrelid='purchase_orders'::regclass AND NOT tgisinternal ORDER BY tgname",
         )
       ).rows.map((row) => row.tgname),
-    ).toEqual(['purchase_order_update_guard']);
+    ).toEqual(triggersBefore);
     expect((await receive(order, 'GR-1', '4')).statusCode).toBe(201);
     expect((await receive(order, 'GR-2', '2')).statusCode).toBe(201);
     expect(await statusOf(order.id)).toBe('PARTIALLY_RECEIVED');

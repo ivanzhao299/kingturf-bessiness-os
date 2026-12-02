@@ -22,6 +22,7 @@ import {
 import {
   assertPurchaseProposal,
   cancelOpenPurchaseOrder,
+  closeShortPurchaseOrderLine,
   issueDraftPurchaseOrder,
   lockActivePurchaseSupplier,
 } from './purchase-order-write-repository.ts';
@@ -545,6 +546,14 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
     });
   }
 
+  public closeShortPurchaseOrderLine(
+    input: Parameters<typeof closeShortPurchaseOrderLine>[1],
+    context: Context,
+    correlationId: string,
+  ) {
+    return closeShortPurchaseOrderLine(this.db, input, context, correlationId);
+  }
+
   public receive(
     input: {
       receiptNumber: string;
@@ -592,7 +601,7 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
       for (const line of input.lines) {
         const poLine = (
           await tx.query<{ item_version_id: string; within_remaining: boolean }>(
-            `SELECT l.item_version_id,($4::numeric<=l.quantity-coalesce((SELECT sum(r.quantity) FROM goods_receipt_lines r WHERE r.purchase_order_line_id=l.id AND r.tenant_id=l.tenant_id),0)) within_remaining
+            `SELECT l.item_version_id,($4::numeric<=l.quantity-coalesce((SELECT sum(r.quantity) FROM goods_receipt_lines r WHERE r.purchase_order_line_id=l.id AND r.tenant_id=l.tenant_id),0)-coalesce((SELECT sum(c.closed_quantity) FROM purchase_order_line_short_closures c WHERE c.purchase_order_line_id=l.id AND c.tenant_id=l.tenant_id),0)) within_remaining
              FROM purchase_order_lines l WHERE l.id=$1 AND l.purchase_order_id=$2 AND l.tenant_id=$3 FOR UPDATE`,
             [
               line.purchaseOrderLineId,
@@ -663,7 +672,8 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
       }
       const open = await tx.query(
         `SELECT 1 FROM purchase_order_lines l WHERE l.purchase_order_id=$1 AND l.tenant_id=$2
-         AND l.quantity>coalesce((SELECT sum(r.quantity) FROM goods_receipt_lines r WHERE r.purchase_order_line_id=l.id AND r.tenant_id=l.tenant_id),0) LIMIT 1`,
+         AND l.quantity>coalesce((SELECT sum(r.quantity) FROM goods_receipt_lines r WHERE r.purchase_order_line_id=l.id AND r.tenant_id=l.tenant_id),0)
+          +coalesce((SELECT sum(c.closed_quantity) FROM purchase_order_line_short_closures c WHERE c.purchase_order_line_id=l.id AND c.tenant_id=l.tenant_id),0) LIMIT 1`,
         [input.purchaseOrderId, context.actor.companyId],
       );
       await tx.query(

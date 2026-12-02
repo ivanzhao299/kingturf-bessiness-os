@@ -134,6 +134,23 @@ afterEach(() => {
 });
 
 describe('purchase-orders fastify bridge track', () => {
+  it('limits repeated short-close requests per authenticated employee before writing', async () => {
+    const scope = scopeFor();
+    const actor = scope.authorization.actor as { employeeId: string };
+    actor.employeeId = 'short-close-frequency-test';
+    const request = requestFor({
+      method: 'POST',
+      pathname: `/api/v1/purchase-orders/${order.id}/lines/${order.id}/short-close`,
+      body: { reason: 'supplier short delivery' },
+    });
+    for (let attempt = 0; attempt < 30; attempt++) {
+      expect((await dispatchFastifyRouteGroup(request, scope))?.statusCode).toBe(400);
+    }
+    expect((await dispatchFastifyRouteGroup(request, scope))?.statusCode).toBe(429);
+    actor.employeeId = 'short-close-other-employee';
+    expect((await dispatchFastifyRouteGroup(request, scope))?.statusCode).toBe(400);
+  });
+
   it('GET 列表默认全量：过滤对象为空且响应与 legacy { items } 逐字节一致（无多余键）', async () => {
     const response = await dispatchFastifyRouteGroup(requestFor(), scopeFor());
     expect(response?.statusCode).toBe(200);

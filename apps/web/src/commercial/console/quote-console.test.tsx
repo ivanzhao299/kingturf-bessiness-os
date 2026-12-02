@@ -222,6 +222,49 @@ describe('U3-COM-3 报价控制台', () => {
     expect(ports.clearPreferredCostDecisionId).toHaveBeenCalledTimes(1);
   });
 
+  it('使用与服务端相同的六位截断计算折扣和行额', async () => {
+    const current = snapshot();
+    const ports = portsFor(['quote:create'], {
+      initialSnapshot: {
+        ...current,
+        costs: current.costs.map((cost) => ({ ...cost, total: '0' })),
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    for (const [name, value] of CREATE_FORM) fillField(host, name, value);
+    fillField(host, 'turfQuantity', '0.333333');
+    fillField(host, 'turfPrice', '0.333333');
+    fillField(host, 'installationQuantity', '0');
+    fillField(host, 'installationPrice', '0');
+    fillField(host, 'serviceQuantity', '0');
+    fillField(host, 'servicePrice', '0');
+    fillField(host, 'discountPercent', '10');
+    await flush();
+    element(
+      element(host.querySelector('.detail-drawer')).querySelector('button[type="submit"]'),
+    ).click();
+    await flush();
+    expect(ports.submit).toHaveBeenLastCalledWith(
+      '/api/v1/quotes',
+      expect.objectContaining({
+        subtotal: '0.11111',
+        discount: '0.011111',
+        total: '0.099999',
+        lines: [
+          expect.objectContaining({
+            quantity: '0.333333',
+            unitPrice: '0.333333',
+            total: '0.11111',
+          }),
+          expect.objectContaining({ total: '0' }),
+          expect.objectContaining({ total: '0' }),
+        ],
+      }),
+    );
+  });
+
   it('政策未通过时错误就地呈现且不创建报价', async () => {
     const ports = portsFor(['quote:create'], {
       submit: vi.fn().mockResolvedValueOnce({

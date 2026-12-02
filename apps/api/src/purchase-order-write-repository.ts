@@ -2,10 +2,19 @@
 // 800 行上限，本批要在采购单的写路径上加东西（TD-PROC-016 签发前校验供应商状态、TD-MFG-013
 // 引用计划建议），所以把采购单的写语句收到这个模块；PostgresProcurementRepository 的对应方法
 // 委托到这里。语句、载荷与证据逐字不变（行为守恒）。
-import { DomainError } from '@kingturf/domain';
+import { createHash } from 'node:crypto';
+import { canonicalize, DomainError } from '@kingturf/domain';
 import type { SqlClient } from '@kingturf/database';
+import type { JsonObject } from '@kingturf/types';
 import { writeFixedVersionOneEvidence as evidence } from './audit-outbox.ts';
+import {
+  lockCommercialCommand,
+  replayCommercialCommandAfterLock,
+  retainCommercialCommand,
+} from './command-results.ts';
 import { company, json, type Context, type Db } from './procurement-read-repositories.ts';
+
+const hash = (value: unknown) => createHash('sha256').update(canonicalize(value)).digest('hex');
 
 // TD-MFG-013：沿用工单建单时写建议引用的机制；新增引用只接受本租户的采购类建议。
 export async function assertPurchaseProposal(
@@ -104,6 +113,126 @@ export async function cancelOpenPurchaseOrder(
       correlationId,
       result,
     );
+    return result;
+  });
+}
+
+// Short-close one PO line's exact unreceived remainder. Receipt and short-close serialize
+// on the purchase order and line; 0084 repeats the invariant in database triggers.
+export function closeShortPurchaseOrderLine(
+  db: Db,
+  input: {
+    purchaseOrderId: string;
+    purchaseOrderLineId: string;
+    reason: string;
+    idempotencyKey: string;
+  },
+  context: Context,
+  correlationId: string,
+) {
+  return db.transaction(async (tx) => {
+    company(context);
+    const tenantId = context.actor.companyId;
+    const identity = {
+      type: 'purchase-order-line.short-close',
+      subjectId: input.purchaseOrderLineId,
+      actorId: context.actor.employeeId,
+      requestHash: hash({
+        purchaseOrderId: input.purchaseOrderId,
+        purchaseOrderLineId: input.purchaseOrderLineId,
+        reason: input.reason,
+      }),
+    };
+    await lockCommercialCommand(tx, tenantId, input.idempotencyKey);
+    const replay = await replayCommercialCommandAfterLock<JsonObject>(
+      tx,
+      tenantId,
+      input.idempotencyKey,
+      identity,
+    );
+    if (replay) return replay;
+    const order = (
+      await tx.query<{ status: string }>(
+        `SELECT status FROM purchase_orders WHERE id=$1 AND tenant_id=$2 AND status IN('ISSUED','PARTIALLY_RECEIVED') FOR UPDATE`,
+        [input.purchaseOrderId, tenantId],
+      )
+    ).rows[0];
+    if (!order)
+      throw new DomainError('conflict', 'Short close requires an open issued purchase order');
+    const line = (
+      await tx.query<{
+        quantity: string;
+        received: string;
+        closed: string;
+        has_open_quantity: boolean;
+      }>(
+        `SELECT l.quantity::text,coalesce(r.quantity,0)::text received,coalesce(c.quantity,0)::text closed, l.quantity>coalesce(r.quantity,0)+coalesce(c.quantity,0) has_open_quantity
+       FROM purchase_order_lines l
+       LEFT JOIN LATERAL(SELECT sum(x.quantity) quantity FROM goods_receipt_lines x WHERE x.tenant_id=l.tenant_id AND x.purchase_order_line_id=l.id) r ON true
+       LEFT JOIN LATERAL(SELECT sum(x.closed_quantity) quantity FROM purchase_order_line_short_closures x WHERE x.tenant_id=l.tenant_id AND x.purchase_order_line_id=l.id) c ON true
+       WHERE l.id=$1 AND l.purchase_order_id=$2 AND l.tenant_id=$3 FOR UPDATE OF l`,
+        [input.purchaseOrderLineId, input.purchaseOrderId, tenantId],
+      )
+    ).rows[0];
+    if (!line) throw new DomainError('not_found', 'Open purchase order line not found');
+    if (!line.has_open_quantity)
+      throw new DomainError('conflict', 'Purchase order line has no remaining quantity to close');
+    const inserted = (
+      await tx.query<{ id: string; closed_quantity: string }>(
+        `INSERT INTO purchase_order_line_short_closures(tenant_id,purchase_order_id,purchase_order_line_id,closed_quantity,reason,actor_id,correlation_id,idempotency_key,canonical_hash)
+       VALUES($1,$2,$3,$4::numeric-$5::numeric-$6::numeric,$7,$8,$9,$10,$11) RETURNING id,closed_quantity::text`,
+        [
+          tenantId,
+          input.purchaseOrderId,
+          input.purchaseOrderLineId,
+          line.quantity,
+          line.received,
+          line.closed,
+          input.reason,
+          context.actor.employeeId,
+          correlationId,
+          input.idempotencyKey,
+          identity.requestHash,
+        ],
+      )
+    ).rows[0];
+    if (!inserted)
+      throw new DomainError('conflict', 'Purchase order line has no remaining quantity to close');
+    const open = await tx.query(
+      `SELECT 1 FROM purchase_order_lines l WHERE l.purchase_order_id=$1 AND l.tenant_id=$2
+       AND l.quantity>coalesce((SELECT sum(r.quantity) FROM goods_receipt_lines r WHERE r.purchase_order_line_id=l.id AND r.tenant_id=l.tenant_id),0)
+        +coalesce((SELECT sum(c.closed_quantity) FROM purchase_order_line_short_closures c WHERE c.purchase_order_line_id=l.id AND c.tenant_id=l.tenant_id),0) LIMIT 1`,
+      [input.purchaseOrderId, tenantId],
+    );
+    const status = open.rowCount
+      ? order.status === 'PARTIALLY_RECEIVED'
+        ? 'PARTIALLY_RECEIVED'
+        : 'ISSUED'
+      : 'RECEIVED';
+    if (status !== order.status)
+      await tx.query('UPDATE purchase_orders SET status=$1 WHERE id=$2 AND tenant_id=$3', [
+        status,
+        input.purchaseOrderId,
+        tenantId,
+      ]);
+    const result = json({
+      id: inserted.id,
+      purchaseOrderId: input.purchaseOrderId,
+      purchaseOrderLineId: input.purchaseOrderLineId,
+      closedQuantity: inserted.closed_quantity,
+      status,
+      reason: input.reason,
+    });
+    await evidence(
+      tx,
+      'purchase-order-line.short-closed',
+      'purchase-order-line',
+      input.purchaseOrderLineId,
+      context,
+      correlationId,
+      result,
+    );
+    await retainCommercialCommand(tx, tenantId, input.idempotencyKey, identity, result);
     return result;
   });
 }
