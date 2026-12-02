@@ -560,6 +560,27 @@
               ]
             },
             {
+              "id": "warehouse.post-credit-7-issue",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.confirm-same-7-roll-concurrency",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "errorCode": "CONFLICT",
+              "requiredAssertionNames": [
+                "losing_confirmation_error_code",
+                "concurrent_confirmation_consumes_one_seven_unit_roll",
+                "losing_confirmation_has_no_downstream_writes",
+                "order_line_source_quantity_is_ten"
+              ]
+            },
+            {
               "id": "shipment.allocate-4-2-4",
               "outcomes": ["rolled-back", "committed", "committed", "committed"],
               "actorRoles": [
@@ -2967,6 +2988,27 @@
               ]
             },
             {
+              "id": "warehouse.post-credit-7-issue",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.confirm-same-7-roll-concurrency",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "errorCode": "CONFLICT",
+              "requiredAssertionNames": [
+                "losing_confirmation_error_code",
+                "concurrent_confirmation_consumes_one_seven_unit_roll",
+                "losing_confirmation_has_no_downstream_writes",
+                "order_line_source_quantity_is_ten"
+              ]
+            },
+            {
               "id": "shipment.allocate-4-2-4",
               "outcomes": ["rolled-back", "committed", "committed", "committed"],
               "actorRoles": [
@@ -3620,6 +3662,27 @@
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.post-credit-7-issue",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.confirm-same-7-roll-concurrency",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "errorCode": "CONFLICT",
+              "requiredAssertionNames": [
+                "losing_confirmation_error_code",
+                "concurrent_confirmation_consumes_one_seven_unit_roll",
+                "losing_confirmation_has_no_downstream_writes",
+                "order_line_source_quantity_is_ten"
               ]
             },
             {
@@ -4390,6 +4453,27 @@
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.post-credit-7-issue",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.confirm-same-7-roll-concurrency",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "errorCode": "CONFLICT",
+              "requiredAssertionNames": [
+                "losing_confirmation_error_code",
+                "concurrent_confirmation_consumes_one_seven_unit_roll",
+                "losing_confirmation_has_no_downstream_writes",
+                "order_line_source_quantity_is_ten"
               ]
             },
             {
