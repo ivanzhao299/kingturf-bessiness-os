@@ -41,6 +41,7 @@ export async function ownedCommercialGraph(
           baseUnitCode: string;
           requiredAt: string;
           quantity: string;
+          shipmentStageCount?: number;
         }>;
       }> = {},
   stopAfterSignature = false,
@@ -199,7 +200,7 @@ export async function ownedCommercialGraph(
       shipmentProduct && finishedGood
         ? {
             fullyFunded: true,
-            shipmentStageCount: 3,
+            shipmentStageCount: shipmentProduct.shipmentStageCount ?? 3,
             orderReleaseFixedAmount: '380000',
             productLine: {
               itemVersionId: identifier(finishedGood),

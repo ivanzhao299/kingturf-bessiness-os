@@ -42,6 +42,7 @@ const shipmentGuardHints = {
   'shipment dispatch sales line gate failed': '订单行或整卷分配已变化，不能发车。',
   'shipment credit decision is not approved or current': '客户信用审批已失效，不能发车。',
   'shipment has overdue receivable': '客户存在逾期应收，不能发车。',
+  'shipment payment gate changed before dispatch': '本票付款条件已变化，请刷新核对后再发车。',
   'warehouse issue gates changed': '出库条件已变化，请刷新并核对放行状态、质量和库存。',
   'shipment quota is already posted': '该发运配额已由另一张出库单过账，请刷新查看。',
   'shipment allocations exceed posted issue quantity':

@@ -25,6 +25,7 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
         baseUnitCode: 'M2',
         requiredAt: '2026-12-15',
         quantity: '10',
+        shipmentStageCount: 2,
       },
     });
   }, 30_000);
@@ -147,7 +148,7 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
     );
     expect(shipmentPlan.rows).toEqual([
       {
-        shipment_stages: 3,
+        shipment_stages: 2,
         minimum_shipment_due: '950000.000000',
         maximum_shipment_due: '950000.000000',
       },
@@ -267,6 +268,35 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
       ).rows,
     ).toEqual([{ warehouse_issue_id: issue.id, quantity_delta: '-7.000000' }]);
 
+    const preliminary = await warehouse.confirmShipment(
+      request.id,
+      {
+        shipmentNumber: 'SHIP-CAP-CANCELLED',
+        warehouseIssueId: issue.id,
+        quantity: '7',
+        carrierName: 'Synthetic carrier',
+        trackingNumber: 'TRACK-CANCELLED',
+        idempotencyKey: 'SHIP-CAP-CANCELLED',
+      },
+      context,
+      randomUUID(),
+    );
+    await warehouse.cancelConfirmedShipment(
+      preliminary.id,
+      { reason: 'Free the undeparted reservation', idempotencyKey: 'SHIP-CAP-CANCEL' },
+      context,
+      randomUUID(),
+    );
+    expect(
+      await db.query(
+        `SELECT s.state, sh.payment_stage_number,
+                (shipment_payment_gate($1,$3,'SHIPMENT')->>'stageNumber')::int AS next_stage
+           FROM shipments sh JOIN shipment_effective_states s ON s.tenant_id=sh.tenant_id AND s.shipment_id=sh.id
+          WHERE sh.tenant_id=$1 AND sh.id=$2`,
+        [context.actor.companyId, preliminary.id, graph.orderId],
+      ),
+    ).toMatchObject({ rows: [{ state: 'CANCELLED', payment_stage_number: 2, next_stage: 2 }] });
+
     const attempts = [
       { correlationId: randomUUID(), key: `SHIP-CAP-CONFIRM-A-${randomUUID()}` },
       { correlationId: randomUUID(), key: `SHIP-CAP-CONFIRM-B-${randomUUID()}` },
@@ -316,11 +346,16 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
       rejected_audits: number;
       rejected_outbox: number;
     }>(
-      `SELECT
-         (SELECT count(*)::int FROM shipments WHERE tenant_id=$1 AND warehouse_issue_id=$2) AS shipment_count,
-         (SELECT coalesce(sum(dispatched_quantity),0)::text FROM shipments WHERE tenant_id=$1 AND warehouse_issue_id=$2) AS allocated_quantity,
-         (SELECT count(*)::int FROM shipment_events e JOIN shipments s ON s.tenant_id=e.tenant_id AND s.id=e.shipment_id
-           WHERE e.tenant_id=$1 AND s.warehouse_issue_id=$2 AND e.state='CONFIRMED') AS confirmed_events,
+      `WITH active_shipments AS (
+         SELECT sh.* FROM shipments sh
+           JOIN shipment_effective_states state ON state.tenant_id=sh.tenant_id AND state.shipment_id=sh.id
+          WHERE sh.tenant_id=$1 AND sh.warehouse_issue_id=$2 AND state.state<>'CANCELLED'
+       )
+       SELECT
+         (SELECT count(*)::int FROM active_shipments) AS shipment_count,
+         (SELECT coalesce(sum(dispatched_quantity),0)::text FROM active_shipments) AS allocated_quantity,
+         (SELECT count(*)::int FROM shipment_events e JOIN active_shipments s ON s.tenant_id=e.tenant_id AND s.id=e.shipment_id
+           WHERE e.tenant_id=$1 AND e.state='CONFIRMED') AS confirmed_events,
          (SELECT count(*)::int FROM shipments s JOIN shipment_events e ON e.tenant_id=s.tenant_id AND e.shipment_id=s.id
          JOIN audit_events a ON a.organization_id=s.tenant_id AND a.correlation_id=s.correlation_id
            AND a.target_id=s.id AND a.actor_id=s.actor_id
@@ -362,8 +397,106 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
         rejected_outbox: 0,
       },
     ]);
+    const threeUnitRoll = source.rolls[1];
+    if (!threeUnitRoll) throw new Error('Three-unit physical roll was not created');
+    const lastTicket = await confirmLastShipment(threeUnitRoll.id, source.locationId);
+    expect(
+      await db.query(`SELECT shipment_payment_gate($1,$2,'SHIPMENT')->>'reason' reason`, [
+        context.actor.companyId,
+        graph.orderId,
+      ]),
+    ).toMatchObject({ rows: [{ reason: 'PAYMENT_STAGE_NOT_AVAILABLE' }] });
     await expectDeliveredComplaintSource(winner.value.id, sevenUnitRoll.id, sevenUnitRoll.lotId);
+    const lastDispatch = await warehouse.dispatchConfirmedShipment(
+      lastTicket.id,
+      {
+        dispatchedAt: new Date().toISOString(),
+        location: 'Synthetic warehouse',
+        evidence: { reference: 'LAST-DISPATCH' },
+        idempotencyKey: 'SHIP-CAP-DISPATCH-LAST',
+      },
+      context,
+      randomUUID(),
+    );
+    expect(lastDispatch).toMatchObject({
+      shipmentId: lastTicket.id,
+      state: 'DISPATCHED',
+      evidence: { paymentGate: { eligible: true, stageNumber: 3 } },
+    });
+    // Model a previously delivered ticket from before payment-stage fields existed.
+    await db.transaction(async (tx) => {
+      await tx.query('ALTER TABLE shipments DISABLE TRIGGER shipment_immutable');
+      await tx.query(
+        `UPDATE shipments SET warehouse_issue_id=NULL,dispatched_quantity=NULL,payment_plan_version_id=NULL,
+           payment_stage_number=NULL,payment_stage_code=NULL,payment_gate_snapshot=NULL
+          WHERE tenant_id=$1 AND id=$2`,
+        [context.actor.companyId, winner.value.id],
+      );
+      await tx.query('ALTER TABLE shipments ENABLE TRIGGER shipment_immutable');
+    });
+    expect(
+      await db.query(
+        `SELECT (shipment_payment_gate($1,$2,'SHIPMENT')->>'reason') reason,
+                (shipment_payment_gate($1,$2,'ORDER_RELEASE')->>'eligible')::boolean order_release_ok`,
+        [context.actor.companyId, graph.orderId],
+      ),
+    ).toMatchObject({
+      rows: [{ reason: 'HISTORICAL_SHIPMENT_STAGE_UNRESOLVED', order_release_ok: true }],
+    });
   }, 60_000);
+
+  async function confirmLastShipment(rollId: string, locationId: string) {
+    const { db, context, graph } = requiredFixture();
+    const warehouse = new PostgresShipmentRepository(db);
+    const request = await warehouse.requestForRoll(
+      {
+        requestNumber: 'SHIP-CAP-LAST-REQUEST',
+        salesOrderLineId: graph.orderLineId,
+        productionRollId: rollId,
+        reason: 'Release the remaining physical roll',
+        idempotencyKey: 'SHIP-CAP-LAST-REQUEST',
+      },
+      context,
+      randomUUID(),
+    );
+    await warehouse.transition(
+      request.id,
+      'RELEASED',
+      { reason: 'Warehouse release', evidence: {}, idempotencyKey: 'SHIP-CAP-LAST-RELEASE' },
+      context,
+      randomUUID(),
+    );
+    const issue = await warehouse.createWarehouseIssue(
+      {
+        issueNumber: 'SHIP-CAP-LAST-ISSUE',
+        releaseRequestId: request.id,
+        locationId,
+        reason: 'Post the remaining roll',
+        idempotencyKey: 'SHIP-CAP-LAST-ISSUE',
+      },
+      context,
+      randomUUID(),
+    );
+    await warehouse.postWarehouseIssue(
+      issue.id,
+      { reason: 'Post the remaining roll', evidence: {}, idempotencyKey: 'SHIP-CAP-LAST-POST' },
+      context,
+      randomUUID(),
+    );
+    return warehouse.confirmShipment(
+      request.id,
+      {
+        shipmentNumber: 'SHIP-CAP-LAST-SHIPMENT',
+        warehouseIssueId: issue.id,
+        quantity: '3',
+        carrierName: 'Synthetic carrier',
+        trackingNumber: 'SHIP-CAP-LAST-TRACK',
+        idempotencyKey: 'SHIP-CAP-LAST-CONFIRM',
+      },
+      context,
+      randomUUID(),
+    );
+  }
 
   async function expectDeliveredComplaintSource(shipmentId: string, rollId: string, lotId: string) {
     const { db, context, graph, otherContext } = requiredFixture();
@@ -397,6 +530,9 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
       dispatchCorrelation,
     );
     expect(dispatch).toMatchObject({ shipmentId: shipmentId, state: 'DISPATCHED' });
+    expect(dispatch).toMatchObject({
+      evidence: { paymentGate: { eligible: true, stageNumber: 2 } },
+    });
     expect(
       await db.query(
         `SELECT s.state,

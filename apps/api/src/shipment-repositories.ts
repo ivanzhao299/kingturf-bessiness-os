@@ -397,6 +397,8 @@ export class PostgresShipmentRepository extends PostgresShipmentWarehouseReposit
           [context.actor.companyId, issue.sales_order_id],
         )
       ).rows[0]?.gate;
+      if (payment?.reason === 'HISTORICAL_SHIPMENT_STAGE_UNRESOLVED')
+        throw new DomainError('conflict', '存在付款阶段待核对的历史发运，请先核对原签署单据。');
       if (payment?.eligible !== true)
         throw new DomainError(
           'conflict',
@@ -497,19 +499,20 @@ export class PostgresShipmentRepository extends PostgresShipmentWarehouseReposit
         return dispatchIntent;
       }
       const current = (
-        await tx.query<{ sequence: number; state: string; sales_order_id: string }>(
-          `SELECT s.sequence,s.state,r.sales_order_id FROM shipments sh
+        await tx.query<{ sequence: number; state: string }>(
+          `SELECT s.sequence,s.state FROM shipments sh
          JOIN shipment_effective_states s ON s.tenant_id=sh.tenant_id AND s.shipment_id=sh.id
-         JOIN shipment_release_requests r ON r.tenant_id=sh.tenant_id AND r.id=sh.release_request_id
          WHERE sh.tenant_id=$1 AND sh.id=$2 FOR UPDATE OF sh`,
           [context.actor.companyId, shipmentId],
         )
       ).rows[0];
       if (!current) throw new DomainError('not_found', 'Shipment not found');
+      if (current.state !== 'CONFIRMED')
+        throw new DomainError('conflict', 'Only a confirmed shipment can depart');
       const payment = (
         await tx.query<{ gate: JsonObject }>(
-          "SELECT shipment_payment_gate($1,$2,'SHIPMENT') gate",
-          [context.actor.companyId, current.sales_order_id],
+          'SELECT shipment_payment_gate_for_shipment($1,$2) gate',
+          [context.actor.companyId, shipmentId],
         )
       ).rows[0]?.gate;
       if (payment?.eligible !== true)
@@ -523,8 +526,6 @@ export class PostgresShipmentRepository extends PostgresShipmentWarehouseReposit
         location: input.location,
         evidence,
       };
-      if (current.state !== 'CONFIRMED')
-        throw new DomainError('conflict', 'Only a confirmed shipment can depart');
       await tx.query(
         `INSERT INTO shipment_events(tenant_id,shipment_id,sequence,state,occurred_at,location,evidence,actor_id,correlation_id,idempotency_key,canonical_hash)
          VALUES($1,$2,$3,'DISPATCHED',$4,$5,$6,$7,$8,$9,$10)`,
