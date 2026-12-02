@@ -68,7 +68,8 @@ function validReport() {
               objectId: id(nextId++),
               requestId: id(nextId++),
             };
-            if (outcome === 'rejected') observation.errorCode = 'EXPECTED_CONFLICT';
+            if (outcome === 'rejected')
+              observation.errorCode = contract.errorCode ?? 'EXPECTED_CONFLICT';
             if (outcome === 'rolled-back') observation.errorCode = contract.errorCode;
             if (
               (outcome === 'committed' || outcome === 'replayed') &&
@@ -242,6 +243,31 @@ test('expected 4xx rejections need an error code and no success receipt', () => 
     .steps.find((step) => step.id === 'conversion.concurrent')
     .observations.find((observation) => observation.outcome === 'rejected').receiptId = id(999);
   assert.throws(() => validateEvidence(leakedReceipt, expected), /missing or unapproved fields/);
+});
+
+test('rejections with a pinned error code cannot pass with a different business error', () => {
+  const report = validReport();
+  const rejection = report.journeys
+    .find((journey) => journey.journeyId === 'T2')
+    .steps.find((step) => step.id === 'purchase.receive-closed-line').observations[0];
+  rejection.errorCode = 'FORBIDDEN';
+  assert.throws(() => validateEvidence(report, expected), /rejection has the wrong error code/);
+});
+
+test('successful reads, writes, and replays require a real 2xx status', () => {
+  for (const [stepId, outcome, statusCode] of [
+    ['quote.approval-task-visible', 'observed', 302],
+    ['conversion.replay', 'committed', 500],
+    ['conversion.replay', 'replayed', 503],
+  ]) {
+    const report = validReport();
+    const observation = report.journeys
+      .find((journey) => journey.journeyId === 'T1')
+      .steps.find((step) => step.id === stepId)
+      .observations.find((candidate) => candidate.outcome === outcome);
+    observation.statusCode = statusCode;
+    assert.throws(() => validateEvidence(report, expected), /must have an HTTP 2xx status/);
+  }
 });
 
 test('rolled-back outcomes require the manifest error code, HTTP 500, and no receipt', () => {

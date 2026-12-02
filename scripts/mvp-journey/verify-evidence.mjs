@@ -81,6 +81,12 @@ function validateObservation(observation, contract, expectedOutcome, label) {
       observation.statusCode >= 400 && observation.statusCode < 500,
       `${label} rejection must have an HTTP 4xx status`,
     );
+    if (contract.errorCode !== undefined)
+      assert.equal(
+        observation.errorCode,
+        contract.errorCode,
+        `${label} rejection has the wrong error code`,
+      );
   } else if (expectedOutcome === 'rolled-back') {
     assert.equal(observation.statusCode, 500, `${label} rollback must have HTTP 500 status`);
     assert.match(observation.errorCode ?? '', codePattern, `${label}.errorCode is invalid`);
@@ -89,8 +95,13 @@ function validateObservation(observation, contract, expectedOutcome, label) {
       contract.errorCode,
       `${label} rollback error code does not match the manifest`,
     );
-  } else if (expectedOutcome !== 'observed' && receiptRequired) {
-    validId(observation.receiptId, `${label}.receiptId`);
+  } else {
+    assert.ok(
+      observation.statusCode >= 200 && observation.statusCode < 300,
+      `${label} successful observation must have an HTTP 2xx status`,
+    );
+    if (expectedOutcome !== 'observed' && receiptRequired)
+      validId(observation.receiptId, `${label}.receiptId`);
   }
 }
 
