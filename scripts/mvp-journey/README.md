@@ -18,7 +18,14 @@ pnpm journey:evidence:verify -- \
 
 The checker requires all 14 journey/viewport pairs, exact required steps, no skips or duplicates, correct observed browser dimensions, successful assertions, receipts for committed commands, an error code and no success receipt for rejected commands, HTTP 500 plus the manifest's exact error code and no receipt for a rolled-back transaction, idempotent receipt reuse, and the current commit/run/image/manifest identities. The workflow must upload and consume this report in the same run. A green checker over a fabricated report does not establish business correctness. The initial M0 delivery includes the manifest, checker, and checker unit tests. The browser suite must adopt a recorder and emit actual evidence before this gate can be enabled for business acceptance.
 
-`pnpm journey:t1:local` runs the isolated T1 batch contract in both viewports and validates its own two-case report. The `mvp-t1-batch` suite is a local batch result only; it is intentionally excluded from `releaseSuites` and cannot satisfy the complete M4 T1–T7 release gate.
+`pnpm journey:t1:local` is a compatibility alias for the manifest-driven local batch runner. Set `MVP_JOURNEY_SUITE_ID=mvp-tN-batch` and use `pnpm journey:batch:local` to run the ordered T1..TN prefix in separate random disposable databases for desktop and mobile; the runner merges and verifies both reports. A disabled suite is accepted only with the explicit local acceptance flags and the disposable loopback database guard. These local batch results remain outside `releaseSuites` and cannot satisfy the complete M4 T1–T7 release gate.
+
+PR browser scope is driven by the checked-in manifest: `mandatorySuites` always run,
+`journeyDomains` maps changed domains to required journey IDs, and each enabled suite's
+`prBatch` declares the dependency chain (`journeyIds`, `requires`) and local runner. The
+selector chooses the smallest enabled batch that covers each affected dependency chain;
+uncovered changed journeys block the merged-tree summary. A batch must not be added to
+`enabledSuites` until its real fixtures and browser evidence pass.
 
 For a real local M0 run, set `E2E_LOCAL_ADMIN_DATABASE_URL` in the shell environment and run `pnpm journey:smoke:governance`. This creates only the fixed disposable database `kingturf_test_gov_mvp`; the existing local e2e harness provisions synthetic accounts, loads the guarded governance fixtures, runs two independent Playwright contexts (1440×900 and 390×844), writes the evidence outside the repository, validates it, and tears the harness down. The database connection value is not printed. The report binds local API source and built Web content fingerprints; those fingerprints are not OCI image digests.
 

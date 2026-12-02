@@ -133,6 +133,7 @@ jobs:
       actions: read
     env:
       RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+      RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
       API_DIGEST: ${{ needs.build.outputs.api_digest }}
       WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
       DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/kingturf_test
@@ -210,50 +211,9 @@ jobs:
             printf -- '- Source commit: `%s`\n' "$RELEASE_SHA"
             printf -- '- API digest: `%s`\n' "$API_DIGEST"
             printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
-            echo '- Executed suite: `m0-governance-smoke` (admin → employee-reader role handoff)'
-            echo '- T1–T7 business journeys remain disabled until their real browser fixtures and evidence steps are registered.'
+            echo '- Executed suite: `m0-governance-smoke` (admin → employee-reader role handoff).'
+            echo '- Independent M4 desktop/mobile browser jobs and the exact 14-case report gate run separately.'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Run M4 T1–T7 in an isolated desktop database
-        run: pnpm journey:candidate-images
-        env:
-          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-m4-journey/desktop
-          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-m4-journey/desktop/journey-evidence.json
-          MVP_JOURNEY_SUITE_ID: mvp-full
-          MVP_JOURNEY_VIEWPORT: desktop
-      - name: Run M4 T1–T7 in an isolated mobile database
-        run: pnpm journey:candidate-images
-        env:
-          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-m4-journey/mobile
-          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-m4-journey/mobile/journey-evidence.json
-          MVP_JOURNEY_SUITE_ID: mvp-full
-          MVP_JOURNEY_VIEWPORT: mobile
-      - name: Aggregate and verify both M4 viewport reports
-        run: |
-          set -euo pipefail
-          node scripts/mvp-journey/aggregate-viewports.mjs \
-            --desktop "$RUNNER_TEMP/candidate-m4-journey/desktop/journey-evidence.json" \
-            --mobile "$RUNNER_TEMP/candidate-m4-journey/mobile/journey-evidence.json" \
-            --out "$RUNNER_TEMP/candidate-m4-journey/journey-evidence.json"
-          node scripts/mvp-journey/verify-evidence.mjs \
-            --report "$RUNNER_TEMP/candidate-m4-journey/journey-evidence.json" \
-            --suite mvp-full --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
-            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
-          {
-            echo '## M4 viewport-isolated business journey acceptance'
-            printf -- '- Source commit: `%s`\n' "$RELEASE_SHA"
-            printf -- '- API digest: `%s`\n' "$API_DIGEST"
-            printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
-            echo '- T1–T7 each ran sequentially against isolated desktop and mobile databases.'
-            echo '- Aggregated evidence contains all 14 journey/viewport cases.'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Retain M4 journey evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mvp-full-candidate-evidence-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/candidate-m4-journey/**/journey-evidence.json
-          if-no-files-found: error
-          retention-days: 90
       - name: Prepare explicitly approved compatible recovery material
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
@@ -289,8 +249,164 @@ jobs:
             ${{ runner.temp }}/recovery-bundle.sha256
           retention-days: 30
 
+  m4-viewport:
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: [desktop, mobile]
+    env:
+      RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+      API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/kingturf_test
+      NODE_ENV: test
+      E2E_LOCAL_ADMIN_DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/postgres
+      MVP_JOURNEY_COMMIT_SHA: ${{ needs.validate.outputs.commit_sha }}
+      MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+      MVP_JOURNEY_API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      MVP_JOURNEY_WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      MVP_JOURNEY_SUITE_ID: mvp-full
+      MVP_JOURNEY_VIEWPORT: ${{ matrix.viewport }}
+    services:
+      postgres:
+        image: postgres:17.7-alpine3.23
+        env:
+          POSTGRES_DB: kingturf_test
+          POSTGRES_USER: kingturf_test
+          POSTGRES_PASSWORD: ephemeral-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kingturf_test -d kingturf_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.commit_sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.13.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run M4 T1–T7 in the isolated ${{ matrix.viewport }} database
+        run: pnpm journey:candidate-images
+        env:
+          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}
+          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}/journey-evidence.json
+      - name: Retain M4 ${{ matrix.viewport }} evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-m4-${{ matrix.viewport }}-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}/journey-evidence.json
+          if-no-files-found: error
+          retention-days: 90
+
+  m4-report:
+    needs: [validate, build, verify, m4-viewport]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      report_sha256: ${{ steps.bind.outputs.report_sha256 }}
+    env:
+      RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+      RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+      API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.commit_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.control_sha }}
+          path: .release-control
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.13.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Download this run's desktop M4 report
+        uses: actions/download-artifact@v4
+        with:
+          name: mvp-m4-desktop-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/m4/desktop
+      - name: Download this run's mobile M4 report
+        uses: actions/download-artifact@v4
+        with:
+          name: mvp-m4-mobile-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/m4/mobile
+      - name: Aggregate and verify exactly 14 M4 journey viewports
+        id: bind
+        run: |
+          set -euo pipefail
+          node .release-control/scripts/mvp-journey/aggregate-viewports.mjs \
+            --desktop "$RUNNER_TEMP/m4/desktop/journey-evidence.json" \
+            --mobile "$RUNNER_TEMP/m4/mobile/journey-evidence.json" \
+            --out "$RUNNER_TEMP/m4/journey-evidence.json" \
+            --manifest "$GITHUB_WORKSPACE/scripts/mvp-journey/manifest.json"
+          report_sha256="$(sha256sum "$RUNNER_TEMP/m4/journey-evidence.json" | cut -d ' ' -f 1)"
+          REPORT_SHA256="$report_sha256" python3 - <<'PYTHON'
+          import json,os,pathlib
+          value={'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'commitSha':os.environ['RELEASE_SHA'],'runId':os.environ['MVP_JOURNEY_RUN_ID'],'apiDigest':os.environ['API_DIGEST'],'webDigest':os.environ['WEB_DIGEST'],'reportSha256':os.environ['REPORT_SHA256'],'journeyViewports':14}
+          pathlib.Path(os.environ['RUNNER_TEMP'],'m4/m4-release-binding.json').write_text(json.dumps(value,sort_keys=True)+'\n')
+          PYTHON
+          node .release-control/scripts/mvp-journey/verify-m4-release-report.mjs \
+            --report "$RUNNER_TEMP/m4/journey-evidence.json" \
+            --manifest "$GITHUB_WORKSPACE/scripts/mvp-journey/manifest.json" \
+            --binding-summary "$RUNNER_TEMP/m4/m4-release-binding.json" \
+            --report-sha256 "$report_sha256" \
+            --control-sha "$RELEASE_CONTROL_SHA" \
+            --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
+            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
+          printf 'report_sha256=%s\n' "$report_sha256" >> "$GITHUB_OUTPUT"
+          {
+            echo '## M4 viewport-isolated business journey acceptance'
+            printf -- '- Source commit: `%s`\n' "$RELEASE_SHA"
+            printf -- '- Workflow run: `%s`\n' "$MVP_JOURNEY_RUN_ID"
+            printf -- '- API digest: `%s`\n' "$API_DIGEST"
+            printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
+            echo '- Desktop and mobile ran in separate jobs with independent PostgreSQL services.'
+            echo '- Aggregated evidence contains and verifies exactly 14 journey/viewport cases.'
+            printf -- '- M4 report SHA-256: `%s`\n' "$report_sha256"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain verified aggregate M4 report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/m4/journey-evidence.json
+            ${{ runner.temp }}/m4/m4-release-binding.json
+          if-no-files-found: error
+          retention-days: 90
+
   deploy:
-    needs: [validate, build, verify]
+    needs: [validate, build, verify, m4-viewport, m4-report]
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 50
@@ -302,6 +418,10 @@ jobs:
     env:
       RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
       RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+      API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+      M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
       PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
       PROD_SSH_PORT: ${{ secrets.PROD_SSH_PORT }}
       PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
@@ -326,6 +446,22 @@ jobs:
           node-version: 24.13.0
       - name: Revalidate fixed control and candidate main history under production lock
         run: node scripts/validate_release.mjs
+      - name: Download this run's verified M4 release report
+        uses: actions/download-artifact@v4
+        with:
+          name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-m4
+      - name: Reverify M4 bytes and all 14 cases before production access
+        run: |
+          set -euo pipefail
+          node scripts/mvp-journey/verify-m4-release-report.mjs \
+            --report "$RUNNER_TEMP/verified-m4/journey-evidence.json" \
+            --manifest "$GITHUB_WORKSPACE/.candidate/scripts/mvp-journey/manifest.json" \
+            --binding-summary "$RUNNER_TEMP/verified-m4/m4-release-binding.json" \
+            --report-sha256 "$M4_REPORT_SHA256" \
+            --control-sha "$RELEASE_CONTROL_SHA" \
+            --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
+            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
       - uses: actions/download-artifact@v4
         with:
           name: approved-application-image-bundle
@@ -489,7 +625,7 @@ jobs:
           retention-days: 90
 
   post:
-    needs: [validate, build, verify, deploy]
+    needs: [validate, build, verify, m4-report, deploy]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -497,12 +633,51 @@ jobs:
         with:
           name: application-recovery-evidence
           path: evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-m4
+      - name: Write the release receipt bound to the verified M4 report
+        env:
+          RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+          RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+          API_DIGEST: ${{ needs.build.outputs.api_digest }}
+          WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+          MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+          M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
+          MIGRATION_SUMMARY: ${{ needs.deploy.outputs.migration_summary }}
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib,json,os,pathlib
+          report_path=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-m4/journey-evidence.json'
+          report_bytes=report_path.read_bytes()
+          report_sha256=hashlib.sha256(report_bytes).hexdigest()
+          assert report_sha256==os.environ['M4_REPORT_SHA256'], 'M4 report SHA-256 mismatch in post receipt'
+          binding_path=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-m4/m4-release-binding.json'
+          binding=json.loads(binding_path.read_bytes())
+          expected_binding={'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'commitSha':os.environ['RELEASE_SHA'],'runId':os.environ['MVP_JOURNEY_RUN_ID'],'apiDigest':os.environ['API_DIGEST'],'webDigest':os.environ['WEB_DIGEST'],'reportSha256':report_sha256,'journeyViewports':14}
+          assert binding==expected_binding, 'M4 binding summary identity mismatch in post receipt'
+          report=json.loads(report_bytes)
+          expected={'commitSha':os.environ['RELEASE_SHA'],'runId':os.environ['MVP_JOURNEY_RUN_ID'],'apiDigest':os.environ['API_DIGEST'],'webDigest':os.environ['WEB_DIGEST']}
+          assert report.get('candidate')==dict(expected,manifestSha256=report.get('candidate',{}).get('manifestSha256')), 'M4 report candidate identity mismatch in post receipt'
+          assert report.get('suiteId')=='mvp-full' and len(report.get('journeys',[]))==14, 'M4 report is not the complete 14-case suite'
+          receipt={'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'workflowRunId':expected['runId'],'candidate':report['candidate'],'m4ReportSha256':report_sha256,'m4JourneyViewports':14,'migrationSummary':os.environ['MIGRATION_SUMMARY'],'deploymentEvidenceArtifact':'application-recovery-evidence'}
+          pathlib.Path('evidence/release-receipt.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
+          PYTHON
+      - name: Retain bound release receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-verification-receipt-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: evidence/release-receipt.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Publish release summary
         env:
           RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
           API_DIGEST: ${{ needs.build.outputs.api_digest }}
           WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
           MIGRATION_SUMMARY: ${{ needs.deploy.outputs.migration_summary }}
+          M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
         # printf (not an unquoted heredoc): markdown backticks around the values
         # would otherwise be executed as command substitution by the shell.
         run: |
@@ -511,5 +686,7 @@ jobs:
             printf -- '- API digest: `%s`\n' "$API_DIGEST"
             printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
             printf -- '- Migration: %s\n' "$MIGRATION_SUMMARY"
+            printf -- '- Verified M4 report SHA-256: `%s` (14 cases, same workflow run)\n' "$M4_REPORT_SHA256"
+            printf -- '- Release receipt: `release-verification-receipt-%s-%s` artifact\n' "$RELEASE_SHA" "$GITHUB_RUN_ID"
             printf -- '- Deployment evidence: application-recovery-evidence artifact (deployment.json / postcheck.json / runtime.json)\n'
           } >> "$GITHUB_STEP_SUMMARY"

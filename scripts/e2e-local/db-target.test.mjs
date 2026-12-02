@@ -76,6 +76,22 @@ test('local E2E URLs allow only the Docker gateway and exact disposable MVP data
   await withEnvironment({ NODE_ENV: 'test' }, async () => {
     const url = 'postgresql://user:placeholder@host.docker.internal:5432/kingturf_test_gov_mvp';
     assert.equal(assertE2ELocalUrl(url, 'kingturf_test_gov_mvp'), url);
+    const t3Mobile = 'kingturf_test_gov_mvp_t3_a1b2c3d4e5f6_mobile';
+    assert.equal(
+      assertE2ELocalUrl(
+        `postgresql://user:placeholder@host.docker.internal:5432/${t3Mobile}`,
+        t3Mobile,
+      ),
+      `postgresql://user:placeholder@host.docker.internal:5432/${t3Mobile}`,
+    );
+    assert.throws(
+      () =>
+        assertE2ELocalUrl(
+          'postgresql://user:placeholder@host.docker.internal:5432/kingturf_test_gov_mvp_t3_a1b2c3d4e5f6',
+          'kingturf_test_gov_mvp_t3_a1b2c3d4e5f6',
+        ),
+      /exact disposable MVP database name/u,
+    );
     assert.throws(
       () => assertE2ELocalUrl(url, 'kingturf_test_gov_mvp_mobile'),
       /exact disposable MVP database name/u,

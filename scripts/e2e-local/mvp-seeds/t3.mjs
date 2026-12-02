@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { journeyIdsForSuite } from './suite-id.mjs';
 
 const jsonHash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -15,9 +16,10 @@ const accountFor = (accounts, key, roleKey) => {
 /** Seed only frozen, synthetic cost-policy inputs. Work orders and cost runs remain UI-created. */
 export async function seedMvpJourneyFixture(
   database,
-  { companyId, accounts, runId, journeyFixtures },
+  { companyId, accounts, runId, suiteId, journeyFixtures },
 ) {
   assert.match(companyId, /^[0-9a-f-]{36}$/iu, 'companyId must be a UUID');
+  assert.ok(journeyIdsForSuite(suiteId)?.includes('T3'), 'T3 seed requires a T3 batch');
   assert.match(runId, /^[a-z0-9-]{4,64}$/iu, 'runId must be a stable synthetic identifier');
   const t2 = journeyFixtures?.T2;
   assert.ok(t2 && typeof t2 === 'object', 'T2 per-viewport BOM fixture is required');

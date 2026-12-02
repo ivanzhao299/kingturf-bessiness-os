@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import { dirname } from 'node:path';
 import { assertE2ELocalUrl } from '../db-target.mjs';
 import { seedMvpJourneyFixtures } from './registry.mjs';
+import { expectedJourneyDatabase, journeyIdsForSuite } from './suite-id.mjs';
 
 assert.equal(
   process.env.E2E_LOCAL_MVP_JOURNEYS,
@@ -17,21 +18,18 @@ assert.equal(
   'MVP journey seeder requires acceptance mode',
 );
 assert.equal(process.env.E2E_LOCAL_GOVERNANCE, '1', 'MVP journey seeder requires governance mode');
-assert.ok(
-  ['mvp-full', 'mvp-t1-batch'].includes(process.env.MVP_JOURNEY_SUITE_ID),
-  'only approved complete or single-batch MVP suite may seed business fixtures',
-);
+assert.ok(journeyIdsForSuite(process.env.MVP_JOURNEY_SUITE_ID), 'unsupported MVP journey suite');
 const connectionString = process.env.DATABASE_URL ?? '';
 const target = new URL(connectionString);
 target.search = '';
 target.hash = '';
-const requiredDatabase =
-  process.env.MVP_JOURNEY_SUITE_ID === 'mvp-full' &&
-  ['desktop', 'mobile'].includes(process.env.MVP_JOURNEY_VIEWPORT)
-    ? `/kingturf_test_gov_mvp_${process.env.MVP_JOURNEY_VIEWPORT}`
-    : '/kingturf_test_gov_mvp';
-assertE2ELocalUrl(connectionString, requiredDatabase.slice(1));
-assert.equal(target.pathname, requiredDatabase);
+const requiredDatabase = expectedJourneyDatabase(
+  process.env.MVP_JOURNEY_SUITE_ID,
+  process.env.MVP_JOURNEY_VIEWPORT,
+  process.env.E2E_LOCAL_DATABASE,
+);
+assertE2ELocalUrl(connectionString, requiredDatabase);
+assert.equal(target.pathname, `/${requiredDatabase}`);
 
 const credsFile = process.env.E2E_LOCAL_CREDS_FILE;
 assert.ok(credsFile, 'E2E_LOCAL_CREDS_FILE is required');

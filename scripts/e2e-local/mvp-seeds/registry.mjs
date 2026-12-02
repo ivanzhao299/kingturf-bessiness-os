@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { journeyIdsForSuite, MVP_JOURNEY_IDS } from './suite-id.mjs';
 
-export const MVP_JOURNEY_IDS = Object.freeze(['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']);
-export const MVP_JOURNEY_IDS_BY_SUITE = Object.freeze({
-  'mvp-full': MVP_JOURNEY_IDS,
-  'mvp-t1-batch': Object.freeze(['T1']),
-});
+export { MVP_JOURNEY_IDS } from './suite-id.mjs';
 
 const SEEDER_URLS = new Map(
   MVP_JOURNEY_IDS.map((id) => [id, new URL(`./${id.toLowerCase()}.mjs`, import.meta.url)]),
@@ -30,8 +27,8 @@ function assertNoCredentialLikeKeys(value, path = 'fixture') {
 
 export async function seedMvpJourneyFixtures(database, context) {
   assert.equal(process.env.E2E_LOCAL_MVP_JOURNEYS, '1');
-  const journeyIds = MVP_JOURNEY_IDS_BY_SUITE[context.suiteId];
-  assert.equal(Boolean(journeyIds), true, 'unsupported MVP journey fixture suite');
+  const journeyIds = journeyIdsForSuite(context.suiteId);
+  assert.ok(journeyIds, 'unsupported MVP journey fixture suite');
   assert.match(context.runId, /^[A-Za-z0-9._:-]{1,128}$/u, 'journey run id is invalid');
   const fixtures = {};
   try {
@@ -77,7 +74,8 @@ export async function seedMvpJourneyFixtures(database, context) {
 
 export async function cleanupMvpJourneyFixtures(database, context) {
   const errors = [];
-  const suiteIds = MVP_JOURNEY_IDS_BY_SUITE[context.suiteId] ?? MVP_JOURNEY_IDS;
+  const suiteIds = journeyIdsForSuite(context.suiteId);
+  assert.ok(suiteIds, 'unsupported MVP cleanup fixture suite');
   const seededIds = suiteIds.filter((id) => Object.hasOwn(context.journeyFixtures ?? {}, id));
   for (const id of seededIds.reverse()) {
     const seederUrl = SEEDER_URLS.get(id);

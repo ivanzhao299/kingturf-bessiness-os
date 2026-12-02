@@ -14,6 +14,7 @@ import { docker, dropSeparator, run } from './exec.mjs';
 import { ADMIN_DATABASE_URL, dedicatedDatabaseName, dedicatedUrl } from './db-target.mjs';
 import { createDatabase, dropDatabase, migrateDatabase } from './database.mjs';
 import { redactText } from './redact.mjs';
+import { expectedJourneyDatabase, journeyIdsForSuite } from './mvp-seeds/suite-id.mjs';
 
 export const CONTAINER_PREFIX = 'e2e-harness-';
 export const DEFAULT_SPEC = 'tests/e2e/p1-demo.spec.ts';
@@ -412,29 +413,25 @@ export async function seedDemoData(context, credentials, options = {}, baseUrl =
 export async function seedMvpJourneyData(context, options = {}) {
   assert.equal(process.env.E2E_LOCAL_MVP_JOURNEYS, '1', 'MVP journey fixture opt-in is required');
   const suiteId = process.env.MVP_JOURNEY_SUITE_ID ?? 'mvp-full';
-  assert.equal(
-    ['mvp-full', 'mvp-t1-batch'].includes(suiteId),
-    true,
-    'unsupported MVP suite may not seed fixtures',
+  assert.ok(journeyIdsForSuite(suiteId), 'unsupported MVP suite may not seed fixtures');
+  const selectedViewport = process.env.MVP_JOURNEY_VIEWPORT;
+  const expectedDatabase = expectedJourneyDatabase(
+    suiteId,
+    selectedViewport,
+    process.env.E2E_LOCAL_DATABASE,
   );
   const settings = {
     NODE_ENV: 'test',
     DATABASE_URL: dedicatedUrl({ fromContainer: true }),
     E2E_LOCAL_DATABASE_URL: dedicatedUrl({ fromContainer: true }),
-    E2E_LOCAL_DATABASE:
-      process.env.E2E_LOCAL_DATABASE ??
-      (suiteId === 'mvp-full' && ['desktop', 'mobile'].includes(process.env.MVP_JOURNEY_VIEWPORT)
-        ? `kingturf_test_gov_mvp_${process.env.MVP_JOURNEY_VIEWPORT}`
-        : 'kingturf_test_gov_mvp'),
+    E2E_LOCAL_DATABASE: process.env.E2E_LOCAL_DATABASE ?? expectedDatabase,
     E2E_LOCAL_MVP_ACCEPTANCE: '1',
     E2E_LOCAL_MVP_JOURNEYS: '1',
     E2E_LOCAL_GOVERNANCE: '1',
     E2E_LOCAL_CREDS_FILE: context.credsFile,
     MVP_JOURNEY_SUITE_ID: suiteId,
     MVP_JOURNEY_RUN_ID: process.env.MVP_JOURNEY_RUN_ID,
-    ...(process.env.MVP_JOURNEY_VIEWPORT
-      ? { MVP_JOURNEY_VIEWPORT: process.env.MVP_JOURNEY_VIEWPORT }
-      : {}),
+    ...(selectedViewport ? { MVP_JOURNEY_VIEWPORT: selectedViewport } : {}),
   };
   const seeded = await docker(
     [
@@ -465,11 +462,12 @@ export async function cleanupMvpJourneyData(context, options = {}) {
   const credentials = readCredentials(context);
   if (!credentials.__journeyOracleRoleName && !credentials.__journeyFixtures) return;
   const suiteId = process.env.MVP_JOURNEY_SUITE_ID ?? 'mvp-full';
-  assert.ok(['mvp-full', 'mvp-t1-batch'].includes(suiteId), 'unsupported MVP cleanup suite');
+  assert.ok(journeyIdsForSuite(suiteId), 'unsupported MVP cleanup suite');
   const settings = {
     NODE_ENV: 'test',
     DATABASE_URL: dedicatedUrl({ fromContainer: true }),
     E2E_LOCAL_MVP_JOURNEYS: '1',
+    E2E_LOCAL_DATABASE: process.env.E2E_LOCAL_DATABASE,
     E2E_LOCAL_CREDS_FILE: context.credsFile,
     MVP_JOURNEY_SUITE_ID: suiteId,
     MVP_JOURNEY_RUN_ID: process.env.MVP_JOURNEY_RUN_ID,
@@ -553,6 +551,10 @@ export async function runPlaywright(context, credentials, options = {}, args = [
     KINGTURF_APPROVER_PASSWORD: credentials.approver.password,
     ...(credentials.__journeyOracleDatabaseUrl
       ? { E2E_LOCAL_DATABASE_URL: credentials.__journeyOracleDatabaseUrl }
+      : {}),
+    MVP_JOURNEY_ACTOR_EMPLOYEES: JSON.stringify(credentials.__journeyActorEmployees ?? {}),
+    ...(process.env.E2E_LOCAL_MVP_JOURNEYS === '1'
+      ? { E2E_LOCAL_DATABASE: process.env.E2E_LOCAL_DATABASE }
       : {}),
     MVP_JOURNEY_FIXTURE_DATA: JSON.stringify(credentials.__journeyFixtures ?? {}),
     MVP_JOURNEY_ROLE_CREDENTIALS: JSON.stringify(

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { expectedJourneyDatabase, journeyIdsForSuite } from './suite-id.mjs';
 
 const stableToken = (value) =>
   createHash('sha256').update(String(value)).digest('hex').slice(0, 20).toUpperCase();
@@ -15,15 +16,14 @@ const quoteIdentifier = (value) => `"${String(value).replaceAll('"', '""')}"`;
 /** Seed inquiry and command preconditions; T1's customer/opportunity stay UI-created. */
 export async function seedMvpJourneyFixture(database, { companyId, accounts, runId, suiteId }) {
   assert.equal(process.env.E2E_LOCAL_MVP_JOURNEYS, '1', 'T1 seed requires explicit opt-in');
-  assert.ok(
-    ['mvp-full', 'mvp-t1-batch'].includes(suiteId),
-    'T1 seed is limited to the complete release suite or the isolated T1 batch',
-  );
+  assert.ok(journeyIdsForSuite(suiteId)?.includes('T1'), 'T1 seed requires a T1 suite');
   assert.equal(process.env.MVP_JOURNEY_SUITE_ID, suiteId);
-  const expectedDatabase =
-    suiteId === 'mvp-full' && ['desktop', 'mobile'].includes(process.env.MVP_JOURNEY_VIEWPORT)
-      ? `kingturf_test_gov_mvp_${process.env.MVP_JOURNEY_VIEWPORT}`
-      : 'kingturf_test_gov_mvp';
+  const viewportId = process.env.MVP_JOURNEY_VIEWPORT;
+  const expectedDatabase = expectedJourneyDatabase(
+    suiteId,
+    viewportId,
+    process.env.E2E_LOCAL_DATABASE,
+  );
   assert.match(companyId, /^[0-9a-f-]{36}$/iu, 'companyId must be a UUID');
   assert.match(runId, /^[A-Za-z0-9._:-]{1,128}$/u, 'journey run id is invalid');
   const leadOperatorId = employeeFor(accounts, 'KT_LEAD_OPERATOR');
@@ -49,7 +49,8 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
   // All inserts and hook DDL share one transaction: a failed seed leaves no partial fixtures/hooks.
   return database.transaction(async (tx) => {
     const result = {};
-    for (const viewport of ['desktop', 'mobile']) {
+    for (const viewport of [viewportId]) {
+      assert.ok(viewport, 'T1 seed requires one selected viewport');
       for (const caseName of ['primary', 'concurrent', 'rollback']) {
         const token = stableToken(`${runId}:T1:${viewport}:${caseName}:${randomUUID()}`);
         const leadId = randomUUID();
@@ -96,7 +97,8 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
       }
     }
 
-    for (const viewport of ['desktop', 'mobile']) {
+    for (const viewport of [viewportId]) {
+      assert.ok(viewport, 'T1 seed requires one selected viewport');
       const rollbackLeadId = result[viewport]?.rollbackLeadId;
       assert.match(rollbackLeadId, /^[0-9a-f-]{36}$/iu, 'rollback lead fixture must be a UUID');
       const schemaName = `mvp_t1_${randomUUID().replaceAll('-', '')}`;
@@ -132,15 +134,13 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
 /** Admin-only hook; registry invokes it from seed failure cleanup and normal teardown. */
 export async function cleanupMvpJourneyFixture(database, { suiteId, journeyFixtures }) {
   assert.equal(process.env.E2E_LOCAL_MVP_JOURNEYS, '1', 'T1 cleanup is suite-gated');
-  assert.ok(
-    ['mvp-full', 'mvp-t1-batch'].includes(suiteId),
-    'T1 cleanup is limited to the complete release suite or the isolated T1 batch',
-  );
+  assert.ok(journeyIdsForSuite(suiteId)?.includes('T1'), 'T1 cleanup requires a T1 suite');
   const target = await database.query('SELECT current_database() AS name');
-  const expectedDatabase =
-    suiteId === 'mvp-full' && ['desktop', 'mobile'].includes(process.env.MVP_JOURNEY_VIEWPORT)
-      ? `kingturf_test_gov_mvp_${process.env.MVP_JOURNEY_VIEWPORT}`
-      : 'kingturf_test_gov_mvp';
+  const expectedDatabase = expectedJourneyDatabase(
+    suiteId,
+    process.env.MVP_JOURNEY_VIEWPORT,
+    process.env.E2E_LOCAL_DATABASE,
+  );
   assert.equal(target.rows[0]?.name, expectedDatabase);
   for (const fixture of Object.values(journeyFixtures?.T1 ?? {})) {
     const leadId = fixture?.rollbackLeadId;

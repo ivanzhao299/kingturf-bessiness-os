@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { expectedJourneyDatabase, journeyIdsForSuite } from './suite-id.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/iu;
 const safeRunId = (runId) =>
@@ -10,18 +11,17 @@ const safeRunId = (runId) =>
 /** Resolve stable P1 master-data anchors; orders and production actions remain browser-created. */
 export async function seedMvpJourneyFixture(database, { companyId, accounts, runId, suiteId }) {
   assert.equal(process.env.E2E_LOCAL_MVP_JOURNEYS, '1', 'T2 seed requires explicit opt-in');
-  assert.equal(suiteId, 'mvp-full', 'T2 seed is release-suite-only');
+  assert.ok(journeyIdsForSuite(suiteId)?.includes('T2'), 'T2 seed requires a T2 batch');
   assert.match(companyId, UUID, 'companyId must be a UUID');
   assert.match(runId, /^[A-Za-z0-9._:-]{1,128}$/u, 'journey run id is invalid');
   const target = await database.query('SELECT current_database() AS name');
-  const databaseName = target.rows[0]?.name;
-  const viewportId =
-    databaseName === 'kingturf_test_gov_mvp_desktop'
-      ? 'desktop'
-      : databaseName === 'kingturf_test_gov_mvp_mobile'
-        ? 'mobile'
-        : null;
-  assert.ok(viewportId, 'T2 seed requires the exact disposable database for its viewport');
+  const viewportId = process.env.MVP_JOURNEY_VIEWPORT;
+  const expectedDatabase = expectedJourneyDatabase(
+    suiteId,
+    viewportId,
+    process.env.E2E_LOCAL_DATABASE,
+  );
+  assert.equal(target.rows[0]?.name, expectedDatabase, 'T2 seed database must match its viewport');
 
   const product = await database.query(
     `SELECT v.id AS "itemVersionId",i.id AS "itemId",i.base_unit_code AS "baseUnitCode"

@@ -7,15 +7,18 @@ export function evaluateRequiredJobs({
   quality,
   browser,
   selectionJob,
+  journeyBatches,
   selection,
   expectedHeadSha,
   checkedOutHeadSha,
+  mandatorySuites,
   enabledSuites,
+  suites,
 }) {
   const failures = [];
   for (const [name, result] of [
     ['quality', quality],
-    ['m0-browser', browser],
+    ['mandatory-browser', browser],
     ['change-selection', selectionJob],
   ]) {
     if (result !== 'success')
@@ -32,12 +35,60 @@ export function evaluateRequiredJobs({
       failures.push('selection does not describe this tested merge tree SHA');
     if (!Array.isArray(selection.selectedSuites) || selection.selectedSuites.length === 0)
       failures.push('selected browser checklist is empty');
-    if (!selection.selectedSuites?.includes('m0-governance-smoke'))
-      failures.push('mandatory M0 browser smoke is absent from selected checklist');
+    if (!Array.isArray(mandatorySuites) || mandatorySuites.length === 0)
+      failures.push('checked-out manifest has no mandatory browser suites');
+    else if (mandatorySuites.some((suiteId) => !selection.selectedSuites?.includes(suiteId)))
+      failures.push('one or more mandatory browser suites are absent from selected checklist');
     if (!Array.isArray(enabledSuites) || enabledSuites.length === 0)
       failures.push('checked-out manifest has an empty enabled-suite set');
-    else if (JSON.stringify(selection.selectedSuites) !== JSON.stringify(enabledSuites))
-      failures.push('selected browser checklist does not equal the checked-out enabled suite set');
+    else if (selection.selectedSuites?.some((suiteId) => !enabledSuites.includes(suiteId)))
+      failures.push('selected browser checklist contains a disabled suite');
+    if (!Array.isArray(selection.selectedBatchSuites))
+      failures.push('selected journey batch list is missing');
+    else {
+      const expectedSuites = [
+        ...new Set([...(mandatorySuites ?? []), ...selection.selectedBatchSuites]),
+      ];
+      if (JSON.stringify(selection.selectedSuites) !== JSON.stringify(expectedSuites))
+        failures.push(
+          'selected suite list does not match mandatory suites and selected journey batches',
+        );
+      if (selection.selectedBatchSuites.some((suiteId) => !enabledSuites?.includes(suiteId)))
+        failures.push('selected journey batch is not enabled in the checked-out manifest');
+      if (selection.selectedBatchSuites.some((suiteId) => !suites?.[suiteId]?.prBatch))
+        failures.push('selected journey batch has no manifest execution contract');
+      const expectedDependencies = Object.fromEntries(
+        selection.selectedBatchSuites.map((suiteId) => [
+          suiteId,
+          suites?.[suiteId]?.prBatch?.requires ?? null,
+        ]),
+      );
+      if (
+        JSON.stringify(selection.selectedBatchDependencies) !== JSON.stringify(expectedDependencies)
+      )
+        failures.push('selected journey batch dependencies do not match the checked-out manifest');
+    }
+    if (!Array.isArray(selection.suiteContractsNotYetEnabled))
+      failures.push('uncovered journey contract list is missing');
+    else if (selection.suiteContractsNotYetEnabled.length > 0)
+      failures.push('changed business journey has no enabled end-to-end batch contract');
+    if (selection.selectedBatchSuites?.length > 0 && journeyBatches !== 'success')
+      failures.push(
+        `journey batch job conclusion is ${journeyBatches ?? 'missing'}, expected success`,
+      );
+    if (selection.selectedBatchSuites?.length === 0 && journeyBatches !== 'skipped')
+      failures.push(
+        `journey batch job conclusion is ${journeyBatches ?? 'missing'}, expected skipped`,
+      );
+    const journeyIds = [
+      ...new Set(
+        (selection.selectedBatchSuites ?? []).flatMap(
+          (suiteId) => suites?.[suiteId]?.prBatch?.journeyIds ?? [],
+        ),
+      ),
+    ].sort();
+    if (JSON.stringify(selection.selectedJourneyIds) !== JSON.stringify(journeyIds))
+      failures.push('selected journey IDs do not match the selected batch dependency contracts');
     if (!Number.isInteger(selection.changedPathCount) || selection.changedPathCount < 0)
       failures.push('changed path count is invalid');
     if (!/^[a-f0-9]{64}$/u.test(selection.changedPathDigest ?? ''))
@@ -48,8 +99,11 @@ export function evaluateRequiredJobs({
     failures,
     testedHeadSha: expectedHeadSha,
     checkedOutHeadSha: checkedOutHeadSha ?? 'unavailable',
-    requiredJobs: { quality, browser, selection: selectionJob },
+    requiredJobs: { quality, browser, selection: selectionJob, journeyBatches },
     selectedSuites: selection?.selectedSuites ?? [],
+    selectedBatchSuites: selection?.selectedBatchSuites ?? [],
+    selectedBatchDependencies: selection?.selectedBatchDependencies ?? {},
+    selectedJourneyIds: selection?.selectedJourneyIds ?? [],
     changedPathCount: selection?.changedPathCount ?? null,
     changedPathDigest: selection?.changedPathDigest ?? null,
     affectedDomains: selection?.affectedDomains ?? [],
@@ -65,8 +119,11 @@ function markdown(report) {
     '',
     `- Verdict: **${report.accepted ? 'PASS' : 'BLOCKED'}**`,
     `- Tested tree: ${report.testedHeadSha || 'unknown'}`,
-    `- Required jobs: quality=${report.requiredJobs.quality ?? 'missing'}, M0 browser=${report.requiredJobs.browser ?? 'missing'}, selection=${report.requiredJobs.selection ?? 'missing'}`,
+    `- Required jobs: quality=${report.requiredJobs.quality ?? 'missing'}, mandatory browser=${report.requiredJobs.browser ?? 'missing'}, selection=${report.requiredJobs.selection ?? 'missing'}, journey batches=${report.requiredJobs.journeyBatches ?? 'missing'}`,
     `- Required browser suites: ${report.selectedSuites.length ? report.selectedSuites.join(', ') : '**EMPTY**'}`,
+    `- Selected business batches: ${report.selectedBatchSuites.length ? report.selectedBatchSuites.join(', ') : '(none)'}`,
+    `- Batch dependencies: ${report.selectedBatchSuites.length ? JSON.stringify(report.selectedBatchDependencies) : '(none)'}`,
+    `- Selected business journeys: ${report.selectedJourneyIds.length ? report.selectedJourneyIds.join(', ') : '(none)'}`,
     `- Changed paths: ${report.changedPathCount ?? 'unavailable'} (SHA-256 ${report.changedPathDigest ?? 'unavailable'})`,
     `- Classified scopes: ${report.affectedDomains.length ? report.affectedDomains.join(', ') : '(none)'}`,
     `- Unclassified paths: ${report.unclassifiedPathCount ?? 'unavailable'}; fallback: ${report.fallback}`,
@@ -102,10 +159,13 @@ function main() {
     quality: process.env.NEEDS_QUALITY_RESULT,
     browser: process.env.NEEDS_BROWSER_RESULT,
     selectionJob: process.env.NEEDS_SELECTION_RESULT,
+    journeyBatches: process.env.NEEDS_JOURNEY_BATCHES_RESULT,
     selection,
     expectedHeadSha,
     checkedOutHeadSha,
+    mandatorySuites: manifest.mandatorySuites,
     enabledSuites: manifest.enabledSuites,
+    suites: manifest.suites,
   });
   if (parseFailure) report.failures.push(parseFailure);
   report.accepted = report.failures.length === 0;

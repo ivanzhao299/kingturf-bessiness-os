@@ -37,11 +37,12 @@
     "verify:frontend-capabilities": "node scripts/verify_frontend_capability_manifest.mjs",
     "ci:database:guard": "NODE_ENV=test pnpm --filter @kingturf/database exec node --experimental-strip-types src/cli.ts guard-test-target",
     "ci:local": "NODE_ENV=test sh -c 'pnpm install --frozen-lockfile && pnpm format:check && pnpm doc:lint && pnpm structure:check && pnpm service:check && pnpm verify:frontend-capabilities && pnpm ci:database:guard && pnpm db:migrate && pnpm db:status && pnpm lint && pnpm typecheck && pnpm test:coverage && NODE_ENV=production pnpm build && pnpm audit:scan && pnpm security:check'",
-    "test:mvp-journey-evidence": "node --test scripts/mvp-journey/verify-evidence.test.mjs scripts/e2e-local/mvp-seeds/registry.test.mjs",
+    "test:mvp-journey-evidence": "node --test scripts/mvp-journey/verify-evidence.test.mjs scripts/mvp-journey/local-batch-contract.test.mjs scripts/e2e-local/mvp-seeds/registry.test.mjs scripts/e2e-local/mvp-seeds/suite-id.test.mjs",
     "journey:evidence:verify": "node scripts/mvp-journey/verify-evidence.mjs",
     "journey:evidence:aggregate-viewports": "node scripts/mvp-journey/aggregate-viewports.mjs",
     "journey:smoke:governance": "node scripts/mvp-journey/run-local-governance-smoke.mjs",
     "journey:t1:local": "node scripts/mvp-journey/run-local-t1-batch.mjs",
+    "journey:batch:local": "node scripts/mvp-journey/run-local-batch.mjs",
     "journey:candidate-images": "node scripts/mvp-journey/run-candidate-image-smoke.mjs"
   },
   "devDependencies": {

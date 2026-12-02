@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
+import { readManifestContext } from './verify-evidence.mjs';
 
-const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
+const manifestContext = readManifestContext(new URL('./manifest.json', import.meta.url));
 
-export function aggregateViewportReports(desktop, mobile) {
+export function aggregateViewportReports(desktop, mobile, acceptanceManifest = manifestContext) {
+  const { manifest, sha256 } = acceptanceManifest;
   const reports = [desktop, mobile];
   const expectedViewports = ['desktop', 'mobile'];
   const first = reports[0];
@@ -17,7 +18,7 @@ export function aggregateViewportReports(desktop, mobile) {
     assert.equal(report?.schemaVersion, 1, 'unsupported viewport report schema');
     assert.equal(report.suiteId, first.suiteId, 'viewport suites differ');
     assert.deepEqual(report.candidate, first.candidate, 'viewport candidate identities differ');
-    assert.equal(report.candidate.manifestSha256, manifestSha256(), 'viewport manifest is stale');
+    assert.equal(report.candidate.manifestSha256, sha256, 'viewport manifest is stale');
     assert.ok(Array.isArray(report.journeys), 'viewport report journeys must be an array');
     assert.equal(
       report.journeys.length,
@@ -49,17 +50,14 @@ export function aggregateViewportReports(desktop, mobile) {
   };
 }
 
-function manifestSha256() {
-  return createHash('sha256')
-    .update(readFileSync(new URL('./manifest.json', import.meta.url)))
-    .digest('hex');
-}
-
 function parseArgs(args) {
   const values = new Map();
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];
-    assert.ok(['--desktop', '--mobile', '--out'].includes(key), `unknown option ${key}`);
+    assert.ok(
+      ['--desktop', '--mobile', '--out', '--manifest'].includes(key),
+      `unknown option ${key}`,
+    );
     assert.ok(args[index + 1] && !values.has(key), `${key} needs one path`);
     values.set(key, args[index + 1]);
   }
@@ -73,6 +71,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const report = aggregateViewportReports(
     JSON.parse(readFileSync(values.get('--desktop'), 'utf8')),
     JSON.parse(readFileSync(values.get('--mobile'), 'utf8')),
+    values.has('--manifest') ? readManifestContext(values.get('--manifest')) : manifestContext,
   );
   const output = values.get('--out');
   mkdirSync(dirname(output), { recursive: true, mode: 0o700 });

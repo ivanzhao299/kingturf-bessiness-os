@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { validateEvidence } from './verify-evidence.mjs';
 import { aggregateViewportReports } from './aggregate-viewports.mjs';
+import { verifyM4ReleaseReportBytes } from './verify-m4-release-report.mjs';
 
 const manifestPath = fileURLToPath(new URL('./manifest.json', import.meta.url));
 const manifestBytes = readFileSync(manifestPath);
@@ -29,41 +30,56 @@ function validReport() {
     manifestSha256,
   };
   const journeys = manifest.suites[expected.suiteId].journeys.flatMap((journey) =>
-    manifest.viewports.map((viewport) => ({
-      journeyId: journey.id,
-      viewportId: viewport.id,
-      innerWidth: viewport.width,
-      innerHeight: viewport.height,
-      status: 'passed',
-      steps: journey.steps.map((contract) => ({
-        id: contract.id,
-        observations: contract.outcomes.map((outcome) => {
-          const observation = {
-            outcome,
-            actorRole: 'KT_TEST_ROLE',
-            statusCode:
-              outcome === 'rolled-back'
-                ? 500
-                : outcome === 'rejected'
-                  ? 409
-                  : outcome === 'committed'
-                    ? 201
-                    : 200,
-            objectId: id(nextId++),
-            requestId: id(nextId++),
-          };
-          if (outcome === 'rejected') observation.errorCode = 'EXPECTED_CONFLICT';
-          if (outcome === 'rolled-back') observation.errorCode = contract.errorCode;
-          if (
-            (outcome === 'committed' || outcome === 'replayed') &&
-            contract.requireReceipt !== false
-          )
-            observation.receiptId = outcome === 'replayed' ? id(nextId - 2) : id(nextId++);
-          return observation;
-        }),
-        assertions: [{ name: 'status', expected: 'verified', actual: 'verified' }],
-      })),
-    })),
+    manifest.viewports.map((viewport) => {
+      const employeeByRole = new Map();
+      const sessionByRole = new Map();
+      const employeeFor = (role) => {
+        if (!employeeByRole.has(role)) employeeByRole.set(role, id(nextId++));
+        return employeeByRole.get(role);
+      };
+      const sessionFor = (role) => {
+        if (!sessionByRole.has(role)) sessionByRole.set(role, id(nextId++));
+        return sessionByRole.get(role);
+      };
+      return {
+        journeyId: journey.id,
+        viewportId: viewport.id,
+        innerWidth: viewport.width,
+        innerHeight: viewport.height,
+        status: 'passed',
+        steps: journey.steps.map((contract) => ({
+          id: contract.id,
+          observations: contract.outcomes.map((outcome, observationIndex) => {
+            const role = contract.actorRoles[observationIndex];
+            const observation = {
+              outcome,
+              actorRole: role,
+              actorEmployeeId: employeeFor(role),
+              testSessionBindingId: sessionFor(role),
+              statusCode:
+                outcome === 'rolled-back'
+                  ? 500
+                  : outcome === 'rejected'
+                    ? 409
+                    : outcome === 'committed'
+                      ? 201
+                      : 200,
+              objectId: id(nextId++),
+              requestId: id(nextId++),
+            };
+            if (outcome === 'rejected') observation.errorCode = 'EXPECTED_CONFLICT';
+            if (outcome === 'rolled-back') observation.errorCode = contract.errorCode;
+            if (
+              (outcome === 'committed' || outcome === 'replayed') &&
+              contract.requireReceipt !== false
+            )
+              observation.receiptId = outcome === 'replayed' ? id(nextId - 2) : id(nextId++);
+            return observation;
+          }),
+          assertions: [{ name: 'status', expected: 'verified', actual: 'verified' }],
+        })),
+      };
+    }),
   );
   for (const journey of journeys) {
     for (const step of journey.steps) {
@@ -89,6 +105,37 @@ test('accepts the complete two-viewport matrix with each required step and comma
         0,
       ) * 2,
   });
+});
+
+test('every manifest command has an ordered actor role in the suite roster', () => {
+  for (const [suiteId, suite] of Object.entries(manifest.suites)) {
+    const roster = new Set(suite.roles ?? []);
+    for (const journey of suite.journeys ?? []) {
+      for (const step of journey.steps) {
+        assert.equal(
+          step.actorRoles?.length,
+          step.outcomes.length,
+          `${suiteId}/${journey.id}/${step.id} must pin each outcome to an actor`,
+        );
+        for (const role of step.actorRoles)
+          assert.ok(
+            roster.has(role),
+            `${suiteId}/${journey.id}/${step.id} role ${role} is unseeded`,
+          );
+      }
+      for (const [
+        stepAId,
+        observationAIndex,
+        stepBId,
+        observationBIndex,
+      ] of journey.distinctActorSteps ?? []) {
+        const stepA = journey.steps.find((step) => step.id === stepAId);
+        const stepB = journey.steps.find((step) => step.id === stepBId);
+        assert.ok(stepA && stepB, `${suiteId}/${journey.id} has a missing distinct actor step`);
+        assert.ok(stepA.outcomes[observationAIndex] && stepB.outcomes[observationBIndex]);
+      }
+    }
+  }
 });
 
 test('rejects missing or duplicate journey/viewport pairs', () => {
@@ -123,6 +170,60 @@ test('requires passed assertions and successful command receipts', () => {
   const receiptMissing = validReport();
   delete receiptMissing.journeys[0].steps[0].observations[0].receiptId;
   assert.throws(() => validateEvidence(receiptMissing, expected), /missing or unapproved fields/);
+});
+
+test('rejects a command attributed to a role other than its manifest actor', () => {
+  const report = validReport();
+  const observation = report.journeys
+    .find((journey) => journey.journeyId === 'T1' && journey.viewportId === 'desktop')
+    .steps.find((step) => step.id === 'ctr.approve').observations[0];
+  observation.actorRole = 'KT_OPPORTUNITY_OWNER';
+  assert.throws(() => validateEvidence(report, expected), /wrong actor role/);
+});
+
+test('rejects same-employee maker and approver even when the role labels are correct', () => {
+  const report = validReport();
+  const journey = report.journeys.find(
+    (item) => item.journeyId === 'T1' && item.viewportId === 'desktop',
+  );
+  const maker = journey.steps.find((step) => step.id === 'ctr.submit').observations[0];
+  const approver = journey.steps.find((step) => step.id === 'ctr.approve').observations[0];
+  approver.actorEmployeeId = maker.actorEmployeeId;
+  assert.throws(
+    () => validateEvidence(report, expected),
+    /bind distinct employees to these actor steps/,
+  );
+});
+
+test('rejects reusing a viewport-local business object in the other viewport database', () => {
+  const report = validReport();
+  const desktop = report.journeys.find(
+    (item) => item.journeyId === 'T1' && item.viewportId === 'desktop',
+  );
+  const mobile = report.journeys.find(
+    (item) => item.journeyId === 'T1' && item.viewportId === 'mobile',
+  );
+  mobile.steps[0].observations[0].objectId = desktop.steps[0].observations[0].objectId;
+  assert.throws(
+    () => validateEvidence(report, expected),
+    /reused a business object across viewport databases/,
+  );
+});
+
+test('rejects reusing an employee identity from another viewport database', () => {
+  const report = validReport();
+  const desktop = report.journeys.find(
+    (item) => item.journeyId === 'T1' && item.viewportId === 'desktop',
+  );
+  const mobile = report.journeys.find(
+    (item) => item.journeyId === 'T1' && item.viewportId === 'mobile',
+  );
+  mobile.steps[0].observations[0].actorEmployeeId =
+    desktop.steps[0].observations[0].actorEmployeeId;
+  assert.throws(
+    () => validateEvidence(report, expected),
+    /reused an employee identity across viewport databases/,
+  );
 });
 
 test('expected 4xx rejections need an error code and no success receipt', () => {
@@ -210,6 +311,13 @@ test('accepts the registered one-journey governance smoke without claiming T1–
   const report = validReport();
   assert.equal(report.journeys.length, 2);
   assert.deepEqual(validateEvidence(report, expected), { journeys: 2, steps: 8 });
+  const reusedSession = structuredClone(report);
+  reusedSession.journeys[1].steps[0].observations[0].testSessionBindingId =
+    reusedSession.journeys[0].steps[0].observations[0].testSessionBindingId;
+  assert.throws(
+    () => validateEvidence(reusedSession, expected),
+    /reused a test session binding across viewports/,
+  );
   expected.suiteId = original;
 });
 
@@ -249,4 +357,73 @@ test('aggregates exact desktop and mobile M4 reports before the 14-case gate', (
   mismatch.candidate.webDigest = `sha256:${'f'.repeat(64)}`;
   assert.throws(() => aggregateViewportReports(desktop, mismatch), /candidate identities differ/);
   expected.suiteId = original;
+});
+
+test('release report binding rejects a wrong SHA and a report from another workflow run', () => {
+  const report = validReport();
+  const bytes = Buffer.from(JSON.stringify(report));
+  const reportSha256 = createHash('sha256').update(bytes).digest('hex');
+  const controlSha = 'd'.repeat(40);
+  const binding = Buffer.from(
+    JSON.stringify({
+      schemaVersion: 1,
+      controlSha,
+      commitSha: expected.commitSha,
+      runId: expected.runId,
+      apiDigest: expected.apiDigest,
+      webDigest: expected.webDigest,
+      reportSha256,
+      journeyViewports: 14,
+    }),
+  );
+  assert.deepEqual(
+    verifyM4ReleaseReportBytes(bytes, binding, { ...expected, controlSha, reportSha256 }),
+    {
+      reportSha256,
+      journeys: 14,
+      steps:
+        manifest.suites['mvp-full'].journeys.reduce(
+          (sum, journey) => sum + journey.steps.length,
+          0,
+        ) * 2,
+    },
+  );
+  assert.throws(
+    () =>
+      verifyM4ReleaseReportBytes(bytes, binding, {
+        ...expected,
+        controlSha,
+        reportSha256: '0'.repeat(64),
+      }),
+    /M4 report SHA-256 does not match/u,
+  );
+  assert.throws(
+    () =>
+      verifyM4ReleaseReportBytes(bytes, binding, {
+        ...expected,
+        controlSha,
+        runId: '1234567891',
+        reportSha256,
+      }),
+    /M4 binding summary does not match/u,
+  );
+  assert.throws(
+    () =>
+      verifyM4ReleaseReportBytes(bytes, binding, {
+        ...expected,
+        controlSha: 'e'.repeat(40),
+        reportSha256,
+      }),
+    /M4 binding summary does not match/u,
+  );
+  assert.throws(
+    () =>
+      verifyM4ReleaseReportBytes(
+        bytes,
+        binding,
+        { ...expected, controlSha, reportSha256 },
+        { manifest, sha256: '0'.repeat(64) },
+      ),
+    /report journey manifest is stale/u,
+  );
 });

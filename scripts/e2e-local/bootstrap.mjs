@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { expectedJourneyDatabase } from './mvp-seeds/suite-id.mjs';
 import { dirname } from 'node:path';
 import { assertDedicatedUrl, dedicatedUrl } from './db-target.mjs';
 
@@ -123,10 +124,11 @@ export async function bootstrapAccounts(connectionString) {
         await readFile(new URL('../../scripts/mvp-journey/manifest.json', import.meta.url), 'utf8'),
       );
       const databaseName = target.pathname.slice(1);
-      const expectedDatabase =
-        suiteId === 'mvp-full' && ['desktop', 'mobile'].includes(viewport)
-          ? `kingturf_test_gov_mvp_${viewport}`
-          : 'kingturf_test_gov_mvp';
+      const expectedDatabase = expectedJourneyDatabase(
+        suiteId,
+        viewport,
+        process.env.E2E_LOCAL_DATABASE,
+      );
       assert.ok(
         databaseName === expectedDatabase,
         `journey fixture creation requires an exclusive disposable database for ${suiteId}`,
@@ -165,10 +167,7 @@ export async function bootstrapAccounts(connectionString) {
         'MVP acceptance requires governance accounts',
       );
       assert.ok(
-        target.pathname.slice(1) === 'kingturf_test_gov_mvp' ||
-          (suiteId === 'mvp-full' &&
-            ['desktop', 'mobile'].includes(viewport) &&
-            target.pathname.slice(1) === `kingturf_test_gov_mvp_${viewport}`) ||
+        target.pathname.slice(1) === process.env.E2E_LOCAL_DATABASE ||
           /^kingturf_test_m0_[a-f0-9]{8}$/u.test(target.pathname.slice(1)),
         'MVP acceptance requires an isolated disposable database',
       );
@@ -285,6 +284,11 @@ async function main() {
         ),
       ),
     ]),
+  );
+  credentials.__journeyActorEmployees = Object.fromEntries(
+    Object.values(accounts)
+      .filter((account) => account.roleKey && account.employeeId)
+      .map((account) => [account.roleKey, account.employeeId]),
   );
   credentials.__journeyFixtures = fixtures;
   writeCredentials(file, credentials);

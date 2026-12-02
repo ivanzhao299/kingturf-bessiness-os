@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -12,6 +13,8 @@ export type EvidenceObservation = Readonly<{
   receiptId?: string;
   errorCode?: string;
 }>;
+type BoundEvidenceObservation = EvidenceObservation &
+  Readonly<{ actorEmployeeId: string; testSessionBindingId: string }>;
 export type EvidenceAssertion = Readonly<{
   name: string;
   expected: string | number | boolean | null;
@@ -19,7 +22,7 @@ export type EvidenceAssertion = Readonly<{
 }>;
 export type EvidenceStep = Readonly<{
   id: string;
-  observations: readonly EvidenceObservation[];
+  observations: readonly BoundEvidenceObservation[];
   assertions: readonly EvidenceAssertion[];
 }>;
 export type JourneyViewport = Readonly<{ id: string; width: number; height: number }>;
@@ -37,6 +40,7 @@ export type JourneyRunContext = Readonly<{
 type JourneyStepContract = Readonly<{
   id: string;
   outcomes: readonly EvidenceOutcome[];
+  actorRoles: readonly string[];
   errorCode?: string;
 }>;
 type JourneyManifest = Readonly<{
@@ -48,6 +52,7 @@ type JourneyManifest = Readonly<{
         journeys?: readonly Readonly<{
           id: string;
           steps: readonly JourneyStepContract[];
+          distinctActorSteps?: readonly (readonly [string, number, string, number])[];
         }>[];
       }>
     >
@@ -57,6 +62,15 @@ type JourneyManifest = Readonly<{
 const manifest = JSON.parse(
   readFileSync(join(process.cwd(), 'scripts/mvp-journey/manifest.json'), 'utf8'),
 ) as unknown as JourneyManifest;
+type AuthenticatedActorBinding = Readonly<{
+  employeeId: string;
+  sessionId: string;
+  generation: string;
+}>;
+const actorSessions = new WeakMap<Page, Map<string, AuthenticatedActorBinding>>();
+const actorRequests = new WeakMap<Page, Map<string, AuthenticatedActorBinding>>();
+const sessionsByGeneration = new WeakMap<Page, Map<string, AuthenticatedActorBinding>>();
+const observedPages = new WeakSet<Page>();
 
 export function testJourneyAcrossViewports(
   suiteId: string,
@@ -86,11 +100,31 @@ export function testJourneyAcrossViewports(
         expect(observations.length, `${id} must record each expected command outcome`).toBe(
           expected.outcomes.length,
         );
+        expect(expected.actorRoles.length, `${id} must pin every command to an actor role`).toBe(
+          observations.length,
+        );
         expect(
           observations.map((observation) => observation.outcome).sort(),
           `${id} must record the exact outcome multiset`,
         ).toEqual([...expected.outcomes].sort());
-        for (const observation of observations) {
+        const identities = actorSessions.get(page);
+        const boundObservations = observations.map((observation, observationIndex) => {
+          expect(
+            observation.actorRole,
+            `${id} command ${String(observationIndex)} used the wrong role`,
+          ).toBe(expected.actorRoles[observationIndex]);
+          const identity =
+            actorRequests.get(page)?.get(observation.requestId) ??
+            identities?.get(observation.actorRole);
+          expect(identity, `${id} actor must have a verified authenticated session`).toBeTruthy();
+          if (!identity) throw new Error(`${id} actor session identity is unavailable`);
+          return {
+            ...observation,
+            actorEmployeeId: identity.employeeId,
+            testSessionBindingId: identity.sessionId,
+          };
+        });
+        for (const observation of boundObservations) {
           if (observation.outcome === 'rejected') {
             expect(
               observation.statusCode,
@@ -108,13 +142,42 @@ export function testJourneyAcrossViewports(
         expect(assertions.length, `${id} must record at least one asserted result`).toBeGreaterThan(
           0,
         );
-        steps.push({ id, observations, assertions });
+        steps.push({ id, observations: boundObservations, assertions });
       };
       await execute({ page, testInfo, viewport, recordStep });
       expect(
         steps.map((step) => step.id),
         'journey must complete every required step',
       ).toEqual(contract.steps.map((step) => step.id));
+      for (const [
+        stepAId,
+        observationAIndex,
+        stepBId,
+        observationBIndex,
+      ] of contract.distinctActorSteps ?? []) {
+        const stepA = steps.find((step) => step.id === stepAId);
+        const stepB = steps.find((step) => step.id === stepBId);
+        const observationA = stepA?.observations[observationAIndex];
+        const observationB = stepB?.observations[observationBIndex];
+        expect(
+          observationA && observationB,
+          'distinct actor contract must reference recorded evidence',
+        ).toBeTruthy();
+        if (!observationA || !observationB) throw new Error('distinct actor evidence is missing');
+        const bindingA = actorRequests.get(page)?.get(observationA.requestId);
+        const bindingB = actorRequests.get(page)?.get(observationB.requestId);
+        expect(bindingA, `${stepAId} must bind to an observed authenticated request`).toBeTruthy();
+        expect(bindingB, `${stepBId} must bind to an observed authenticated request`).toBeTruthy();
+        if (!bindingA || !bindingB)
+          throw new Error('distinct actor request binding is unavailable');
+        expect(bindingA.employeeId, 'distinct actors must be different employees').not.toBe(
+          bindingB.employeeId,
+        );
+        expect(
+          bindingA.generation,
+          'distinct actors must use separate authenticated sessions',
+        ).not.toBe(bindingB.generation);
+      }
       const actualViewport = await page.evaluate(() => ({
         innerWidth: globalThis.innerWidth,
         innerHeight: globalThis.innerHeight,
@@ -154,7 +217,7 @@ export function roleCredentials(roleKey: string): Readonly<{ login: string; pass
 export async function signInAsRole(
   page: Page,
   roleKey: string,
-): Promise<Readonly<{ generation: string; csrfToken: string }>> {
+): Promise<Readonly<{ generation: string; csrfToken: string; employeeId: string }>> {
   const account = roleCredentials(roleKey);
   await page.goto('/');
   await page.getByPlaceholder('账号').fill(account.login);
@@ -178,7 +241,65 @@ export async function signInAsRole(
     !/^v1\.s\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/u.test(session.csrfToken)
   )
     throw new Error('Login response did not contain a valid session write proof');
-  return { generation: session.generation, csrfToken: session.csrfToken };
+  const sessionIdentity = await page.evaluate(async () => {
+    const response = await fetch('/api/v1/auth/session', { credentials: 'include' });
+    return {
+      status: response.status,
+      body: (await response.json()) as { employeeId?: unknown },
+    };
+  });
+  expect(sessionIdentity.status, 'authenticated session identity must be readable').toBe(200);
+  if (
+    typeof sessionIdentity.body.employeeId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+      sessionIdentity.body.employeeId,
+    )
+  )
+    throw new Error('Authenticated session did not expose a valid employee identity');
+  let expectedEmployees: Record<string, string>;
+  try {
+    const parsed: unknown = JSON.parse(process.env.MVP_JOURNEY_ACTOR_EMPLOYEES ?? '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+    expectedEmployees = parsed as Record<string, string>;
+  } catch {
+    throw new Error('synthetic actor identity roster is unavailable');
+  }
+  expect(
+    sessionIdentity.body.employeeId,
+    `${roleKey} authenticated employee must match the seeded role roster`,
+  ).toBe(expectedEmployees[roleKey]);
+  const identity = {
+    employeeId: sessionIdentity.body.employeeId,
+    sessionId: randomUUID(),
+    generation: session.generation,
+  };
+  const sessions = actorSessions.get(page) ?? new Map<string, AuthenticatedActorBinding>();
+  sessions.set(roleKey, identity);
+  actorSessions.set(page, sessions);
+  const generations =
+    sessionsByGeneration.get(page) ?? new Map<string, AuthenticatedActorBinding>();
+  generations.set(session.generation, identity);
+  sessionsByGeneration.set(page, generations);
+  if (!observedPages.has(page)) {
+    page.on('response', (response) => {
+      const request = response.request();
+      const correlationId = request.headers()['x-correlation-id'];
+      const generation = request.headers()['x-kingturf-session-generation'];
+      if (!correlationId || !generation) return;
+      const requestIdentity = sessionsByGeneration.get(page)?.get(generation);
+      if (!requestIdentity) return;
+      const requestBindings =
+        actorRequests.get(page) ?? new Map<string, AuthenticatedActorBinding>();
+      requestBindings.set(correlationId, requestIdentity);
+      actorRequests.set(page, requestBindings);
+    });
+    observedPages.add(page);
+  }
+  return {
+    generation: session.generation,
+    csrfToken: session.csrfToken,
+    employeeId: sessionIdentity.body.employeeId,
+  };
 }
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- callers provide the exact fixture projection they consume.
 export function journeyFixtures<T extends Record<string, unknown>>(journeyId: string): T {

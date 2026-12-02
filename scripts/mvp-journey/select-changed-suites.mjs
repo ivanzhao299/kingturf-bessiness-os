@@ -64,36 +64,61 @@ export const SELECTION_RULES = Object.freeze([
   },
 ]);
 
-const REQUIRED_SUITES = Object.freeze(['m0-governance-smoke']);
-const FUTURE_SUITES = Object.freeze({
-  'lead-conversion': 'T1',
-  'manufacturing-cost-planning': 'T2',
-  'quality-shipping-delivery': 'T3/T5/T7',
-  'finance-credit-cash-ar': 'T3/T4/T6',
-  'commercial-cross-domain': 'T1/T3/T4/T6',
-  governance: 'T7',
-});
-
 export function buildSelection({ baseSha, headSha, paths, manifest }) {
   assert.match(baseSha, /^[0-9a-f]{40}$/u, 'base SHA must be a full commit SHA');
   assert.match(headSha, /^[0-9a-f]{40}$/u, 'head SHA must be a full commit SHA');
   assert.ok(Array.isArray(paths), 'changed paths must be an array');
   const suites = manifest?.suites ?? {};
   const enabledSuites = manifest?.enabledSuites;
+  const mandatorySuites = manifest?.mandatorySuites;
   assert.ok(
     Array.isArray(enabledSuites) && enabledSuites.length > 0,
     'enabled browser checklist is missing or empty',
   );
-  assert.deepEqual(
-    enabledSuites,
-    REQUIRED_SUITES,
-    'M0 selector must be reviewed when the enabled suite set changes',
+  assert.ok(
+    Array.isArray(mandatorySuites) && mandatorySuites.length > 0,
+    'mandatory browser suites are missing or empty',
   );
+  for (const suiteId of mandatorySuites)
+    assert.ok(enabledSuites.includes(suiteId), `mandatory suite ${suiteId} is not enabled`);
   for (const suiteId of enabledSuites) {
     assert.ok(
       suites[suiteId]?.journeys?.length > 0,
       `required suite ${suiteId} is missing or empty`,
     );
+  }
+  const enabledBatchSuites = enabledSuites
+    .filter((suiteId) => suites[suiteId]?.prBatch)
+    .map((suiteId) => ({
+      id: suiteId,
+      journeyIds: suites[suiteId].prBatch.journeyIds,
+      requires: suites[suiteId].prBatch.requires,
+      journeyCount: suites[suiteId].journeys.length,
+    }));
+  for (const suite of enabledBatchSuites) {
+    assert.ok(
+      Array.isArray(suite.journeyIds) && suite.journeyIds.length > 0,
+      `enabled PR batch ${suite.id} must declare covered journey IDs`,
+    );
+    assert.ok(
+      Array.isArray(suite.requires) && suite.requires.every((id) => suite.journeyIds.includes(id)),
+      `enabled PR batch ${suite.id} must declare dependencies within its journey chain`,
+    );
+    assert.match(
+      suites[suite.id].prBatch.runner ?? '',
+      /^scripts\/mvp-journey\/run-local-[a-z0-9-]+\.mjs$/u,
+      `enabled PR batch ${suite.id} has no approved runner`,
+    );
+    assert.ok(
+      Array.isArray(suites[suite.id].specs) && suites[suite.id].specs.length > 0,
+      `enabled PR batch ${suite.id} has no registered Playwright specs`,
+    );
+    const registeredJourneys = new Set(suites[suite.id].journeys.map((journey) => journey.id));
+    for (const journeyId of suite.journeyIds)
+      assert.ok(
+        registeredJourneys.has(journeyId),
+        `PR batch ${suite.id} declares unregistered journey ${journeyId}`,
+      );
   }
   const changedPaths = [...new Set(paths)].sort();
   const domains = new Set();
@@ -104,7 +129,42 @@ export function buildSelection({ baseSha, headSha, paths, manifest }) {
     else unknownPaths.push(path);
   }
   if (changedPaths.length === 0) domains.add('manual-or-no-diff');
-  const unresolvedContracts = [...domains].map((domain) => FUTURE_SUITES[domain]).filter(Boolean);
+  const targetJourneyIds = new Set();
+  for (const domain of domains) {
+    for (const journeyId of manifest?.journeyDomains?.[domain] ?? [])
+      targetJourneyIds.add(journeyId);
+  }
+  const selectAllBatches =
+    changedPaths.length === 0 ||
+    unknownPaths.length > 0 ||
+    [...domains].some((domain) => manifest?.journeyAllDomains?.includes(domain));
+  const remainingJourneys = new Set(targetJourneyIds);
+  const selectedBatchSuites = [];
+  if (selectAllBatches) {
+    selectedBatchSuites.push(...enabledBatchSuites.map((suite) => suite.id));
+    for (const suite of enabledBatchSuites)
+      for (const journeyId of suite.journeyIds) remainingJourneys.delete(journeyId);
+  } else {
+    while (remainingJourneys.size > 0) {
+      const candidates = enabledBatchSuites
+        .filter(
+          (suite) =>
+            !selectedBatchSuites.includes(suite.id) &&
+            suite.journeyIds.some((journeyId) => remainingJourneys.has(journeyId)),
+        )
+        .sort((left, right) => {
+          const leftCoverage = left.journeyIds.filter((id) => remainingJourneys.has(id)).length;
+          const rightCoverage = right.journeyIds.filter((id) => remainingJourneys.has(id)).length;
+          return rightCoverage - leftCoverage || left.journeyCount - right.journeyCount;
+        });
+      const selected = candidates[0];
+      if (!selected) break;
+      selectedBatchSuites.push(selected.id);
+      for (const journeyId of selected.journeyIds) remainingJourneys.delete(journeyId);
+    }
+  }
+  const unresolvedContracts = [...remainingJourneys].sort();
+  const selectedSuites = [...new Set([...mandatorySuites, ...selectedBatchSuites])];
   const pathDigest = createHash('sha256').update(changedPaths.join('\n')).digest('hex');
   return {
     schemaVersion: 1,
@@ -115,17 +175,24 @@ export function buildSelection({ baseSha, headSha, paths, manifest }) {
     affectedDomains: [...domains].sort(),
     unclassifiedPathCount: unknownPaths.length,
     unknownPaths: unknownPaths.slice(0, 100),
-    selectedSuites: [...enabledSuites],
-    suiteContractsNotYetEnabled: [...new Set(unresolvedContracts)].sort(),
+    selectedSuites,
+    selectedBatchSuites,
+    selectedJourneyIds: [
+      ...new Set(selectedBatchSuites.flatMap((suiteId) => suites[suiteId].prBatch.journeyIds)),
+    ].sort(),
+    selectedBatchDependencies: Object.fromEntries(
+      selectedBatchSuites.map((suiteId) => [suiteId, suites[suiteId].prBatch.requires]),
+    ),
+    suiteContractsNotYetEnabled: unresolvedContracts,
     fallback: unknownPaths.length
       ? 'full-quality-plus-all-enabled-suites'
       : 'full-quality-plus-selected-suites',
     rationale:
       changedPaths.length === 0
-        ? 'no path list supplied; retain mandatory M0 browser suite and full quality job'
+        ? 'no path list supplied; retain all mandatory suites, all enabled journey batches, and full quality job'
         : unknownPaths.length
           ? 'unclassified paths fail closed to full quality and every enabled browser suite'
-          : 'M0 browser smoke is mandatory; current business T1–T7 contracts are not enabled yet',
+          : 'mandatory suites always run; affected journey domains select the smallest enabled batch covering their dependency chain',
   };
 }
 
@@ -180,6 +247,8 @@ function main() {
       changedPathDigest: selection.changedPathDigest,
       affectedDomains: selection.affectedDomains,
       selectedSuites: selection.selectedSuites,
+      selectedBatchSuites: selection.selectedBatchSuites,
+      selectedJourneyIds: selection.selectedJourneyIds,
       suiteContractsNotYetEnabled: selection.suiteContractsNotYetEnabled,
       unclassifiedPathCount: selection.unclassifiedPathCount,
       fallback: selection.fallback,

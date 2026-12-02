@@ -5,9 +5,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const manifestPath = fileURLToPath(new URL('./manifest.json', import.meta.url));
-const manifestBytes = readFileSync(manifestPath);
-const manifest = JSON.parse(manifestBytes.toString('utf8'));
-export const manifestSha256 = createHash('sha256').update(manifestBytes).digest('hex');
+const manifestContext = readManifestContext(manifestPath);
+export const manifestSha256 = manifestContext.sha256;
 const digestPattern = /^sha256:[a-f0-9]{64}$/u;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const rolePattern = /^[A-Z][A-Z0-9_]{1,63}$/u;
@@ -46,7 +45,15 @@ function scalar(value, label) {
 }
 
 function validateObservation(observation, contract, expectedOutcome, label) {
-  const requiredKeys = ['outcome', 'actorRole', 'objectId', 'requestId', 'statusCode'];
+  const requiredKeys = [
+    'outcome',
+    'actorRole',
+    'actorEmployeeId',
+    'testSessionBindingId',
+    'objectId',
+    'requestId',
+    'statusCode',
+  ];
   const receiptRequired = contract.requireReceipt !== false;
   const outcomeKey =
     expectedOutcome === 'rejected' || expectedOutcome === 'rolled-back'
@@ -63,6 +70,9 @@ function validateObservation(observation, contract, expectedOutcome, label) {
     `${label}.statusCode is invalid`,
   );
   assert.match(observation.actorRole ?? '', rolePattern, `${label} needs a role key`);
+  assert.equal(observation.actorRole, contract.actorRole, `${label} used the wrong actor role`);
+  validId(observation.actorEmployeeId, `${label}.actorEmployeeId`);
+  validId(observation.testSessionBindingId, `${label}.testSessionBindingId`);
   validId(observation.objectId, `${label}.objectId`);
   validId(observation.requestId, `${label}.requestId`);
   if (expectedOutcome === 'rejected') {
@@ -93,8 +103,18 @@ function validateStep(step, contract, label) {
     contract.outcomes.slice().sort(),
     `${label} did not record every required command outcome`,
   );
+  assert.equal(
+    step.observations.length,
+    contract.actorRoles.length,
+    `${label} actor role contract must cover every observation`,
+  );
   step.observations.forEach((entry, index) =>
-    validateObservation(entry, contract, entry.outcome, `${label}.observations[${index}]`),
+    validateObservation(
+      entry,
+      { ...contract, actorRole: contract.actorRoles[index] },
+      entry.outcome,
+      `${label}.observations[${index}]`,
+    ),
   );
   if (contract.sameReceipt) {
     const receipts = step.observations.map((entry) => entry.receiptId);
@@ -124,11 +144,49 @@ function validateStep(step, contract, label) {
   }
 }
 
-export function validateEvidence(report, expected) {
+function validateDistinctActors(result, journey, label) {
+  for (const [
+    stepAId,
+    observationAIndex,
+    stepBId,
+    observationBIndex,
+  ] of journey.distinctActorSteps ?? []) {
+    const stepA = result.steps.find((step) => step.id === stepAId);
+    const stepB = result.steps.find((step) => step.id === stepBId);
+    assert.ok(stepA && stepB, `${label} distinct actor contract references a missing step`);
+    const actorA = stepA.observations[observationAIndex];
+    const actorB = stepB.observations[observationBIndex];
+    assert.ok(
+      actorA && actorB,
+      `${label} distinct actor contract references a missing observation`,
+    );
+    assert.notEqual(
+      actorA.actorEmployeeId,
+      actorB.actorEmployeeId,
+      `${label} must bind distinct employees to these actor steps`,
+    );
+    assert.notEqual(
+      actorA.testSessionBindingId,
+      actorB.testSessionBindingId,
+      `${label} must bind approval to a separate authenticated browser session`,
+    );
+  }
+}
+
+export function readManifestContext(path = manifestPath) {
+  const bytes = readFileSync(path);
+  return {
+    manifest: JSON.parse(bytes.toString('utf8')),
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+}
+
+export function validateEvidence(report, expected, acceptanceManifest = manifestContext) {
   exactKeys(report, ['schemaVersion', 'suiteId', 'candidate', 'journeys'], 'report');
   assert.equal(report.schemaVersion, 1, 'unsupported report schema');
   assert.equal(report.suiteId, expected.suiteId, 'report suite does not match this verification');
-  const suite = manifest.suites[expected.suiteId];
+  const { manifest: expectedManifest, sha256: expectedManifestSha256 } = acceptanceManifest;
+  const suite = expectedManifest.suites[expected.suiteId];
   assert.ok(suite, 'suite is not registered in the acceptance manifest');
   exactKeys(
     report.candidate,
@@ -155,7 +213,11 @@ export function validateEvidence(report, expected) {
     expected.webDigest,
     'report Web image digest does not match this candidate',
   );
-  assert.equal(report.candidate.manifestSha256, manifestSha256, 'report journey manifest is stale');
+  assert.equal(
+    report.candidate.manifestSha256,
+    expectedManifestSha256,
+    'report journey manifest is stale',
+  );
   assert.match(report.candidate.commitSha, /^[a-f0-9]{40}$/u, 'candidate commit SHA is invalid');
   assert.match(
     report.candidate.runId,
@@ -167,7 +229,7 @@ export function validateEvidence(report, expected) {
 
   const expectedPairs = new Map();
   for (const journey of suite.journeys) {
-    for (const viewport of manifest.viewports)
+    for (const viewport of expectedManifest.viewports)
       expectedPairs.set(`${journey.id}:${viewport.id}`, { journey, viewport });
   }
   assert.ok(Array.isArray(report.journeys), 'journeys must be an array');
@@ -202,17 +264,56 @@ export function validateEvidence(report, expected) {
     journey.steps.forEach((step, stepIndex) =>
       validateStep(result.steps[stepIndex], step, `${pair}.steps[${stepIndex}]`),
     );
+    validateDistinctActors(result, journey, pair);
   }
   assert.equal(
     actualPairs.size,
     expectedPairs.size,
     'one or more required journey/viewports are missing',
   );
+  for (const journey of suite.journeys) {
+    const desktop = report.journeys.find(
+      (item) => item.journeyId === journey.id && item.viewportId === 'desktop',
+    );
+    const mobile = report.journeys.find(
+      (item) => item.journeyId === journey.id && item.viewportId === 'mobile',
+    );
+    assert.ok(desktop && mobile, `${journey.id} needs independent desktop/mobile cases`);
+    for (let stepIndex = 0; stepIndex < journey.steps.length; stepIndex++) {
+      const desktopStep = desktop.steps[stepIndex];
+      const mobileStep = mobile.steps[stepIndex];
+      for (
+        let observationIndex = 0;
+        observationIndex < desktopStep.observations.length;
+        observationIndex++
+      ) {
+        const desktopObservation = desktopStep.observations[observationIndex];
+        const mobileObservation = mobileStep.observations[observationIndex];
+        if (expected.suiteId === 'mvp-full') {
+          assert.notEqual(
+            desktopObservation.objectId,
+            mobileObservation.objectId,
+            `${journey.id}.${desktopStep.id} reused a business object across viewport databases`,
+          );
+          assert.notEqual(
+            desktopObservation.actorEmployeeId,
+            mobileObservation.actorEmployeeId,
+            `${journey.id}.${desktopStep.id} reused an employee identity across viewport databases`,
+          );
+        }
+        assert.notEqual(
+          desktopObservation.testSessionBindingId,
+          mobileObservation.testSessionBindingId,
+          `${journey.id}.${desktopStep.id} reused a test session binding across viewports`,
+        );
+      }
+    }
+  }
   return {
     journeys: actualPairs.size,
     steps:
       suite.journeys.reduce((sum, journey) => sum + journey.steps.length, 0) *
-      manifest.viewports.length,
+      expectedManifest.viewports.length,
   };
 }
 
@@ -222,9 +323,15 @@ function parseArguments(args) {
     const flag = args[index];
     assert.ok(flag?.startsWith('--'), `expected a flag, received ${flag ?? 'end of arguments'}`);
     assert.ok(
-      ['--report', '--suite', '--commit-sha', '--run-id', '--api-digest', '--web-digest'].includes(
-        flag,
-      ),
+      [
+        '--report',
+        '--suite',
+        '--commit-sha',
+        '--run-id',
+        '--api-digest',
+        '--web-digest',
+        '--manifest',
+      ].includes(flag),
       `unknown option ${flag}`,
     );
     assert.ok(args[index + 1] && !args[index + 1].startsWith('--'), `${flag} needs a value`);
@@ -242,6 +349,7 @@ function parseArguments(args) {
   for (const flag of required) assert.ok(values.has(flag), `missing required option ${flag}`);
   return {
     reportPath: values.get('--report'),
+    manifestPath: values.get('--manifest'),
     expected: {
       suiteId: values.get('--suite'),
       commitSha: values.get('--commit-sha'),
@@ -254,9 +362,17 @@ function parseArguments(args) {
 
 function main() {
   try {
-    const { reportPath, expected } = parseArguments(process.argv.slice(2));
+    const {
+      reportPath,
+      manifestPath: requestedManifestPath,
+      expected,
+    } = parseArguments(process.argv.slice(2));
     const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-    const summary = validateEvidence(report, expected);
+    const summary = validateEvidence(
+      report,
+      expected,
+      requestedManifestPath ? readManifestContext(requestedManifestPath) : manifestContext,
+    );
     process.stdout.write(
       `Journey evidence accepted for ${expected.commitSha}: ${summary.journeys} journey/viewports, ${summary.steps} recorded steps.\n`,
     );
