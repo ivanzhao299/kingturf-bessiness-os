@@ -419,32 +419,48 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
         });
         const additionNodesToRemove: ts.Node[] = [...additionNodes];
         if (group.file === 'complaints.ts') {
-          const helper = current.statements.find(
-            (node) =>
-              ts.isFunctionDeclaration(node) && node.name?.text === 'complaintSourceOptionAttempts',
-          );
-          if (!helper || !ts.isFunctionDeclaration(helper))
-            throw new Error('D8 complaint source-options attempt helper missing');
-          const helperText = helper.getText(current);
-          expect(helperText).toContain('complaintSourceOptionRoutes');
-          expect(helperText).toContain('/api/v1/complaint-customer-options');
-          expect(helperText).toContain('/api/v1/complaint-source-options');
-          expect(helperText).toContain("request.method !== 'GET'");
-          const call = findAll(
-            current,
-            (node) =>
-              ts.isExpressionStatement(node) &&
-              node.getText(current).includes('yield* complaintSourceOptionAttempts(scope)'),
-          )[0];
-          if (!call || !ts.isExpressionStatement(call))
-            throw new Error('D8 complaint source-options attempt call missing');
-          expect(
-            readFileSync(
-              new URL('./complaint-source-options-route-contract.test.ts', import.meta.url),
-              'utf8',
-            ).length,
-          ).toBeGreaterThan(0);
-          additionNodesToRemove.push(helper, call);
+          for (const { name, factory, routes, proof } of [
+            {
+              name: 'complaintSourceOptionAttempts',
+              factory: 'complaintSourceOptionRoutes',
+              routes: ['/api/v1/complaint-customer-options', '/api/v1/complaint-source-options'],
+              proof: 'complaint-source-options-route-contract.test.ts',
+            },
+            {
+              name: 'complaintAssignmentOptionAttempts',
+              factory: 'complaintAssignmentOptionRoutes',
+              routes: ['/api/v1/complaint-assignment-options'],
+              proof: 'complaint-assignment-options-route.test.ts',
+            },
+            {
+              name: 'capaWorkAttempts',
+              factory: 'capaWorkRoutes',
+              routes: ['/api/v1/capa-work'],
+              proof: 'fastify/capa-work.test.ts',
+            },
+          ]) {
+            const helper = current.statements.find(
+              (node) => ts.isFunctionDeclaration(node) && node.name?.text === name,
+            );
+            if (!helper) throw new Error('Approved complaint attempt helper missing: ' + name);
+            const helperText = helper.getText(current);
+            expect(helperText).toContain(factory + '(');
+            expect(helperText).toContain("request.method !== 'GET'");
+            for (const route of routes) expect(helperText.replaceAll('\\', '')).toContain(route);
+            const calls = findAll(
+              current,
+              (node) =>
+                ts.isExpressionStatement(node) &&
+                node.getText(current) === `yield* ${name}(scope);`,
+            );
+            expect(calls).toHaveLength(1);
+            const [call] = calls;
+            if (!call) throw new Error('Approved complaint attempt call missing: ' + name);
+            expect(
+              readFileSync(new URL('./' + proof, import.meta.url), 'utf8').length,
+            ).toBeGreaterThan(0);
+            additionNodesToRemove.push(helper, call);
+          }
         }
         if (group.file === 'catalog.ts') {
           const historyBinding = findAll(
