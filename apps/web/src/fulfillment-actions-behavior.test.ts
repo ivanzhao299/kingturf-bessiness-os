@@ -230,6 +230,39 @@ describe('shipment action callback contracts', () => {
     expect(f.writer.error.peek()).toContain('delivery rejected');
     expect(f.load).toHaveBeenCalledTimes(1);
   });
+
+  it('offers return putaway only for a received inspection-released lot', () => {
+    const release = {
+      id: 'release-1',
+      shipments: [
+        {
+          id: 'shipment-1',
+          state: 'DELIVERED',
+          returns: [
+            {
+              id: 'r-pending',
+              returnNumber: 'RETURN-QA',
+              state: 'RECEIVED',
+              returnLotQuality: 'QUARANTINE',
+            },
+            {
+              id: 'r-ready',
+              returnNumber: 'RETURN-OK',
+              state: 'RECEIVED',
+              returnLotQuality: 'RELEASED',
+            },
+          ],
+        },
+      ],
+    };
+    const storage = [{ value: 'storage-1', label: '正式库位' }];
+    const labels = shipmentForms(release, grants('shipment:return'), [], [], storage).map(
+      ({ label }) => label,
+    );
+    expect(labels).toContain('退货入库 RETURN-OK');
+    expect(labels).not.toContain('退货入库 RETURN-QA');
+    expect(labels).toContain('拒收退货 RETURN-QA');
+  });
 });
 
 it('preserves shipment request and release decision bytes', () => {

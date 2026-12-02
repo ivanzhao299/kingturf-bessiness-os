@@ -528,6 +528,8 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
       ),
     ).toMatchObject({ rows: [{ writes: 0, audits: 0, events: 0 }] });
 
+    await expectInspectedReturnPutaway(shipmentId, idOf(latePlan));
+
     // Reproduce the missing source IDs of a pre-0091 shipment in this owned schema.
     // The originally recorded delivery, order and lot remain intact.
     await db.transaction(async (tx) => {
@@ -563,6 +565,181 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
       inventory_lot_id: lotId,
       quality_inspection_id: null,
     });
+  }
+
+  async function expectInspectedReturnPutaway(shipmentId: string, planVersionId: string) {
+    const { db, context, reviewerEmployee } = requiredFixture();
+    const tenantId = context.actor.companyId;
+    const quarantineId = randomUUID();
+    const storageId = randomUUID();
+    await db.query(
+      `INSERT INTO inventory_locations(id,tenant_id,code,name,location_type) VALUES
+        ($1,$3,'RETURN-QA','Return quarantine','QUARANTINE'),
+        ($2,$3,'RETURN-STORAGE','Return storage','STORAGE')`,
+      [quarantineId, storageId, tenantId],
+    );
+    const warehouse = new PostgresShipmentRepository(db);
+    const quality = new PostgresQualityRepository(db);
+    const authorization: AuthorizationContext = {
+      actor: context.actor,
+      permissions: new Map([
+        ['shipment:return', { scopes: context.scopes, fields: null }],
+        ['shipment:read', { scopes: context.scopes, fields: null }],
+      ]),
+    };
+    const callReturn = (pathname: string, correlationId: string, body: Record<string, unknown>) =>
+      dispatchFastifyRouteGroup(
+        { method: 'POST', pathname, headers: {}, body },
+        {
+          authorization,
+          dependencies: { shipments: warehouse, commercial: {} } as unknown as ApiDependencies,
+          correlationId,
+        },
+      );
+    const received = await callReturn(`/api/v1/shipments/${shipmentId}/returns`, randomUUID(), {
+      returnNumber: 'SHIP-CAP-RETURN',
+      quantity: '2',
+      quarantineLocationId: quarantineId,
+      reason: 'Receive the original delivered product in quarantine',
+      idempotencyKey: 'SHIP-CAP-RECEIVE-RETURN',
+    });
+    expect(received?.statusCode).toBe(200);
+    expect(received?.body).toMatchObject({ state: 'RECEIVED' });
+    const receipt = received?.body as { id: string; returnLotId: string };
+    const putaway = {
+      state: 'POSTED',
+      putawayLocationId: storageId,
+      reason: 'Store only after the return inspection passes',
+      evidence: { reference: 'RETURN-QA' },
+    };
+    const path = `/api/v1/shipment-returns/${receipt.id}/disposition`;
+    const early = await callReturn(path, randomUUID(), {
+      ...putaway,
+      idempotencyKey: 'SHIP-CAP-EARLY-RETURN',
+    });
+    expect(early?.statusCode).toBe(409);
+    expect(early?.body).toMatchObject({
+      error: { code: 'conflict', message: '退货批次须检验合格并放行后才可入库。' },
+    });
+    const movements = () =>
+      db.query(
+        `SELECT movement_type AS type,location_id,quantity_delta::text AS quantity
+           FROM inventory_movements WHERE tenant_id=$1 AND source_id=$2 AND lot_id=$3
+            AND source_type IN ('SHIPMENT_RETURN','SHIPMENT_RETURN_PUTAWAY') ORDER BY movement_type::text`,
+        [tenantId, receipt.id, receipt.returnLotId],
+      );
+    const receivedMovement = { type: 'RETURN', location_id: quarantineId, quantity: '2.000000' };
+    expect((await movements()).rows).toEqual([receivedMovement]);
+
+    const inspector = { ...context, actor: { companyId: tenantId, employeeId: reviewerEmployee } };
+    const inspection = await quality.openInspection(
+      {
+        inspectionNumber: 'QI-RETURN-CAPACITY',
+        planVersionId,
+        lotId: receipt.returnLotId,
+        sourceType: 'SHIPMENT_RETURN',
+        sourceId: receipt.id,
+        sampleSize: '1',
+      },
+      inspector,
+      randomUUID(),
+    );
+    const check = (
+      await db.query<{ id: string }>(
+        'SELECT id FROM quality_plan_characteristics WHERE tenant_id=$1 AND inspection_plan_version_id=$2',
+        [tenantId, planVersionId],
+      )
+    ).rows[0];
+    if (!check) throw new Error('Return plan characteristic missing');
+    const transition = (state: 'SAMPLED' | 'COMPLETED') =>
+      quality.transitionInspection(
+        idOf(inspection),
+        state,
+        { reason: state, evidence: {}, idempotencyKey: `SHIP-CAP-RETURN-${state}` },
+        inspector,
+        randomUUID(),
+      );
+    await transition('SAMPLED');
+    await quality.recordResult(
+      idOf(inspection),
+      {
+        characteristicId: check.id,
+        measuredBoolean: true,
+        passed: true,
+        notes: 'Return inspection passed',
+        occurredAt: new Date().toISOString(),
+        idempotencyKey: 'SHIP-CAP-RETURN-RESULT',
+      },
+      inspector,
+      randomUUID(),
+    );
+    await transition('COMPLETED');
+    await quality.dispose(
+      idOf(inspection),
+      'RELEASED',
+      { reason: 'Release inspected return', evidence: {}, idempotencyKey: 'SHIP-CAP-RETURN-QA' },
+      inspector,
+      randomUUID(),
+    );
+    const attempts = ['A', 'B'].map((suffix) => ({
+      correlationId: randomUUID(),
+      command: { ...putaway, idempotencyKey: `SHIP-CAP-RETURN-PUTAWAY-${suffix}` },
+    }));
+    const responses = await Promise.all(
+      attempts.map(({ command, correlationId }) => callReturn(path, correlationId, command)),
+    );
+    expect(responses.map((item) => item?.statusCode).sort()).toEqual([200, 409]);
+    const winner = responses.findIndex((item) => item?.statusCode === 200);
+    const loser = responses.findIndex((item) => item?.statusCode === 409);
+    const winningAttempt = attempts[winner];
+    const losingAttempt = attempts[loser];
+    if (!winningAttempt || !losingAttempt) throw new Error('Concurrent return outcomes missing');
+    const posted = responses[winner];
+    const originalMovement = (
+      await db.query<{ id: string }>(
+        `SELECT id FROM inventory_movements WHERE tenant_id=$1 AND source_id=$2 AND lot_id=$3
+           AND source_type='SHIPMENT_RETURN' AND movement_type='RETURN'`,
+        [tenantId, receipt.id, receipt.returnLotId],
+      )
+    ).rows[0];
+    if (!originalMovement) throw new Error('Original quarantine receipt movement missing');
+    expect(posted?.body).toMatchObject({
+      returnReceiptId: receipt.id,
+      state: 'POSTED',
+      inventoryMovementId: originalMovement.id,
+    });
+    expect((await callReturn(path, randomUUID(), winningAttempt.command))?.body).toEqual(
+      posted?.body,
+    );
+    expect((await movements()).rows).toEqual([
+      receivedMovement,
+      { type: 'TRANSFER_IN', location_id: storageId, quantity: '2.000000' },
+      { type: 'TRANSFER_OUT', location_id: quarantineId, quantity: '-2.000000' },
+    ]);
+    expect(
+      await db.query(
+        `SELECT (SELECT count(*)::int FROM shipment_return_events WHERE tenant_id=$1
+                  AND return_receipt_id=$2 AND state='POSTED') AS events,
+                (SELECT count(*)::int FROM audit_events WHERE organization_id=$1 AND target_id=$2
+                  AND action='shipment.return-posted' AND outcome='SUCCESS') AS audits,
+                (SELECT count(*)::int FROM domain_event_outbox WHERE tenant_id=$1 AND aggregate_id=$2
+                  AND event_type='shipment.return-posted') AS outbox`,
+        [tenantId, receipt.id],
+      ),
+    ).toMatchObject({ rows: [{ events: 1, audits: 1, outbox: 1 }] });
+    expect(
+      await db.query(
+        `SELECT (SELECT count(*)::int FROM inventory_movements WHERE tenant_id=$1
+                  AND correlation_id=$2 AND source_type='SHIPMENT_RETURN_PUTAWAY') AS movements,
+                (SELECT count(*)::int FROM shipment_return_events WHERE tenant_id=$1
+                  AND correlation_id=$2) AS events,
+                (SELECT count(*)::int FROM audit_events WHERE organization_id=$1
+                  AND correlation_id=$2 AND outcome='SUCCESS') AS audits,
+                (SELECT count(*)::int FROM domain_event_outbox WHERE tenant_id=$1
+                  AND correlation_id=$2) AS outbox`,
+        [tenantId, losingAttempt.correlationId],
+      ),
+    ).toMatchObject({ rows: [{ movements: 0, events: 0, audits: 0, outbox: 0 }] });
   }
 
   function requiredFixture() {

@@ -447,6 +447,15 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
           ...(input.putawayLocationId ? { putawayLocationId: input.putawayLocationId } : {}),
         },
       };
+      const dispositionReceipt = async () => {
+        if (input.state !== 'POSTED') return payload;
+        const posted = await tx.query<{ id: string }>(
+          `SELECT id FROM inventory_movements WHERE tenant_id=$1 AND source_type='SHIPMENT_RETURN' AND source_id=$2 AND movement_type='RETURN'`,
+          [context.actor.companyId, returnReceiptId],
+        );
+        const movement = posted.rows[0]?.id;
+        return { ...payload, ...(movement ? { inventoryMovementId: movement } : {}) };
+      };
       const requestHash = digest(payload);
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
         `${context.actor.companyId}:shipment-return-event:${input.idempotencyKey}`,
@@ -463,13 +472,17 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
           'Idempotency key is already bound to another return decision',
         );
       if (replay) {
-        return payload;
+        return dispositionReceipt();
       }
+      // Read the effective state in a fresh statement after waiting for the receipt lock.
+      await tx.query(
+        'SELECT id FROM shipment_return_receipts WHERE tenant_id=$1 AND id=$2 FOR UPDATE',
+        [context.actor.companyId, returnReceiptId],
+      );
       const current = (
         await tx.query<{ sequence: number; state: string }>(
-          `SELECT s.sequence,s.state FROM shipment_return_receipts r
-         JOIN shipment_return_effective_states s ON s.tenant_id=r.tenant_id AND s.return_receipt_id=r.id
-         WHERE r.tenant_id=$1 AND r.id=$2 FOR UPDATE OF r`,
+          `SELECT sequence,state FROM shipment_return_effective_states
+            WHERE tenant_id=$1 AND return_receipt_id=$2`,
           [context.actor.companyId, returnReceiptId],
         )
       ).rows[0];
@@ -509,15 +522,7 @@ export class PostgresShipmentWarehouseRepository extends PostgresShipmentReadRep
         correlationId,
         payload,
       );
-      let movement: string | undefined;
-      if (input.state === 'POSTED') {
-        const posted = await tx.query<{ id: string }>(
-          `SELECT id FROM inventory_movements WHERE tenant_id=$1 AND source_type='SHIPMENT_RETURN' AND source_id=$2 AND movement_type='RETURN'`,
-          [context.actor.companyId, returnReceiptId],
-        );
-        movement = posted.rows[0]?.id;
-      }
-      return { ...payload, ...(movement ? { inventoryMovementId: movement } : {}) };
+      return dispositionReceipt();
     });
   }
 }

@@ -46,6 +46,7 @@ const shipmentGuardHints = {
   'shipment quota is already posted': '该发运配额已由另一张出库单过账，请刷新查看。',
   'shipment allocations exceed posted issue quantity':
     '该出库单的可分配数量已被其他运单占用，请刷新后重试。',
+  'shipment return requires completed passing inspection': '退货批次须检验合格并放行后才可入库。',
 };
 
 function shipmentRepository(scope: FastifyRouteScope) {
@@ -438,20 +439,27 @@ function registerShipmentReturnRoutes(app: FastifyRouteGroupApp, scope: FastifyR
       const state = string(parsed.state, 'state');
       if (state !== 'POSTED' && state !== 'REJECTED')
         throw new DomainError('invalid_request', 'state must be POSTED or REJECTED');
-      const result = await shipmentRepository(scope).postReturn(
-        uuid((request.params as { id: string }).id, 'returnReceiptId'),
-        {
-          state,
-          reason: string(parsed.reason, 'reason'),
-          evidence: jsonObject(parsed.evidence ?? {}, 'evidence'),
-          ...(state === 'POSTED'
-            ? { putawayLocationId: uuid(parsed.putawayLocationId, 'putawayLocationId') }
-            : {}),
-          idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
-        },
-        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-        scope.correlationId,
-      );
+      let result;
+      try {
+        result = await shipmentRepository(scope).postReturn(
+          uuid((request.params as { id: string }).id, 'returnReceiptId'),
+          {
+            state,
+            reason: string(parsed.reason, 'reason'),
+            evidence: jsonObject(parsed.evidence ?? {}, 'evidence'),
+            ...(state === 'POSTED'
+              ? { putawayLocationId: uuid(parsed.putawayLocationId, 'putawayLocationId') }
+              : {}),
+            idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
+          },
+          { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+          scope.correlationId,
+        );
+      } catch (error: unknown) {
+        const hint = guardRejection(error, shipmentGuardHints);
+        if (hint) throw new DomainError('conflict', hint);
+        throw error;
+      }
       return mutationDto(result, scope.authorization, 'shipment:read');
     },
   );

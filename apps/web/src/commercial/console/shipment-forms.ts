@@ -371,7 +371,7 @@ export function shipmentForms(
         finText(receipt, 'state') === 'RECEIVED' &&
         permissions.has('shipment:return')
       ) {
-        if (returnPutawayLocations.length)
+        if (returnPutawayLocations.length && finText(receipt, 'returnLotQuality') === 'RELEASED')
           result.push({
             label: `退货入库 ${finText(receipt, 'returnNumber', 'return_number')}`,
             form: dispositionShipmentReturn(receiptId, 'POSTED', returnPutawayLocations),
