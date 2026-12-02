@@ -35,6 +35,8 @@ export type FormSectionProps = Readonly<{
   description?: string;
   fields: readonly FormSectionField[];
   submitLabel: string;
+  /** 调用方已有确认对话框时，表单直接交由调用方处理确认。 */
+  externalConfirmation?: boolean;
   /**
    * 外部提交错误（TD-WF-005）：调用方在 onSubmit 失败后写进来的原因，显示在表单自己的提示区
    * （与校验提示同一个 role="alert"，紧挨提交按钮）。空串或缺省表示没有；表单自身的校验提示
@@ -130,7 +132,7 @@ export const FormSection = (props: FormSectionProps) => {
   // 上一次的状态更新此时还没渲染，只靠 submitting 拦不住第二次；submit 事件也可以由回车触发，
   // 所以不能只靠提交按钮置灰。
   const inFlight = useRef(false);
-  const sensitive = SENSITIVE_SUBMIT.test(props.submitLabel);
+  const sensitive = props.externalConfirmation !== true && SENSITIVE_SUBMIT.test(props.submitLabel);
   // 提示区显示的内容：表单自己的校验提示优先，其次是调用方传入的外部提交错误。
   const shownError = error !== '' ? error : (props.error ?? '');
   // TD-WF-012：提示出现时既不滚动也不聚焦，长表单提交失败后它在视口外（抽屉顶部的错误位在

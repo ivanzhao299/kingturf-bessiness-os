@@ -137,8 +137,14 @@ describe('CAPA forms preserve concurrency versions and immutable evidence payloa
         ).toEqual(['PASSED', 'FAILED']);
       const write = async () => {
         model.open(form);
+        const submittedBeforeConfirmation = f.submit.mock.calls.length;
         const pending = model.write(entry.values);
-        void model.confirmation.peek()?.run();
+        if (form.confirm) {
+          const confirmation = model.confirmation.peek();
+          expect(confirmation?.confirmLabel).toBe(form.submitLabel);
+          expect(f.submit).toHaveBeenCalledTimes(submittedBeforeConfirmation);
+          void confirmation?.run();
+        }
         await pending;
       };
       let complete: () => void = () => {

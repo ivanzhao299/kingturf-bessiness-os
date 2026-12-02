@@ -342,6 +342,26 @@ describe('FormSection（兼容 shared/forms.ts 校验语义）', () => {
     await flush();
     expect(submitted).toEqual(['done']);
   });
+
+  it('hands confirmation to the caller when a separate dialog is configured', async () => {
+    const host = mountDom();
+    const onSubmit = vi.fn();
+    mount(
+      <FormSection
+        title="关闭整改"
+        fields={[]}
+        submitLabel="确认关闭"
+        externalConfirmation
+        onSubmit={onSubmit}
+      />,
+      host,
+    );
+    await flush();
+    expect(host.container.querySelector('[data-confirmation]')).toBeNull();
+    submitButton(host).click();
+    await flush();
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({});
+  });
   // 回归（TD-WF-012，写流程真浏览器冒烟发现）：提示出现时既不滚动也不聚焦，长表单提交失败后提示
   // 在视口外，用户看到的是「点了没反应」。提示留下时把它滚进可视区并把键盘焦点移过去
   // （tabindex="-1"，可程序聚焦但不进入 Tab 序列）。触发条件是「这次提交留下了提示」而不是
