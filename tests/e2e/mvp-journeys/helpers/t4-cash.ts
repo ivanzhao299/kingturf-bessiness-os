@@ -105,7 +105,7 @@ async function uiPostAr(
     [
       { label: '销售订单', value: orderId, select: true },
       { label: '应收单据编号', value: documentNumber },
-      { label: '发票金额', value: amount },
+      { label: '单据金额', value: amount },
       { label: '到期日', value: dueAt },
     ],
     '确认过账',

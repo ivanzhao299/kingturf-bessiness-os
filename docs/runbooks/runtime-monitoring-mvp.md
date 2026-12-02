@@ -53,6 +53,21 @@ It verifies the fixed 0082 prefix commit, compares the full migration file manif
 
 This drill validates migration mechanics and checksums. It does not approve a release, sign a B/R/C recovery material, or replace the separately approved production-like backup/restore recovery rehearsal.
 
+## Isolated B→R API and idempotency rehearsal
+
+To exercise an application failover on one unchanged disposable schema, provide immutable local API image IDs and full Git SHAs for both versions:
+
+```sh
+python3 scripts/operations/rehearse_b_to_r_isolated.py \
+  <B-api-image-sha256-id> <B-full-git-sha> \
+  <R-api-image-sha256-id> <R-full-git-sha> \
+  tmp/mvp-work/recovery-b2r/<new-run-id>
+```
+
+The script verifies both image source trees against their exact commits and requires identical complete migration manifests. It creates a run-owned bridge, a PostgreSQL 17 tmpfs database, and a generated synthetic authorized account; applies migrations, writes a tenant setting through B, stops B, starts R against the same database, and replays the same draft and publish idempotency keys before an authorized read. It checks that the migration ledger including `applied_at` is unchanged and removes temporary credentials, containers, and network. The sanitized output is named `isolated-b-to-r-rehearsal.json`.
+
+This rehearsal deliberately emits `isolated_b_to_r_rehearsal_v1` with `formal_recovery_proof: false`. It does not create compatible recovery approval material, does not exercise the production write fence or backup/restore, and cannot replace the approved B/R/C recovery workflow. Use only disposable local images and synthetic inputs. The 2026-12-02 exact mid-stage rehearsal is recorded in [M4 B→R evidence](../evidence/m4-b-to-r-isolated-rehearsal-2026-12-02.md).
+
 ## Current limitations
 
 - No external notification or alert delivery service is configured. A supervised timer and its operator-owned notification path are needed for continuous alerting.

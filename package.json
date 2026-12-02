@@ -43,7 +43,8 @@
     "journey:smoke:governance": "node scripts/mvp-journey/run-local-governance-smoke.mjs",
     "journey:t1:local": "node scripts/mvp-journey/run-local-t1-batch.mjs",
     "journey:batch:local": "node scripts/mvp-journey/run-local-batch.mjs",
-    "journey:candidate-images": "node scripts/mvp-journey/run-candidate-image-smoke.mjs"
+    "journey:candidate-images": "node scripts/mvp-journey/run-candidate-image-smoke.mjs",
+    "journey:3b:directory": "node --experimental-transform-types scripts/e2e-local/run-3b-directory.mjs"
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",

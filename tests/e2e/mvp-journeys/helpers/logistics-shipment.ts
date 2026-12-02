@@ -7,6 +7,7 @@ import {
   type JourneyRunContext,
 } from '../../journey-driver';
 import { findLogisticsSourceByWorkOrder, type LogisticsSource } from './logistics-source';
+import { probeT5LateEventRollback, type T5LateEventRollbackFixture } from './t5-shipment-rollback';
 import { openJourneyOracleDatabase, type JourneyOracleDatabase } from './local-database';
 import {
   handoffObservation,
@@ -20,7 +21,8 @@ export type T5ShipmentFixture = Readonly<{
   qualityReinspectionPlanVersionId: string;
   qualityFailSample: string;
   qualityPassSample: string;
-}>;
+}> &
+  T5LateEventRollbackFixture;
 
 type IsolationOracle = Readonly<{
   order_id: string;
@@ -295,6 +297,57 @@ async function executeCommand(
   return postCommand(journey, path, payload, key);
 }
 
+async function submitShipmentFormViaUi(
+  journey: JourneyRunContext,
+  role: string,
+  requestNumber: string,
+  actionLabel: string | RegExp,
+  submitLabel: string,
+  endpoint: string,
+  fields: Readonly<Record<string, string>>,
+  selects: Readonly<Record<string, string>> = {},
+): Promise<Command> {
+  const { page } = journey;
+  await signInAsRole(page, role);
+  await page.goto('/#/shipments');
+  await expect(page.getByTestId('kt-shipment-console')).toBeVisible();
+  const row = page.getByRole('row').filter({ hasText: requestNumber });
+  await expect(row).toHaveCount(1);
+  await row.getByTestId('kt-shipment-open').click();
+  const action = page.getByRole('button', {
+    name: actionLabel,
+    exact: typeof actionLabel === 'string',
+  });
+  await expect(action).toBeVisible();
+  await action.click();
+  const form = page.locator('form.form-section');
+  await expect(form).toBeVisible();
+  for (const [label, value] of Object.entries(fields)) {
+    await form.getByLabel(label, { exact: false }).fill(value);
+  }
+  for (const [label, value] of Object.entries(selects)) {
+    await form.getByLabel(label, { exact: false }).selectOption(value);
+  }
+  const expectedUrl = new URL(endpoint, page.url());
+  const responsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST' && url.pathname === expectedUrl.pathname;
+  });
+  await form.getByRole('button', { name: submitLabel, exact: true }).click();
+  const response = await responsePromise;
+  const body = asRecord(await response.json().catch(() => ({})));
+  const requestId = response.headers()['x-correlation-id'] ?? '';
+  return {
+    response: {
+      status: () => response.status(),
+      json: () => Promise.resolve(body),
+      headers: () => response.headers(),
+    },
+    body,
+    requestId,
+  };
+}
+
 async function openT5ReinspectionViaUi(
   journey: JourneyRunContext,
   source: LogisticsSource,
@@ -346,6 +399,7 @@ export async function runT5ShipmentSteps(
     salesOrderId: string;
     shipments: readonly Readonly<{
       releaseRequestId: string;
+      warehouseIssueId: string;
       shipmentId: string;
       salesOrderLineId: string;
       productionRollId: string;
@@ -366,7 +420,12 @@ export async function runT5ShipmentSteps(
   try {
     const firstSource = required(sources[0], 'first T5 source');
     const handoff = await verifyT3IsolationHandoff(journey, fixture, firstSource);
-    const requests: { id: string; source: LogisticsSource; issueId: string }[] = [];
+    const requests: {
+      id: string;
+      source: LogisticsSource;
+      issueId: string;
+      requestNumber: string;
+    }[] = [];
     const requestObservations: EvidenceObservation[] = [];
     for (let index = 0; index < sources.length; index++) {
       const source = required(sources[index], `T5 source ${String(index)}`);
@@ -388,7 +447,7 @@ export async function runT5ShipmentSteps(
       requestObservations.push(
         await committedCommand(journey, command, 'KT_SHIPMENT_REQUESTER', requestId),
       );
-      requests.push({ id: requestId, source, issueId: '' });
+      requests.push({ id: requestId, source, issueId: '', requestNumber: key });
     }
     const forgedGateRejected = await verifyForgedGateRejected(
       database,
@@ -547,18 +606,15 @@ export async function runT5ShipmentSteps(
       const locationId = item.source.shippingLocationId;
       expect(locationId, '真实成品卷须有正库存储位').toMatch(/^[0-9a-f-]{36}$/iu);
       const key = safeKey(`T5-ISSUE-${String(index + 1)}`);
-      const command = await executeCommand(
+      const command = await submitShipmentFormViaUi(
         journey,
         'KT_WAREHOUSE_SHIPMENT_RELEASER',
+        item.requestNumber,
+        '创建仓库出库草稿',
+        '创建出库草稿',
         '/api/v1/warehouse-issues',
-        {
-          issueNumber: key,
-          releaseRequestId: item.id,
-          locationId: required(locationId, 'source storage location'),
-          reason: '按原销售行实物卷拣货',
-          idempotencyKey: key,
-        },
-        key,
+        { 出库单号: key, 出库事由: '按原销售行实物卷拣货' },
+        { 库位: required(locationId, 'source storage location') },
       );
       item.issueId = asUuid(bodyData(command.body).id, 'warehouse issue');
       createIssueObservations.push(
@@ -717,12 +773,14 @@ export async function runT5ShipmentSteps(
 
     for (const item of requests.slice(1)) {
       const key = safeKey('T5-POST-ISSUE');
-      const command = await executeCommand(
+      const command = await submitShipmentFormViaUi(
         journey,
         'KT_WAREHOUSE_SHIPMENT_RELEASER',
+        item.requestNumber,
+        '确认仓库出库',
+        '确认过账',
         `/api/v1/warehouse-issues/${item.issueId}/post`,
-        { reason: '实物已出库', evidence: { reference: key }, idempotencyKey: key },
-        key,
+        { 过账说明: '实物已出库', '拣货/装车凭证': key },
       );
       issueObservations.push(
         await committedCommand(journey, command, 'KT_WAREHOUSE_SHIPMENT_RELEASER', item.issueId),
@@ -751,41 +809,73 @@ export async function runT5ShipmentSteps(
       ),
     ]);
 
-    const allocated: {
-      releaseRequestId: string;
-      shipmentId: string;
-      source: LogisticsSource;
-      issueId: string;
-    }[] = [];
+    const allocatedByIndex = new Map<
+      number,
+      {
+        releaseRequestId: string;
+        shipmentId: string;
+        shipmentNumber: string;
+        trackingNumber: string;
+        source: LogisticsSource;
+        issueId: string;
+      }
+    >();
     const allocationObservations: EvidenceObservation[] = [];
-    for (let index = 0; index < requests.length; index++) {
+    for (const index of [1, 0, 2]) {
       const item = required(requests[index], `shipment request ${String(index)}`);
-      const key = safeKey(`T5-SHIP-${String(index + 1)}`);
-      const command = await executeCommand(
+      if (index === 1) {
+        await probeT5LateEventRollback(journey, fixture, item.source, item.id, item.issueId);
+      }
+      const shipmentNumber = safeKey(`T5-SHIP-${String(index + 1)}`);
+      const trackingNumber = `TR-${randomUUID()}`;
+      const command = await submitShipmentFormViaUi(
         journey,
         'KT_WAREHOUSE_SHIPMENT_RELEASER',
+        item.requestNumber,
+        /^新建分票（剩余 /u,
+        '确认待发运运单',
         `/api/v1/shipment-releases/${item.id}/shipments`,
         {
-          shipmentNumber: key,
-          warehouseIssueId: item.issueId,
-          quantity: item.source.quantity,
-          carrierName: 'Synthetic carrier',
-          trackingNumber: `TR-${randomUUID()}`,
-          idempotencyKey: key,
+          运单号: shipmentNumber,
+          本票数量: item.source.quantity,
+          承运商: 'Synthetic carrier',
+          物流单号: trackingNumber,
         },
-        key,
       );
       const shipmentId = asUuid(bodyData(command.body).id, 'shipment');
-      allocationObservations.push(
-        await committedCommand(journey, command, 'KT_WAREHOUSE_SHIPMENT_RELEASER', shipmentId),
+      const allocationObservation = await committedCommand(
+        journey,
+        command,
+        'KT_WAREHOUSE_SHIPMENT_RELEASER',
+        shipmentId,
       );
-      allocated.push({
+      if (index === 1) {
+        recordStep(
+          'shipment.confirm-late-event-recovery',
+          [allocationObservation],
+          [
+            assertion(
+              '晚事件事务回滚后同一出库分配通过正常页面确认成功',
+              item.issueId,
+              item.issueId,
+            ),
+          ],
+        );
+      } else {
+        allocationObservations.push(allocationObservation);
+      }
+      allocatedByIndex.set(index, {
         releaseRequestId: item.id,
         shipmentId,
+        shipmentNumber,
+        trackingNumber,
         source: item.source,
         issueId: item.issueId,
       });
     }
+    const allocated = [0, 1, 2].map((index) =>
+      required(allocatedByIndex.get(index), `allocated shipment ${String(index)}`),
+    );
     const shipmentRows = await database.query<{
       count: number;
       quantity: string;
@@ -807,7 +897,9 @@ export async function runT5ShipmentSteps(
     ]);
     recordStep('shipment.block-isolated-roll', [handoff.observation], handoff.assertions);
 
-    const blockedSource = required(allocated[0], 'posted shipment source');
+    // Keep the T5 same-source reinspection on a roll whose issue was posted through the
+    // normal console form; the first roll remains the explicit concurrent-overissue probe.
+    const blockedSource = required(allocated[1], 'UI-posted shipment source');
     const planKey = safeKey('T5-REPLAN');
     const planCommand = await executeCommand(
       journey,
@@ -1086,18 +1178,21 @@ export async function runT5ShipmentSteps(
     const dispatchObservations: EvidenceObservation[] = [];
     const dispatchedReceipts: string[] = [];
     for (const item of allocated) {
-      const key = safeKey('T5-DISPATCH');
-      const command = await executeCommand(
+      const command = await submitShipmentFormViaUi(
         journey,
         'KT_WAREHOUSE_SHIPMENT_RELEASER',
+        required(
+          requests.find((request) => request.id === item.releaseRequestId),
+          'shipment release row',
+        ).requestNumber,
+        `登记发车 ${item.trackingNumber}`,
+        '确认发车',
         `/api/v1/shipments/${item.shipmentId}/dispatch`,
         {
-          dispatchedAt: new Date().toISOString(),
-          location: '发运装车区',
-          evidence: { sealReference: key },
-          idempotencyKey: key,
+          发车时间: new Date().toISOString().slice(0, 16),
+          发车地点: '发运装车区',
+          '封车/装车凭证编号': safeKey('T5-DISPATCH'),
         },
-        key,
       );
       const observation = await committedCommand(
         journey,
@@ -1158,21 +1253,23 @@ export async function runT5ShipmentSteps(
     const podReceipts: string[] = [];
     for (const item of allocated) {
       const key = `POD-${item.shipmentId}`;
-      const command = await executeCommand(
+      const request = required(
+        requests.find((candidate) => candidate.id === item.releaseRequestId),
+        'shipment release row for POD',
+      );
+      const command = await submitShipmentFormViaUi(
         journey,
         'KT_LOGISTICS_COORDINATOR',
+        request.requestNumber,
+        `登记签收 ${item.trackingNumber}`,
+        '确认签收',
         `/api/v1/shipments/${item.shipmentId}/deliver`,
         {
-          occurredAt: new Date().toISOString(),
-          location: '客户收货点',
-          evidence: {
-            receiverName: 'Synthetic receiver',
-            receivedAt: new Date().toISOString(),
-            proofReference: key,
-          },
-          idempotencyKey: key,
+          签收人: 'Synthetic receiver',
+          签收时间: new Date().toISOString(),
+          '回单/附件编号': key,
+          签收地点: '客户收货点',
         },
-        key,
       );
       const observation = await committedCommand(
         journey,
@@ -1195,18 +1292,22 @@ export async function runT5ShipmentSteps(
     const returned = required(allocated[0], 'delivered shipment for return');
     expect(returned.source.quarantineLocationId).toMatch(/^[0-9a-f-]{36}$/iu);
     const returnKey = safeKey('T5-RETURN');
-    const returnCommand = await executeCommand(
+    const returnCommand = await submitShipmentFormViaUi(
       journey,
       'KT_WAREHOUSE_SHIPMENT_RELEASER',
+      required(
+        requests.find((request) => request.id === returned.releaseRequestId),
+        'shipment release row for return',
+      ).requestNumber,
+      `登记退货 ${returned.shipmentNumber}`,
+      '登记实物退货',
       `/api/v1/shipments/${returned.shipmentId}/returns`,
       {
-        returnNumber: returnKey,
-        quantity: returned.source.quantity,
-        quarantineLocationId: returned.source.quarantineLocationId,
-        reason: 'T5真实签收运单的原卷退货实物收货',
-        idempotencyKey: returnKey,
+        退货收货单号: returnKey,
+        实收数量: returned.source.quantity,
+        退货原因: 'T5真实签收运单的原卷退货实物收货',
       },
-      returnKey,
+      { 隔离库位: required(returned.source.quarantineLocationId, 'quarantine location') },
     );
     const returnReceiptId = asUuid(bodyData(returnCommand.body).id, 'shipment return receipt');
     const returnObservation = await committedCommand(
@@ -1301,6 +1402,7 @@ export async function runT5ShipmentSteps(
       salesOrderId: firstSource.salesOrderId,
       shipments: allocated.map((item, index) => ({
         releaseRequestId: item.releaseRequestId,
+        warehouseIssueId: item.issueId,
         shipmentId: item.shipmentId,
         salesOrderLineId: item.source.salesOrderLineId,
         productionRollId: item.source.productionRollId,

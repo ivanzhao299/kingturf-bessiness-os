@@ -16,6 +16,7 @@ export function appendOrder360Content(
   riskOrders: readonly Record<string, unknown>[],
   riskPolicyControls: HTMLElement,
 ): void {
+  panel.setAttribute('data-testid', 'kt-order360-page');
   const { workspace, controller, permissions } = context;
   const { recordText, displayMoney, businessStateLabel } = context.ports;
   const riskPercent = (value: string) => String(Number(value) / 100);

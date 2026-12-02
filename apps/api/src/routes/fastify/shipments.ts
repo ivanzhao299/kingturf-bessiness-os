@@ -43,6 +43,8 @@ const shipmentGuardHints = {
   'shipment credit decision is not approved or current': '客户信用审批已失效，不能发车。',
   'shipment has overdue receivable': '客户存在逾期应收，不能发车。',
   'shipment quota is already posted': '该发运配额已由另一张出库单过账，请刷新查看。',
+  'shipment allocations exceed posted issue quantity':
+    '该出库单的可分配数量已被其他运单占用，请刷新后重试。',
 };
 
 function shipmentRepository(scope: FastifyRouteScope) {
@@ -226,19 +228,26 @@ function registerShipmentLifecycleRoutes(app: FastifyRouteGroupApp, scope: Fasti
       'idempotencyKey',
     ]);
     const grant = authorizeQuery(scope.authorization, 'shipment:dispatch', Object.keys(parsed));
-    const result = await shipmentRepository(scope).confirmShipment(
-      uuid((request.params as { id: string }).id, 'releaseRequestId'),
-      {
-        shipmentNumber: string(parsed.shipmentNumber, 'shipmentNumber'),
-        warehouseIssueId: uuid(parsed.warehouseIssueId, 'warehouseIssueId'),
-        quantity: decimal(parsed.quantity, 'quantity'),
-        carrierName: string(parsed.carrierName, 'carrierName'),
-        trackingNumber: string(parsed.trackingNumber, 'trackingNumber'),
-        idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
-      },
-      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-      scope.correlationId,
-    );
+    let result;
+    try {
+      result = await shipmentRepository(scope).confirmShipment(
+        uuid((request.params as { id: string }).id, 'releaseRequestId'),
+        {
+          shipmentNumber: string(parsed.shipmentNumber, 'shipmentNumber'),
+          warehouseIssueId: uuid(parsed.warehouseIssueId, 'warehouseIssueId'),
+          quantity: decimal(parsed.quantity, 'quantity'),
+          carrierName: string(parsed.carrierName, 'carrierName'),
+          trackingNumber: string(parsed.trackingNumber, 'trackingNumber'),
+          idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
+        },
+        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+        scope.correlationId,
+      );
+    } catch (error: unknown) {
+      const hint = guardRejection(error, shipmentGuardHints);
+      if (hint) throw new DomainError('conflict', hint);
+      throw error;
+    }
     return mutationDto(result, scope.authorization, 'shipment:read');
   });
   app.post('/api/v1/shipments/:id/dispatch', async (request) => {

@@ -18,6 +18,7 @@ const shipment = {
 const repository = {
   listShipmentPage: vi.fn().mockResolvedValue({ items: [shipment], nextCursor: null }),
   shipmentCounts: vi.fn().mockResolvedValue({ READY: 1 }),
+  confirmShipment: vi.fn(),
 };
 const dependencies = { shipments: repository, commercial: {} } as unknown as ApiDependencies;
 const request = (query: Record<string, string> = {}): ApiRequest => ({
@@ -37,6 +38,18 @@ const scope = (fields: readonly string[] | null) => {
     correlationId: 'shipment-field-permission',
   };
 };
+
+const dispatchScope = () => ({
+  authorization: {
+    actor,
+    permissions: new Map([
+      ['shipment:dispatch', { scopes: ['COMPANY'], fields: null }],
+      ['shipment:read', { scopes: ['COMPANY'], fields: null }],
+    ]),
+  } as unknown as AuthorizationContext,
+  dependencies,
+  correlationId: 'shipment-confirm-conflict',
+});
 
 describe('shipment field permissions on Fastify reads', () => {
   it('blocks state and search filters when their fields are outside the grant', async () => {
@@ -68,5 +81,35 @@ describe('shipment field permissions on Fastify reads', () => {
     expect((response?.body as { items: Record<string, unknown>[] }).items[0]).not.toHaveProperty(
       'orderNumber',
     );
+  });
+});
+
+describe('shipment confirmation allocation conflicts', () => {
+  it('maps a late database allocation guard to a business conflict response', async () => {
+    repository.confirmShipment.mockRejectedValueOnce(
+      Object.assign(new Error('shipment allocations exceed posted issue quantity'), {
+        code: 'P0001',
+      }),
+    );
+    const response = await dispatchFastifyRouteGroup(
+      {
+        method: 'POST',
+        pathname: `/api/v1/shipment-releases/${shipment.id}/shipments`,
+        headers: { 'x-correlation-id': 'shipment-confirm-conflict' },
+        body: {
+          shipmentNumber: 'SHIP-CONFLICT',
+          warehouseIssueId: '44444444-4444-4444-8444-444444444444',
+          quantity: '7',
+          carrierName: 'Synthetic carrier',
+          trackingNumber: 'SHIP-CONFLICT-TRACK',
+          idempotencyKey: 'SHIP-CONFLICT',
+        },
+      },
+      dispatchScope(),
+    );
+    expect(response?.statusCode).toBe(409);
+    expect(response?.body).toMatchObject({
+      error: { code: 'conflict', message: '该出库单的可分配数量已被其他运单占用，请刷新后重试。' },
+    });
   });
 });

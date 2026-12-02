@@ -196,6 +196,7 @@ export function appendWorkspaceDashboard(
   if (!controller || !permissions.has('executive-dashboard:read')) return;
   const { recordValue, recordText, currencyLabel } = ports;
   const panel = el('section', 'executive-dashboard');
+  panel.setAttribute('data-testid', 'kt-dashboard');
   panel.setAttribute('data-route-view', 'overview');
   const heading = el('div', 'pipeline-heading');
   const copy = el('div');

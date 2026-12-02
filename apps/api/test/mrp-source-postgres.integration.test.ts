@@ -225,6 +225,30 @@ describe('TD-MRP-002 real sales order source validation', () => {
       quantity: '1',
       priority: 100,
     };
+    const mismatchCorrelation = randomUUID();
+    await expect(
+      repository.createDemand(
+        { ...base, sourceType: 'SALES_ORDER', quantity: '2' },
+        context,
+        mismatchCorrelation,
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(
+      (
+        await db.query<{ n: number }>(
+          "SELECT count(*)::int n FROM mrp_demand_signals WHERE tenant_id=$1 AND source_type='SALES_ORDER' AND source_id=$2",
+          [context.actor.companyId, aliasSourceId],
+        )
+      ).rows[0]?.n,
+    ).toBe(0);
+    expect(
+      (
+        await db.query<{ n: number }>(
+          'SELECT count(*)::int n FROM audit_events WHERE correlation_id=$1',
+          [mismatchCorrelation],
+        )
+      ).rows[0]?.n,
+    ).toBe(0);
     const aliased = await repository.createDemand(
       { ...base, sourceType: 'SALES-ORDER' },
       context,
@@ -346,11 +370,7 @@ describe('TD-MRP-002 real sales order source validation', () => {
         ],
       );
     });
-    await repository.createDemand(
-      { ...base, sourceType: 'SALES-ORDER', requiredAt: '2026-03-01' },
-      context,
-      randomUUID(),
-    );
+    // 既有别名记录不被归一化迁移；读回仍保留原始 source_type。
     expect(await storedType(legacyId)).toBe('SALES-ORDER');
   });
 

@@ -240,6 +240,7 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
     queue.append(el('h3', '', '关期补计申请'));
     for (const supplement of supplements) {
       const row = el('article', 'qtc-card');
+      row.dataset.testid = `kt-commission-supplement-${textValue(supplement.id, '')}`;
       row.append(
         el(
           'strong',

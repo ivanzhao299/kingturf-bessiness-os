@@ -27,7 +27,7 @@ export const ArCreateDrawer = ({ state }: Readonly<{ state: ArViewState }>) => (
           ],
         },
         { name: 'documentNumber', label: '应收单据编号', required: true },
-        { name: 'amount', label: '发票金额', type: 'number', required: true },
+        { name: 'amount', label: '单据金额', type: 'number', required: true },
         { name: 'dueAt', label: '到期日', type: 'date', required: true },
       ]}
       submitLabel="确认过账"

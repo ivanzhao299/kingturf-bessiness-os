@@ -168,6 +168,7 @@ export function appendOrderRiskEvaluation(
   const { recordText, textValue } = context.ports;
   if (permissions.has('risk:evaluate') && riskOrders.length && riskPolicies.length) {
     const evaluate = el('button', 'primary', '运行订单风险评价');
+    evaluate.setAttribute('data-testid', 'kt-risk-evaluate');
     evaluate.addEventListener('click', () => {
       openForm(
         workspace,

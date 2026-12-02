@@ -172,7 +172,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24.13.0 # A3-P3-11 (A-F1): pin across workflows
-          cache: pnpm
+      # Trusted publication jobs intentionally do not restore/save shared package caches.
       - run: pnpm ci:local
       - name: Pull the Playwright runner image selected by the locked test package
         run: |
@@ -377,7 +377,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24.13.0
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Pull the Playwright runner image selected by the locked test package
         run: |
@@ -437,7 +436,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24.13.0
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Download this run's desktop M4 report
         uses: actions/download-artifact@v4

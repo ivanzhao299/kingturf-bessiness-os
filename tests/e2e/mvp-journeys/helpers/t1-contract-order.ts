@@ -73,14 +73,12 @@ function requiredRow<T>(rows: readonly T[], label: string): T {
   return value;
 }
 async function openRoute(page: Page, route: string): Promise<void> {
-  if (route === 'contracts') {
-    // The role dashboard exposes Contracts as a first-class workbench action.
-    // Use that user-facing entry point here; the grouped sidebar parent remains
-    // covered by navigation smoke, while this journey verifies the actual role
-    // destination and avoids an intermittent click stall on the group heading.
-    const dashboardEntry = page.getByRole('button', {
-      name: /合同管理.*进入工作台/u,
-    });
+  if (route === 'contracts' || route === 'credit-review') {
+    // The role dashboard exposes these restricted workbenches as first-class
+    // actions. Use that user-facing entry point here; grouped sidebar navigation
+    // is covered separately, while this journey verifies the actual role page.
+    const dashboardEntry = page.locator(`button[data-role-task-route="${route}"]`);
+    await dashboardEntry.scrollIntoViewIfNeeded();
     if (await dashboardEntry.isVisible()) {
       await dashboardEntry.click();
       await expect(page.locator(`[data-app-route="${route}"]`)).toHaveAttribute(
@@ -203,6 +201,18 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
     await expect(planStages).toHaveCount(2);
     await planStages.nth(0).getByLabel('累计目标类型').selectOption('FIXED');
     await planStages.nth(0).getByLabel('累计目标', { exact: true }).fill('40');
+    const addStage = page.getByRole('button', { name: /添加中间阶段/u });
+    for (let index = 0; index < 2; index += 1) {
+      await addStage.click();
+    }
+    await expect(planStages).toHaveCount(4);
+    for (const [index, stageCode] of ['SHIP_1', 'SHIP_2'].entries()) {
+      const stage = planStages.nth(index + 1);
+      await stage.getByLabel('阶段代码').fill(stageCode);
+      await stage.getByLabel('应达节点').selectOption('SHIPMENT');
+      await stage.getByLabel('累计目标类型').selectOption('RATIO');
+      await stage.getByLabel('累计目标', { exact: true }).fill('1');
+    }
     const createPath = '/api/v1/contracts';
     const createWait = writeResponse(page, 'POST', createPath);
     await page.getByRole('button', { name: '创建合同修订', exact: true }).click();
@@ -272,6 +282,22 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
       },
       {
         stageNumber: 2,
+        stageCode: 'SHIP_1',
+        dueEvent: 'SHIPMENT',
+        cumulativeKind: 'RATIO',
+        currency: flow.currency,
+        cumulativeDueAmount: flow.quoteTotal,
+      },
+      {
+        stageNumber: 3,
+        stageCode: 'SHIP_2',
+        dueEvent: 'SHIPMENT',
+        cumulativeKind: 'RATIO',
+        currency: flow.currency,
+        cumulativeDueAmount: flow.quoteTotal,
+      },
+      {
+        stageNumber: 4,
         stageCode: 'FINAL',
         dueEvent: 'SHIPMENT',
         cumulativeKind: 'RATIO',
@@ -286,7 +312,8 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
     const contractCard = page.locator('article.qtc-card').filter({ hasText: contractNumber });
     await expect(contractCard).toHaveCount(1);
     const signWait = writeResponse(page, 'POST', `/api/v1/contracts/${contractRevisionId}/sign`);
-    await contractCard.getByRole('button', { name: '记录签署回执' }).click();
+    const signButton = contractCard.getByRole('button', { name: '记录签署回执' });
+    await signButton.click();
     await page.getByLabel('签署平台').fill('线下盖章');
     await page.getByLabel('回执编号').fill(`T1-SIGN-${randomUUID()}`);
     await page.getByLabel('签署日期').fill(new Date().toISOString().slice(0, 10));
@@ -334,16 +361,19 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
     await signInAsRole(page, 'KT_CREDIT_APPROVER');
     await openRoute(page, 'credit-review');
     await page.getByTestId('kt-credit-set-limit').click();
-    await page.locator('form.entity-form select[name="customerId"]').selectOption(flow.customerId);
-    await page.getByLabel('信用额度').fill((Number(flow.quoteTotal) * 2 + 1).toFixed(2));
-    await page.getByLabel('币种').selectOption(flow.currency);
+    const limitDialog = page.getByRole('dialog', { name: '设置客户信用额度' });
+    await limitDialog.locator('select[name="customerId"]').selectOption(flow.customerId);
+    await limitDialog
+      .locator('input[name="amount"]')
+      .fill((Number(flow.quoteTotal) * 2 + 1).toFixed(2));
+    await limitDialog.getByLabel('币种').selectOption(flow.currency);
     const now = new Date();
     const start = now.toISOString().slice(0, 10);
     const expiry = new Date(now.getTime() + 30 * 86400000).toISOString().slice(0, 10);
-    await page.getByLabel('生效日期').fill(start);
-    await page.getByLabel('失效日期').fill(expiry);
+    await limitDialog.getByLabel('生效日期').fill(start);
+    await limitDialog.getByLabel('失效日期').fill(expiry);
     const limitWait = writeResponse(page, 'POST', '/api/v1/credit-limits');
-    await page.getByRole('button', { name: '保存额度', exact: true }).click();
+    await limitDialog.getByRole('button', { name: '保存额度', exact: true }).click();
     const limitResponse = await limitWait;
     const limitBody = record(await limitResponse.json());
     creditLimitId = id(limitBody.id ?? limitBody.creditLimitId, 'credit limit ID');

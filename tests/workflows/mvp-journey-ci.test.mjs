@@ -14,7 +14,9 @@ const manifest = JSON.parse(
 const baseSha = 'a'.repeat(40);
 const headSha = 'b'.repeat(40);
 
-function select(paths, selectionManifest = manifest) {
+const m0Only = { ...manifest, enabledSuites: ['m0-governance-smoke'] };
+
+function select(paths, selectionManifest = m0Only) {
   return buildSelection({ baseSha, headSha, paths, manifest: selectionManifest });
 }
 
@@ -41,6 +43,15 @@ test('unknown paths fail closed to full quality while preserving all enabled bro
   assert.equal(selection.unclassifiedPathCount, 1);
   assert.equal(selection.fallback, 'full-quality-plus-all-enabled-suites');
   assert.deepEqual(selection.selectedSuites, ['m0-governance-smoke']);
+});
+
+test('unclassified changes run every currently enabled PR batch and mandatory check', () => {
+  const selection = select(['new-unmapped-risk-surface/file.ts'], manifest);
+  const registered = manifest.enabledSuites.filter((id) => manifest.suites[id].prBatch);
+  assert.deepEqual(selection.selectedBatchSuites, registered);
+  assert.deepEqual(selection.selectedSuites, [
+    ...new Set([...manifest.mandatorySuites, ...registered]),
+  ]);
 });
 
 test('cannot select an empty or missing required suite', () => {
@@ -113,7 +124,7 @@ function validGate() {
     expectedHeadSha: headSha,
     checkedOutHeadSha: headSha,
     mandatorySuites: manifest.mandatorySuites,
-    enabledSuites: manifest.enabledSuites,
+    enabledSuites: m0Only.enabledSuites,
     suites: manifest.suites,
     selection: {
       schemaVersion: 1,
@@ -142,7 +153,7 @@ test('merged-tree aggregate accepts an enabled dependency batch only after its j
     enabledSuites: ['m0-governance-smoke', 'mvp-t1-batch'],
   };
   const selection = select(['apps/web/src/crm/controller.ts'], enabledManifest);
-  selection.suiteContractsNotYetEnabled = [];
+  assert.deepEqual(selection.suiteContractsNotYetEnabled, []);
   const input = validGate();
   input.journeyBatches = 'success';
   input.mandatorySuites = enabledManifest.mandatorySuites;

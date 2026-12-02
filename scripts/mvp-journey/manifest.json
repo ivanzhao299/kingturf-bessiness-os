@@ -483,6 +483,12 @@
               ]
             },
             {
+              "id": "shipment.confirm-late-event-rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
               "id": "shipment.allocate-4-2-4",
               "outcomes": ["committed", "committed", "committed"],
               "actorRoles": [
@@ -766,11 +772,6 @@
             },
             {
               "id": "directory.search-page",
-              "outcomes": ["observed"],
-              "actorRoles": ["KT_IAM_ADMIN"]
-            },
-            {
-              "id": "directory.depth-pages",
               "outcomes": ["observed"],
               "actorRoles": ["KT_IAM_ADMIN"]
             },
@@ -2570,6 +2571,12 @@
               ]
             },
             {
+              "id": "shipment.confirm-late-event-rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
               "id": "shipment.allocate-4-2-4",
               "outcomes": ["committed", "committed", "committed"],
               "actorRoles": [
@@ -3147,6 +3154,12 @@
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER"
               ]
+            },
+            {
+              "id": "shipment.confirm-late-event-rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
             },
             {
               "id": "shipment.allocate-4-2-4",
@@ -3839,6 +3852,12 @@
               ]
             },
             {
+              "id": "shipment.confirm-late-event-rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
               "id": "shipment.allocate-4-2-4",
               "outcomes": ["committed", "committed", "committed"],
               "actorRoles": [
@@ -4122,11 +4141,6 @@
             },
             {
               "id": "directory.search-page",
-              "outcomes": ["observed"],
-              "actorRoles": ["KT_IAM_ADMIN"]
-            },
-            {
-              "id": "directory.depth-pages",
               "outcomes": ["observed"],
               "actorRoles": ["KT_IAM_ADMIN"]
             },

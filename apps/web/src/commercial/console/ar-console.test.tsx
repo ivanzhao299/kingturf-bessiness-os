@@ -93,6 +93,7 @@ it('posts the legacy JSON bytes, shows a rejected attempt in the form, then relo
   const host = await mount(ports);
   await click(byId(host, 'kt-ar-create'));
   await enter(host, 'salesOrderId', order.id);
+  await enter(host, 'documentType', 'INVOICE');
   await enter(host, 'documentNumber', ' INV-2 ');
   await enter(host, 'amount', '12.500000');
   await enter(host, 'dueAt', '2026-12-01');
@@ -146,6 +147,7 @@ it('shows the server invoice-cap rejection verbatim and keeps the form open with
   const host = await mount(ports);
   await click(byId(host, 'kt-ar-create'));
   await enter(host, 'salesOrderId', order.id);
+  await enter(host, 'documentType', 'INVOICE');
   await enter(host, 'documentNumber', 'INV-CAP-2');
   await enter(host, 'amount', '12.34');
   await enter(host, 'dueAt', '2026-12-01');
