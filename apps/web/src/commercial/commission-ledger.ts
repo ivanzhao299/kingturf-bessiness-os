@@ -2,13 +2,29 @@ import { el } from '../dom';
 import { openForm } from '../shared/forms';
 import type { FinanceRiskViewContext } from './finance-risk-view-ports';
 
+async function refreshAfterCommissionWrite(context: FinanceRiskViewContext): Promise<void> {
+  try {
+    if (context.refreshCommission) {
+      if (!(await context.refreshCommission())) return;
+      context.status.textContent = '佣金数据已更新';
+      return;
+    }
+    await context.controller.load();
+    context.status.textContent = context.controller.message;
+  } catch (error) {
+    if (context.isCommissionPageActive?.() === false) return;
+    const reason = error instanceof Error ? error.message : '请重新进入本页面';
+    context.status.textContent = `已提交，刷新失败：${reason}`;
+  }
+}
+
 export function createCommissionCard(
   context: FinanceRiskViewContext,
   commission: Record<string, unknown>,
   percent: (value: string) => string,
   labels: Record<string, string>,
 ): HTMLElement {
-  const { workspace, status, controller, permissions } = context;
+  const { workspace, controller, permissions } = context;
   const { textValue, recordText, recordValue, displayMoney, commissionNextAction } = context.ports;
   const state = recordText(commission, 'effectiveState', 'effective_state', 'ACCRUED');
   const ledger = Array.isArray(commission.ledger)
@@ -65,7 +81,10 @@ export function createCommissionCard(
       label,
     );
     button.setAttribute('data-testid', `kt-commission-${action}`);
+    const focusId = `commission-ledger-${textValue(commission.id, '')}-${action}`;
+    button.setAttribute('data-commission-focus-id', focusId);
     button.addEventListener('click', () => {
+      context.rememberCommissionFocus?.(focusId);
       openForm(
         workspace,
         label,
@@ -76,14 +95,13 @@ export function createCommissionCard(
             ? [{ name: 'externalReference', label: '外部凭证号', required: true } as const]
             : []),
         ],
-        '确认追加台账',
+        action === 'clawback' ? '确认追回佣金' : '确认追加台账',
         async (values) => {
           await controller.submit(`/api/v1/commissions/${textValue(commission.id, '')}/${action}`, {
             reason: values.reason ?? '',
             ...(needsReference ? { externalReference: values.externalReference ?? '' } : {}),
           });
-          await controller.load();
-          status.textContent = controller.message;
+          await refreshAfterCommissionWrite(context);
         },
       );
     });

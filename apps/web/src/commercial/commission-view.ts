@@ -9,14 +9,38 @@ async function submitCommissionAction(
   context: FinanceRiskViewContext,
   path: string,
   fallbackMessage: string,
+  button: HTMLButtonElement,
 ): Promise<void> {
+  if (button.disabled) return;
+  button.disabled = true;
   try {
     await context.controller.submit(path, {});
+    await refreshCommissionAfterWrite(context);
+  } catch (error) {
+    button.disabled = false;
+    if (context.isCommissionPageActive?.() === false) return;
+    context.status.textContent = error instanceof Error ? error.message : fallbackMessage;
+  }
+}
+
+async function refreshCommissionAfterWrite(context: FinanceRiskViewContext): Promise<void> {
+  try {
+    if (context.refreshCommission) {
+      if (!(await context.refreshCommission())) return;
+      context.status.textContent = '佣金数据已更新';
+      return;
+    }
     await context.controller.load();
     context.status.textContent = context.controller.message;
   } catch (error) {
-    context.status.textContent = error instanceof Error ? error.message : fallbackMessage;
+    if (context.isCommissionPageActive?.() === false) return;
+    const reason = error instanceof Error ? error.message : '请重新进入本页面';
+    context.status.textContent = `已提交，刷新失败：${reason}`;
   }
+}
+
+function rememberCommissionFocus(context: FinanceRiskViewContext, focusId: string): void {
+  context.rememberCommissionFocus?.(focusId);
 }
 
 function appendCommissionAccrual(
@@ -25,7 +49,7 @@ function appendCommissionAccrual(
   publishedPolicies: readonly Record<string, unknown>[],
   percent: (value: string) => string,
 ): void {
-  const { workspace, status, controller, permissions } = context;
+  const { workspace, controller, permissions } = context;
   const { textValue, recordText } = context.ports;
   const openPeriods = (controller.views.get('/api/v1/commission-periods') ?? []).filter(
     (item) => item.state === 'OPEN',
@@ -33,7 +57,9 @@ function appendCommissionAccrual(
   if (permissions.has('commission:accrue') && publishedPolicies.length && openPeriods.length) {
     const accrue = el('button', 'primary', '＋ 计算并计提佣金');
     accrue.setAttribute('data-testid', 'kt-commission-accrue');
+    accrue.setAttribute('data-commission-focus-id', 'commission-accrue');
     accrue.addEventListener('click', () => {
+      rememberCommissionFocus(context, 'commission-accrue');
       const orders = controller.views.get('/api/v1/sales-orders') ?? [];
       openCommissionBeneficiaryPicker(context, (beneficiary) => {
         openForm(
@@ -93,8 +119,7 @@ function appendCommissionAccrual(
               policyVersionId: values.policyVersionId ?? '',
               accountingPeriod: values.accountingPeriod ?? '',
             });
-            await controller.load();
-            status.textContent = controller.message;
+            await refreshCommissionAfterWrite(context);
           },
         );
       });
@@ -108,14 +133,16 @@ function appendCommissionAccrual(
 }
 
 function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLElement): void {
-  const { controller, permissions, status, workspace } = context;
+  const { controller, permissions, workspace } = context;
   const { recordText, textValue } = context.ports;
   const periods = controller.views.get('/api/v1/commission-periods') ?? [];
   const supplements = controller.views.get('/api/v1/commission-supplements') ?? [];
   if (permissions.has('commission:period-manage')) {
     const open = el('button', 'secondary', '＋ 开启佣金期间');
     open.setAttribute('data-testid', 'kt-commission-period-open');
+    open.setAttribute('data-commission-focus-id', 'commission-period-open');
     open.addEventListener('click', () => {
+      rememberCommissionFocus(context, 'commission-period-open');
       openForm(
         workspace,
         '开启佣金期间',
@@ -127,8 +154,7 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
             `/api/v1/commission-periods/${encodeURIComponent(values.period ?? '')}/open`,
             {},
           );
-          await controller.load();
-          status.textContent = controller.message;
+          await refreshCommissionAfterWrite(context);
         },
       );
     });
@@ -153,11 +179,16 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
         recordText(period, 'state', 'state') === 'OPEN'
       ) {
         const close = el('button', 'secondary', '关闭期间');
+        const focusId = `commission-period-close-${recordText(period, 'period', 'period')}`;
+        close.setAttribute('data-commission-focus-id', focusId);
+        close.setAttribute('data-testid', `kt-${focusId}`);
         close.addEventListener('click', () => {
+          rememberCommissionFocus(context, focusId);
           void submitCommissionAction(
             context,
             `/api/v1/commission-periods/${encodeURIComponent(recordText(period, 'period', 'period'))}/close`,
             '关闭佣金期间失败',
+            close,
           );
         });
         line.append(close);
@@ -174,7 +205,9 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
   if (permissions.has('commission:accrue') && closed.length && open.length && published.length) {
     const request = el('button', 'secondary', '申请关期补计');
     request.setAttribute('data-testid', 'kt-commission-supplement-request');
+    request.setAttribute('data-commission-focus-id', 'commission-supplement-request');
     request.addEventListener('click', () => {
+      rememberCommissionFocus(context, 'commission-supplement-request');
       const orders = controller.views.get('/api/v1/sales-orders') ?? [];
       openCommissionBeneficiaryPicker(context, (beneficiary) => {
         openForm(
@@ -240,8 +273,7 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
           '提交补计申请',
           async (values) => {
             await controller.submit('/api/v1/commission-supplements', values);
-            await controller.load();
-            status.textContent = controller.message;
+            await refreshCommissionAfterWrite(context);
           },
         );
       });
@@ -275,12 +307,17 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
           'primary',
           supplement.state === 'PENDING' ? '批准并补计' : '重试补计过账',
         );
+        const focusId = `commission-supplement-approve-${textValue(supplement.id, '')}`;
+        approve.setAttribute('data-commission-focus-id', focusId);
+        approve.setAttribute('data-testid', `kt-${focusId}`);
         approve.addEventListener('click', () => {
+          rememberCommissionFocus(context, focusId);
           const id = textValue(supplement.id, '');
           void submitCommissionAction(
             context,
             `/api/v1/commission-supplements/${id}/approve`,
             '批准佣金补计失败',
+            approve,
           );
         });
         row.append(approve);
@@ -293,23 +330,103 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
 
 export function appendCommissionView(context: FinanceRiskViewContext): void {
   const { workspace, controller } = context;
-  const { recordText } = context.ports;
+  let refreshSequence = 0;
+  const isPageActive =
+    context.isCommissionPageActive ??
+    (() => {
+      const panel = workspace.querySelector<HTMLElement>('[data-testid="kt-commission-page"]');
+      return panel !== null && !panel.hasAttribute('hidden') && workspace.contains(panel);
+    });
+  let refresh = context.refreshCommission;
+  refresh ??= async () => {
+    const current = workspace.querySelector<HTMLElement>('[data-testid="kt-commission-page"]');
+    if (!current || !isPageActive() || !workspace.contains(current)) return false;
+    const sequence = ++refreshSequence;
+    try {
+      if (context.reloadCommissionViews) {
+        if (!(await context.reloadCommissionViews())) return false;
+      } else await controller.load();
+    } catch (error) {
+      if (
+        sequence !== refreshSequence ||
+        !workspace.contains(current) ||
+        !isPageActive() ||
+        workspace.querySelector('[data-testid="kt-commission-page"]') !== current
+      )
+        return false;
+      throw error;
+    }
+    if (
+      sequence !== refreshSequence ||
+      !workspace.contains(current) ||
+      !isPageActive() ||
+      workspace.querySelector('[data-testid="kt-commission-page"]') !== current
+    )
+      return false;
+    const ownerDocument =
+      (workspace as unknown as { ownerDocument?: Document }).ownerDocument ?? globalThis.document;
+    const active = ownerDocument.activeElement as HTMLElement | null;
+    const focusId =
+      current.getAttribute('data-commission-focus-return') ??
+      (active && current.contains(active)
+        ? (active.getAttribute('data-commission-focus-id') ?? undefined)
+        : undefined);
+    const panelScrollTop = current.scrollTop;
+    const workspaceScrollTop = workspace.scrollTop;
+    const replacement = createCommissionPanel(viewContext);
+    current.textContent = '';
+    current.append(...Array.from(replacement.children));
+    current.scrollTop = panelScrollTop;
+    workspace.scrollTop = workspaceScrollTop;
+    if (focusId) {
+      setTimeout(() => {
+        if (!isPageActive()) return;
+        const target = Array.from(
+          workspace.querySelectorAll<HTMLElement>('[data-commission-focus-id]'),
+        ).find((element) => element.getAttribute('data-commission-focus-id') === focusId);
+        (
+          target ?? workspace.querySelector<HTMLElement>('[data-testid="kt-commission-page"]')
+        )?.focus();
+      }, 0);
+    }
+    context.status.textContent = '佣金数据已更新';
+    return true;
+  };
+  const rememberFocus =
+    context.rememberCommissionFocus ??
+    ((id: string) => {
+      const panel = workspace.querySelector<HTMLElement>('[data-testid="kt-commission-page"]');
+      panel?.setAttribute('data-commission-focus-return', id);
+    });
+  const viewContext = {
+    ...context,
+    refreshCommission: refresh,
+    rememberCommissionFocus: rememberFocus,
+    isCommissionPageActive: isPageActive,
+  };
+  workspace.append(createCommissionPanel(viewContext));
+}
+
+function createCommissionPanel(viewContext: FinanceRiskViewContext): HTMLElement {
+  const { controller, ports } = viewContext;
+  const { recordText } = ports;
   const panel = el('section', 'qtc-workbench commission-workbench');
   panel.setAttribute('data-testid', 'kt-commission-page');
+  panel.tabIndex = -1;
   const percent = (value: string) => String(Number(value) / 100);
   const heading = el('div', 'pipeline-heading');
   const copy = el('div');
   copy.append(el('h2', '', '佣金引擎与不可变台账'), el('p', '', '佣金计提、释放、支付与追回'));
-  appendCommissionHeading(context, heading, copy);
+  appendCommissionHeading(viewContext, heading, copy);
   panel.append(heading);
   const policies = controller.views.get('/api/v1/commission-policies') ?? [];
   const publishedPolicies = policies.filter((item) => item.status === 'PUBLISHED');
-  appendCommissionAccrual(context, panel, publishedPolicies, percent);
-  appendCommissionPeriods(context, panel);
+  appendCommissionAccrual(viewContext, panel, publishedPolicies, percent);
+  appendCommissionPeriods(viewContext, panel);
   if (policies.length) {
     const policyStrip = el('div', 'commission-policy-strip');
     for (const policy of policies.slice(0, 4)) {
-      const policyCard = createCommissionPolicyCard(context, policy, percent);
+      const policyCard = createCommissionPolicyCard(viewContext, policy, percent);
       policyStrip.append(policyCard);
     }
     panel.append(policyStrip);
@@ -352,10 +469,10 @@ export function appendCommissionView(context: FinanceRiskViewContext): void {
     CANCELLED: '已取消',
   };
   for (const commission of cases) {
-    const card = createCommissionCard(context, commission, percent, labels);
+    const card = createCommissionCard(viewContext, commission, percent, labels);
     list.append(card);
   }
   if (list.children.length === 0) list.append(el('p', 'pipeline-empty', '暂无佣金计提。'));
   panel.append(list);
-  workspace.append(panel);
+  return panel;
 }

@@ -49,12 +49,38 @@ export function appendWorkspaceFinance(
     controller &&
     (permissions.has('commission:read') || permissions.has('commission-policy:read'))
   ) {
+    const commissionReadPaths = [
+      ...(permissions.has('commission:read')
+        ? ['/api/v1/commissions', '/api/v1/commission-periods', '/api/v1/commission-supplements']
+        : []),
+      ...(permissions.has('commission-policy:read') ? ['/api/v1/commission-policies'] : []),
+    ];
+    const isCommissionPageActive = () => {
+      const panel = workspace.querySelector<HTMLElement>('[data-testid="kt-commission-page"]');
+      return panel !== null && workspace.contains(panel) && !panel.hasAttribute('hidden');
+    };
+    let commissionRefreshQueue = Promise.resolve();
+    const reloadCommissionViews = (): Promise<boolean> => {
+      const next = commissionRefreshQueue.then(async () => {
+        if (!isCommissionPageActive()) return false;
+        if (!controller.refreshViews) throw new Error('佣金数据刷新不可用');
+        await controller.refreshViews(commissionReadPaths);
+        return true;
+      });
+      commissionRefreshQueue = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
+    };
     appendCommissionView({
       workspace,
       status,
       controller,
       permissions,
       ports: financeRiskViewPorts,
+      reloadCommissionViews,
+      isCommissionPageActive,
     });
   }
   if (controller && (permissions.has('risk:read') || permissions.has('risk-policy:read'))) {
