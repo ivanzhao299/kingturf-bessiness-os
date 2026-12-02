@@ -34,6 +34,53 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
     fixture = undefined;
   });
 
+  it('serves quarantine and putaway choices through the shipment return grant and tenant scope', async () => {
+    const { db, context } = requiredFixture();
+    const otherTenant = randomUUID();
+    const storageId = randomUUID();
+    const quarantineId = randomUUID();
+    await db.query(
+      "INSERT INTO organizations(id,code,name,organization_type) VALUES($1,'SHIP-OTHER','Other company','COMPANY')",
+      [otherTenant],
+    );
+    await db.query(
+      `INSERT INTO inventory_locations(id,tenant_id,code,name,location_type,active) VALUES
+         ($1,$3,'LOCAL-STORE','Local storage','STORAGE',true),
+         ($2,$3,'LOCAL-QUARANTINE','Local quarantine','QUARANTINE',true),
+         ($5,$3,'INACTIVE-STORE','Inactive storage','STORAGE',false),
+         ($6,$4,'OTHER-STORE','Other tenant storage','STORAGE',true)`,
+      [storageId, quarantineId, context.actor.companyId, otherTenant, randomUUID(), randomUUID()],
+    );
+    const dependencies = {
+      shipments: new PostgresShipmentRepository(db),
+      commercial: {},
+    } as unknown as ApiDependencies;
+    const authorization: AuthorizationContext = {
+      actor: context.actor,
+      permissions: new Map([
+        ['shipment:return', { scopes: context.scopes, fields: ['id', 'code', 'name'] }],
+      ]),
+    };
+    const read = (suffix: string, auth = authorization) =>
+      dispatchFastifyRouteGroup(
+        { method: 'GET', pathname: `/api/v1/shipment-return-${suffix}`, headers: {} },
+        { authorization: auth, dependencies, correlationId: randomUUID() },
+      );
+
+    const putaway = await read('putaway-locations');
+    expect(putaway?.statusCode).toBe(200);
+    expect(putaway?.body).toEqual({
+      items: [{ id: storageId, code: 'LOCAL-STORE', name: 'Local storage' }],
+    });
+    const quarantine = await read('locations');
+    expect(quarantine?.statusCode).toBe(200);
+    expect(quarantine?.body).toEqual({
+      items: [{ id: quarantineId, code: 'LOCAL-QUARANTINE', name: 'Local quarantine' }],
+    });
+    const denied = await read('putaway-locations', { ...authorization, permissions: new Map() });
+    expect(denied?.statusCode).toBe(403);
+  }, 30_000);
+
   it('prevents concurrent double allocation and traces the winning delivery to its actual inspection', async () => {
     const { db, context, graph, reviewerEmployee } = requiredFixture();
     expect(graph.orderLineId).toMatch(/^[0-9a-f-]{36}$/iu);

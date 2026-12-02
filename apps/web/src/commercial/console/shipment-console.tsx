@@ -77,39 +77,41 @@ function createShipmentModel(context: ProductionOrderHostContext) {
   };
   const loadReturnLocations = async () => {
     if (!read || !context.permissions.has('shipment:return')) return;
-    try {
-      const [quarantine, storage] = await Promise.all([
-        read('/api/v1/shipment-return-locations'),
-        read('/api/v1/shipment-return-putaway-locations'),
-      ]);
-      returnLocationChoices.value = finRows(finRecord(quarantine).items).map((row) => ({
-        value: idOf(row),
-        label: `${finText(row, 'code')} · ${finText(row, 'name')}`,
-      }));
-      returnPutawayLocationChoices.value = finRows(finRecord(storage).items).map((row) => ({
-        value: idOf(row),
-        label: `${finText(row, 'code')} · ${finText(row, 'name')}`,
-      }));
-    } catch {
-      returnLocationChoices.value = [];
-      returnPutawayLocationChoices.value = [];
-    }
+    const selectedId = idOf(selected.peek() ?? {});
+    const shipments = finRows(selected.peek()?.shipments);
+    const canReceive = shipments.some((shipment) =>
+      ['DISPATCHED', 'IN_TRANSIT', 'DELIVERED'].includes(stateOf(shipment)),
+    );
+    const canPutaway = shipments.some((shipment) =>
+      finRows(shipment.returns).some((receipt) => stateOf(receipt) === 'RECEIVED'),
+    );
+    const [quarantine, storage] = await Promise.allSettled([
+      canReceive ? read('/api/v1/shipment-return-locations') : undefined,
+      canPutaway ? read('/api/v1/shipment-return-putaway-locations') : undefined,
+    ]);
+    if (idOf(selected.peek() ?? {}) !== selectedId) return;
+    const choices = (result: PromiseSettledResult<unknown>) =>
+      finRows(finRecord(result.status === 'fulfilled' ? result.value : undefined).items).map(
+        (row) => ({
+          value: idOf(row),
+          label: `${finText(row, 'code')} · ${finText(row, 'name')}`,
+        }),
+      );
+    returnLocationChoices.value = choices(quarantine);
+    returnPutawayLocationChoices.value = choices(storage);
   };
   const writer = createOpsWriter(
     (path, body) => controller.submit(path, body),
     async () => {
       if (!canReadShipments) return;
-      const [, related] = await Promise.allSettled([
-        list.reload(),
-        controller.load(),
-        loadReturnLocations(),
-      ]);
+      const [, related] = await Promise.allSettled([list.reload(), controller.load()]);
       const selectedId = idOf(selected.peek() ?? {});
       if (selectedId) await loadIssueLocations(selectedId);
       const current = selection();
       if (current.rows.some((row) => idOf(row) === idOf(selected.peek() ?? {})))
         syncSelected(current);
       await reloadSelectedDetail(current);
+      await loadReturnLocations();
       if (related.status === 'rejected') throw related.reason;
     },
   );
@@ -202,9 +204,8 @@ function createShipmentModel(context: ProductionOrderHostContext) {
     loadMoreSources,
     openRequestForm,
     locationChoices: () => issueLocationChoices.peek(),
-    returnLocationChoices: () => returnLocationChoices.peek(),
-    returnPutawayLocationChoices: () => returnPutawayLocationChoices.peek(),
-    loadReturnLocations,
+    returnLocationChoices: () => returnLocationChoices.value,
+    returnPutawayLocationChoices: () => returnPutawayLocationChoices.value,
     close,
     open,
   };
@@ -451,5 +452,4 @@ export function mountShipmentConsole(host: HTMLElement, context: ProductionOrder
   );
   render(<Page />, host);
   if (canReadShipments) void model.list.reload();
-  void model.loadReturnLocations();
 }

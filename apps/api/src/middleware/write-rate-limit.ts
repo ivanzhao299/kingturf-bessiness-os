@@ -69,16 +69,15 @@ export function writeRateLimitKey(
   route: string,
   method = 'POST',
 ): string {
-  const group = writeRateLimitGroup(route);
+  const isRead = ['GET', 'HEAD', 'OPTIONS'].includes(method);
+  const group =
+    isRead && (route === '/api/v1/shipment-releases' || route === '/api/v1/shipment-releases/:id')
+      ? 'shipment-release-read'
+      : writeRateLimitGroup(route);
   // Contact list/detail/create/update intentionally keep one shared bucket, matching
   // their existing route-level quota. Other domains get independent bounded read and
   // write buckets, so read-heavy source lookups cannot consume a mutation budget.
-  const traffic =
-    group === 'customer-contacts'
-      ? 'shared'
-      : ['GET', 'HEAD', 'OPTIONS'].includes(method)
-        ? 'read'
-        : 'write';
+  const traffic = group === 'customer-contacts' ? 'shared' : isRead ? 'read' : 'write';
   return `${actor.companyId}:${actor.employeeId}:${traffic}:${group}`;
 }
 

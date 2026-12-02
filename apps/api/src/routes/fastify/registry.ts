@@ -211,7 +211,7 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['GET', /^\/api\/v1\/shipment-releases(?:\/[0-9a-f-]+)?$/u],
   ['GET', /^\/api\/v1\/shipment-request-sources$/u],
   ['GET', /^\/api\/v1\/warehouse-issue-locations$/u],
-  ['GET', /^\/api\/v1\/shipment-return-(?:locations|sources)$/u],
+  ['GET', /^\/api\/v1\/shipment-return-(?:locations|putaway-locations|sources)$/u],
   ['POST', /^\/api\/v1\/warehouse-issues$/u],
   ['POST', /^\/api\/v1\/warehouse-issues\/[0-9a-f-]+\/post$/u],
   ['POST', /^\/api\/v1\/warehouse-issues\/[0-9a-f-]+\/cancel$/u],

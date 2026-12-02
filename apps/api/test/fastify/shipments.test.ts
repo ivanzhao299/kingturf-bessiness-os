@@ -117,13 +117,17 @@ describe('shipment confirmation allocation conflicts', () => {
 describe('shipment route rate limits', () => {
   it('caps bounded source reads at 60/minute before repository access', async () => {
     const listShipmentRequestSources = vi.fn().mockResolvedValue({ items: [], nextCursor: null });
+    const listShipmentPage = vi.fn().mockResolvedValue({ items: [], nextCursor: null });
     const scope = {
       authorization: {
         actor: { companyId: tenant, employeeId: 'shipment-source-read-rate-test' },
-        permissions: new Map([['shipment:request', { scopes: ['COMPANY'], fields: null }]]),
+        permissions: new Map([
+          ['shipment:request', { scopes: ['COMPANY'], fields: null }],
+          ['shipment:read', { scopes: ['COMPANY'], fields: null }],
+        ]),
       } as unknown as AuthorizationContext,
       dependencies: {
-        shipments: { listShipmentRequestSources },
+        shipments: { listShipmentRequestSources, listShipmentPage },
         commercial: {},
       } as unknown as ApiDependencies,
       correlationId: 'shipment-source-rate-limit',
@@ -140,6 +144,12 @@ describe('shipment route rate limits', () => {
 
     expect(limited?.statusCode).toBe(429);
     expect(listShipmentRequestSources).toHaveBeenCalledTimes(60);
+    const list = await dispatchFastifyRouteGroup(
+      { ...request, pathname: '/api/v1/shipment-releases', query: { limit: '10' } },
+      scope,
+    );
+    expect(list?.statusCode).toBe(200);
+    expect(listShipmentPage).toHaveBeenCalledOnce();
   }, 20_000);
 
   it('caps warehouse issue writes at 30/minute before repository access', async () => {

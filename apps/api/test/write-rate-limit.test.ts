@@ -48,6 +48,16 @@ describe('Fastify write rate-limit grouping', () => {
     expect(writeRateLimitKey(actor, shipmentList, 'GET')).not.toBe(
       writeRateLimitKey(actor, shipmentList, 'POST'),
     );
+    expect(writeRateLimitKey(actor, shipmentList, 'GET')).toBe(
+      writeRateLimitKey(actor, `${shipmentList}/:id`, 'GET'),
+    );
+    expect(writeRateLimitKey(actor, shipmentList, 'GET')).not.toBe(
+      writeRateLimitKey(actor, '/api/v1/unclassified', 'GET'),
+    );
+    expect(writeRateLimitKey(actor, shipmentList, 'POST')).toBe(
+      writeRateLimitKey(actor, '/api/v1/unclassified', 'POST'),
+    );
+    expect(writeRateLimitForRoute(shipmentList)).toBe(120);
     expect(writeRateLimitKey(actor, shipmentSource, 'GET')).not.toBe(
       writeRateLimitKey({ ...actor, employeeId: 'employee-2' }, shipmentSource, 'GET'),
     );
