@@ -20,6 +20,16 @@ const json = (value: unknown) => value as JsonObject;
 // SALES_ORDER 走同一条销售订单校验。存量行不改（无迁移），读取仍兼容两种写法。
 const normalizeDemandSource = (sourceType: string): string =>
   sourceType === 'SALES-ORDER' ? 'SALES_ORDER' : sourceType;
+const freezeDaysFromPolicies = (policies: unknown): number => {
+  if (!Array.isArray(policies)) return 0;
+  const capturedPolicies: readonly unknown[] = policies;
+  return capturedPolicies.reduce<number>((maximum, policy) => {
+    if (typeof policy !== 'object' || policy === null || !('freeze_window_days' in policy))
+      return maximum;
+    const days = Number(policy.freeze_window_days);
+    return Number.isInteger(days) && days > maximum ? days : maximum;
+  }, 0);
+};
 const company = (context: Context) => {
   if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
     throw new DomainError('forbidden', 'MRP planning requires company scope');
@@ -290,10 +300,8 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
       input.horizonEnd,
     );
     if (!inputs) throw new Error('MRP input snapshot failed');
-    const freezeDays = await tx.query<{ days: number }>(
-      'SELECT coalesce(max(freeze_window_days),0)::integer days FROM mrp_planning_policies WHERE tenant_id=$1 AND effective_at<=$2',
-      [context.actor.companyId, input.asOf],
-    );
+    const bomInputs = JSON.stringify(inputs.boms ?? []);
+    const freezeDays = freezeDaysFromPolicies(inputs.policies);
     const run = (
       await tx.query<{ id: string; freeze_until: string }>(
         `INSERT INTO mrp_runs(tenant_id,run_number,as_of,horizon_end,freeze_until,input_hash,created_by)
@@ -303,7 +311,7 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
           input.runNumber,
           input.asOf,
           input.horizonEnd,
-          freezeDays.rows[0]?.days ?? 0,
+          freezeDays,
           hashSnapshot(inputs),
           context.actor.employeeId,
         ],
@@ -335,29 +343,30 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
        ORDER BY s.id,(allocation->>'sales_order_line_id')::uuid`,
       [context.actor.companyId, run.id, JSON.stringify(inputs.demands ?? [])],
     );
-    const invalidBom = await tx.query(
-      `WITH RECURSIVE graph(item_version_id,path,depth,cycle) AS (
-        SELECT d.item_version_id,ARRAY[d.item_version_id],0,false FROM mrp_demand_snapshots d WHERE d.tenant_id=$1 AND d.mrp_run_id=$2
-        UNION ALL
-        SELECT l.component_item_version_id,g.path||l.component_item_version_id,g.depth+1,l.component_item_version_id=ANY(g.path)
-        FROM graph g JOIN LATERAL(SELECT v.id FROM manufacturing_bom_versions v WHERE v.tenant_id=$1 AND v.product_item_version_id=g.item_version_id AND v.status='PUBLISHED' AND v.effective_at<=$3 ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
-        JOIN manufacturing_bom_lines l ON l.bom_version_id=b.id AND l.tenant_id=$1 WHERE NOT g.cycle AND g.depth<21
-      ) SELECT 1 FROM graph g WHERE g.cycle OR (g.depth=21 AND EXISTS(SELECT 1 FROM manufacturing_bom_versions v JOIN manufacturing_bom_lines l ON l.bom_version_id=v.id AND l.tenant_id=v.tenant_id WHERE v.tenant_id=$1 AND v.product_item_version_id=g.item_version_id AND v.status='PUBLISHED')) LIMIT 1`,
-      [context.actor.companyId, run.id, input.asOf],
+    await this.validateAndRecordBomSnapshot(
+      tx,
+      context.actor.companyId,
+      run.id,
+      input.asOf,
+      bomInputs,
     );
-    if (invalidBom.rowCount)
-      throw new DomainError('conflict', 'MRP rejected a cyclic or excessively deep BOM graph');
     const calculations = await tx.query<{ id: string }>(
       `WITH RECURSIVE input_inventory AS (
         SELECT item_version_id,quantity FROM jsonb_to_recordset($4::jsonb) AS x(item_version_id uuid,quantity numeric)
       ), input_purchase_orders AS (
         SELECT item_version_id,required_at,open_quantity FROM jsonb_to_recordset($5::jsonb) AS x(item_version_id uuid,required_at date,open_quantity numeric)
+      ), input_policies AS (
+        SELECT id,item_version_id,safety_stock,minimum_order_quantity,order_multiple,lead_time_days,freeze_window_days,make_or_buy,effective_at
+        FROM jsonb_to_recordset($6::jsonb) AS p(id uuid,item_version_id uuid,safety_stock numeric,minimum_order_quantity numeric,order_multiple numeric,lead_time_days integer,freeze_window_days integer,make_or_buy text,effective_at timestamptz)
+      ), input_bom_versions AS (
+        SELECT id,product_item_version_id,output_quantity,effective_at,version,lines
+        FROM jsonb_to_recordset($7::jsonb) AS b(id uuid,product_item_version_id uuid,output_quantity numeric,effective_at timestamptz,version integer,lines jsonb)
       ), exploded(item_version_id,required_at,quantity,path,depth) AS (
         SELECT d.item_version_id,d.required_at,d.quantity,ARRAY[d.item_version_id],0 FROM mrp_demand_snapshots d WHERE d.tenant_id=$1 AND d.mrp_run_id=$2
         UNION ALL
         SELECT l.component_item_version_id,e.required_at,(e.quantity/b.output_quantity*l.quantity*(1+l.scrap_basis_points::numeric/10000))::numeric(24,6),e.path||l.component_item_version_id,e.depth+1
-        FROM exploded e JOIN LATERAL(SELECT v.id,v.output_quantity FROM manufacturing_bom_versions v WHERE v.tenant_id=$1 AND v.product_item_version_id=e.item_version_id AND v.status='PUBLISHED' AND v.effective_at<=$3 ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
-        JOIN manufacturing_bom_lines l ON l.bom_version_id=b.id AND l.tenant_id=$1 WHERE e.depth<20 AND NOT l.component_item_version_id=ANY(e.path)
+        FROM exploded e JOIN LATERAL(SELECT v.id,v.output_quantity,v.lines FROM input_bom_versions v WHERE v.product_item_version_id=e.item_version_id AND v.effective_at<=$3 ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
+        JOIN LATERAL jsonb_to_recordset(b.lines) AS l(component_item_version_id uuid,quantity numeric,scrap_basis_points integer) ON true WHERE e.depth<20 AND NOT l.component_item_version_id=ANY(e.path)
       ), gross AS (
         SELECT item_version_id,required_at,sum(quantity)::numeric(24,6) gross_demand FROM exploded GROUP BY item_version_id,required_at
       ), facts AS (
@@ -367,7 +376,7 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
           coalesce((SELECT sum(b.quantity) FROM input_inventory b WHERE b.item_version_id=g.item_version_id),0)::numeric(24,6) on_hand,
           coalesce((SELECT sum(po.open_quantity) FROM input_purchase_orders po WHERE po.item_version_id=g.item_version_id AND po.required_at<=g.required_at),0)::numeric(24,6) scheduled_receipts
         FROM gross g JOIN manufacturing_item_versions v ON v.id=g.item_version_id AND v.tenant_id=$1 JOIN manufacturing_items i ON i.id=v.item_id AND i.tenant_id=v.tenant_id
-        LEFT JOIN LATERAL(SELECT x.* FROM mrp_planning_policies x WHERE x.tenant_id=$1 AND x.item_version_id=g.item_version_id AND x.effective_at<=$3 ORDER BY x.effective_at DESC LIMIT 1)p ON true
+        LEFT JOIN LATERAL(SELECT x.* FROM input_policies x WHERE x.item_version_id=g.item_version_id AND x.effective_at<=$3 ORDER BY x.effective_at DESC LIMIT 1)p ON true
       ), cumulative AS (
         SELECT f.*,sum(gross_demand) OVER(PARTITION BY item_version_id ORDER BY required_at) cumulative_gross,
           max(scheduled_receipts) OVER(PARTITION BY item_version_id ORDER BY required_at) cumulative_receipts FROM facts f
@@ -389,6 +398,8 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
         input.asOf,
         JSON.stringify(inputs.inventory ?? []),
         JSON.stringify(inputs.purchaseOrders ?? []),
+        JSON.stringify(inputs.policies ?? []),
+        bomInputs,
       ],
     );
     if (!calculations.rowCount)
@@ -403,7 +414,10 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
       [context.actor.companyId, run.id, run.freeze_until],
     );
     await tx.query(
-      `WITH RECURSIVE source_explosion(sales_order_line_id,required_at,item_version_id,quantity,path,bom_paths,depth) AS (
+      `WITH RECURSIVE input_bom_versions AS (
+        SELECT id,product_item_version_id,output_quantity,effective_at,version,lines
+        FROM jsonb_to_recordset($4::jsonb) AS b(id uuid,product_item_version_id uuid,output_quantity numeric,effective_at timestamptz,version integer,lines jsonb)
+      ), source_explosion(sales_order_line_id,required_at,item_version_id,quantity,path,bom_paths,depth) AS (
         SELECT a.sales_order_line_id,d.required_at,d.item_version_id,a.base_quantity,
           ARRAY[d.item_version_id]::uuid[],ARRAY[]::uuid[],0
         FROM mrp_demand_snapshots d
@@ -414,8 +428,8 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
           (e.quantity/b.output_quantity*l.quantity*(1+l.scrap_basis_points::numeric/10000))::numeric(24,6),
           e.path||l.component_item_version_id,e.bom_paths||b.id,e.depth+1
         FROM source_explosion e
-        JOIN LATERAL(SELECT v.id,v.output_quantity FROM manufacturing_bom_versions v WHERE v.tenant_id=$1 AND v.product_item_version_id=e.item_version_id AND v.status='PUBLISHED' AND v.effective_at<=$3 ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
-        JOIN manufacturing_bom_lines l ON l.bom_version_id=b.id AND l.tenant_id=$1
+        JOIN LATERAL(SELECT v.id,v.output_quantity,v.lines FROM input_bom_versions v WHERE v.product_item_version_id=e.item_version_id AND v.effective_at<=$3 ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
+        JOIN LATERAL jsonb_to_recordset(b.lines) AS l(component_item_version_id uuid,quantity numeric,scrap_basis_points integer) ON true
         WHERE e.depth<20 AND NOT l.component_item_version_id=ANY(e.path)
       ), contributions AS (
         SELECT p.id proposal_id,e.sales_order_line_id,sum(e.quantity)::numeric(24,6) contribution,
@@ -438,7 +452,7 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
       JOIN manufacturing_items i ON i.id=v.item_id AND i.tenant_id=v.tenant_id
       WHERE least(o.contribution,greatest(0,o.proposal_quantity-o.preceding))>0
       ORDER BY o.proposal_id,o.line_number,o.sales_order_line_id`,
-      [context.actor.companyId, run.id, input.asOf],
+      [context.actor.companyId, run.id, input.asOf, bomInputs],
     );
     await tx.query(
       `INSERT INTO mrp_proposal_events(tenant_id,proposal_id,sequence,state,reason,evidence,actor_id,correlation_id,canonical_hash)
@@ -462,6 +476,38 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
     });
     await evidence(tx, 'mrp.computed', 'mrp-run', run.id, context, correlationId, result);
     return result;
+  }
+
+  private async validateAndRecordBomSnapshot(
+    tx: Transaction,
+    tenantId: string,
+    runId: string,
+    asOf: string,
+    bomInputs: string,
+  ): Promise<void> {
+    const invalidBom = await tx.query(
+      `WITH RECURSIVE input_bom_versions AS (
+        SELECT id,product_item_version_id,output_quantity,effective_at,version,lines
+        FROM jsonb_to_recordset($4::jsonb) AS b(id uuid,product_item_version_id uuid,output_quantity numeric,effective_at timestamptz,version integer,lines jsonb)
+      ), graph(item_version_id,path,depth,cycle) AS (
+        SELECT d.item_version_id,ARRAY[d.item_version_id],0,false FROM mrp_demand_snapshots d WHERE d.tenant_id=$1 AND d.mrp_run_id=$2
+        UNION ALL
+        SELECT l.component_item_version_id,g.path||l.component_item_version_id,g.depth+1,l.component_item_version_id=ANY(g.path)
+        FROM graph g JOIN LATERAL(SELECT b.lines FROM input_bom_versions b WHERE b.product_item_version_id=g.item_version_id AND b.effective_at<=$3 ORDER BY b.effective_at DESC,b.version DESC LIMIT 1)b ON true
+        JOIN LATERAL jsonb_to_recordset(b.lines) AS l(component_item_version_id uuid) ON true WHERE NOT g.cycle AND g.depth<21
+      ) SELECT 1 FROM graph g WHERE g.cycle OR (g.depth=21 AND EXISTS(
+        SELECT 1 FROM input_bom_versions b CROSS JOIN LATERAL jsonb_to_recordset(b.lines) AS l(component_item_version_id uuid)
+        WHERE b.product_item_version_id=g.item_version_id
+      )) LIMIT 1`,
+      [tenantId, runId, asOf, bomInputs],
+    );
+    if (invalidBom.rowCount)
+      throw new DomainError('conflict', 'MRP rejected a cyclic or excessively deep BOM graph');
+    await tx.query(
+      `INSERT INTO mrp_run_bom_snapshots(tenant_id,mrp_run_id,bom_versions,snapshot_hash)
+       VALUES($1,$2,$3::jsonb,encode(sha256(convert_to($3::jsonb::text,'UTF8')),'hex'))`,
+      [tenantId, runId, bomInputs],
+    );
   }
 
   public transitionProposal(

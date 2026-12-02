@@ -551,7 +551,7 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
     const bomOnly = await recording.findRun(identifier(run), context, { ...NO_PARTS, bom: true });
     expect(Object.keys(bomOnly ?? {})).toContain('bomEdges');
     expect(Object.keys(bomOnly ?? {})).not.toContain('inventoryOffsets');
-    expect(executed.map((entry) => entry.sql).join('\n')).toMatch(/manufacturing_bom_lines/u);
+    expect(executed.map((entry) => entry.sql).join('\n')).toMatch(/mrp_run_bom_snapshots/u);
     executed.length = 0;
     const sourced = await recording.findRun(identifier(run), context, {
       ...NO_PARTS,
@@ -789,6 +789,16 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
       expect(
         rows((response.body as { scheduledReceipts?: unknown }).scheduledReceipts),
       ).toHaveLength(1);
+
+      const bomReader = apps(['bom:read']);
+      const limitedDetail = await bomReader.send(bomReader.bridged, {
+        method: 'GET',
+        pathname: `/api/v1/mrp-runs/${identifier(run)}`,
+      });
+      expect(limitedDetail.statusCode).toBe(200);
+      expect(Object.keys(limitedDetail.body ?? {})).toContain('bomEdges');
+      for (const hidden of ['inventoryOffsets', 'scheduledReceipts', 'executions'])
+        expect(Object.keys(limitedDetail.body ?? {})).not.toContain(hidden);
     });
 
     it('桥轨写路径：政策 → 需求 → 运行 → 冻结覆盖批准 → 下达；守卫拒绝映射为 409 加中文', async () => {
@@ -1067,5 +1077,262 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
       scheduled_receipts: '0.000000',
     });
     expect(second.input_hash).not.toBe(firstSaved.input_hash);
+  });
+
+  it('MRP 计算与冻结窗使用 hash 对应的 BOM/policy 快照，不受并发回溯发布影响', async () => {
+    const { db, context } = state();
+    let snapshotReached!: () => void;
+    let continueRun!: () => void;
+    const snapshotRead = new Promise<void>((resolve) => (snapshotReached = resolve));
+    const resume = new Promise<void>((resolve) => (continueRun = resolve));
+    let snapshot: JsonObject | undefined;
+    let activeTransaction: SqlClient | undefined;
+    let paused = false;
+    const wrapped = new PostgresMrpRepository({
+      query: db.query.bind(db),
+      transaction: (work: (tx: SqlClient) => Promise<unknown>) =>
+        db.transaction((tx) => {
+          activeTransaction = tx;
+          return work({
+            query: async (sql: string, values?: readonly unknown[]) => {
+              const result = await tx.query(sql, values);
+              if (!paused && sql.includes("'purchaseOrders'")) {
+                paused = true;
+                snapshot = (result.rows[0] as { snapshot: JsonObject }).snapshot;
+                snapshotReached();
+                await resume;
+              }
+              return result;
+            },
+          } as SqlClient);
+        }),
+    } as unknown as RepositoryDb);
+
+    const firstRun = wrapped.run(runInput('MRP-BOM-POLICY-RACE-A'), context, randomUUID());
+    await snapshotRead;
+    const capturedSnapshot = snapshot;
+    if (!capturedSnapshot) throw new Error('MRP input snapshot missing');
+    await mrp.createPolicy(
+      {
+        ...policy(identifier(yarn), 'BUY', '2025-12-15T00:00:00Z'),
+        safetyStock: '70',
+        minimumOrderQuantity: '0',
+        orderMultiple: '1',
+        freezeWindowDays: 30,
+      },
+      context,
+      randomUUID(),
+    );
+    const backdatedBom = await manufacturing.createBom(
+      {
+        code: 'BOM-FG-BACKDATED-RACE',
+        name: 'MRP snapshot race BOM',
+        productItemId: identifier(finishedGood, 'itemId'),
+        productItemVersionId: identifier(finishedGood),
+        outputQuantity: '1',
+        effectiveAt: '2025-12-15T00:00:00Z',
+        publish: true,
+        lines: [
+          {
+            componentItemVersionId: identifier(yarn),
+            quantity: '9',
+            scrapBasisPoints: 0,
+            substitutes: [],
+          },
+        ],
+      },
+      context,
+      randomUUID(),
+    );
+    const visiblePolicy = (
+      await db.query<{ count: string }>(
+        `SELECT count(*)::text count FROM mrp_planning_policies WHERE tenant_id=$1 AND item_version_id=$2 AND freeze_window_days=30`,
+        [context.actor.companyId, identifier(yarn)],
+      )
+    ).rows[0];
+    const visibleBom = (
+      await db.query<{ count: string }>(
+        `SELECT count(*)::text count FROM manufacturing_bom_versions WHERE tenant_id=$1 AND product_item_version_id=$2 AND effective_at='2025-12-15T00:00:00Z' AND status='PUBLISHED'`,
+        [context.actor.companyId, identifier(finishedGood)],
+      )
+    ).rows[0];
+    expect(visiblePolicy?.count).toBe('1');
+    expect(visibleBom?.count).toBe('1');
+    if (!activeTransaction) throw new Error('MRP transaction missing');
+    const isolation = await activeTransaction.query<{ transaction_isolation: string }>(
+      'SHOW transaction_isolation',
+    );
+    expect(isolation.rows[0]?.transaction_isolation).toBe('read committed');
+    const concurrentInputs = await activeTransaction.query<{ policies: number; boms: number }>(
+      `SELECT
+        (SELECT count(*)::integer FROM mrp_planning_policies WHERE tenant_id=$1 AND item_version_id=$2 AND freeze_window_days=30) policies,
+        (SELECT count(*)::integer FROM manufacturing_bom_versions v JOIN manufacturing_boms b ON b.id=v.bom_id AND b.tenant_id=v.tenant_id WHERE v.tenant_id=$1 AND v.product_item_version_id=$3 AND b.code='BOM-FG-BACKDATED-RACE' AND v.status='PUBLISHED') boms`,
+      [context.actor.companyId, identifier(yarn), identifier(finishedGood)],
+    );
+    expect(concurrentInputs.rows[0]).toEqual({ policies: 1, boms: 1 });
+    continueRun();
+    const first = await firstRun;
+    const firstSaved = (
+      await db.query<{ id: string; input_hash: string; freeze_until: string }>(
+        'SELECT id,input_hash,freeze_until::text FROM mrp_runs WHERE tenant_id=$1 AND run_number=$2',
+        [context.actor.companyId, 'MRP-BOM-POLICY-RACE-A'],
+      )
+    ).rows[0];
+    if (!firstSaved) throw new Error('MRP run missing');
+    expect(firstSaved.input_hash).toBe(
+      createHash('sha256').update(JSON.stringify(capturedSnapshot)).digest('hex'),
+    );
+    expect(first.freezeUntil).toBe('2026-01-08');
+    expect(firstSaved.freeze_until).toBe('2026-01-08');
+    const firstCalculation = (
+      await db.query<{ gross_demand: string; safety_stock: string }>(
+        `SELECT gross_demand::text,safety_stock::text FROM mrp_item_calculations
+         WHERE mrp_run_id=$1 AND item_version_id=$2 AND required_at='2026-03-01'`,
+        [firstSaved.id, identifier(yarn)],
+      )
+    ).rows[0];
+    expect(firstCalculation).toMatchObject({ gross_demand: '31.500000', safety_stock: '5.000000' });
+    const firstDetail = await mrp.findRun(firstSaved.id, context, { ...NO_PARTS, bom: true });
+    const firstEdges = rows(firstDetail?.bomEdges);
+    expect(firstEdges.some((edge) => edge.bomVersionId === identifier(backdatedBom))).toBe(false);
+    expect(
+      firstEdges.some((edge) =>
+        rows(capturedSnapshot.boms).some(
+          (captured) =>
+            captured.id === edge.bomVersionId &&
+            captured.product_item_version_id === identifier(finishedGood),
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      await db.query(
+        `SELECT snapshot_hash=encode(sha256(convert_to(bom_versions::text,'UTF8')),'hex') AS hash_matches
+         FROM mrp_run_bom_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2`,
+        [context.actor.companyId, firstSaved.id],
+      ),
+    ).toMatchObject({ rows: [{ hash_matches: true }] });
+    await expect(
+      db.query(
+        "UPDATE mrp_run_bom_snapshots SET bom_versions='[]'::jsonb WHERE tenant_id=$1 AND mrp_run_id=$2",
+        [context.actor.companyId, firstSaved.id],
+      ),
+    ).rejects.toMatchObject({ code: 'P0001', message: 'MRP BOM snapshot is immutable' });
+    await expect(
+      db.query('DELETE FROM mrp_run_bom_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2', [
+        context.actor.companyId,
+        firstSaved.id,
+      ]),
+    ).rejects.toMatchObject({ code: 'P0001', message: 'MRP BOM snapshot is immutable' });
+    await expect(
+      db.query(
+        `INSERT INTO mrp_run_bom_snapshots(tenant_id,mrp_run_id,bom_versions,snapshot_hash)
+         VALUES($1,$2,'[]'::jsonb,repeat('c',64))`,
+        [context.actor.companyId, firstSaved.id],
+      ),
+    ).rejects.toMatchObject({ code: 'P0001', message: 'MRP BOM snapshot requires draft run' });
+
+    const secondResult = await mrp.run(runInput('MRP-BOM-POLICY-RACE-B'), context, randomUUID());
+    const secondSaved = (
+      await db.query<{ id: string; input_hash: string; freeze_until: string }>(
+        'SELECT id,input_hash,freeze_until::text FROM mrp_runs WHERE tenant_id=$1 AND run_number=$2',
+        [context.actor.companyId, 'MRP-BOM-POLICY-RACE-B'],
+      )
+    ).rows[0];
+    if (!secondSaved) throw new Error('Second MRP run missing');
+    const secondCalculation = (
+      await db.query<{ gross_demand: string; safety_stock: string }>(
+        `SELECT gross_demand::text,safety_stock::text FROM mrp_item_calculations
+         WHERE mrp_run_id=$1 AND item_version_id=$2 AND required_at='2026-03-01'`,
+        [secondSaved.id, identifier(yarn)],
+      )
+    ).rows[0];
+    expect(secondResult.freezeUntil).toBe('2026-01-31');
+    expect(secondSaved.freeze_until).toBe('2026-01-31');
+    expect(secondCalculation).toMatchObject({
+      gross_demand: '45.000000',
+      safety_stock: '70.000000',
+    });
+    expect(secondSaved.input_hash).not.toBe(firstSaved.input_hash);
+    const secondDetail = await mrp.findRun(secondSaved.id, context, { ...NO_PARTS, bom: true });
+    expect(
+      rows(secondDetail?.bomEdges).some((edge) => edge.bomVersionId === identifier(backdatedBom)),
+    ).toBe(true);
+  });
+
+  it('空 BOM 目录也持久化显式空快照，后续回溯发布不改变历史详情', async () => {
+    const emptyFixture = await ownedPostgres('mrp_bom_empty');
+    try {
+      const emptyManufacturing = new PostgresManufacturingRepository(emptyFixture.db);
+      const emptyMrp = new PostgresMrpRepository(emptyFixture.db);
+      const createItem = (sku: string, itemType: string) =>
+        emptyManufacturing.createItem(
+          {
+            sku,
+            name: sku,
+            itemType,
+            baseUnitCode: 'EA',
+            specification: {},
+            effectiveAt: '2025-06-01T00:00:00Z',
+            publish: true,
+          },
+          emptyFixture.context,
+          randomUUID(),
+        );
+      const product = await createItem('MRP-EMPTY-FG', 'FINISHED_GOOD');
+      const component = await createItem('MRP-EMPTY-COMP', 'RAW_MATERIAL');
+      const productVersionId = identifier(product);
+      await emptyMrp.createDemand(
+        {
+          itemVersionId: productVersionId,
+          sourceType: 'TEST_ALGORITHM',
+          sourceId: randomUUID(),
+          requiredAt: '2026-02-01',
+          quantity: '1',
+          priority: 1,
+        },
+        emptyFixture.context,
+        randomUUID(),
+      );
+      const result = await emptyMrp.run(
+        { runNumber: 'MRP-EMPTY-BOM', asOf: '2026-01-01T00:00:00Z', horizonEnd: '2026-03-01' },
+        emptyFixture.context,
+        randomUUID(),
+      );
+      const runId = identifier(result);
+      expect(
+        await emptyFixture.db.query<{ count: number }>(
+          'SELECT jsonb_array_length(bom_versions)::integer count FROM mrp_run_bom_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2',
+          [emptyFixture.context.actor.companyId, runId],
+        ),
+      ).toMatchObject({ rows: [{ count: 0 }] });
+      await emptyManufacturing.createBom(
+        {
+          code: 'BOM-MRP-EMPTY-BACKDATED',
+          name: 'Later BOM',
+          productItemId: identifier(product, 'itemId'),
+          productItemVersionId: productVersionId,
+          outputQuantity: '1',
+          effectiveAt: '2025-12-01T00:00:00Z',
+          publish: true,
+          lines: [
+            {
+              componentItemVersionId: identifier(component),
+              quantity: '2',
+              scrapBasisPoints: 0,
+              substitutes: [],
+            },
+          ],
+        },
+        emptyFixture.context,
+        randomUUID(),
+      );
+      const detail = await emptyMrp.findRun(runId, emptyFixture.context, {
+        ...NO_PARTS,
+        bom: true,
+      });
+      expect(detail?.bomEdges).toEqual([]);
+    } finally {
+      await emptyFixture.close();
+    }
   });
 });

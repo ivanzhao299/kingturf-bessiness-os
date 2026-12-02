@@ -36,7 +36,10 @@ const mutationDto = (scope: FastifyRouteScope, result: JsonObject): JsonObject =
 export function registerMrpReplanRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope): void {
   app.post(
     '/api/v1/mrp-runs/:runId/replans',
-    { schema: { params: runIdParams, body: bodySchema } },
+    {
+      schema: { params: runIdParams, body: bodySchema },
+      config: { rateLimit: { max: 30, timeWindow: 60_000 } },
+    },
     async (request, reply) => {
       const body = request.body;
       const params = request.params;
@@ -76,6 +79,7 @@ export function registerMrpReplanRoutes(app: FastifyRouteGroupApp, scope: Fastif
         params: runIdParams,
         response: { 200: z.object({ items: z.array(replanRow) }) },
       },
+      config: { rateLimit: { max: 60, timeWindow: 60_000 } },
     },
     async (request) => {
       authorizeQuery(scope.authorization, 'mrp:read');

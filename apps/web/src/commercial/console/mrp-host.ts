@@ -15,6 +15,8 @@ import type {
   MrpPage,
   MrpProposalQuery,
   MrpReplanEntry,
+  MrpScheduleChange,
+  MrpScheduleLine,
   MrpSnapshot,
 } from './mrp-ports';
 
@@ -106,6 +108,16 @@ export function appendMrpConsole(
       if (!read) return [];
       const result = await read(`${RUNS_PATH}/${encodeURIComponent(runId)}/replans`);
       return Array.isArray(result.items) ? (result.items as readonly MrpReplanEntry[]) : [];
+    },
+    loadScheduleChanges: async (runId) => {
+      if (!read) throw new Error('无法读取计划改期');
+      const result = await read(`${RUNS_PATH}/${encodeURIComponent(runId)}/schedule-changes`);
+      return {
+        items: Array.isArray(result.items) ? (result.items as readonly MrpScheduleChange[]) : [],
+        eligibleLines: Array.isArray(result.eligibleLines)
+          ? (result.eligibleLines as readonly MrpScheduleLine[])
+          : [],
+      };
     },
     submit: async (path, payload, method, idempotencyKey) => {
       if (idempotencyKey) {

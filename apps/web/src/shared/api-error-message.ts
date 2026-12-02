@@ -34,6 +34,34 @@ const EXACT: ReadonlyMap<string, string> = new Map([
   ['A JSON object body is required', '请求内容无效，请刷新页面后重试'],
   ['Role assignment violates segregation of duties', '分配该角色会违反职责分离规则'],
   ['Route not found', '请求的功能不存在，请刷新页面后重试'],
+  ['MRP run not found', '未找到计算批次，请刷新批次列表'],
+  ['Only a computed MRP run can be replanned', '仅已计算且尚未处理的批次可重编'],
+  [
+    'This MRP run has approved, released, rejected, or cancelled proposals and cannot be replanned',
+    '当前批次已有建议完成审批、下达、驳回或取消，无法重编',
+  ],
+  [
+    'This MRP run already has purchase or production execution records and cannot be replanned',
+    '该批次已有采购或生产执行记录，无法重编',
+  ],
+  ['Plan date cannot be later than the signed order date', '计划需求日不能晚于原订单交期'],
+  ['Plan date must fall within the MRP batch horizon', '计划需求日必须在本批次的计算区间内'],
+  ['Choose a date different from the current approved plan date', '新计划需求日必须与当前日期不同'],
+  ['A different employee must approve this schedule change', '请由另一位有权限的计划审批员批准'],
+  [
+    'This sales order line already has a pending schedule change',
+    '该订单行已有一条待审批的改期申请',
+  ],
+  ['Schedule change request has already been approved', '该改期申请已经批准，请刷新查看新批次'],
+  [
+    'Schedule change is stale relative to the current plan date',
+    '该订单行的计划日期已变化，请刷新后重新申请',
+  ],
+  ['MRP batch is no longer eligible for schedule change', '该批次状态已变化，请刷新后核对最新批次'],
+  [
+    'This order line has downstream purchasing, production, quality, or shipment records',
+    '该订单行已有采购、生产、质检或发运记录，无法通过计划改期处理',
+  ],
 ]);
 
 /** 带字段名（或数值）的消息：整句匹配的正则 → 中文文案（$1、$2… 是捕获到的字段名与数值）。
@@ -49,6 +77,10 @@ const FAMILIES: readonly (readonly [pattern: RegExp, template: string])[] = [
   [/^Unsupported fields: (.+)$/u, '包含不支持的字段：$1'],
   // 乐观锁：界面提交的版本号已落后于库里的记录（别处改过）。
   [/^.+ version (?:is stale|conflict)$/u, '这条记录已在别处被修改，请刷新后重试'],
+  [
+    /^(?:The same demand already has active proposals|The successor would duplicate active demand) in another MRP run \((.+)\)$/u,
+    '同一需求在其他批次仍有生效建议，请先核对批次 $1',
+  ],
 ];
 
 const HAS_CJK = /[\u3400-\u9fff]/u;

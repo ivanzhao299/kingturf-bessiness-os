@@ -31,6 +31,31 @@ export type MrpReplanEntry = Readonly<{
   correlationId?: string;
   canonicalHash?: string;
 }>;
+export type MrpScheduleLine = Readonly<{
+  id?: string;
+  orderNumber?: string;
+  lineNumber?: number;
+  itemSku?: string;
+  originalRequiredAt?: string;
+  currentRequiredAt?: string;
+  baseQuantity?: string | number;
+  baseUnitCode?: string;
+}>;
+export type MrpScheduleChange = Readonly<{
+  id?: string;
+  orderNumber?: string;
+  lineNumber?: number;
+  fromRequiredAt?: string;
+  requestedRequiredAt?: string;
+  reason?: string;
+  status?: 'PENDING' | 'APPROVED' | 'SUPERSEDED';
+  mayApprove?: boolean;
+  successorRunId?: string;
+}>;
+export type MrpScheduleChanges = Readonly<{
+  items: readonly MrpScheduleChange[];
+  eligibleLines: readonly MrpScheduleLine[];
+}>;
 
 export type MrpConsolePorts = Readonly<{
   permissions: ReadonlySet<string>;
@@ -50,6 +75,7 @@ export type MrpConsolePorts = Readonly<{
   // 批次详情（additive GET /api/v1/mrp-runs/:id：两个聚合 + 解释行项）；读不到返回 null。
   loadRunDetail: (runId: string) => Promise<MrpRow | null>;
   loadReplans: (runId: string) => Promise<readonly MrpReplanEntry[]>;
+  loadScheduleChanges: (runId: string) => Promise<MrpScheduleChanges>;
   submit: (
     path: string,
     payload: Record<string, unknown>,

@@ -378,9 +378,23 @@ export class PostgresMrpReadRepository {
     return (await this.db.query<{ item: JsonObject }>(sql, scope)).rows.map((row) => row.item);
   }
 
-  // BOM 展开行：与本批次计算同一规则（需求快照物料为根，逐层取基准日已生效的最新已发布 BOM
-  // 版本，环处截断，深度上限 20）。批次不保存 BOM 快照，这里按当前已发布版本还原。
+  // BOM 展开行：新批次使用计算时保存的不可变目录；迁移前批次继续按 asOf 还原。
   private async bomEdgesOf(scope: readonly unknown[], asOf: string): Promise<JsonObject[]> {
+    const snapshot = (
+      await this.db.query<{
+        snapshot_hash: string;
+        computed_hash: string;
+      }>(
+        `SELECT snapshot_hash,encode(sha256(convert_to(bom_versions::text,'UTF8')),'hex') computed_hash
+         FROM mrp_run_bom_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2`,
+        scope,
+      )
+    ).rows[0];
+    if (snapshot) {
+      if (snapshot.snapshot_hash !== snapshot.computed_hash)
+        throw new Error('MRP BOM snapshot hash mismatch');
+      return this.frozenBomEdgesOf(scope);
+    }
     return (
       await this.db.query<{ item: JsonObject }>(
         `WITH RECURSIVE exploded(item_version_id,path,depth) AS (
@@ -402,6 +416,38 @@ export class PostgresMrpReadRepository {
         JOIN manufacturing_item_versions cv ON cv.id=x.component_item_version_id AND cv.tenant_id=$1 JOIN manufacturing_items ci ON ci.id=cv.item_id AND ci.tenant_id=cv.tenant_id
         ORDER BY pi.sku,x.line_number`,
         [...scope, asOf],
+      )
+    ).rows.map((row) => row.item);
+  }
+
+  private async frozenBomEdgesOf(scope: readonly unknown[]): Promise<JsonObject[]> {
+    return (
+      await this.db.query<{ item: JsonObject }>(
+        `WITH RECURSIVE input_bom_versions AS (
+          SELECT b.id,b.bom_id,b.product_item_version_id,b.output_quantity,b.effective_at,b.version,b.lines
+          FROM mrp_run_bom_snapshots s
+          CROSS JOIN LATERAL jsonb_to_recordset(s.bom_versions) AS b(id uuid,bom_id uuid,product_item_version_id uuid,output_quantity numeric,effective_at timestamptz,version integer,lines jsonb)
+          WHERE s.tenant_id=$1 AND s.mrp_run_id=$2
+        ), exploded(item_version_id,path,depth) AS (
+          SELECT d.item_version_id,ARRAY[d.item_version_id],0 FROM mrp_demand_snapshots d WHERE d.tenant_id=$1 AND d.mrp_run_id=$2
+          UNION ALL
+          SELECT l.component_item_version_id,e.path||l.component_item_version_id,e.depth+1
+          FROM exploded e JOIN LATERAL(SELECT v.id,v.lines FROM input_bom_versions v WHERE v.product_item_version_id=e.item_version_id ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
+          JOIN LATERAL jsonb_to_recordset(b.lines) AS l(component_item_version_id uuid) ON true
+          WHERE e.depth<20 AND NOT l.component_item_version_id=ANY(e.path)
+        ), edges AS (
+          SELECT DISTINCT e.item_version_id,b.id bom_version_id,b.bom_id,b.output_quantity,l.line_number,l.component_item_version_id,l.quantity,l.scrap_basis_points
+          FROM exploded e JOIN LATERAL(SELECT v.id,v.bom_id,v.output_quantity,v.lines FROM input_bom_versions v WHERE v.product_item_version_id=e.item_version_id ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
+          JOIN LATERAL jsonb_to_recordset(b.lines) AS l(line_number integer,component_item_version_id uuid,quantity numeric,scrap_basis_points integer) ON true
+        )
+        SELECT jsonb_build_object('parentItemVersionId',x.item_version_id,'parentSku',pi.sku,'parentItemName',pi.name,'bomVersionId',x.bom_version_id,'bomCode',bm.code,'outputQuantity',x.output_quantity,
+          'lineNumber',x.line_number,'componentItemVersionId',x.component_item_version_id,'componentSku',ci.sku,'componentItemName',ci.name,'componentItemType',ci.item_type,'componentBaseUnitCode',ci.base_unit_code,
+          'quantity',x.quantity,'scrapBasisPoints',x.scrap_basis_points) item
+        FROM edges x JOIN manufacturing_item_versions pv ON pv.id=x.item_version_id AND pv.tenant_id=$1 JOIN manufacturing_items pi ON pi.id=pv.item_id AND pi.tenant_id=pv.tenant_id
+        JOIN manufacturing_boms bm ON bm.id=x.bom_id AND bm.tenant_id=$1
+        JOIN manufacturing_item_versions cv ON cv.id=x.component_item_version_id AND cv.tenant_id=$1 JOIN manufacturing_items ci ON ci.id=cv.item_id AND ci.tenant_id=cv.tenant_id
+        ORDER BY pi.sku,x.line_number`,
+        scope,
       )
     ).rows.map((row) => row.item);
   }

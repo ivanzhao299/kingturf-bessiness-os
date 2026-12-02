@@ -93,6 +93,23 @@ describe('posted shipment quality reinspection migration', () => {
   });
 });
 
+describe('MRP run BOM snapshot migration', () => {
+  it('0100 stores one tenant-scoped snapshot row per run and guards draft-only insertion and immutability', async () => {
+    const sql = await readFile(
+      join(process.cwd(), 'migrations/0100_mrp_run_bom_snapshots.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('CREATE TABLE mrp_run_bom_snapshots');
+    expect(sql).toContain("CHECK(jsonb_typeof(bom_versions)='array')");
+    expect(sql).toContain('PRIMARY KEY(tenant_id,mrp_run_id)');
+    expect(sql).toContain('FOREIGN KEY(mrp_run_id,tenant_id) REFERENCES mrp_runs(id,tenant_id)');
+    expect(sql).toContain('CREATE FUNCTION guard_mrp_run_bom_snapshot');
+    expect(sql).toContain("run_state IS DISTINCT FROM 'DRAFT'");
+    expect(sql).toContain("RAISE EXCEPTION 'MRP BOM snapshot is immutable'");
+    expect(sql).toContain('BEFORE INSERT OR UPDATE OR DELETE ON mrp_run_bom_snapshots');
+  });
+});
+
 describe('identity and authorization migration', () => {
   it('0074 creates tenant settings with immutable published versions (D5)', async () => {
     const sql = await readFile(join(process.cwd(), 'migrations/0074_tenant_settings.sql'), 'utf8');

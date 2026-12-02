@@ -16,6 +16,7 @@ import {
 } from './mrp-state';
 import { decisionActions, type MrpViewState } from './mrp-console-actions';
 import { MrpReplan } from './mrp-replan';
+import { MrpScheduleChangesPanel } from './mrp-schedule-changes';
 
 type Props = Readonly<{ state: MrpViewState }>;
 const text = (
@@ -130,6 +131,7 @@ const RunHeader = ({ state }: Props) => {
         <span class="mrp-run-meta">{`基准 ${dayOf(current.as_of)} · 冻结至 ${text(state, current, 'freezeUntil', 'freeze_until')} · 输入哈希 ${text(state, current, 'inputHash', 'input_hash').slice(0, 16)}…`}</span>
       </p>
       <MrpReplan key={state.runId} state={state} run={current} />
+      <MrpScheduleChangesPanel key={`schedule-${state.runId}`} state={state} run={current} />
     </>
   );
 };

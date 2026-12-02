@@ -99,6 +99,7 @@ const setup = (overrides: Partial<MrpConsolePorts> = {}, proposal = row()) => {
         fetchProposals,
         loadRunDetail,
         loadReplans,
+        loadScheduleChanges: () => Promise.resolve({ items: [], eligibleLines: [] }),
         loadPurchaseProposalSource: () => Promise.resolve(null),
         itemVersionChoices: [{ value: 'component', label: 'COMPONENT · 原料' }],
         recordText: (record, camel, snake, fallback = '') =>
@@ -256,6 +257,133 @@ it('offers replan for a fully visible run with zero proposals and hides restrict
   await submitForm(host);
   expect(host.textContent).toContain('重新计算原因不能超过 1000 个字符');
   expect(submit).not.toHaveBeenCalled();
+  render(null, host);
+});
+
+it('lets a planner request an earlier date for a specific frozen order line', async () => {
+  const { host, submit } = setup({
+    permissions: new Set(['mrp:read', 'mrp:schedule-request']),
+    loadScheduleChanges: () =>
+      Promise.resolve({
+        items: [],
+        eligibleLines: [
+          {
+            id: 'line-2',
+            orderNumber: 'SO-1',
+            lineNumber: 2,
+            itemSku: 'TEST-SKU',
+            originalRequiredAt: '2026-12-20',
+            currentRequiredAt: '2026-12-20',
+            baseQuantity: '6',
+            baseUnitCode: 'M2',
+          },
+        ],
+      }),
+  });
+  await flush();
+  await open(host, 'schedule-load');
+  const panel = element(host, '[data-testid="kt-mrp-schedule-changes"]');
+  const choice = element(panel, 'select');
+  choice.value = 'line-2';
+  choice.dispatchEvent(new Event('change', { bubbles: true }));
+  await flush();
+  expect(panel.textContent).toContain('原订单交期 2026-12-20');
+  await formValues(panel, { requestedRequiredAt: '2026-12-21', reason: '提早备料' });
+  await submitForm(panel);
+  expect(panel.textContent).toContain('计划需求日不能晚于原订单交期');
+  expect(submit).not.toHaveBeenCalled();
+  await formValues(panel, { requestedRequiredAt: '2026-12-19' });
+  await submitForm(panel);
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    '/api/v1/mrp-runs/latest/schedule-changes',
+    { salesOrderLineId: 'line-2', requestedRequiredAt: '2026-12-19', reason: '提早备料' },
+    'POST',
+    expect.stringMatching(/^MRP-SCHEDULE-[0-9a-f-]{36}$/u),
+  );
+  render(null, host);
+});
+
+it('requires confirmation before approving the specific schedule change', async () => {
+  const { host, submit } = setup({
+    permissions: new Set(['mrp:read', 'mrp:schedule-approve']),
+    loadScheduleChanges: () =>
+      Promise.resolve({
+        items: [
+          {
+            id: 'change-2',
+            orderNumber: 'SO-1',
+            lineNumber: 2,
+            fromRequiredAt: '2026-12-20',
+            requestedRequiredAt: '2026-12-19',
+            reason: '提早备料',
+            status: 'PENDING',
+            mayApprove: true,
+          },
+          { id: 'redacted', orderNumber: 'SO-1', status: 'PENDING', mayApprove: true },
+        ],
+        eligibleLines: [],
+      }),
+  });
+  await flush();
+  await open(host, 'schedule-load');
+  expect(host.querySelectorAll('[data-testid="kt-mrp-schedule-entry"] button')).toHaveLength(1);
+  const entry = element(host, '[data-testid="kt-mrp-schedule-entry"]');
+  element(entry, 'button').click();
+  await flush();
+  expect(host.textContent).toContain('原批次及待审批建议将取消并留档');
+  expect(submit).not.toHaveBeenCalled();
+  await confirm(host, '确认批准改期');
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    '/api/v1/mrp-runs/latest/schedule-changes/change-2/approve',
+    {},
+    'POST',
+    expect.stringMatching(/^MRP-SCHEDULE-[0-9a-f-]{36}$/u),
+  );
+  render(null, host);
+});
+
+it('keeps a successful schedule submission separate from a failed history refresh', async () => {
+  const eligible = {
+    items: [],
+    eligibleLines: [
+      {
+        id: 'line-2',
+        orderNumber: 'SO-1',
+        lineNumber: 2,
+        originalRequiredAt: '2026-12-20',
+        currentRequiredAt: '2026-12-20',
+      },
+    ],
+  };
+  const history = vi
+    .fn<MrpConsolePorts['loadScheduleChanges']>()
+    .mockResolvedValue(eligible)
+    .mockResolvedValueOnce(eligible)
+    .mockRejectedValueOnce(new Error('改期记录暂时不可读'));
+  const { host, submit } = setup({
+    permissions: new Set(['mrp:read', 'mrp:schedule-request']),
+    loadScheduleChanges: history,
+  });
+  await flush();
+  const selectAndSubmit = async (): Promise<void> => {
+    const panel = element(host, '[data-testid="kt-mrp-schedule-changes"]');
+    const choice = element(panel, 'select');
+    choice.value = 'line-2';
+    choice.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    await formValues(panel, { requestedRequiredAt: '2026-12-19', reason: '提早备料' });
+    await submitForm(panel);
+  };
+  await open(host, 'schedule-load');
+  await selectAndSubmit();
+  expect(host.textContent).toContain('计划改期已提交');
+  expect(host.textContent).toContain('改期记录暂时不可读');
+  expect(host.textContent).not.toContain('计划改期提交失败');
+  await open(host, 'schedule-load');
+  await open(host, 'schedule-load');
+  await selectAndSubmit();
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit.mock.calls[1]?.[3]).not.toBe(submit.mock.calls[0]?.[3]);
   render(null, host);
 });
 
