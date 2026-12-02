@@ -42,6 +42,10 @@ const assertion = (
 const object = (value: unknown): Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : {};
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+const field = (page: JourneyRunContext['page'], label: string) =>
+  page.getByLabel(
+    new RegExp(`^${label.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:\\s*必填)?$`, 'u'),
+  );
 
 function fixtureFor(viewportId: string): Fixture {
   const fixtures = JSON.parse(process.env.MVP_JOURNEY_FIXTURE_DATA ?? '{}') as Record<
@@ -267,8 +271,8 @@ export async function runT7ComplaintQualitySteps(
     const datetimeLocal = new Date(Date.now() - 60_000).toISOString().slice(0, 16);
     await openComplaints(page);
     await page.getByRole('button', { name: '发布处理时限', exact: true }).click();
-    await page.getByLabel('策略编码', { exact: true }).fill(`T7-SLA-${suffix}`);
-    await page.getByLabel('投诉等级', { exact: true }).selectOption('MAJOR');
+    await field(page, '策略编码').fill(`T7-SLA-${suffix}`);
+    await field(page, '投诉等级').selectOption('MAJOR');
     for (const [name, value] of [
       ['responseHours', '4'],
       ['containmentHours', '8'],
@@ -276,7 +280,7 @@ export async function runT7ComplaintQualitySteps(
       ['closureHours', '240'],
     ] as const)
       await page.locator(`input[name="${name}"]`).fill(value);
-    await page.getByLabel('生效时间', { exact: true }).fill(datetimeLocal);
+    await field(page, '生效时间').fill(datetimeLocal);
     const policy = await submitVisibleForm(
       page,
       '/api/v1/complaint-sla-policies',
@@ -311,29 +315,29 @@ export async function runT7ComplaintQualitySteps(
     expect(registrar.employeeId).toBe(fixture.complaintRegistrarEmployeeId);
     await openComplaints(page);
     await page.getByRole('button', { name: /登记投诉/ }).click();
-    const customerSelect = page.getByLabel('客户', { exact: true });
+    const customerSelect = field(page, '客户');
     await expect(customerSelect.locator(`option[value="${pendingQuote.customerId}"]`)).toHaveCount(
       1,
     );
     await customerSelect.selectOption(pendingQuote.customerId);
-    const sourceSelect = page.getByLabel('关联已交付出库单', { exact: true });
+    const sourceSelect = field(page, '关联已交付出库单');
     await expect(sourceSelect.locator(`option[value="${source.shipmentId}"]`)).toHaveCount(1);
     await expect(sourceSelect.locator(`option[value="${source.shipmentId}"]`)).toContainText(
       source.inspectionNumber,
     );
     await sourceSelect.selectOption(source.shipmentId);
-    const sla = page.getByLabel('投诉等级与处理时限', { exact: true });
+    const sla = field(page, '投诉等级与处理时限');
     await expect(sla.locator(`option[value="${policyId}"]`)).toHaveCount(1);
     await sla.selectOption(policyId);
-    await page.getByLabel('投诉单号', { exact: true }).fill(complaintNumber);
-    await page.getByLabel('受理渠道', { exact: true }).selectOption('EMAIL');
-    await page.getByLabel('问题发生时间', { exact: true }).fill(datetimeLocal);
-    await page.getByLabel('客户反馈时间', { exact: true }).fill(datetimeLocal);
-    await page
-      .getByLabel('问题描述', { exact: true })
-      .fill('客户报告已交付卷表层出现异常起球，需追溯同批次并制定纠正措施。');
-    await page.getByLabel('客户诉求', { exact: true }).fill('请核查该卷质量并提供纠正和预防措施。');
-    await page.getByLabel('客户凭证编号', { exact: true }).fill(`POD-${source.shipmentNumber}`);
+    await field(page, '投诉单号').fill(complaintNumber);
+    await field(page, '受理渠道').selectOption('EMAIL');
+    await field(page, '问题发生时间').fill(datetimeLocal);
+    await field(page, '客户反馈时间').fill(datetimeLocal);
+    await field(page, '问题描述').fill(
+      '客户报告已交付卷表层出现异常起球，需追溯同批次并制定纠正措施。',
+    );
+    await field(page, '客户诉求').fill('请核查该卷质量并提供纠正和预防措施。');
+    await field(page, '客户凭证编号').fill(`POD-${source.shipmentNumber}`);
     const created = await submitVisibleForm(page, '/api/v1/complaints', '确认登记');
     expect(created.status()).toBe(201);
     const createdBody = object(await created.json());
@@ -412,12 +416,8 @@ export async function runT7ComplaintQualitySteps(
     const reportedRow = await searchComplaint(page, complaintNumber);
     await reportedRow.getByLabel(`选择投诉 ${complaintNumber}`).check();
     await page.getByRole('button', { name: /批量分派/ }).click();
-    await page
-      .getByLabel('调查负责人', { exact: true })
-      .selectOption(fixture.qualityInvestigatorEmployeeId);
-    await page
-      .getByLabel('分派说明', { exact: true })
-      .fill('T7 将实际交付投诉分派给质量调查岗位。');
+    await field(page, '调查负责人').selectOption(fixture.qualityInvestigatorEmployeeId);
+    await field(page, '分派说明').fill('T7 将实际交付投诉分派给质量调查岗位。');
     const triaged = await submitVisibleForm(page, '/api/v1/complaints/batch-triage', '确认分派');
     expect(triaged.status()).toBe(200);
     const triageRequestId = correlation(triaged);
@@ -461,10 +461,8 @@ export async function runT7ComplaintQualitySteps(
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '开始调查', exact: true }).click();
-    await page
-      .getByLabel('处理说明', { exact: true })
-      .fill('协调员确认已分派调查负责人并开始跟进。');
-    await page.getByLabel('证据编号', { exact: true }).fill(`T7-INV-${run}-${viewport.id}`);
+    await field(page, '处理说明').fill('协调员确认已分派调查负责人并开始跟进。');
+    await field(page, '证据编号').fill(`T7-INV-${run}-${viewport.id}`);
     const investigated = await submitVisibleForm(
       page,
       `/api/v1/complaints/${complaintId}/investigate`,
@@ -524,19 +522,15 @@ export async function runT7ComplaintQualitySteps(
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '开立不合格报告', exact: true }).click();
-    await page.getByLabel('不合格报告编号', { exact: true }).fill(ncrNumber);
-    await page.getByLabel('缺陷类型', { exact: true }).fill('已交付草坪卷表层起球');
-    await page
-      .getByLabel('影响范围', { exact: true })
-      .fill(`发运单 ${source.shipmentNumber} 对应实物卷 ${source.rollNumber}`);
-    await page
-      .getByLabel('质量调查员', { exact: true })
-      .selectOption(fixture.qualityInvestigatorEmployeeId);
-    await page.getByLabel('隔离数量', { exact: true }).fill('0');
-    await page
-      .getByLabel('临时遏制措施', { exact: true })
-      .fill('冻结同批次未发库存并核验剩余批次。');
-    await page.getByLabel('现场证据编号', { exact: true }).fill(`T7-NCR-${run}-${viewport.id}`);
+    await field(page, '不合格报告编号').fill(ncrNumber);
+    await field(page, '缺陷类型').fill('已交付草坪卷表层起球');
+    await field(page, '影响范围').fill(
+      `发运单 ${source.shipmentNumber} 对应实物卷 ${source.rollNumber}`,
+    );
+    await field(page, '质量调查员').selectOption(fixture.qualityInvestigatorEmployeeId);
+    await field(page, '隔离数量').fill('0');
+    await field(page, '临时遏制措施').fill('冻结同批次未发库存并核验剩余批次。');
+    await field(page, '现场证据编号').fill(`T7-NCR-${run}-${viewport.id}`);
     const openedNcr = await submitVisibleForm(
       page,
       `/api/v1/complaints/${complaintId}/ncrs`,
@@ -571,8 +565,8 @@ export async function runT7ComplaintQualitySteps(
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '确认临时遏制', exact: true }).click();
-    await page.getByLabel('处理说明', { exact: true }).fill('同批次剩余库存已冻结并通知仓库。');
-    await page.getByLabel('证据编号', { exact: true }).fill(`T7-CONTAIN-${run}-${viewport.id}`);
+    await field(page, '处理说明').fill('同批次剩余库存已冻结并通知仓库。');
+    await field(page, '证据编号').fill(`T7-CONTAIN-${run}-${viewport.id}`);
     const contained = await submitVisibleForm(
       page,
       `/api/v1/ncrs/${ncrId}/contain`,
@@ -606,14 +600,10 @@ export async function runT7ComplaintQualitySteps(
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '确认根本原因', exact: true }).click();
-    await page.getByLabel('分析方法', { exact: true }).selectOption('FIVE_WHY');
-    await page
-      .getByLabel('根本原因结论', { exact: true })
-      .fill('材料批次与表面工艺参数偏差导致卷材耐磨性不足。');
-    await page
-      .getByLabel('处理说明', { exact: true })
-      .fill('依据批次检验与工艺记录完成人因和参数分析。');
-    await page.getByLabel('证据编号', { exact: true }).fill(`T7-ROOT-${run}-${viewport.id}`);
+    await field(page, '分析方法').selectOption('FIVE_WHY');
+    await field(page, '根本原因结论').fill('材料批次与表面工艺参数偏差导致卷材耐磨性不足。');
+    await field(page, '处理说明').fill('依据批次检验与工艺记录完成人因和参数分析。');
+    await field(page, '证据编号').fill(`T7-ROOT-${run}-${viewport.id}`);
     const rootCause = await submitVisibleForm(
       page,
       `/api/v1/ncrs/${ncrId}/root-cause`,
@@ -645,9 +635,9 @@ export async function runT7ComplaintQualitySteps(
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '批准处置方案', exact: true }).click();
-    await page.getByLabel('处置方式', { exact: true }).selectOption('REWORK');
-    await page.getByLabel('处理说明', { exact: true }).fill('批准返工并要求同类批次复核。');
-    await page.getByLabel('证据编号', { exact: true }).fill(`T7-DISPOSITION-${run}-${viewport.id}`);
+    await field(page, '处置方式').selectOption('REWORK');
+    await field(page, '处理说明').fill('批准返工并要求同类批次复核。');
+    await field(page, '证据编号').fill(`T7-DISPOSITION-${run}-${viewport.id}`);
     const disposition = await submitVisibleForm(
       page,
       `/api/v1/ncrs/${ncrId}/disposition`,
@@ -688,14 +678,12 @@ export async function runT7ComplaintQualitySteps(
     expect(capaOwner.employeeId).toBe(fixture.capaOwnerEmployeeId);
     await openCapaWork(page, ncrNumber, ncrId);
     await page.getByRole('button', { name: '建立纠正预防措施', exact: true }).click();
-    await page.getByLabel('整改单号', { exact: true }).fill(capaNumber);
-    await page.getByLabel('整改责任人', { exact: true }).selectOption(fixture.capaOwnerEmployeeId);
+    await field(page, '整改单号').fill(capaNumber);
+    await field(page, '整改责任人').selectOption(fixture.capaOwnerEmployeeId);
     const targetAt = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 16);
-    await page.getByLabel('目标完成时间', { exact: true }).fill(targetAt);
-    await page
-      .getByLabel('根因摘要', { exact: true })
-      .fill('修订来料与表面工艺控制，防止同类批次重复。');
-    await page.getByLabel('处置证据编号', { exact: true }).fill(`T7-CAPA-${run}-${viewport.id}`);
+    await field(page, '目标完成时间').fill(targetAt);
+    await field(page, '根因摘要').fill('修订来料与表面工艺控制，防止同类批次重复。');
+    await field(page, '处置证据编号').fill(`T7-CAPA-${run}-${viewport.id}`);
     const createdCapa = await submitVisibleForm(page, `/api/v1/ncrs/${ncrId}/capas`, '确认建立');
     expect(createdCapa.status()).toBe(201);
     const capaBody = object(await createdCapa.json());
@@ -763,10 +751,10 @@ export async function runT7ComplaintQualitySteps(
     );
 
     await page.getByRole('button', { name: '新增整改措施', exact: true }).click();
-    await page.getByLabel('措施类型', { exact: true }).selectOption('CORRECTIVE');
-    await page.getByLabel('措施内容', { exact: true }).fill('复核并修订成品卷放行控制。');
-    await page.getByLabel('责任人', { exact: true }).selectOption(capaOwner.employeeId);
-    await page.getByLabel('完成期限', { exact: true }).fill(targetAt);
+    await field(page, '措施类型').selectOption('CORRECTIVE');
+    await field(page, '措施内容').fill('复核并修订成品卷放行控制。');
+    await field(page, '责任人').selectOption(capaOwner.employeeId);
+    await field(page, '完成期限').fill(targetAt);
     const added = await submitVisibleForm(page, `/api/v1/capas/${capaId}/actions`, '确认新增');
     const actionId = text(object(await added.json()).id);
     expect(actionId).toMatch(uuidPattern);
@@ -793,7 +781,7 @@ export async function runT7ComplaintQualitySteps(
     );
 
     await page.getByRole('button', { name: '完成整改措施', exact: true }).click();
-    await page.getByLabel('完成证据编号', { exact: true }).fill(`T7-DONE-${run}`);
+    await field(page, '完成证据编号').fill(`T7-DONE-${run}`);
     const completed = await submitVisibleForm(
       page,
       `/api/v1/capa-actions/${actionId}/complete`,
@@ -832,11 +820,11 @@ export async function runT7ComplaintQualitySteps(
     expect(verifier.employeeId).not.toBe(capaOwner.employeeId);
     await openCapaWork(page, ncrNumber, ncrId);
     await page.getByRole('button', { name: '验证整改效果', exact: true }).click();
-    await page.getByLabel('验证标准', { exact: true }).fill('复测合格且工艺修订覆盖已交付批次。');
-    await page.getByLabel('抽样范围', { exact: true }).fill(source.rollNumber);
-    await page.getByLabel('观察期截止', { exact: true }).fill(datetimeLocal);
-    await page.getByLabel('验证结论', { exact: true }).selectOption('PASSED');
-    await page.getByLabel('验证报告编号', { exact: true }).fill(`T7-VERIFIED-${run}`);
+    await field(page, '验证标准').fill('复测合格且工艺修订覆盖已交付批次。');
+    await field(page, '抽样范围').fill(source.rollNumber);
+    await field(page, '观察期截止').fill(datetimeLocal);
+    await field(page, '验证结论').selectOption('PASSED');
+    await field(page, '验证报告编号').fill(`T7-VERIFIED-${run}`);
     const verified = await submitVisibleForm(page, `/api/v1/capas/${capaId}/verify`, '提交验证');
     const verifiedRequest = correlation(verified);
     const verification = object(await verified.json());
@@ -868,8 +856,8 @@ export async function runT7ComplaintQualitySteps(
     expect(closeCapaActor.employeeId).toBe(capaOwner.employeeId);
     await openCapaWork(page, ncrNumber, ncrId);
     await page.getByRole('button', { name: '关闭整改单', exact: true }).click();
-    await page.getByLabel('处理说明', { exact: true }).fill('独立回检通过，整改单归档。');
-    await page.getByLabel('证据编号', { exact: true }).fill(`T7-CAPA-CLOSE-${run}`);
+    await field(page, '处理说明').fill('独立回检通过，整改单归档。');
+    await field(page, '证据编号').fill(`T7-CAPA-CLOSE-${run}`);
     const closed = await submitVisibleForm(page, `/api/v1/capas/${capaId}/close`, '确认关闭', true);
     const closedRequest = correlation(closed);
     recordStep(
@@ -904,8 +892,8 @@ export async function runT7ComplaintQualitySteps(
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '关闭不合格报告', exact: true }).click();
-    await page.getByLabel('处理说明', { exact: true }).fill('整改已归档，关闭不合格报告。');
-    await page.getByLabel('证据编号', { exact: true }).fill(`T7-NCR-CLOSE-${run}`);
+    await field(page, '处理说明').fill('整改已归档，关闭不合格报告。');
+    await field(page, '证据编号').fill(`T7-NCR-CLOSE-${run}`);
     const closedNcr = await submitVisibleForm(
       page,
       `/api/v1/ncrs/${ncrId}/close`,
@@ -914,10 +902,8 @@ export async function runT7ComplaintQualitySteps(
     );
     const closedNcrRequest = correlation(closedNcr);
     await page.getByRole('button', { name: '关闭投诉', exact: true }).click();
-    await page
-      .getByLabel('处理说明', { exact: true })
-      .fill('发运、检验、不合格和整改证据均已核对。');
-    await page.getByLabel('证据编号', { exact: true }).fill(`T7-COMPLAINT-CLOSE-${run}`);
+    await field(page, '处理说明').fill('发运、检验、不合格和整改证据均已核对。');
+    await field(page, '证据编号').fill(`T7-COMPLAINT-CLOSE-${run}`);
     const closedComplaint = await submitVisibleForm(
       page,
       `/api/v1/complaints/${complaintId}/close`,
