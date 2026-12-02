@@ -171,6 +171,41 @@ const assertNoOverlappingActiveRuns = async (
     );
 };
 
+const assertSuccessorHasNoOverlappingActiveRuns = async (
+  tx: SqlClient,
+  tenantId: string,
+  predecessorRunId: string,
+  successorRunId: string,
+): Promise<void> => {
+  const overlapping = (
+    await tx.query<{ run_number: string }>(
+      `SELECT DISTINCT other.run_number
+         FROM mrp_demand_snapshots successor
+         JOIN mrp_demand_snapshots overlap
+           ON overlap.tenant_id=successor.tenant_id
+          AND overlap.demand_signal_id=successor.demand_signal_id
+          AND overlap.mrp_run_id<>successor.mrp_run_id
+         JOIN mrp_runs other
+           ON other.tenant_id=overlap.tenant_id AND other.id=overlap.mrp_run_id
+         JOIN mrp_proposals p
+           ON p.tenant_id=other.tenant_id AND p.mrp_run_id=other.id
+         JOIN mrp_proposal_effective_states s
+           ON s.tenant_id=p.tenant_id AND s.proposal_id=p.id
+        WHERE successor.tenant_id=$1 AND successor.mrp_run_id=$2
+          AND other.id<>$3
+          AND other.status IN('COMPUTED','APPROVED')
+          AND s.state IN('PROPOSED','APPROVED','RELEASED')
+        ORDER BY other.run_number`,
+      [tenantId, successorRunId, predecessorRunId],
+    )
+  ).rows;
+  if (overlapping.length > 0)
+    throw new DomainError(
+      'conflict',
+      `The successor would duplicate active demand in another MRP run (${overlapping.map((row) => row.run_number).join(', ')})`,
+    );
+};
+
 const cancelProposedRun = async (
   tx: SqlClient,
   tenantId: string,
@@ -336,6 +371,12 @@ export class PostgresMrpReplanRepository extends PostgresMrpRepository {
     );
     if (typeof successor.id !== 'string') throw new Error('MRP successor run did not return an ID');
     const successorRunId = successor.id;
+    await assertSuccessorHasNoOverlappingActiveRuns(
+      tx,
+      context.actor.companyId,
+      predecessor.id,
+      successorRunId,
+    );
     const replanId = randomUUID();
     const receiptBody = json({
       id: replanId,

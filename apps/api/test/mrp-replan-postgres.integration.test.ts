@@ -167,7 +167,9 @@ describe('J04 atomic MRP run replanning against PostgreSQL', () => {
         `INSERT INTO mrp_run_replans(
            id,tenant_id,predecessor_run_id,successor_run_id,reason,actor_id,correlation_id,
            idempotency_key,request_hash,canonical_hash,receipt)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
+                jsonb_set(jsonb_set($11::jsonb,'{id}',to_jsonb($1::uuid)),
+                          '{cancelledProposalIds}','[]'::jsonb))`,
         [
           randomUUID(),
           state().company,
@@ -178,11 +180,13 @@ describe('J04 atomic MRP run replanning against PostgreSQL', () => {
           randomUUID(),
           'j04-forged-receipt',
           'c'.repeat(64),
-          'd'.repeat(64),
+          identifier(result, 'canonicalHash'),
           result,
         ],
       ),
-    ).rejects.toThrow('MRP replan receipt does not match its immutable run relationship');
+    ).rejects.toThrow(
+      'MRP replan receipt proposal list does not match cancelled predecessor proposals',
+    );
     const counts = await state().db.query<{ runs: number; replans: number }>(
       `SELECT (SELECT count(*)::int FROM mrp_runs WHERE tenant_id=$1) runs,
               (SELECT count(*)::int FROM mrp_run_replans WHERE tenant_id=$1) replans`,
@@ -252,6 +256,82 @@ describe('J04 atomic MRP run replanning against PostgreSQL', () => {
       [state().company, identifier(run), proposalId],
     );
     expect(unchanged.rows[0]).toEqual({ run_status: 'COMPUTED', proposal_state: 'PROPOSED' });
+  });
+
+  it('rejects when the successor snapshot would absorb a new demand already active elsewhere', async () => {
+    const newDemand = await mrp.createDemand(
+      {
+        itemVersionId: identifier(product),
+        sourceType: 'TEST_J04_REPLAN',
+        sourceId: randomUUID(),
+        requiredAt: '2026-01-20',
+        quantity: '5',
+        priority: 100,
+      },
+      state().context,
+      randomUUID(),
+    );
+    const newDemandId = identifier(newDemand);
+    const otherRun = await mrp.run(
+      {
+        runNumber: `NEW-DEMAND-${randomUUID().slice(0, 8).toUpperCase()}`,
+        asOf: '2026-01-15T00:00:00Z',
+        horizonEnd: '2026-01-31',
+      },
+      state().context,
+      randomUUID(),
+    );
+    const snapshots = await state().db.query<{ run_id: string; demand_signal_id: string }>(
+      `SELECT mrp_run_id run_id,demand_signal_id FROM mrp_demand_snapshots
+        WHERE tenant_id=$1 AND demand_signal_id=$2 ORDER BY mrp_run_id`,
+      [state().company, newDemandId],
+    );
+    expect(snapshots.rows).toEqual([
+      { run_id: identifier(otherRun), demand_signal_id: newDemandId },
+    ]);
+
+    const correlationId = randomUUID();
+    await expect(
+      mrp.replan(
+        identifier(run),
+        {
+          reason: 'Successor would absorb already planned demand',
+          idempotencyKey: 'j04-replan-late-demand-01',
+        },
+        state().context,
+        correlationId,
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+
+    const unchanged = await state().db.query<{
+      run_status: string;
+      proposal_state: string;
+      run_count: number;
+      snapshot_count: number;
+      replan_count: number;
+    }>(
+      `SELECT old.status run_status,s.state proposal_state,
+              (SELECT count(*)::int FROM mrp_runs WHERE tenant_id=$1) run_count,
+              (SELECT count(*)::int FROM mrp_demand_snapshots WHERE tenant_id=$1) snapshot_count,
+              (SELECT count(*)::int FROM mrp_run_replans WHERE tenant_id=$1) replan_count
+         FROM mrp_runs old JOIN mrp_proposal_effective_states s
+           ON s.tenant_id=old.tenant_id AND s.proposal_id=$3
+        WHERE old.tenant_id=$1 AND old.id=$2`,
+      [state().company, identifier(run), proposalId],
+    );
+    expect(unchanged.rows[0]).toEqual({
+      run_status: 'COMPUTED',
+      proposal_state: 'PROPOSED',
+      run_count: 2,
+      snapshot_count: 2,
+      replan_count: 0,
+    });
+    const audit = await state().db.query<{ count: number }>(
+      `SELECT (SELECT count(*)::int FROM audit_events WHERE correlation_id=$1)
+            +(SELECT count(*)::int FROM domain_event_outbox WHERE correlation_id=$1) count`,
+      [correlationId],
+    );
+    expect(audit.rows[0]?.count).toBe(0);
   });
 
   it('provisions replan to new demand-planner role clones without approval or release authority', async () => {

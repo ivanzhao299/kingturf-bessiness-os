@@ -46,6 +46,8 @@ BEGIN
      NEW.receipt->>'id' IS DISTINCT FROM NEW.id::text OR
      NEW.receipt->>'predecessorRunId' IS DISTINCT FROM NEW.predecessor_run_id::text OR
      NEW.receipt->>'successorRunId' IS DISTINCT FROM NEW.successor_run_id::text OR
+     NEW.receipt->'run'->>'id' IS DISTINCT FROM successor.id::text OR
+     NEW.receipt->'run'->>'status' IS DISTINCT FROM successor.status::text OR
      NEW.receipt->>'reason' IS DISTINCT FROM NEW.reason OR
      NEW.receipt->>'canonicalHash' IS DISTINCT FROM NEW.canonical_hash THEN
     RAISE EXCEPTION 'MRP replan receipt does not match its immutable run relationship';
@@ -58,6 +60,18 @@ BEGIN
       AND s.state<>'CANCELLED'
   ) THEN
     RAISE EXCEPTION 'MRP replan predecessor proposals must all be cancelled';
+  END IF;
+  IF jsonb_typeof(NEW.receipt->'cancelledProposalIds') IS DISTINCT FROM 'array' OR
+     (SELECT COALESCE(jsonb_agg(ids.id ORDER BY ids.id), '[]'::jsonb)
+        FROM jsonb_array_elements_text(NEW.receipt->'cancelledProposalIds') ids(id)) IS DISTINCT FROM (
+    SELECT COALESCE(jsonb_agg(p.id::text ORDER BY p.id), '[]'::jsonb)
+      FROM mrp_proposals p
+      JOIN mrp_proposal_effective_states s
+        ON s.tenant_id=p.tenant_id AND s.proposal_id=p.id
+     WHERE p.tenant_id=NEW.tenant_id AND p.mrp_run_id=NEW.predecessor_run_id
+       AND s.state='CANCELLED'
+  ) THEN
+    RAISE EXCEPTION 'MRP replan receipt proposal list does not match cancelled predecessor proposals';
   END IF;
   IF EXISTS (
     SELECT 1 FROM mrp_proposals p
