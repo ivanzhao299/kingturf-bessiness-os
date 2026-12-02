@@ -177,3 +177,13 @@ export function isCommercialPermission(item: string): item is CommercialPermissi
     'debt-evidence:',
   ].some((prefix) => item.startsWith(prefix));
 }
+
+export function canOpenQualityWorkspace(permissions: ReadonlySet<CommercialPermission>): boolean {
+  return (
+    permissions.has('quality-plan:read') ||
+    permissions.has('quality:read') ||
+    permissions.has('traceability:read') ||
+    permissions.has('complaint:read') ||
+    permissions.has('capa:read')
+  );
+}

@@ -1843,6 +1843,20 @@ describe('web bootstrap', () => {
     expect(visibleCommercialSections(new Set(['shipment:approve-exception'])).shipment).toBe(false);
   });
 
+  it('initializes the quality workspace for standalone quality, complaints and CAPA readers', () => {
+    for (const permission of [
+      'quality-plan:read',
+      'quality:read',
+      'traceability:read',
+      'complaint:read',
+      'capa:read',
+    ] as const) {
+      expect(visibleCommercialSections(new Set([permission])).quality).toBe(true);
+      expect(visibleAppRoutes(new Set([permission])).has('quality-inspection')).toBe(true);
+    }
+    expect(visibleCommercialSections(new Set(['complaint:assign'])).quality).toBe(false);
+  });
+
   it('loads and renders preset cost matrices for a matrix-read-only role', async () => {
     const api = {
       listOpportunities: vi.fn().mockResolvedValue([]),
@@ -2050,6 +2064,7 @@ describe('web bootstrap', () => {
       procurement: false,
       mrp: false,
       production: false,
+      quality: false,
       shipment: false,
     });
     const workspace = commercialWorkspaceStructure('mobile', true) as unknown as RenderedElement;

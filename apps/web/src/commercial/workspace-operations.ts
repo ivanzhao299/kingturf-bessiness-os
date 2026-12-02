@@ -6,6 +6,7 @@ import { appendManufacturingView } from './manufacturing-view';
 import { appendProcurementView } from './procurement-view';
 import { appendMrpConsole } from './console/mrp-host';
 import { appendQualityConsole } from './console/quality-host';
+import { canOpenQualityWorkspace } from './permissions';
 
 export function appendWorkspaceOperations(
   context: WorkspaceAssemblyContext<
@@ -58,14 +59,7 @@ export function appendWorkspaceOperations(
     );
     workspace.append(panel);
   }
-  if (
-    controller &&
-    (permissions.has('quality-plan:read') ||
-      permissions.has('quality:read') ||
-      permissions.has('traceability:read') ||
-      permissions.has('complaint:read') ||
-      permissions.has('capa:read'))
-  ) {
+  if (controller && canOpenQualityWorkspace(permissions)) {
     appendQualityConsole({
       workspace,
       status,

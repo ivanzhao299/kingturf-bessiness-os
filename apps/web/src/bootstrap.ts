@@ -122,7 +122,7 @@ import { logoutBrowserSession } from './browser-logout';
 import { appendDocumentLibrary } from './shared/document-library';
 import { appendContextualDocuments, keepDocumentsLast } from './shared/contextual-documents';
 import type { CommercialPermission } from './commercial/permissions';
-import { isCommercialPermission } from './commercial/permissions';
+import { canOpenQualityWorkspace, isCommercialPermission } from './commercial/permissions';
 export { isCommercialPermission } from './commercial/permissions';
 import { appendOrder360Content } from './commercial/order360-view';
 import { appendWorkspaceReadiness } from './commercial/workspace-readiness';
@@ -321,6 +321,7 @@ export function visibleCommercialSections(permissions: ReadonlySet<CommercialPer
       permissions.has('inventory:move'),
     mrp: permissions.has('mrp:read') || permissions.has('mrp-policy:read'),
     production: permissions.has('production:read'),
+    quality: canOpenQualityWorkspace(permissions),
     shipment: permissions.has('shipment:read') || permissions.has('shipment:request'),
   } as const;
 }
