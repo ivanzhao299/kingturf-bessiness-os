@@ -717,7 +717,12 @@
             {
               "id": "ar.apply-credit-note",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_AR_ACCOUNTANT"]
+              "actorRoles": ["KT_AR_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "credit_note_amount",
+                "unapplied_credit_note_remains_separate",
+                "overdue_invoice_balance_remains_60"
+              ]
             },
             {
               "id": "collection.reject-credit-note",
@@ -1015,7 +1020,14 @@
             {
               "id": "authorization.revoke",
               "outcomes": ["committed", "rejected"],
-              "actorRoles": ["KT_IAM_ADMIN", "KT_SYSTEM_AUDITOR"]
+              "actorRoles": ["KT_IAM_ADMIN", "KT_SYSTEM_AUDITOR"],
+              "requiredAssertionNames": [
+                "revoked_role_assignment_count",
+                "peer_assignments_for_same_role_are_unchanged",
+                "unaffected_employee_still_reads",
+                "revoked_reader_error_code",
+                "revoked_subject_is_distinct"
+              ]
             },
             {
               "id": "session.logout",
@@ -3938,7 +3950,12 @@
             {
               "id": "ar.apply-credit-note",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_AR_ACCOUNTANT"]
+              "actorRoles": ["KT_AR_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "credit_note_amount",
+                "unapplied_credit_note_remains_separate",
+                "overdue_invoice_balance_remains_60"
+              ]
             },
             {
               "id": "collection.reject-credit-note",
@@ -4807,7 +4824,12 @@
             {
               "id": "ar.apply-credit-note",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_AR_ACCOUNTANT"]
+              "actorRoles": ["KT_AR_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "credit_note_amount",
+                "unapplied_credit_note_remains_separate",
+                "overdue_invoice_balance_remains_60"
+              ]
             },
             {
               "id": "collection.reject-credit-note",
@@ -5105,7 +5127,14 @@
             {
               "id": "authorization.revoke",
               "outcomes": ["committed", "rejected"],
-              "actorRoles": ["KT_IAM_ADMIN", "KT_SYSTEM_AUDITOR"]
+              "actorRoles": ["KT_IAM_ADMIN", "KT_SYSTEM_AUDITOR"],
+              "requiredAssertionNames": [
+                "revoked_role_assignment_count",
+                "peer_assignments_for_same_role_are_unchanged",
+                "unaffected_employee_still_reads",
+                "revoked_reader_error_code",
+                "revoked_subject_is_distinct"
+              ]
             },
             {
               "id": "session.logout",

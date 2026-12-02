@@ -655,19 +655,24 @@ export async function runT7AuthorizationRevoke(
       ),
     ).toBe(true);
     const grant = await database.query(
-      `SELECT a.role_id,count(*) OVER (PARTITION BY a.role_id)::text AS assignment_count
+      `SELECT DISTINCT a.role_id
          FROM employee_role_assignments a
+         JOIN roles r ON r.id=a.role_id AND r.organization_id=$2 AND r.code LIKE 'E2E-LOCAL-%'
          JOIN role_permission_grants g ON g.role_id=a.role_id
          JOIN permissions p ON p.id=g.permission_id
         WHERE a.employee_id=$1 AND p.capability='business-document:read'`,
-      [revokeeEmployeeId],
+      [revokeeEmployeeId, fixture.companyId],
     );
-    expect(grant.rows.length, 'auditor must have a synthetic role assignment').toBeGreaterThan(0);
-    const isolatedRole = grant.rows.find((row) => row.assignment_count === '1');
-    expect(isolatedRole, 'revocation must target an account-local role').toBeTruthy();
-    if (!isolatedRole) throw new Error('T7 auditor role is shared and cannot be safely revoked');
-    const roleId = isolatedRole.role_id;
+    expect(grant.rows, 'auditor must have one seeded document-reading role').toHaveLength(1);
+    const roleId = grant.rows[0]?.role_id;
     if (!roleId) throw new Error('T7 auditor role assignment has no role ID');
+    const roleAssignments = () =>
+      database.query(
+        'SELECT employee_id FROM employee_role_assignments WHERE role_id=$1 ORDER BY employee_id',
+        [roleId],
+      );
+    const beforeAssignments = await roleAssignments();
+    expect(beforeAssignments.rows).toContainEqual({ employee_id: revokeeEmployeeId });
 
     await expect(page.getByTestId('kt-identity-matrix')).toBeVisible();
     const roleCell = page.locator(
@@ -691,6 +696,11 @@ export async function runT7AuthorizationRevoke(
       [revokeeEmployeeId, roleId],
     );
     expect(revokedGrant.rows[0]?.count).toBe('0');
+    const expectedAssignments = beforeAssignments.rows.filter(
+      (row) => row.employee_id !== revokeeEmployeeId,
+    );
+    const afterAssignments = await roleAssignments();
+    expect(afterAssignments.rows).toEqual(expectedAssignments);
 
     const readDocumentOnPage = async () =>
       page.evaluate(async (id) => {
@@ -745,6 +755,11 @@ export async function runT7AuthorizationRevoke(
       ],
       [
         assertion('revoked_role_assignment_count', 0, Number(revokedGrant.rows[0]?.count ?? '-1')),
+        assertion(
+          'peer_assignments_for_same_role_are_unchanged',
+          true,
+          JSON.stringify(afterAssignments.rows) === JSON.stringify(expectedAssignments),
+        ),
         assertion('unaffected_employee_still_reads', 200, unaffected.status),
         assertion('revoked_reader_error_code', 'forbidden', deniedErrorCode),
         assertion('revoked_subject_is_distinct', true, revokeeEmployeeId !== unaffectedEmployeeId),

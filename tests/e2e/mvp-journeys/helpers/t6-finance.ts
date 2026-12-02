@@ -919,6 +919,31 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     expect(credit.response.status()).toBe(201);
     const creditOpen = uuid(credit.body.id, 'credit-note open item');
     const creditDoc = uuid(credit.body.arDocumentId, 'credit-note document');
+    const postedCredit = await db.query<{
+      amount: string;
+      item_amount: string;
+      document_type: string;
+      sales_order_id: string;
+      customer_id: string;
+      currency: string;
+    }>(
+      `SELECT d.amount::text,i.original_amount::text AS item_amount,d.document_type,
+              d.sales_order_id,d.customer_id,d.currency
+         FROM ar_documents d
+         JOIN ar_open_items i ON i.tenant_id=d.tenant_id AND i.ar_document_id=d.id
+        WHERE d.tenant_id=$1 AND d.id=$2 AND i.id=$3`,
+      [fixture.companyId, creditDoc, creditOpen],
+    );
+    expect(postedCredit.rows).toEqual([
+      {
+        amount: '30.000000',
+        item_amount: '30.000000',
+        document_type: 'CREDIT_NOTE',
+        sales_order_id: arOrder.id,
+        customer_id: source!.customer_id,
+        currency: source!.currency,
+      },
+    ]);
     recordStep(
       'ar.apply-credit-note',
       [
@@ -932,7 +957,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         ),
       ],
       [
-        assertion('credit_note_amount', '30.000000', String(credit.body.amount)),
+        assertion('credit_note_amount', '30.000000', postedCredit.rows[0]?.amount ?? ''),
         assertion(
           'unapplied_credit_note_remains_separate',
           0,
