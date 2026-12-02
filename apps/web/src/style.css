@@ -2126,6 +2126,43 @@ button {
   border-top: 1px solid #e5ebe7;
   background: #fff;
 }
+.commission-beneficiary-picker {
+  width: min(620px, calc(100vw - 28px));
+}
+.commission-beneficiary-picker .entity-form {
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+}
+.commission-beneficiary-results {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.commission-beneficiary-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border: 1px solid #e0e7e3;
+  border-radius: 8px;
+  color: #34483e;
+  font-size: 12px;
+}
+.commission-beneficiary-option > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.commission-beneficiary-picker .dialog-actions {
+  position: sticky;
+  bottom: -26px;
+  margin: 0 -26px -26px;
+  padding: 12px 26px;
+  border-top: 1px solid #e5ebe7;
+  background: #fff;
+}
 @media (max-width: 520px) {
   .cost-policy-selected-material,
   .cost-policy-material-option {

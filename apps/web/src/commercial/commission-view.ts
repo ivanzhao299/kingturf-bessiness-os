@@ -3,6 +3,7 @@ import { openForm } from '../shared/forms';
 import type { FinanceRiskViewContext } from './finance-risk-view-ports';
 import { appendCommissionHeading, createCommissionPolicyCard } from './commission-policy';
 import { createCommissionCard } from './commission-ledger';
+import { openCommissionBeneficiaryPicker } from './commission-beneficiary-picker';
 
 async function submitCommissionAction(
   context: FinanceRiskViewContext,
@@ -34,63 +35,69 @@ function appendCommissionAccrual(
     accrue.setAttribute('data-testid', 'kt-commission-accrue');
     accrue.addEventListener('click', () => {
       const orders = controller.views.get('/api/v1/sales-orders') ?? [];
-      openForm(
-        workspace,
-        '计算并计提佣金',
-        '服务器读取订单、报价毛利与核销台账，金额和状态不能由前端指定。',
-        [
-          {
-            name: 'salesOrderId',
-            label: '销售订单',
-            type: 'select',
-            required: true,
-            options: orders.map((item) => ({
-              value: textValue(item.id, ''),
-              label: `${recordText(item, 'orderNumber', 'order_number')} · ${recordText(item, 'currency', 'currency')} ${recordText(item, 'total', 'total')}`,
-            })),
+      openCommissionBeneficiaryPicker(context, (beneficiary) => {
+        openForm(
+          workspace,
+          '计算并计提佣金',
+          '服务器读取订单、报价毛利与核销台账，金额和状态不能由前端指定。',
+          [
+            {
+              name: 'salesOrderId',
+              label: '销售订单',
+              type: 'select',
+              required: true,
+              options: orders.map((item) => ({
+                value: textValue(item.id, ''),
+                label: `${recordText(item, 'orderNumber', 'order_number')} · ${recordText(item, 'currency', 'currency')} ${recordText(item, 'total', 'total')}`,
+              })),
+            },
+            {
+              name: 'beneficiaryEmployeeId',
+              label: '佣金受益人',
+              type: 'select',
+              required: true,
+              value: beneficiary.id,
+              options: [
+                {
+                  value: beneficiary.id,
+                  label: `${beneficiary.displayName} · ${beneficiary.employeeNumber}`,
+                },
+              ],
+            },
+            {
+              name: 'policyVersionId',
+              label: '已发布政策版本',
+              type: 'select',
+              required: true,
+              options: publishedPolicies.map((item) => ({
+                value: textValue(item.id, ''),
+                label: `${recordText(item, 'code', 'code')} · 第 ${recordText(item, 'version', 'version', '1')} 版 · ${percent(recordText(item, 'baseRateBasisPoints', 'base_rate_basis_points', '0'))}%`,
+              })),
+            },
+            {
+              name: 'accountingPeriod',
+              label: '归属会计期间',
+              type: 'select',
+              required: true,
+              options: openPeriods.map((item) => ({
+                value: recordText(item, 'period', 'period'),
+                label: recordText(item, 'period', 'period'),
+              })),
+            },
+          ],
+          '执行计提',
+          async (values) => {
+            await controller.submit('/api/v1/commissions/accrue', {
+              salesOrderId: values.salesOrderId ?? '',
+              beneficiaryEmployeeId: values.beneficiaryEmployeeId ?? '',
+              policyVersionId: values.policyVersionId ?? '',
+              accountingPeriod: values.accountingPeriod ?? '',
+            });
+            await controller.load();
+            status.textContent = controller.message;
           },
-          {
-            name: 'beneficiaryEmployeeId',
-            label: '佣金受益人',
-            type: 'select',
-            required: true,
-            options: controller.employees
-              .filter((item) => item.active !== false)
-              .map((item) => ({ value: item.id, label: item.displayName ?? item.id })),
-          },
-          {
-            name: 'policyVersionId',
-            label: '已发布政策版本',
-            type: 'select',
-            required: true,
-            options: publishedPolicies.map((item) => ({
-              value: textValue(item.id, ''),
-              label: `${recordText(item, 'code', 'code')} · 第 ${recordText(item, 'version', 'version', '1')} 版 · ${percent(recordText(item, 'baseRateBasisPoints', 'base_rate_basis_points', '0'))}%`,
-            })),
-          },
-          {
-            name: 'accountingPeriod',
-            label: '归属会计期间',
-            type: 'select',
-            required: true,
-            options: openPeriods.map((item) => ({
-              value: recordText(item, 'period', 'period'),
-              label: recordText(item, 'period', 'period'),
-            })),
-          },
-        ],
-        '执行计提',
-        async (values) => {
-          await controller.submit('/api/v1/commissions/accrue', {
-            salesOrderId: values.salesOrderId ?? '',
-            beneficiaryEmployeeId: values.beneficiaryEmployeeId ?? '',
-            policyVersionId: values.policyVersionId ?? '',
-            accountingPeriod: values.accountingPeriod ?? '',
-          });
-          await controller.load();
-          status.textContent = controller.message;
-        },
-      );
+        );
+      });
     });
     panel.append(accrue);
   } else if (permissions.has('commission:accrue') && publishedPolicies.length) {
@@ -169,69 +176,75 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
     request.setAttribute('data-testid', 'kt-commission-supplement-request');
     request.addEventListener('click', () => {
       const orders = controller.views.get('/api/v1/sales-orders') ?? [];
-      openForm(
-        workspace,
-        '申请关期补计',
-        '申请需由另一位期间管理员批准；获批后按所选开放期间过账。',
-        [
-          {
-            name: 'salesOrderId',
-            label: '销售订单',
-            type: 'select',
-            required: true,
-            options: orders.map((item) => ({
-              value: textValue(item.id, ''),
-              label: recordText(item, 'orderNumber', 'order_number'),
-            })),
+      openCommissionBeneficiaryPicker(context, (beneficiary) => {
+        openForm(
+          workspace,
+          '申请关期补计',
+          '申请需由另一位期间管理员批准；获批后按所选开放期间过账。',
+          [
+            {
+              name: 'salesOrderId',
+              label: '销售订单',
+              type: 'select',
+              required: true,
+              options: orders.map((item) => ({
+                value: textValue(item.id, ''),
+                label: recordText(item, 'orderNumber', 'order_number'),
+              })),
+            },
+            {
+              name: 'beneficiaryEmployeeId',
+              label: '佣金受益人',
+              type: 'select',
+              required: true,
+              value: beneficiary.id,
+              options: [
+                {
+                  value: beneficiary.id,
+                  label: `${beneficiary.displayName} · ${beneficiary.employeeNumber}`,
+                },
+              ],
+            },
+            {
+              name: 'policyVersionId',
+              label: '已发布政策版本',
+              type: 'select',
+              required: true,
+              options: published.map((item) => ({
+                value: textValue(item.id, ''),
+                label: `${recordText(item, 'code', 'code')} · v${recordText(item, 'version', 'version', '1')}`,
+              })),
+            },
+            {
+              name: 'attributionPeriod',
+              label: '原归属期间',
+              type: 'select',
+              required: true,
+              options: closed.map((item) => ({
+                value: recordText(item, 'period', 'period'),
+                label: recordText(item, 'period', 'period'),
+              })),
+            },
+            {
+              name: 'postingPeriod',
+              label: '补计过账期间',
+              type: 'select',
+              required: true,
+              options: open.map((item) => ({
+                value: recordText(item, 'period', 'period'),
+                label: recordText(item, 'period', 'period'),
+              })),
+            },
+            { name: 'reason', label: '申请原因', required: true },
+          ],
+          '提交补计申请',
+          async (values) => {
+            await controller.submit('/api/v1/commission-supplements', values);
+            await controller.load();
+            status.textContent = controller.message;
           },
-          {
-            name: 'beneficiaryEmployeeId',
-            label: '佣金受益人',
-            type: 'select',
-            required: true,
-            options: controller.employees
-              .filter((item) => item.active !== false)
-              .map((item) => ({ value: item.id, label: item.displayName ?? item.id })),
-          },
-          {
-            name: 'policyVersionId',
-            label: '已发布政策版本',
-            type: 'select',
-            required: true,
-            options: published.map((item) => ({
-              value: textValue(item.id, ''),
-              label: `${recordText(item, 'code', 'code')} · v${recordText(item, 'version', 'version', '1')}`,
-            })),
-          },
-          {
-            name: 'attributionPeriod',
-            label: '原归属期间',
-            type: 'select',
-            required: true,
-            options: closed.map((item) => ({
-              value: recordText(item, 'period', 'period'),
-              label: recordText(item, 'period', 'period'),
-            })),
-          },
-          {
-            name: 'postingPeriod',
-            label: '补计过账期间',
-            type: 'select',
-            required: true,
-            options: open.map((item) => ({
-              value: recordText(item, 'period', 'period'),
-              label: recordText(item, 'period', 'period'),
-            })),
-          },
-          { name: 'reason', label: '申请原因', required: true },
-        ],
-        '提交补计申请',
-        async (values) => {
-          await controller.submit('/api/v1/commission-supplements', values);
-          await controller.load();
-          status.textContent = controller.message;
-        },
-      );
+        );
+      });
     });
     panel.append(request);
   }

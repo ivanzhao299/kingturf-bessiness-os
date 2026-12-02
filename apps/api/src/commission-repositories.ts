@@ -40,6 +40,32 @@ type CommissionAccrualInput = Readonly<{
   accountingPeriod: string;
   supplementAdjustmentId?: string;
 }>;
+type CommissionBeneficiaryCursor = Readonly<{ query: string; displayName: string; id: string }>;
+const commissionBeneficiaryUuid =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const commissionBeneficiaryCursor = (value: string | undefined, query: string) => {
+  if (value === undefined) return null;
+  try {
+    const cursor: unknown = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+    if (
+      typeof cursor === 'object' &&
+      cursor !== null &&
+      'query' in cursor &&
+      cursor.query === query &&
+      'displayName' in cursor &&
+      typeof cursor.displayName === 'string' &&
+      'id' in cursor &&
+      typeof cursor.id === 'string' &&
+      commissionBeneficiaryUuid.test(cursor.id)
+    )
+      return cursor as CommissionBeneficiaryCursor;
+  } catch {
+    // Invalid cursor input is returned as a validation error below.
+  }
+  throw new DomainError('invalid_request', 'Invalid commission beneficiary cursor');
+};
+const encodeCommissionBeneficiaryCursor = (cursor: CommissionBeneficiaryCursor) =>
+  Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
 type CommissionAccrualBasis = Readonly<{
   currency: string;
   eligible_revenue: string;
@@ -316,6 +342,53 @@ async function persistCommissionAccrual(
 export class PostgresCommissionRepository extends PostgresCommissionPeriodRepository {
   public constructor(db: Db) {
     super(db);
+  }
+
+  public async listBeneficiaryOptions(
+    context: Context,
+    input: Readonly<{ query: string; cursor?: string; limit: number }>,
+  ) {
+    if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
+      return { items: [], nextCursor: null, hasMore: false };
+    const cursor = commissionBeneficiaryCursor(input.cursor, input.query);
+    const rows = await this.db.query<{
+      id: string;
+      employee_number: string;
+      display_name: string;
+    }>(
+      `SELECT e.id,e.employee_number,e.display_name
+       FROM employees e
+       WHERE e.company_id=$1 AND e.active AND e.deleted_at IS NULL
+         AND ($2='' OR strpos(lower(e.display_name),lower($2))>0 OR strpos(lower(e.employee_number),lower($2))>0)
+         AND ($3::text IS NULL OR (e.display_name,e.id)>($3::text,$4::uuid))
+       ORDER BY e.display_name,e.id LIMIT $5`,
+      [
+        context.actor.companyId,
+        input.query,
+        cursor?.displayName ?? null,
+        cursor?.id ?? null,
+        input.limit + 1,
+      ],
+    );
+    const hasMore = rows.rows.length > input.limit;
+    const items = rows.rows.slice(0, input.limit).map((row) => ({
+      id: row.id,
+      employeeNumber: row.employee_number,
+      displayName: row.display_name,
+    }));
+    const last = items.at(-1);
+    return {
+      items,
+      nextCursor:
+        hasMore && last
+          ? encodeCommissionBeneficiaryCursor({
+              query: input.query,
+              displayName: last.displayName,
+              id: last.id,
+            })
+          : null,
+      hasMore,
+    };
   }
 
   public async listPolicies(context: Context) {

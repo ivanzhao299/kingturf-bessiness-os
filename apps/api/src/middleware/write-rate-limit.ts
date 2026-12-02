@@ -4,6 +4,7 @@ export type WriteRateLimitActor = Readonly<{ companyId: string; employeeId: stri
 
 /** Map route templates to bounded business-operation buckets, never entity IDs. */
 export function writeRateLimitGroup(route: string): string {
+  if (route === '/api/v1/commission-beneficiary-options') return 'commission-beneficiary-options';
   if (route.startsWith('/api/v1/customers/:customerId/contacts')) return 'customer-contacts';
   if (route === '/api/v1/quotes/policy-evaluation') return 'quote-evaluation';
   if (route.startsWith('/api/v1/quotes')) return 'quote-write';

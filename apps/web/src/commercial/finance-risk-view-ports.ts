@@ -7,6 +7,7 @@ export type FinanceRiskViewContext = Readonly<{
   status: HTMLElement;
   controller: Pick<SalesViewController, 'customers' | 'views' | 'message' | 'submit' | 'load'> & {
     employees: readonly Employee[];
+    api?: Readonly<{ get?: (path: string) => Promise<Record<string, unknown>> }>;
   };
   permissions: ReadonlySet<CommercialPermission>;
   ports: Readonly<{
