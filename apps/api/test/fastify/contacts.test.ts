@@ -83,6 +83,23 @@ describe('contacts fastify bridge track', () => {
     expect(repositoryCalls[0]?.args[4]).toEqual({ email: true, phone: true });
   });
 
+  it('limits authenticated contact reads per tenant employee and returns retry guidance', async () => {
+    const repo = repository();
+    const scope = scopeFor(repo);
+    (scope.authorization.actor as { employeeId: string }).employeeId = 'rate-limit-contact-test';
+    let last: Awaited<ReturnType<typeof dispatchFastifyRouteGroup>> = null;
+    for (let request = 0; request < 121; request++) {
+      last = await dispatchFastifyRouteGroup(requestFor(), scope);
+    }
+
+    expect(last?.statusCode).toBe(429);
+    expect(last?.headers).toMatchObject({ 'retry-after': '60' });
+    expect(last?.body).toMatchObject({
+      error: { code: 'rate_limited', correlationId: scope.correlationId },
+    });
+    expect(repositoryCalls.filter((call) => call.method === 'listContacts')).toHaveLength(120);
+  });
+
   it('sensitive 门关闭（字段裁剪）时行不含 email/phone', async () => {
     const repo = repository();
     (repo as unknown as { listContacts: ReturnType<typeof vi.fn> }).listContacts.mockResolvedValue([

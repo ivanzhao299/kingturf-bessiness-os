@@ -318,7 +318,12 @@ export async function dispatchFastifyRouteGroup(
           }),
     });
     const body: JsonObject = response.json();
-    return { statusCode: response.statusCode, body };
+    const retryAfter = response.headers['retry-after'];
+    return {
+      statusCode: response.statusCode,
+      body,
+      ...(typeof retryAfter === 'string' ? { headers: { 'retry-after': retryAfter } } : {}),
+    };
   } finally {
     await app.close();
   }
