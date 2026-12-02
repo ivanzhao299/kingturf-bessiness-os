@@ -155,11 +155,84 @@ export async function probeT5SevenUnitConfirmationRace(
   warehouseIssueId: string,
 ): Promise<readonly EvidenceObservation[]> {
   expect(Number(source.quantity), 'competition sample must be one real 7-unit roll').toBe(7);
+  if (!source.shippingLocationId)
+    throw new Error('7-unit race source has no active storage location');
   const releaseProof = await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
   const attempts = [
     { key: `T5-CNF-7-A-${randomUUID().toUpperCase()}`, correlationId: randomUUID() },
     { key: `T5-CNF-7-B-${randomUUID().toUpperCase()}`, correlationId: randomUUID() },
   ] as const;
+  const connection = process.env.E2E_LOCAL_DATABASE_URL;
+  if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for T5 race oracle');
+  const preflightDatabase = await openJourneyOracleDatabase(connection, journey);
+  let before:
+    | Readonly<{
+        issue_state: string;
+        issue_quantity: string;
+        release_state: string;
+        release_quantity: string;
+        issue_movement_count: number;
+        issue_movement_quantity: string;
+        posted_shipment_count: number;
+        posted_quantity: string;
+        lot_balance: string;
+        existing_shipment_count: number;
+      }>
+    | undefined;
+  try {
+    const result = await preflightDatabase.query<{
+      issue_state: string;
+      issue_quantity: string;
+      release_state: string;
+      release_quantity: string;
+      issue_movement_count: number;
+      issue_movement_quantity: string;
+      posted_shipment_count: number;
+      posted_quantity: string;
+      lot_balance: string;
+      existing_shipment_count: number;
+    }>(
+      `SELECT ws.state AS issue_state, wi.quantity::text AS issue_quantity,
+         srs.state AS release_state, sr.requested_quantity::text AS release_quantity,
+         (SELECT count(*)::int FROM inventory_movements m
+           WHERE m.tenant_id=wi.tenant_id AND m.source_type='WAREHOUSE_ISSUE'
+             AND m.source_id=wi.id AND m.lot_id=$3) AS issue_movement_count,
+         (SELECT coalesce(sum(m.quantity_delta),0)::text FROM inventory_movements m
+           WHERE m.tenant_id=wi.tenant_id AND m.source_type='WAREHOUSE_ISSUE'
+             AND m.source_id=wi.id AND m.lot_id=$3) AS issue_movement_quantity,
+         (SELECT count(*)::int FROM shipments sh
+           JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id
+          WHERE sh.tenant_id=wi.tenant_id AND sh.warehouse_issue_id=wi.id AND ss.state<>'CANCELLED') AS posted_shipment_count,
+         (SELECT coalesce(sum(sh.dispatched_quantity),0)::text FROM shipments sh
+           JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id
+          WHERE sh.tenant_id=wi.tenant_id AND sh.warehouse_issue_id=wi.id AND ss.state<>'CANCELLED') AS posted_quantity,
+         (SELECT coalesce(max(b.quantity),0)::text FROM inventory_balances b
+           WHERE b.tenant_id=wi.tenant_id AND b.lot_id=$3 AND b.location_id=$4) AS lot_balance,
+         (SELECT count(*)::int FROM shipments sh
+           JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id
+          WHERE sh.tenant_id=wi.tenant_id AND sh.warehouse_issue_id=wi.id AND ss.state<>'CANCELLED') AS existing_shipment_count
+       FROM warehouse_issues wi
+       JOIN warehouse_issue_effective_states ws ON ws.tenant_id=wi.tenant_id AND ws.warehouse_issue_id=wi.id
+       JOIN shipment_release_requests sr ON sr.tenant_id=wi.tenant_id AND sr.id=wi.release_request_id
+       JOIN shipment_release_effective_states srs ON srs.tenant_id=sr.tenant_id AND srs.release_request_id=sr.id
+       WHERE wi.tenant_id=$1 AND wi.id=$2`,
+      [source.tenantId, warehouseIssueId, source.lotId, source.shippingLocationId],
+    );
+    expect(result.rows).toHaveLength(1);
+    const row = result.rows[0];
+    if (!row) throw new Error('7-unit race preflight oracle is missing');
+    before = row;
+  } finally {
+    await preflightDatabase.close();
+  }
+  expect(before.issue_state).toBe('POSTED');
+  expect(before.issue_quantity).toBe('7.000000');
+  expect(before.release_state).toBe('RELEASED');
+  expect(before.release_quantity).toBe('7.000000');
+  expect(before.issue_movement_count).toBe(1);
+  expect(before.issue_movement_quantity).toBe('-7.000000');
+  expect(Number(before.lot_balance)).toBe(0);
+  expect(before.existing_shipment_count).toBe(0);
   const responses = await journey.page.evaluate(
     async ({ releaseRequestId, warehouseIssueId, attempts, releaseProof }) =>
       Promise.all(
@@ -188,14 +261,33 @@ export async function probeT5SevenUnitConfirmationRace(
             correlationId,
             status: response.status,
             body: (await response.json().catch(() => ({}))) as unknown,
+            retryAfter: response.headers.get('retry-after'),
           };
         }),
       ),
     { releaseRequestId, warehouseIssueId, attempts, releaseProof },
   );
-  const winnerIndex = responses.findIndex((item) => item.status === 201);
+  const safeResponseSummary = responses.map((item) => {
+    const code = stringField(asRecord(asRecord(item.body).error).code);
+    const message = stringField(asRecord(asRecord(item.body).error).message);
+    const messageCategory =
+      message === 'warehouse issue gates changed'
+        ? 'warehouse_issue_gates_changed'
+        : message === 'shipment quota is already posted'
+          ? 'shipment_quota_already_posted'
+          : message === 'rate limit exceeded'
+            ? 'rate_limited'
+            : message
+              ? 'other_business_error'
+              : 'none';
+    return { status: item.status, code, messageCategory, retryAfter: item.retryAfter };
+  });
+  const winnerIndex = responses.findIndex((item) => item.status === 200);
   const loserIndex = responses.findIndex((item) => item.status === 409);
-  expect(winnerIndex).toBeGreaterThanOrEqual(0);
+  expect(
+    winnerIndex,
+    `safe race response summary: ${JSON.stringify(safeResponseSummary)}`,
+  ).toBeGreaterThanOrEqual(0);
   expect(loserIndex).toBeGreaterThanOrEqual(0);
   expect(winnerIndex).not.toBe(loserIndex);
   const winner = responses[winnerIndex];
@@ -205,10 +297,10 @@ export async function probeT5SevenUnitConfirmationRace(
   const shipmentId = typeof winnerData.id === 'string' ? winnerData.id : '';
   expect(shipmentId).toMatch(/^[0-9a-f-]{36}$/iu);
   const loserErrorCode = stringField(asRecord(asRecord(loser.body).error).code);
+  const loserErrorMessage = stringField(asRecord(asRecord(loser.body).error).message);
   expect(loserErrorCode).toBe('conflict');
+  expect(loserErrorMessage).toBe('该出库单的可分配数量已被其他运单占用，请刷新后重试。');
 
-  const connection = process.env.E2E_LOCAL_DATABASE_URL;
-  if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for T5 race oracle');
   const database = await openJourneyOracleDatabase(connection, journey);
   try {
     const allocations = await database.query<{
@@ -281,6 +373,11 @@ export async function probeT5SevenUnitConfirmationRace(
     expect(receipt.rows).toHaveLength(1);
     const receiptId = receipt.rows[0]?.id;
     if (!receiptId) throw new Error('Successful shipment confirmation audit receipt is missing');
+    const paymentGate = await database.query<{ eligible: boolean }>(
+      `SELECT (shipment_payment_gate($1::uuid,$2::uuid,'SHIPMENT')->>'eligible')::boolean AS eligible`,
+      [source.tenantId, source.salesOrderId],
+    );
+    expect(paymentGate.rows).toEqual([{ eligible: true }]);
     const observations: EvidenceObservation[] = [
       {
         outcome: 'committed',
@@ -303,6 +400,16 @@ export async function probeT5SevenUnitConfirmationRace(
     if (!allocation) throw new Error('Concurrent confirmation allocation oracle is missing');
     journey.recordStep('shipment.confirm-same-7-roll-concurrency', observations, [
       assertion('losing_confirmation_error_code', 'conflict', loserErrorCode),
+      assertion(
+        'losing_confirmation_conflicts_with_posted_quantity',
+        '该出库单的可分配数量已被其他运单占用，请刷新后重试。',
+        loserErrorMessage,
+      ),
+      assertion(
+        'competing_request_has_an_eligible_payment_stage',
+        true,
+        paymentGate.rows[0]?.eligible ?? false,
+      ),
       assertion(
         'concurrent_confirmation_consumes_one_seven_unit_roll',
         '1 shipment/7 units',

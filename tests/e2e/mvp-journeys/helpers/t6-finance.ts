@@ -7,6 +7,7 @@ import {
   type JourneyRunContext,
 } from '../../journey-driver';
 import { openJourneyOracleDatabase } from './local-database';
+import { waitForReconciliationQuota } from './t4-cash';
 import { createT6ControlOrders } from './t6-orders';
 
 /* eslint-disable @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unnecessary-type-parameters */
@@ -839,16 +840,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const arPaymentId = uuid(arPayment.body.id, 'T6 AR payment');
     await logout(page);
     const reconciler = await signInAsRole(page, 'KT_RECONCILIATION_ACCOUNTANT');
-    // Preview and execution share a 60-second role quota across dependent journeys.
-    // Schedule T6 after the most recent upstream reconciliation can no longer occupy that window.
-    const quota = await db.query<{ wait_ms: number }>(
-      `SELECT greatest(0,coalesce(ceil(extract(epoch FROM
-         (max(created_at)+interval '60 seconds'-clock_timestamp()))*1000),0))::int AS wait_ms
-         FROM reconciliation_runs WHERE tenant_id=$1 AND actor_id=$2`,
-      [fixture.companyId, reconciler.employeeId],
-    );
-    const waitMs = quota.rows[0]?.wait_ms ?? 0;
-    if (waitMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, waitMs + 100));
+    await waitForReconciliationQuota(db, fixture.companyId, reconciler.employeeId);
     const arRun = await uiReconcilePayment(page, arPaymentReference);
     expect(arRun.response.status()).toBe(201);
     const arRunId = uuid(arRun.body.id, 'T6 AR reconciliation run');

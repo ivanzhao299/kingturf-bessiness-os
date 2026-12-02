@@ -38,6 +38,8 @@ export type T2Fixture = Readonly<{
   lotNumber: string;
   locationId: string;
   locationCode: string;
+  finishedRollLocationId: string;
+  finishedRollLocationCode: string;
 }>;
 type Mutation = Readonly<{ status: number; requestId: string; body: Json }>;
 export type OrderLine = {
@@ -1238,6 +1240,7 @@ export async function runT2ProcurementSteps(
       materialItemVersionId: fixture.materialItemVersionId,
       materialLotId: fixture.lotId,
       materialLocationId: fixture.locationId,
+      finishedRollLocationId: fixture.finishedRollLocationId,
       materialIssueQuantity: String(Number(fixture.materialQuantityPerOutput) * 10),
       orderLines: lines,
     });

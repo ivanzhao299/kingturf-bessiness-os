@@ -203,6 +203,7 @@ export async function ensureT4CreditShipmentSource(
       true,
       '10',
       {
+        shipmentStageCount: 2,
         productLine: {
           itemVersionId,
           requiredAt: '2099-06-30',

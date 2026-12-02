@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import {
   signInAsRole,
@@ -7,10 +7,15 @@ import {
   type JourneyRunContext,
 } from '../../journey-driver';
 import { findLogisticsSourceByWorkOrder, type LogisticsSource } from './logistics-source';
-import { probeT5LateEventRollback, type T5LateEventRollbackFixture } from './t5-shipment-rollback';
+import {
+  probeT5LateEventRollback,
+  probeT5SevenUnitConfirmationRace,
+  type T5LateEventRollbackFixture,
+} from './t5-shipment-rollback';
 import { openJourneyOracleDatabase, type JourneyOracleDatabase } from './local-database';
 import { readQualityIsolationHandoff, type QualityIsolationHandoff } from './logistics-handoff';
 import { readT4ShipmentHandoff } from './t4-shipment-handoff';
+import { fundT5ShipmentRace } from './t4-cash';
 
 export type T5ShipmentFixture = Readonly<{
   workOrderNumber: string;
@@ -59,16 +64,20 @@ const inspectIsolationChain = async (
          JOIN quality_inspection_effective_states qis ON qis.tenant_id=qi.tenant_id AND qis.inspection_id=qi.id
          JOIN quality_inspection_results qr ON qr.tenant_id=qi.tenant_id AND qr.inspection_id=qi.id
         WHERE qi.tenant_id=r.tenant_id AND qi.source_type='PRODUCTION_ROLL' AND qi.source_id=r.id
-          AND qi.inspection_plan_version_id=$5 AND qis.state='RELEASED' AND qr.passed=true) AS reinspection_passed_results,
+          AND qi.inspection_plan_version_id=$5 AND qis.state='DISPOSITIONED' AND qr.passed=true) AS reinspection_passed_results,
        (SELECT count(*)::int FROM quality_inspections qi
-         JOIN audit_events a ON a.tenant_id=qi.tenant_id AND a.target_id=qi.id
+         JOIN inventory_lot_quality_events lqe
+           ON lqe.tenant_id=qi.tenant_id AND lqe.lot_id=qi.lot_id
+          AND lqe.inspection_id=qi.id AND lqe.state='RELEASED'
+         JOIN audit_events a ON a.organization_id=qi.tenant_id AND a.target_id=qi.id
+          AND a.correlation_id=lqe.correlation_id
         WHERE qi.tenant_id=r.tenant_id AND qi.source_type='PRODUCTION_ROLL' AND qi.source_id=r.id
           AND qi.inspection_plan_version_id=$5 AND a.action='quality-inspection.released' AND a.outcome='SUCCESS') AS reinspection_release_receipts,
        q.quality_status AS current_quality,
        (SELECT count(*)::int FROM shipment_release_requests sr
          WHERE sr.tenant_id=r.tenant_id AND sr.correlation_id=$6) AS t3_rejected_request_count,
        (SELECT count(*)::int FROM audit_events a
-         WHERE a.tenant_id=r.tenant_id AND a.correlation_id=$6) AS t3_rejected_audit_count,
+         WHERE a.organization_id=r.tenant_id AND a.correlation_id=$6) AS t3_rejected_audit_count,
        (SELECT count(*)::int FROM domain_event_outbox e
          WHERE e.tenant_id=r.tenant_id AND e.correlation_id=$6) AS t3_rejected_outbox_count,
        (shipment_line_gates(r.tenant_id,l.sales_order_id,l.id,r.production_order_id,r.id,r.lot_id,r.quantity)->>'qualityOk')::boolean AS quality_gate
@@ -124,7 +133,7 @@ export async function verifyT3IsolationHandoff(
   expect(t4Handoff.requestNumber).toMatch(/^[A-Za-z0-9_-]{1,100}$/u);
 
   const { page } = journey;
-  await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
+  await signInFresh(page, 'KT_SHIPMENT_REQUESTER');
   await page.goto('/#/shipments');
   await expect(page.getByTestId('kt-shipment-console')).toBeVisible();
   const readT4Release = async () => {
@@ -209,6 +218,8 @@ export async function verifyT3IsolationHandoff(
         t4Handoff.releaseRequestId,
         t4Handoff.releaseCorrelationId,
         t4Handoff.requestCorrelationId,
+        t4Handoff.salesOrderLineId,
+        t4Handoff.productionRollId,
       ],
     );
     expect(t4Request.rows).toHaveLength(1);
@@ -337,6 +348,62 @@ const required = <T>(value: T | null | undefined, label: string): T => {
 };
 const stringField = (value: unknown, fallback: string): string =>
   typeof value === 'string' ? value : fallback;
+const accessibleFieldName = (label: string) =>
+  new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:\\s*必填)?$`, 'u');
+const textFormField = (container: Locator, label: string) => {
+  const name = accessibleFieldName(label);
+  return container.getByRole('textbox', { name }).or(container.getByRole('spinbutton', { name }));
+};
+const selectFormField = (container: Locator, label: string) =>
+  container.getByRole('combobox', { name: accessibleFieldName(label) });
+const fillFormField = async (container: Locator, label: string, value: string) => {
+  const field = textFormField(container, label);
+  await expect(field, `${label}文本控件应唯一`).toHaveCount(1);
+  await field.fill(value);
+};
+const chooseFormField = async (container: Locator, label: string, value: string) => {
+  const field = selectFormField(container, label);
+  await expect(field, `${label}选择控件应唯一`).toHaveCount(1);
+  await field.selectOption(value);
+};
+async function closeOpenDrawer(page: JourneyRunContext['page']): Promise<void> {
+  const drawerOverlay = page.locator('[data-drawer-overlay="true"]');
+  if (await drawerOverlay.count()) {
+    const closeDrawer = page.getByRole('button', { name: '关闭详情', exact: true });
+    if (await closeDrawer.count()) await closeDrawer.click();
+    else await page.keyboard.press('Escape');
+    await expect(drawerOverlay, '执行下一条物流操作前应先关闭当前业务抽屉').toHaveCount(0);
+  }
+}
+async function logoutCurrentUser(page: JourneyRunContext['page']): Promise<void> {
+  await closeOpenDrawer(page);
+  const profile = page.locator('summary.profile-chip');
+  if (!(await profile.count())) return;
+  await profile.click();
+  const button = page.getByRole('button', { name: '退出登录', exact: true });
+  if (await button.count()) {
+    await button.click();
+    await expect(page.getByPlaceholder('账号')).toBeVisible();
+  }
+}
+async function signInFresh(
+  page: JourneyRunContext['page'],
+  role: string,
+): ReturnType<typeof signInAsRole> {
+  await logoutCurrentUser(page);
+  return signInAsRole(page, role);
+}
+async function signInAsRoleIfNeeded(
+  page: JourneyRunContext['page'],
+  role: string,
+): Promise<Awaited<ReturnType<typeof signInAsRole>> | undefined> {
+  const label = await page
+    .locator('summary.profile-chip')
+    .getAttribute('aria-label')
+    .catch(() => null);
+  if (label?.includes(role)) return;
+  await signInFresh(page, role);
+}
 const safeKey = (prefix: string) => `${prefix}-${randomUUID().toUpperCase()}`;
 type SessionWriteProof = Readonly<{ generation: string; csrfToken: string }>;
 
@@ -406,36 +473,48 @@ async function readCommand(
 }
 
 async function verifyForgedGateRejected(
+  journey: JourneyRunContext,
   database: JourneyOracleDatabase,
   source: LogisticsSource,
   releaseRequestId: string,
 ): Promise<boolean> {
   const requestNumber = safeKey('T5-FORGED-GATE');
-  const correlationId = randomUUID();
-  await expect(
-    database.query(
-      `INSERT INTO shipment_release_requests
-         (tenant_id,request_number,sales_order_id,production_order_id,finished_lot_id,
-          requested_quantity,required_payment_amount,gate_snapshot,gate_hash,created_by,
-          correlation_id,idempotency_key,sales_order_line_id,production_roll_id,request_hash)
-       SELECT tenant_id,$3,sales_order_id,production_order_id,finished_lot_id,requested_quantity,
-              required_payment_amount,jsonb_set(gate_snapshot,'{payment,eligible}','false'::jsonb),
-              gate_hash,created_by,$4,$5,sales_order_line_id,production_roll_id,request_hash
-         FROM shipment_release_requests WHERE tenant_id=$1 AND id=$2`,
-      [source.tenantId, releaseRequestId, requestNumber, correlationId, safeKey('T5-FORGED-IDEM')],
-    ),
-  ).rejects.toMatchObject({
-    code: 'P0001',
-    message: 'shipment payment snapshot does not match server evidence',
-  });
-  const persisted = await database.query<{ requests: number; audits: number; outbox: number }>(
+  const idempotencyKey = safeKey('T5-FORGED-IDEM');
+  const rejected = await executeCommand(
+    journey,
+    'KT_SHIPMENT_REQUESTER',
+    '/api/v1/shipment-releases',
+    {
+      requestNumber,
+      salesOrderLineId: source.salesOrderLineId,
+      productionRollId: source.productionRollId,
+      reason: '尝试从客户端伪造付款门禁快照',
+      idempotencyKey,
+      gateSnapshot: { payment: { eligible: false } },
+    },
+    idempotencyKey,
+  );
+  expect(rejected.response.status(), 'API必须拒绝客户端提交的付款门禁快照').toBe(400);
+  const errorCode = stringField(asRecord(rejected.body.error).code, '');
+  expect(errorCode).toBe('invalid_request');
+  expect(rejected.requestId).toMatch(/^[0-9a-f-]{36}$/iu);
+  const persisted = await database.query<{
+    requests: number;
+    audits: number;
+    outbox: number;
+    existing_request_count: number;
+  }>(
     `SELECT
        (SELECT count(*)::int FROM shipment_release_requests WHERE tenant_id=$1 AND request_number=$2) AS requests,
-       (SELECT count(*)::int FROM audit_events WHERE tenant_id=$1 AND correlation_id=$3) AS audits,
-       (SELECT count(*)::int FROM domain_event_outbox WHERE tenant_id=$1 AND correlation_id=$3) AS outbox`,
-    [source.tenantId, requestNumber, correlationId],
+       (SELECT count(*)::int FROM audit_events WHERE organization_id=$1 AND correlation_id=$3) AS audits,
+       (SELECT count(*)::int FROM domain_event_outbox WHERE tenant_id=$1 AND correlation_id=$3) AS outbox,
+       (SELECT count(*)::int FROM shipment_release_requests r
+        WHERE r.tenant_id=$1 AND r.id=$4 AND r.finished_lot_id=$5) AS existing_request_count`,
+    [source.tenantId, requestNumber, rejected.requestId, releaseRequestId, source.lotId],
   );
-  expect(persisted.rows).toEqual([{ requests: 0, audits: 0, outbox: 0 }]);
+  expect(persisted.rows).toEqual([
+    { requests: 0, audits: 0, outbox: 0, existing_request_count: 1 },
+  ]);
   return true;
 }
 
@@ -444,23 +523,139 @@ async function committedCommand(
   command: Command,
   role: string,
   targetId: string,
+  expectedStatus: number,
+  expectedAction = '',
 ): Promise<EvidenceObservation> {
-  expect(command.response.status(), '物流/仓储 UI 命令须成功提交').toBe(201);
+  expect(command.response.status(), '物流/仓储 UI 命令须成功提交').toBe(expectedStatus);
   expect(command.requestId, '每个物流写命令须返回 correlation ID').toMatch(/^[0-9a-f-]{36}$/iu);
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
   if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for logistics receipts');
+  const session = await journey.page.evaluate(async () => {
+    const response = await fetch('/api/v1/auth/session', { credentials: 'include' });
+    const body = (await response.json()) as { employeeId?: unknown; companyId?: unknown };
+    return { status: response.status, employeeId: body.employeeId, companyId: body.companyId };
+  });
+  expect(session.status, '操作岗位会话应仍有效').toBe(200);
+  expect(session.employeeId).toMatch(/^[0-9a-f-]{36}$/iu);
+  expect(session.companyId).toMatch(/^[0-9a-f-]{36}$/iu);
   const database = await openJourneyOracleDatabase(connection, journey);
   try {
-    const receipts = await database.query<{ id: string }>(
-      `SELECT id FROM audit_events WHERE target_id=$1 AND correlation_id=$2 AND outcome='SUCCESS' ORDER BY created_at DESC,id DESC LIMIT 2`,
-      [targetId, command.requestId],
+    const receipts = await database.query<{
+      id: string;
+      organization_id: string;
+      actor_id: string;
+      action: string;
+    }>(
+      `SELECT id,organization_id,actor_id,action FROM audit_events
+        WHERE organization_id=$1 AND target_id=$2 AND correlation_id=$3
+          AND outcome='SUCCESS' AND ($4='' OR action=$4)
+        ORDER BY occurred_at DESC,id DESC LIMIT 2`,
+      [session.companyId, targetId, command.requestId, expectedAction],
     );
-    expect(receipts.rows, '物流命令须有匹配对象和请求的不可变审计回执').toHaveLength(1);
+    expect(
+      receipts.rows,
+      '命令须有匹配组织、员工、动作、对象与 correlation 的审计回执',
+    ).toHaveLength(1);
+    expect(receipts.rows[0]).toMatchObject({
+      organization_id: session.companyId,
+      actor_id: session.employeeId,
+      action: expectedAction,
+    });
     return {
       outcome: 'committed',
       actorRole: role,
       objectId: targetId,
       receiptId: required(receipts.rows[0], 'logistics audit receipt').id,
+      requestId: command.requestId,
+      statusCode: command.response.status(),
+    };
+  } finally {
+    await database.close();
+  }
+}
+
+async function committedShipmentReleaseCommand(
+  journey: JourneyRunContext,
+  command: Command,
+  role: string,
+  releaseRequestId: string,
+  expectedTenantId: string,
+): Promise<EvidenceObservation> {
+  expect(command.response.status(), '发运放行 UI 命令须成功提交').toBe(201);
+  expect(command.requestId, '发运放行命令须返回 correlation ID').toMatch(/^[0-9a-f-]{36}$/iu);
+  const connection = process.env.E2E_LOCAL_DATABASE_URL;
+  if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for logistics receipts');
+  const session = await journey.page.evaluate(async () => {
+    const response = await fetch('/api/v1/auth/session', { credentials: 'include' });
+    const body = (await response.json()) as { employeeId?: unknown };
+    return { status: response.status, employeeId: body.employeeId };
+  });
+  expect(session.status, '发运放行岗位会话应仍有效').toBe(200);
+  expect(session.employeeId).toMatch(/^[0-9a-f-]{36}$/iu);
+  const database = await openJourneyOracleDatabase(connection, journey);
+  try {
+    const receipts = await database.query<{ id: string; tenant_id: string; actor_id: string }>(
+      `SELECT e.id,e.tenant_id,e.actor_id FROM shipment_release_events e
+        JOIN shipment_release_requests r ON r.tenant_id=e.tenant_id AND r.id=e.release_request_id
+        WHERE e.tenant_id=$3 AND e.release_request_id=$1 AND e.correlation_id=$2 AND e.state='RELEASED'`,
+      [releaseRequestId, command.requestId, expectedTenantId],
+    );
+    expect(receipts.rows, '发运放行命令须有匹配请求与 correlation 的 RELEASED 事件').toHaveLength(
+      1,
+    );
+    expect(receipts.rows[0]).toMatchObject({
+      tenant_id: expectedTenantId,
+      actor_id: session.employeeId,
+    });
+    return {
+      outcome: 'committed',
+      actorRole: role,
+      objectId: releaseRequestId,
+      receiptId: required(receipts.rows[0], 'shipment release event').id,
+      requestId: command.requestId,
+      statusCode: command.response.status(),
+    };
+  } finally {
+    await database.close();
+  }
+}
+
+async function committedShipmentEventCommand(
+  journey: JourneyRunContext,
+  command: Command,
+  role: string,
+  shipmentId: string,
+  tenantId: string,
+  state: 'DELIVERED',
+): Promise<EvidenceObservation> {
+  expect(command.response.status(), 'POD UI 命令须成功提交').toBe(201);
+  expect(command.requestId, 'POD 命令须返回 correlation ID').toMatch(/^[0-9a-f-]{36}$/iu);
+  const session = await journey.page.evaluate(async () => {
+    const response = await fetch('/api/v1/auth/session', { credentials: 'include' });
+    const body = (await response.json()) as { employeeId?: unknown; companyId?: unknown };
+    return { status: response.status, employeeId: body.employeeId, companyId: body.companyId };
+  });
+  expect(session.status).toBe(200);
+  expect(session.employeeId).toMatch(/^[0-9a-f-]{36}$/iu);
+  expect(session.companyId).toBe(tenantId);
+  const connection = process.env.E2E_LOCAL_DATABASE_URL;
+  if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for logistics receipts');
+  const database = await openJourneyOracleDatabase(connection, journey);
+  try {
+    const receipts = await database.query<{ id: string; tenant_id: string; actor_id: string }>(
+      `SELECT id,tenant_id,actor_id FROM shipment_events
+        WHERE tenant_id=$1 AND shipment_id=$2 AND correlation_id=$3 AND state=$4`,
+      [tenantId, shipmentId, command.requestId, state],
+    );
+    expect(receipts.rows, 'POD 写命令须有同租户、同运单、同员工与 correlation 事件').toHaveLength(
+      1,
+    );
+    expect(receipts.rows[0]).toMatchObject({ tenant_id: tenantId, actor_id: session.employeeId });
+    return {
+      outcome: 'committed',
+      actorRole: role,
+      objectId: shipmentId,
+      receiptId: required(receipts.rows[0], 'shipment event').id,
       requestId: command.requestId,
       statusCode: command.response.status(),
     };
@@ -476,7 +671,7 @@ async function executeCommand(
   payload: Json,
   key: string,
 ): Promise<Command> {
-  const proof = await signInAsRole(journey.page, role);
+  const proof = await signInFresh(journey.page, role);
   return postCommand(journey, path, payload, key, proof);
 }
 
@@ -489,11 +684,33 @@ async function submitShipmentFormViaUi(
   endpoint: string,
   fields: Readonly<Record<string, string>>,
   selects: Readonly<Record<string, string>> = {},
+  confirmation = false,
 ): Promise<Command> {
   const { page } = journey;
-  await signInAsRole(page, role);
-  await page.goto('/#/shipments');
-  await expect(page.getByTestId('kt-shipment-console')).toBeVisible();
+  await signInAsRoleIfNeeded(page, role);
+  await closeOpenDrawer(page);
+  const responses: string[] = [];
+  const captureResponse = (response: import('@playwright/test').Response) => {
+    const url = new URL(response.url());
+    if (url.origin === new URL(page.url()).origin && url.pathname.startsWith('/api/')) {
+      const retryAfter = response.headers()['retry-after'];
+      responses.push(
+        `${response.request().method()} ${url.pathname} ${String(response.status())}${retryAfter ? ` retry-after=${retryAfter}` : ''}`,
+      );
+    }
+  };
+  page.on('response', captureResponse);
+  try {
+    await page.goto('/#/shipments');
+    await expect(page.getByTestId('kt-shipment-console')).toBeVisible();
+  } catch (error: unknown) {
+    throw new Error(
+      `shipment console unavailable for ${role}; API responses: ${responses.join(' | ')}`,
+      { cause: error },
+    );
+  } finally {
+    page.off('response', captureResponse);
+  }
   const row = page.getByRole('row').filter({ hasText: requestNumber });
   await expect(row).toHaveCount(1);
   await row.getByTestId('kt-shipment-open').click();
@@ -506,10 +723,10 @@ async function submitShipmentFormViaUi(
   const form = page.locator('form.form-section');
   await expect(form).toBeVisible();
   for (const [label, value] of Object.entries(fields)) {
-    await form.getByLabel(label, { exact: false }).fill(value);
+    await fillFormField(form, label, value);
   }
   for (const [label, value] of Object.entries(selects)) {
-    await form.getByLabel(label, { exact: false }).selectOption(value);
+    await chooseFormField(form, label, value);
   }
   const expectedUrl = new URL(endpoint, page.url());
   const responsePromise = page.waitForResponse((response) => {
@@ -517,6 +734,11 @@ async function submitShipmentFormViaUi(
     return response.request().method() === 'POST' && url.pathname === expectedUrl.pathname;
   });
   await form.getByRole('button', { name: submitLabel, exact: true }).click();
+  if (confirmation) {
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog, `${submitLabel}必须有显式确认步骤`).toBeVisible();
+    await dialog.getByRole('button', { name: submitLabel, exact: true }).click();
+  }
   const response = await responsePromise;
   const body = asRecord(await response.json().catch(() => ({})));
   const requestId = response.headers()['x-correlation-id'] ?? '';
@@ -537,18 +759,50 @@ async function createShipmentRequestViaUi(
   requestNumber: string,
 ): Promise<Command> {
   const { page } = journey;
-  await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
+  // verifyT3IsolationHandoff has already authenticated this page as the requester.
+  await closeOpenDrawer(page);
   await page.goto('/#/shipments');
+  const sourceResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === 'GET' && url.pathname === '/api/v1/shipment-request-sources'
+    );
+  });
   await page.getByTestId('kt-shipment-create').click();
-  const sourceSelect = page.getByLabel('可履约来源', { exact: true });
-  const sourceOption = sourceSelect.locator('option').filter({ hasText: source.rollNumber });
-  await expect(sourceOption, 'UI仅应显示与T2实物卷一致的可履约来源').toHaveCount(1);
-  await sourceSelect.selectOption((await sourceOption.getAttribute('value')) ?? '');
+  const sourceResponse = await sourceResponsePromise;
+  expect(sourceResponse.status(), '请求人应能读取可履约来源列表').toBe(200);
+  const sourcePayload = asRecord(await sourceResponse.json());
+  const sourceRows = Array.isArray(sourcePayload.items)
+    ? sourcePayload.items.map((item) => asRecord(item))
+    : [];
+  const matchingRows = sourceRows.filter(
+    (item) =>
+      item.salesOrderLineId === source.salesOrderLineId &&
+      item.productionRollId === source.productionRollId,
+  );
+  expect(matchingRows, '真实来源 GET DTO 应包含指定T2订单行与生产卷').toHaveLength(1);
+  expect(matchingRows[0]).toMatchObject({
+    salesOrderNumber: expect.any(String),
+    salesOrderLineId: source.salesOrderLineId,
+    productionOrderNumber: source.productionOrderNumber,
+    productionRollId: source.productionRollId,
+    rollNumber: source.rollNumber,
+    finishedLotId: source.lotId,
+    lotNumber: source.lotNumber,
+    quantity: Number(source.quantity),
+  });
+  const sourceRegion = page.getByRole('region', { name: '发货履约来源选择' });
+  const sourceSelect = sourceRegion.getByRole('combobox', { name: '可履约来源' });
+  await expect(sourceSelect, '发货来源选择器应在履约来源区域内可见').toBeVisible();
+  const expectedOptionValue = `${source.salesOrderLineId}:${source.productionRollId}`;
+  const sourceOption = sourceSelect.locator(`option[value="${expectedOptionValue}"]`);
+  await expect(sourceOption, 'UI可履约来源应唯一匹配T2实物卷').toHaveCount(1);
+  await sourceSelect.selectOption(expectedOptionValue);
   await page.getByRole('button', { name: '继续填写放行申请', exact: true }).click();
   const form = page.locator('form.form-section');
   await expect(form).toBeVisible();
-  await form.getByLabel('放行申请号', { exact: true }).fill(requestNumber);
-  await form.getByLabel('发货事由', { exact: true }).fill('T5同订单实物卷发运申请');
+  await fillFormField(form, '放行申请号', requestNumber);
+  await fillFormField(form, '发货事由', 'T5同订单实物卷发运申请');
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
@@ -573,7 +827,7 @@ async function createReinspectionPlanViaUi(
   code: string,
 ): Promise<Command> {
   const { page } = journey;
-  await signInAsRole(page, 'KT_QUALITY_PLAN_ENGINEER');
+  await signInFresh(page, 'KT_QUALITY_PLAN_ENGINEER');
   await page.goto('/#/quality-inspection');
   const plansTab = page.getByTestId('kt-qi-tab-plans');
   await expect(plansTab).toBeVisible();
@@ -581,24 +835,27 @@ async function createReinspectionPlanViaUi(
   await page.getByRole('button', { name: '＋ 创建检验计划', exact: true }).click();
   const form = page.locator('form.form-section');
   await expect(form).toBeVisible();
-  await form.getByLabel('计划编码', { exact: true }).fill(code);
-  await form.getByLabel('计划名称', { exact: true }).fill('T5出库待发卷复检标准');
-  await form.getByLabel('物料版本编号', { exact: true }).selectOption(source.itemVersionId);
-  await form.getByLabel('检验阶段', { exact: true }).selectOption('FINAL');
-  await form.getByLabel('抽样方式', { exact: true }).fill('全检');
-  await form.getByLabel('验收规则', { exact: true }).fill('全部必检项通过');
-  const effectiveAt = new Date(Date.now() + 60_000).toISOString().slice(0, 16);
-  await form.getByLabel('生效时间', { exact: true }).fill(effectiveAt);
-  await form.getByLabel('特性编码', { exact: true }).fill('LENGTH');
-  await form.getByLabel('特性名称', { exact: true }).fill('长度');
-  await form.getByLabel('下限（可选）', { exact: true }).fill('0');
-  await form.getByLabel('上限（可选）', { exact: true }).fill('100');
+  await fillFormField(form, '计划编码', code);
+  await fillFormField(form, '计划名称', 'T5出库待发卷复检标准');
+  await chooseFormField(form, '物料版本编号', source.itemVersionId);
+  await chooseFormField(form, '检验阶段', 'FINAL');
+  await fillFormField(form, '抽样方式', '全检');
+  await fillFormField(form, '验收规则', '全部必检项通过');
+  const effectiveAt = new Date(Date.now() - 60_000).toISOString().slice(0, 16);
+  await fillFormField(form, '生效时间', effectiveAt);
+  await fillFormField(form, '特性编码', 'LENGTH');
+  await fillFormField(form, '特性名称', '长度');
+  await fillFormField(form, '下限（可选）', '0');
+  await fillFormField(form, '上限（可选）', '100');
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === '/api/v1/quality-plans',
   );
   await form.getByRole('button', { name: '保存并发布计划', exact: true }).click();
+  const confirmation = page.getByRole('alertdialog');
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole('button', { name: '保存并发布计划', exact: true }).click();
   const response = await responsePromise;
   const body = asRecord(await response.json().catch(() => ({})));
   return {
@@ -622,7 +879,7 @@ async function submitReinspectionCommandViaUi(
   measuredValue?: string,
 ): Promise<Command> {
   const { page } = journey;
-  await signInAsRole(page, action === 'release' ? 'KT_QUALITY_MANAGER' : 'KT_QUALITY_INSPECTOR');
+  await signInFresh(page, action === 'release' ? 'KT_QUALITY_MANAGER' : 'KT_QUALITY_INSPECTOR');
   await page.goto('/#/quality-inspection');
   await page.getByTestId('kt-qi-tab-inspections').click();
   const row = page.getByRole('row').filter({ hasText: inspectionNumber });
@@ -638,17 +895,15 @@ async function submitReinspectionCommandViaUi(
   const form = page.locator('form.form-section');
   await expect(form).toBeVisible();
   if (action === 'results') {
-    await form.getByLabel('特性编号', { exact: true }).selectOption(characteristicId ?? '');
-    await form.getByLabel('实测数值', { exact: true }).fill(measuredValue ?? '');
-    await form.getByLabel('通过（true/false）', { exact: true }).fill('true');
-    await form.getByLabel('备注', { exact: true }).fill('发车复检符合冻结规格');
-    await form.getByLabel('幂等键', { exact: true }).fill(key);
+    await chooseFormField(form, '特性编号', characteristicId ?? '');
+    await fillFormField(form, '实测数值', measuredValue ?? '');
+    await fillFormField(form, '通过（true/false）', 'true');
+    await fillFormField(form, '备注', '发车复检符合冻结规格');
+    await fillFormField(form, '幂等键', key);
   } else {
-    await form
-      .getByLabel(action === 'release' ? '处置理由' : '操作理由', { exact: true })
-      .fill('T5复检流程验证');
-    await form.getByLabel('证据编号', { exact: true }).fill(key);
-    await form.getByLabel('幂等键', { exact: true }).fill(key);
+    await fillFormField(form, action === 'release' ? '处置理由' : '操作理由', 'T5复检流程验证');
+    await fillFormField(form, '证据编号', key);
+    await fillFormField(form, '幂等键', key);
   }
   const endpoint = action === 'results' ? 'results' : action;
   const responsePromise = page.waitForResponse(
@@ -665,7 +920,7 @@ async function submitReinspectionCommandViaUi(
     .click();
   if (action === 'release')
     await page
-      .getByRole('dialog')
+      .getByRole('alertdialog')
       .getByRole('button', { name: `确认${commandLabel}`, exact: true })
       .click();
   const response = await responsePromise;
@@ -688,21 +943,25 @@ async function openT5ReinspectionViaUi(
   inspectionNumber: string,
 ): Promise<Command> {
   const { page } = journey;
-  await signInAsRole(page, 'KT_QUALITY_INSPECTOR');
+  await signInFresh(page, 'KT_QUALITY_INSPECTOR');
   await page.goto('/#/quality-inspection');
   const inspectionsTab = page.getByTestId('kt-qi-tab-inspections');
   await expect(inspectionsTab).toBeVisible();
   await inspectionsTab.click();
   await page.getByRole('button', { name: '＋ 开立发运复检', exact: true }).click();
-  const rollSelect = page.getByLabel('待检成品卷或退货批次', { exact: true });
+  const sourcePicker = page.getByRole('region', { name: '开立检验来源选择' });
+  await expect(sourcePicker).toBeVisible();
+  const rollSelect = selectFormField(sourcePicker, '待检成品卷或退货批次');
   await expect(rollSelect.locator(`option[value="${source.productionRollId}"]`)).toHaveCount(1);
   await rollSelect.selectOption(source.productionRollId);
-  const planSelect = page.getByLabel('检验计划', { exact: true });
+  const planSelect = selectFormField(sourcePicker, '检验计划');
   await expect(planSelect.locator(`option[value="${planVersionId}"]`)).toHaveCount(1);
   await planSelect.selectOption(planVersionId);
   await page.getByRole('button', { name: '继续填写检验单', exact: true }).click();
-  await page.getByLabel('检验单号', { exact: true }).fill(inspectionNumber);
-  await page.getByLabel('抽样数量', { exact: true }).fill('1');
+  const inspectionForm = page.locator('form.form-section');
+  await expect(inspectionForm).toBeVisible();
+  await fillFormField(inspectionForm, '检验单号', inspectionNumber);
+  await fillFormField(inspectionForm, '抽样数量', '1');
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
@@ -753,6 +1012,34 @@ export async function runT5ShipmentSteps(
   try {
     const firstSource = required(sources[0], 'first T5 source');
     const handoff = await verifyT3IsolationHandoff(journey, fixture, firstSource);
+    const creditHandoff = await readT4ShipmentHandoff(journey, 'credit');
+    expect(creditHandoff.tenantId).toBe(firstSource.tenantId);
+    const creditOrder = await database.query<{ order_number: string }>(
+      `SELECT order_number FROM production_orders WHERE tenant_id=$1 AND id=$2`,
+      [creditHandoff.tenantId, creditHandoff.productionOrderId],
+    );
+    expect(creditOrder.rows).toHaveLength(1);
+    const creditSources = await Promise.all(
+      [0, 1].map((index) =>
+        findLogisticsSourceByWorkOrder(
+          journey,
+          required(creditOrder.rows[0], 'T4 credit work order').order_number,
+          index,
+        ),
+      ),
+    );
+    const creditSource = required(
+      creditSources.find((source) => source.productionRollId === creditHandoff.productionRollId),
+      'T4 credit handoff production roll',
+    );
+    expect(creditSource).toMatchObject({
+      tenantId: creditHandoff.tenantId,
+      salesOrderId: creditHandoff.salesOrderId,
+      salesOrderLineId: creditHandoff.salesOrderLineId,
+      productionOrderId: creditHandoff.productionOrderId,
+      productionRollId: creditHandoff.productionRollId,
+      quantity: '7.000000',
+    });
     const requests: {
       id: string;
       source: LogisticsSource;
@@ -766,12 +1053,20 @@ export async function runT5ShipmentSteps(
       const command = await createShipmentRequestViaUi(journey, source, key);
       const requestId = asUuid(bodyData(command.body).id, 'shipment release request');
       requestObservations.push(
-        await committedCommand(journey, command, 'KT_SHIPMENT_REQUESTER', requestId),
+        await committedCommand(
+          journey,
+          command,
+          'KT_SHIPMENT_REQUESTER',
+          requestId,
+          201,
+          'shipment.release-requested',
+        ),
       );
       requests.push({ id: requestId, source, issueId: '', requestNumber: key });
     }
     const forgedGateSource = required(sources[1], 'second roll for forged gate assertion');
     const forgedGateRejected = await verifyForgedGateRejected(
+      journey,
       database,
       forgedGateSource,
       required(requests[1], 'first new T5 request for forged gate assertion').id,
@@ -794,7 +1089,7 @@ export async function runT5ShipmentSteps(
       assertion('forged_payment_gate_rejected_without_writes', true, forgedGateRejected),
     ]);
 
-    await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
+    await signInFresh(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
     const listOne = await readCommand(journey, '/api/v1/shipment-releases?limit=1&summary=true');
     expect(listOne.status, '物流列表第一页必须由授权岗位读取').toBe(200);
     const listOneData = bodyData(listOne.body);
@@ -867,9 +1162,17 @@ export async function runT5ShipmentSteps(
         '确认仓库放行',
         `/api/v1/shipment-releases/${item.id}/release`,
         { 决定理由: '订单合同、付款、卷质量及库存门禁已核验', 审批凭证编号: key },
+        {},
+        true,
       );
       releaseObservations.push(
-        await committedCommand(journey, command, 'KT_WAREHOUSE_SHIPMENT_RELEASER', item.id),
+        await committedShipmentReleaseCommand(
+          journey,
+          command,
+          'KT_WAREHOUSE_SHIPMENT_RELEASER',
+          item.id,
+          item.source.tenantId,
+        ),
       );
     }
     const allRequestsReleased = await database.query<{ count: number }>(
@@ -891,7 +1194,7 @@ export async function runT5ShipmentSteps(
            (SELECT count(*)::int FROM shipment_release_events
              WHERE tenant_id=$1 AND release_request_id=$2) AS events,
            (SELECT count(*)::int FROM audit_events
-             WHERE tenant_id=$1 AND target_id=$2 AND outcome='SUCCESS') AS "successfulAudits"`,
+             WHERE organization_id=$1 AND target_id=$2 AND outcome='SUCCESS') AS "successfulAudits"`,
         [item.source.tenantId, item.id],
       );
       expect(before.rows[0]?.events).toBe(2);
@@ -922,7 +1225,7 @@ export async function runT5ShipmentSteps(
            (SELECT count(*)::int FROM shipment_release_events
              WHERE tenant_id=$1 AND release_request_id=$2 AND state='RELEASED') AS "releasedEvents",
            (SELECT count(*)::int FROM audit_events
-             WHERE tenant_id=$1 AND target_id=$2 AND outcome='SUCCESS') AS "successfulAudits"`,
+             WHERE organization_id=$1 AND target_id=$2 AND outcome='SUCCESS') AS "successfulAudits"`,
         [item.source.tenantId, item.id],
       );
       expect(after.rows).toEqual([
@@ -959,7 +1262,22 @@ export async function runT5ShipmentSteps(
     for (let index = 0; index < requests.length; index++) {
       const item = required(requests[index], `shipment request ${String(index)}`);
       const locationId = item.source.shippingLocationId;
-      expect(locationId, '真实成品卷须有正库存储位').toMatch(/^[0-9a-f-]{36}$/iu);
+      const balances = await database.query<{
+        location_id: string;
+        location_code: string;
+        location_type: string;
+        quantity: string;
+      }>(
+        `SELECT b.location_id,l.code AS location_code,l.location_type,b.quantity::text AS quantity
+           FROM inventory_balances b JOIN inventory_locations l
+             ON l.tenant_id=b.tenant_id AND l.id=b.location_id
+          WHERE b.tenant_id=$1 AND b.lot_id=$2 ORDER BY l.location_type,l.code`,
+        [item.source.tenantId, item.source.lotId],
+      );
+      expect(
+        typeof locationId === 'string' && /^[0-9a-f-]{36}$/iu.test(locationId),
+        `真实成品卷 ${item.source.rollNumber} 须有正数 STORAGE 库存；真实余额=${JSON.stringify(balances.rows)}`,
+      ).toBe(true);
       const key = safeKey(`T5-ISSUE-${String(index + 1)}`);
       const command = await submitShipmentFormViaUi(
         journey,
@@ -973,7 +1291,14 @@ export async function runT5ShipmentSteps(
       );
       item.issueId = asUuid(bodyData(command.body).id, 'warehouse issue');
       createIssueObservations.push(
-        await committedCommand(journey, command, 'KT_WAREHOUSE_SHIPMENT_RELEASER', item.issueId),
+        await committedCommand(
+          journey,
+          command,
+          'KT_WAREHOUSE_SHIPMENT_RELEASER',
+          item.issueId,
+          200,
+          'warehouse.issue-created',
+        ),
       );
     }
     const firstRequest = required(requests[0], 'first concurrent shipment request');
@@ -1008,6 +1333,8 @@ export async function runT5ShipmentSteps(
       competitorIssueCommand,
       'KT_WAREHOUSE_SHIPMENT_RELEASER',
       competitorIssueId,
+      200,
+      'warehouse.issue-created',
     );
     recordStep('warehouse.create-issue', createIssueObservations, [
       assertion(
@@ -1036,7 +1363,7 @@ export async function runT5ShipmentSteps(
     const issueObservations: EvidenceObservation[] = [];
     const firstIssueKey = safeKey('T5-POST-COMPETING-A');
     const secondIssueKey = safeKey('T5-POST-COMPETING-B');
-    const issueProof = await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
+    const issueProof = await signInFresh(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
     const concurrentPosts = await Promise.all([
       postCommand(
         journey,
@@ -1053,7 +1380,7 @@ export async function runT5ShipmentSteps(
         issueProof,
       ),
     ]);
-    const winnerIndex = concurrentPosts.findIndex((command) => command.response.status() === 201);
+    const winnerIndex = concurrentPosts.findIndex((command) => command.response.status() === 200);
     const loserIndex = concurrentPosts.findIndex((command) => command.response.status() === 409);
     expect(winnerIndex, '同一放行配额必须恰好一个并发过账成功').toBeGreaterThanOrEqual(0);
     expect(loserIndex, '另一并发过账必须收到业务冲突').toBeGreaterThanOrEqual(0);
@@ -1066,6 +1393,8 @@ export async function runT5ShipmentSteps(
       required(concurrentPosts[winnerIndex], 'concurrent success response'),
       'KT_WAREHOUSE_SHIPMENT_RELEASER',
       winnerIssueId,
+      200,
+      'warehouse.issue-posted',
     );
     const loserCommand = required(concurrentPosts[loserIndex], 'concurrent conflict response');
     const loserBody = bodyData(loserCommand.body);
@@ -1109,7 +1438,7 @@ export async function runT5ShipmentSteps(
                 AND e.warehouse_issue_id=wi.id AND e.state='POSTED') AS post_events,
               (SELECT count(*)::int FROM inventory_movements m WHERE m.tenant_id=wi.tenant_id
                 AND m.source_type='WAREHOUSE_ISSUE' AND m.source_id=wi.id) AS movements,
-              (SELECT count(*)::int FROM audit_events a WHERE a.tenant_id=wi.tenant_id
+              (SELECT count(*)::int FROM audit_events a WHERE a.organization_id=wi.tenant_id
                 AND a.correlation_id=$3) AS audits
          FROM warehouse_issues wi JOIN warehouse_issue_effective_states s
            ON s.tenant_id=wi.tenant_id AND s.warehouse_issue_id=wi.id
@@ -1148,6 +1477,8 @@ export async function runT5ShipmentSteps(
       cancelLoserCommand,
       'KT_WAREHOUSE_SHIPMENT_RELEASER',
       loserIssueId,
+      200,
+      'warehouse.issue-cancelled',
     );
     const cancelledIssue = await database.query<{ state: string }>(
       `SELECT state FROM warehouse_issue_effective_states
@@ -1180,7 +1511,14 @@ export async function runT5ShipmentSteps(
         { 过账说明: '实物已出库', '拣货/装车凭证': key },
       );
       issueObservations.push(
-        await committedCommand(journey, command, 'KT_WAREHOUSE_SHIPMENT_RELEASER', item.issueId),
+        await committedCommand(
+          journey,
+          command,
+          'KT_WAREHOUSE_SHIPMENT_RELEASER',
+          item.issueId,
+          200,
+          'warehouse.issue-posted',
+        ),
       );
     }
     const posted = await database.query<{
@@ -1206,6 +1544,137 @@ export async function runT5ShipmentSteps(
       ),
     ]);
 
+    const creditReleaseRead = await readCommand(
+      journey,
+      `/api/v1/shipment-releases/${encodeURIComponent(creditHandoff.releaseRequestId)}`,
+    );
+    expect(creditReleaseRead.status, '仓储岗位应读取T4真实7单位赊销放行申请').toBe(200);
+    const creditReleaseDto = bodyData(creditReleaseRead.body);
+    expect(creditReleaseDto).toMatchObject({
+      id: creditHandoff.releaseRequestId,
+      state: 'RELEASED',
+    });
+    const creditReleaseOracle = await database.query<{
+      request_number: string;
+      sales_order_id: string;
+      sales_order_line_id: string;
+      production_order_id: string;
+      production_roll_id: string;
+      state: string;
+      requested_quantity: string;
+    }>(
+      `SELECT r.request_number,r.sales_order_id,r.sales_order_line_id,r.production_order_id,
+              r.production_roll_id,s.state,r.requested_quantity::text
+         FROM shipment_release_requests r
+         JOIN shipment_release_effective_states s ON s.tenant_id=r.tenant_id AND s.release_request_id=r.id
+        WHERE r.tenant_id=$1 AND r.id=$2`,
+      [creditHandoff.tenantId, creditHandoff.releaseRequestId],
+    );
+    expect(creditReleaseOracle.rows).toHaveLength(1);
+    expect(creditReleaseOracle.rows[0]).toMatchObject({
+      request_number: creditHandoff.requestNumber,
+      sales_order_id: creditHandoff.salesOrderId,
+      sales_order_line_id: creditHandoff.salesOrderLineId,
+      production_order_id: creditHandoff.productionOrderId,
+      production_roll_id: creditHandoff.productionRollId,
+      state: 'RELEASED',
+      requested_quantity: '7.000000',
+    });
+    const creditReleaseObservation: EvidenceObservation = {
+      outcome: 'observed',
+      actorRole: 'KT_WAREHOUSE_SHIPMENT_RELEASER',
+      objectId: creditHandoff.releaseRequestId,
+      requestId: creditReleaseRead.requestId,
+      statusCode: creditReleaseRead.status,
+    };
+    const creditIssueKey = safeKey('T5-CREDIT-7-ISSUE');
+    const creditIssueCreate = await submitShipmentFormViaUi(
+      journey,
+      'KT_WAREHOUSE_SHIPMENT_RELEASER',
+      creditHandoff.requestNumber,
+      '创建仓库出库草稿',
+      '创建出库草稿',
+      '/api/v1/warehouse-issues',
+      { 出库单号: creditIssueKey, 出库事由: 'T4赊销7单位实卷并发确认样本' },
+      { 库位: required(creditSource.shippingLocationId, '7-unit source storage location') },
+    );
+    const creditIssueId = asUuid(bodyData(creditIssueCreate.body).id, 'T4 credit warehouse issue');
+    const creditIssueCreateObservation = await committedCommand(
+      journey,
+      creditIssueCreate,
+      'KT_WAREHOUSE_SHIPMENT_RELEASER',
+      creditIssueId,
+      200,
+      'warehouse.issue-created',
+    );
+    const creditIssuePostKey = safeKey('T5-CREDIT-7-POST');
+    const creditIssuePost = await submitShipmentFormViaUi(
+      journey,
+      'KT_WAREHOUSE_SHIPMENT_RELEASER',
+      creditHandoff.requestNumber,
+      '确认仓库出库',
+      '确认过账',
+      `/api/v1/warehouse-issues/${creditIssueId}/post`,
+      { 过账说明: 'T4赊销7单位实卷过账', '拣货/装车凭证': creditIssuePostKey },
+    );
+    const creditIssuePostObservation = await committedCommand(
+      journey,
+      creditIssuePost,
+      'KT_WAREHOUSE_SHIPMENT_RELEASER',
+      creditIssueId,
+      200,
+      'warehouse.issue-posted',
+    );
+    const creditIssueOracle = await database.query<{
+      state: string;
+      issue_quantity: string;
+      movement_count: number;
+      movement_quantity: string;
+      release_request_id: string;
+    }>(
+      `SELECT s.state,i.quantity::text AS issue_quantity,
+              count(m.id)::int AS movement_count,coalesce(sum(-m.quantity_delta),0)::text AS movement_quantity,
+              i.release_request_id
+         FROM warehouse_issues i
+         JOIN warehouse_issue_effective_states s ON s.tenant_id=i.tenant_id AND s.warehouse_issue_id=i.id
+         LEFT JOIN inventory_movements m ON m.tenant_id=i.tenant_id AND m.source_type='WAREHOUSE_ISSUE' AND m.source_id=i.id
+        WHERE i.tenant_id=$1 AND i.id=$2 GROUP BY s.state,i.quantity,i.release_request_id`,
+      [creditSource.tenantId, creditIssueId],
+    );
+    expect(creditIssueOracle.rows).toEqual([
+      {
+        state: 'POSTED',
+        issue_quantity: '7.000000',
+        movement_count: 1,
+        movement_quantity: '7.000000',
+        release_request_id: creditHandoff.releaseRequestId,
+      },
+    ]);
+    recordStep(
+      'warehouse.post-credit-7-issue',
+      [creditReleaseObservation, creditIssueCreateObservation, creditIssuePostObservation],
+      [
+        assertion(
+          't4_credit_release_binds_exact_seven_unit_roll',
+          creditHandoff.productionRollId,
+          creditSource.productionRollId,
+        ),
+        assertion(
+          'credit_issue_posts_exact_seven_units',
+          '7',
+          String(Number(creditIssueOracle.rows[0]?.movement_quantity)),
+        ),
+      ],
+    );
+    await logoutCurrentUser(journey.page);
+    await fundT5ShipmentRace(journey, creditSource.tenantId, creditSource.salesOrderId);
+    await probeT5SevenUnitConfirmationRace(
+      journey,
+      creditSource,
+      creditHandoff.releaseRequestId,
+      creditIssueId,
+    );
+
     const allocatedByIndex = new Map<
       number,
       {
@@ -1222,6 +1691,7 @@ export async function runT5ShipmentSteps(
     for (const index of [1, 0, 2]) {
       const item = required(requests[index], `shipment request ${String(index)}`);
       if (index === 1) {
+        await logoutCurrentUser(journey.page);
         const rollback = await probeT5LateEventRollback(
           journey,
           fixture,
@@ -1247,6 +1717,8 @@ export async function runT5ShipmentSteps(
           承运商: 'Synthetic carrier',
           物流单号: trackingNumber,
         },
+        {},
+        true,
       );
       const shipmentId = asUuid(bodyData(command.body).id, 'shipment');
       const allocationObservation = await committedCommand(
@@ -1254,6 +1726,8 @@ export async function runT5ShipmentSteps(
         command,
         'KT_WAREHOUSE_SHIPMENT_RELEASER',
         shipmentId,
+        200,
+        'shipment.confirmed',
       );
       allocationObservations.push(allocationObservation);
       allocatedByIndex.set(index, {
@@ -1304,6 +1778,8 @@ export async function runT5ShipmentSteps(
       planCommand,
       'KT_QUALITY_PLAN_ENGINEER',
       shipmentReinspectionPlanId,
+      201,
+      'quality-plan.created',
     );
     const planCharacteristic = await database.query<{ id: string }>(
       `SELECT id FROM quality_plan_characteristics WHERE tenant_id=$1 AND inspection_plan_version_id=$2 AND code='LENGTH' AND required=true`,
@@ -1335,6 +1811,8 @@ export async function runT5ShipmentSteps(
       openInspectionCommand,
       'KT_QUALITY_INSPECTOR',
       inspectionId,
+      201,
+      'quality-inspection.opened',
     );
     const reinspectionState = await database.query<{
       state: string;
@@ -1379,6 +1857,8 @@ export async function runT5ShipmentSteps(
       sampleCommand,
       'KT_QUALITY_INSPECTOR',
       inspectionId,
+      201,
+      'quality-inspection.sampled',
     );
     recordStep(
       'quality.reinspection.sample',
@@ -1451,6 +1931,8 @@ export async function runT5ShipmentSteps(
       resultCommand,
       'KT_QUALITY_INSPECTOR',
       inspectionId,
+      201,
+      'quality-inspection.result-recorded',
     );
     const observedResult = await database.query<{ passed: boolean; measured_numeric: string }>(
       'SELECT passed,measured_numeric::text FROM quality_inspection_results WHERE tenant_id=$1 AND inspection_id=$2',
@@ -1486,6 +1968,8 @@ export async function runT5ShipmentSteps(
       completeCommand,
       'KT_QUALITY_INSPECTOR',
       inspectionId,
+      201,
+      'quality-inspection.completed',
     );
     recordStep(
       'quality.reinspection.complete',
@@ -1512,6 +1996,8 @@ export async function runT5ShipmentSteps(
       releaseCommand,
       'KT_QUALITY_MANAGER',
       inspectionId,
+      201,
+      'quality-inspection.released',
     );
     const releasedQuality = await database.query<{ state: string }>(
       'SELECT quality_status AS state FROM inventory_lot_effective_quality WHERE tenant_id=$1 AND lot_id=$2',
@@ -1548,18 +2034,68 @@ export async function runT5ShipmentSteps(
           发车地点: '发运装车区',
           '封车/装车凭证编号': safeKey('T5-DISPATCH'),
         },
+        {},
+        true,
       );
       const observation = await committedCommand(
         journey,
         command,
         'KT_WAREHOUSE_SHIPMENT_RELEASER',
         item.shipmentId,
+        200,
+        'shipment.dispatched',
       );
       dispatchObservations.push(observation);
       dispatchedReceipts.push(observation.receiptId ?? '');
     }
+    const dispatchOracle = await database.query<{
+      shipment_id: string;
+      state: string;
+      matching_events: number;
+      matching_audits: number;
+    }>(
+      `WITH expected AS (
+         SELECT * FROM unnest($2::uuid[],$3::uuid[]) AS e(shipment_id,correlation_id)
+       )
+       SELECT expected.shipment_id,s.state,
+         count(DISTINCT se.id) FILTER (
+           WHERE se.state='DISPATCHED' AND se.correlation_id=expected.correlation_id
+         )::int AS matching_events,
+         count(DISTINCT a.id) FILTER (
+           WHERE a.action='shipment.dispatched' AND a.outcome='SUCCESS'
+             AND a.correlation_id=expected.correlation_id
+         )::int AS matching_audits
+        FROM expected
+        JOIN shipments sh ON sh.tenant_id=$1 AND sh.id=expected.shipment_id
+        JOIN shipment_effective_states s ON s.tenant_id=sh.tenant_id AND s.shipment_id=sh.id
+        LEFT JOIN shipment_events se ON se.tenant_id=sh.tenant_id AND se.shipment_id=sh.id
+        LEFT JOIN audit_events a ON a.organization_id=sh.tenant_id AND a.target_id=sh.id
+       GROUP BY expected.shipment_id,s.state ORDER BY expected.shipment_id`,
+      [
+        firstSource.tenantId,
+        allocated.map((item) => item.shipmentId),
+        dispatchObservations.map((item) => required(item.requestId, 'dispatch correlation')),
+      ],
+    );
+    expect(dispatchOracle.rows).toHaveLength(3);
+    expect(
+      dispatchOracle.rows.every(
+        (row) =>
+          row.state === 'DISPATCHED' && row.matching_events === 1 && row.matching_audits === 1,
+      ),
+      '三张实际运单都应有同租户、同运单、同 correlation 的 DISPATCHED 事件与审计回执',
+    ).toBe(true);
     recordStep('shipment.dispatch', dispatchObservations, [
-      assertion('all_three_shipments_dispatched', 3, dispatchObservations.length),
+      assertion(
+        'all_three_shipments_dispatched',
+        3,
+        dispatchOracle.rows.filter((row) => row.state === 'DISPATCHED').length,
+      ),
+      assertion(
+        'dispatch_events_and_audits_match_each_correlation',
+        '3/3',
+        `${String(dispatchOracle.rows.filter((row) => row.matching_events === 1).length)}/${String(dispatchOracle.rows.filter((row) => row.matching_audits === 1).length)}`,
+      ),
     ]);
 
     const firstDeliveredCandidate = required(allocated[0], 'shipment source for invalid POD test');
@@ -1631,12 +2167,16 @@ export async function runT5ShipmentSteps(
           '回单/附件编号': key,
           签收地点: '客户收货点',
         },
+        {},
+        true,
       );
-      const observation = await committedCommand(
+      const observation = await committedShipmentEventCommand(
         journey,
         command,
         'KT_LOGISTICS_COORDINATOR',
         item.shipmentId,
+        item.source.tenantId,
+        'DELIVERED',
       );
       podObservations.push(observation);
       podReceipts.push(observation.receiptId ?? '');
@@ -1676,6 +2216,8 @@ export async function runT5ShipmentSteps(
       returnCommand,
       'KT_WAREHOUSE_SHIPMENT_RELEASER',
       returnReceiptId,
+      200,
+      'shipment.return-received',
     );
     const returnFacts = await database.query<{ lot_id: string; state: string; movement: string }>(
       `SELECT r.return_lot_id AS lot_id,s.state,coalesce(sum(m.quantity_delta),0)::text AS movement

@@ -349,6 +349,141 @@ async function logout(page: JourneyRunContext['page']) {
   }
 }
 
+export async function waitForReconciliationQuota(
+  db: QueryDatabase,
+  tenantId: string,
+  employeeId: string,
+): Promise<void> {
+  // Preview and execution share a 60-second quota across dependent journeys.
+  const quota = await db.query<{ wait_ms: number }>(
+    `SELECT greatest(0,coalesce(ceil(extract(epoch FROM
+       (max(created_at)+interval '60 seconds'-clock_timestamp()))*1000),0))::int AS wait_ms
+       FROM reconciliation_runs WHERE tenant_id=$1 AND actor_id=$2`,
+    [tenantId, employeeId],
+  );
+  const waitMs = quota.rows[0]?.wait_ms ?? 0;
+  if (waitMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, waitMs + 100));
+}
+
+export async function fundT5ShipmentRace(
+  journey: JourneyRunContext,
+  tenantId: string,
+  orderId: string,
+): Promise<void> {
+  const { page, recordStep } = journey;
+  const connection = process.env.E2E_LOCAL_DATABASE_URL;
+  if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for shipment funding');
+  const db = await openJourneyOracleDatabase(connection, journey);
+  try {
+    type Gate = { eligible: boolean; requiredAmount: string; paidAmount: string };
+    const before = (
+      await db.query<{ customer_id: string; currency: string; total: string; gate: Gate }>(
+        `SELECT o.customer_id,o.currency,o.total::text,
+                shipment_payment_gate(o.tenant_id,o.id,'SHIPMENT') gate
+           FROM sales_orders o WHERE o.tenant_id=$1 AND o.id=$2`,
+        [tenantId, orderId],
+      )
+    ).rows[0];
+    if (!before) throw new Error('T5 race credit order is missing in its tenant');
+    expect(before.gate.eligible).toBe(false);
+    expect(before.gate.paidAmount).toBe('0.000000');
+    expect(before.gate.requiredAmount).toBe(before.total);
+    const reference = `T5-RACE-${orderId}`.toUpperCase();
+    await signInAsRole(page, 'KT_AR_ACCOUNTANT');
+    const invoice = await uiPostAr(
+      page,
+      orderId,
+      reference,
+      'INVOICE',
+      before.total,
+      new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    );
+    expect(invoice.response.status()).toBe(201);
+    const itemId = uuid(data(invoice.body).id, 'race invoice open item');
+    const invoiceId = uuid(data(invoice.body).arDocumentId, 'race invoice document');
+    await logout(page);
+    await signInAsRole(page, 'KT_CASHIER');
+    const payment = await uiReceivePayment(
+      page,
+      before.customer_id,
+      before.currency,
+      before.total,
+      new Date().toISOString(),
+      reference,
+    );
+    expect(payment.response.status()).toBe(201);
+    const paymentId = uuid(data(payment.body).id, 'race bank payment');
+    await logout(page);
+    const reconciler = await signInAsRole(page, 'KT_RECONCILIATION_ACCOUNTANT');
+    await waitForReconciliationQuota(db, tenantId, reconciler.employeeId);
+    const reconciliation = await uiReconcilePayment(page, reference);
+    expect(reconciliation.response.status()).toBe(201);
+    const run = uuid(data(reconciliation.body).id, 'race reconciliation');
+    const actual = (
+      await db.query<{ gate: Gate; allocated: string }>(
+        `SELECT shipment_payment_gate($1::uuid,$2::uuid,'SHIPMENT') gate,
+                coalesce(sum(a.amount),0)::text allocated
+           FROM allocation_entries a
+           JOIN ar_open_items i ON i.tenant_id=a.tenant_id AND i.id=a.ar_open_item_id
+           JOIN ar_documents d ON d.tenant_id=i.tenant_id AND d.id=i.ar_document_id
+           JOIN bank_payments p ON p.tenant_id=a.tenant_id AND p.id=a.bank_payment_id
+          WHERE a.tenant_id=$1 AND a.reconciliation_run_id=$3 AND a.bank_payment_id=$4
+            AND i.id=$5 AND d.id=$6 AND d.sales_order_id=$2 AND d.document_type='INVOICE'
+            AND d.currency=$7 AND p.currency=$7 AND d.amount=$8 AND p.amount=$8
+            AND d.customer_id=$9 AND p.customer_id=$9`,
+        [
+          tenantId,
+          orderId,
+          run,
+          paymentId,
+          itemId,
+          invoiceId,
+          before.currency,
+          before.total,
+          before.customer_id,
+        ],
+      )
+    ).rows[0]!;
+    recordStep(
+      'shipment.fund-seven-unit-race',
+      [
+        await committed(
+          db,
+          'ar.posted',
+          invoiceId,
+          invoice.requestId,
+          'KT_AR_ACCOUNTANT',
+          invoice.response.status(),
+        ),
+        await committed(
+          db,
+          'bank-payment.received',
+          paymentId,
+          payment.requestId,
+          'KT_CASHIER',
+          payment.response.status(),
+        ),
+        await committed(
+          db,
+          'reconciliation.completed',
+          run,
+          reconciliation.requestId,
+          'KT_RECONCILIATION_ACCOUNTANT',
+          reconciliation.response.status(),
+        ),
+      ],
+      [
+        assertion('race_source_invoice_paid_in_full', before.total, actual.allocated),
+        assertion('race_source_signed_shipment_gate_satisfied', true, actual.gate.eligible),
+        assertion('race_source_signed_shipment_paid_amount', before.total, actual.gate.paidAmount),
+      ],
+    );
+    await logout(page);
+  } finally {
+    await db.close();
+  }
+}
+
 export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> {
   const { page, viewport, recordStep } = journey;
   const fixture = fixtureFor(viewport.id);

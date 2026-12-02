@@ -35,6 +35,7 @@ type ShopfloorInput = Readonly<{
   materialItemVersionId: string;
   materialLotId: string;
   materialLocationId: string;
+  finishedRollLocationId: string;
   materialIssueQuantity: string;
   orderLines: readonly OrderLine[];
 }>;
@@ -688,7 +689,7 @@ export async function runT2ShopfloorUiSteps(
         .selectOption(required(lineIds[index], 'roll sales order line'));
       await form.locator('input[name="rollNumber"]').fill(rollNumber);
       await form.locator('input[name="lotNumber"]').fill(lotNumber);
-      await form.locator('select[name="locationId"]').selectOption(input.materialLocationId);
+      await form.locator('select[name="locationId"]').selectOption(input.finishedRollLocationId);
       await form
         .locator('input[name="quantity"]')
         .fill(required(rollQuantities[index], 'roll quantity'));
@@ -711,11 +712,16 @@ export async function runT2ShopfloorUiSteps(
   const rollRows = await database.query<{
     id: string;
     lot_id: string;
+    location_id: string;
     roll_number: string;
     quantity: string;
     sales_order_line_id: string;
   }>(
-    `SELECT r.id,r.lot_id,r.roll_number,r.quantity::text,a.sales_order_line_id
+    `SELECT r.id,r.lot_id,
+            (SELECT m.location_id FROM inventory_movements m
+              WHERE m.tenant_id=r.tenant_id AND m.source_type='PRODUCTION_ROLL' AND m.source_id=r.id
+              ORDER BY m.occurred_at DESC,m.id DESC LIMIT 1) AS location_id,
+            r.roll_number,r.quantity::text,a.sales_order_line_id
        FROM production_rolls r JOIN production_roll_line_allocations a
          ON a.tenant_id=r.tenant_id AND a.production_roll_id=r.id
       WHERE r.tenant_id=$1 AND r.production_order_id=$2 ORDER BY r.roll_number`,
@@ -725,6 +731,9 @@ export async function runT2ShopfloorUiSteps(
     rollQuantities.map((quantity) => Number(quantity)),
   );
   expect(rollRows.rows.map((row) => row.sales_order_line_id)).toEqual(lineIds);
+  expect(rollRows.rows.map((row) => row.location_id)).toEqual(
+    rollRows.rows.map(() => input.finishedRollLocationId),
+  );
   expect(rollRows.rows.reduce((sum, row) => sum + Number(row.quantity), 0)).toBe(10);
   const rolls = rollRows.rows.map((row) => ({
     rollId: uuid(row.id, 'production roll id'),

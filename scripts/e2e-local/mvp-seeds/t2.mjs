@@ -119,6 +119,14 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
      VALUES($1,$2,'T2 controlled opening stock','PRODUCTION') RETURNING id,code`,
     [companyId, stockLocationCode],
   );
+  const finishedLocationCode = `E2E-T2-${viewportId}-${safeRunId(runId)}-FG-STORAGE`
+    .toUpperCase()
+    .slice(0, 48);
+  const finishedLocation = await database.query(
+    `INSERT INTO inventory_locations(tenant_id,code,name,location_type)
+     VALUES($1,$2,'T2 finished goods storage','STORAGE') RETURNING id,code`,
+    [companyId, finishedLocationCode],
+  );
   const lot = await database.query(
     `INSERT INTO inventory_lots(tenant_id,lot_number,item_version_id,quality_status)
      VALUES($1,$2,$3,'RELEASED') RETURNING id,lot_number`,
@@ -184,6 +192,8 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
       lotNumber: stock.rows[0].lotNumber,
       locationId: stock.rows[0].locationId,
       locationCode: stock.rows[0].locationCode,
+      finishedRollLocationId: finishedLocation.rows[0].id,
+      finishedRollLocationCode: finishedLocation.rows[0].code,
       availableMaterialQuantity: stock.rows[0].quantity,
       expected: {
         firstSalesOrderLineQuantity: '4',

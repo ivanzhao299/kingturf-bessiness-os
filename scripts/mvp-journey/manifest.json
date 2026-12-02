@@ -569,12 +569,24 @@
               ]
             },
             {
+              "id": "shipment.fund-seven-unit-race",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "assertions": [
+                "race_source_invoice_paid_in_full",
+                "race_source_signed_shipment_gate_satisfied",
+                "race_source_signed_shipment_paid_amount"
+              ]
+            },
+            {
               "id": "shipment.confirm-same-7-roll-concurrency",
               "outcomes": ["committed", "rejected"],
               "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
               "errorCode": "CONFLICT",
               "requiredAssertionNames": [
                 "losing_confirmation_error_code",
+                "losing_confirmation_conflicts_with_posted_quantity",
+                "competing_request_has_an_eligible_payment_stage",
                 "concurrent_confirmation_consumes_one_seven_unit_roll",
                 "losing_confirmation_has_no_downstream_writes",
                 "order_line_source_quantity_is_ten"
@@ -3058,12 +3070,24 @@
               ]
             },
             {
+              "id": "shipment.fund-seven-unit-race",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "assertions": [
+                "race_source_invoice_paid_in_full",
+                "race_source_signed_shipment_gate_satisfied",
+                "race_source_signed_shipment_paid_amount"
+              ]
+            },
+            {
               "id": "shipment.confirm-same-7-roll-concurrency",
               "outcomes": ["committed", "rejected"],
               "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
               "errorCode": "CONFLICT",
               "requiredAssertionNames": [
                 "losing_confirmation_error_code",
+                "losing_confirmation_conflicts_with_posted_quantity",
+                "competing_request_has_an_eligible_payment_stage",
                 "concurrent_confirmation_consumes_one_seven_unit_roll",
                 "losing_confirmation_has_no_downstream_writes",
                 "order_line_source_quantity_is_ten"
@@ -3735,12 +3759,24 @@
               ]
             },
             {
+              "id": "shipment.fund-seven-unit-race",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "assertions": [
+                "race_source_invoice_paid_in_full",
+                "race_source_signed_shipment_gate_satisfied",
+                "race_source_signed_shipment_paid_amount"
+              ]
+            },
+            {
               "id": "shipment.confirm-same-7-roll-concurrency",
               "outcomes": ["committed", "rejected"],
               "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
               "errorCode": "CONFLICT",
               "requiredAssertionNames": [
                 "losing_confirmation_error_code",
+                "losing_confirmation_conflicts_with_posted_quantity",
+                "competing_request_has_an_eligible_payment_stage",
                 "concurrent_confirmation_consumes_one_seven_unit_roll",
                 "losing_confirmation_has_no_downstream_writes",
                 "order_line_source_quantity_is_ten"
@@ -4588,12 +4624,24 @@
               ]
             },
             {
+              "id": "shipment.fund-seven-unit-race",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "assertions": [
+                "race_source_invoice_paid_in_full",
+                "race_source_signed_shipment_gate_satisfied",
+                "race_source_signed_shipment_paid_amount"
+              ]
+            },
+            {
               "id": "shipment.confirm-same-7-roll-concurrency",
               "outcomes": ["committed", "rejected"],
               "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
               "errorCode": "CONFLICT",
               "requiredAssertionNames": [
                 "losing_confirmation_error_code",
+                "losing_confirmation_conflicts_with_posted_quantity",
+                "competing_request_has_an_eligible_payment_stage",
                 "concurrent_confirmation_consumes_one_seven_unit_roll",
                 "losing_confirmation_has_no_downstream_writes",
                 "order_line_source_quantity_is_ten"
