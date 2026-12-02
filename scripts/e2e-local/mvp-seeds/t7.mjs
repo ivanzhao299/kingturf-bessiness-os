@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { expectedJourneyDatabase, journeyIdsForSuite } from './suite-id.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/iu;
 const roleEmployee = (accounts, roleCode) =>
@@ -8,18 +9,32 @@ const roleEmployee = (accounts, roleCode) =>
  * Supplies only the non-delivering email connector precondition for T7's real UI queue flow.
  * The local suite has no delivery worker and the secret reference is a symbolic, non-secret value.
  */
-export async function seedMvpJourneyFixture(database, { companyId, accounts, suiteId }) {
+export async function seedMvpJourneyFixture(
+  database,
+  { companyId, accounts, suiteId, journeyFixtures },
+) {
   assert.equal(process.env.E2E_LOCAL_MVP_JOURNEYS, '1', 'T7 requires explicit opt-in');
-  assert.equal(suiteId, 'mvp-full', 'T7 is release-suite-only');
+  assert.ok(
+    journeyIdsForSuite(suiteId)?.includes('T7'),
+    'T7 requires its complete dependency prefix',
+  );
   assert.match(companyId, UUID);
   const databaseName = (await database.query('SELECT current_database() AS name')).rows[0]?.name;
-  const viewportId =
-    databaseName === 'kingturf_test_gov_mvp_desktop'
-      ? 'desktop'
-      : databaseName === 'kingturf_test_gov_mvp_mobile'
-        ? 'mobile'
-        : null;
-  assert.ok(viewportId, 'T7 requires an exact disposable viewport database');
+  const viewportId = process.env.MVP_JOURNEY_VIEWPORT;
+  assert.ok(['desktop', 'mobile'].includes(viewportId), 'T7 requires a known disposable viewport');
+  assert.equal(
+    databaseName,
+    expectedJourneyDatabase(suiteId, viewportId, process.env.E2E_LOCAL_DATABASE),
+    'T7 requires the exact suite and disposable viewport database',
+  );
+  const t1 = journeyFixtures?.T1?.[viewportId];
+  const t2 = journeyFixtures?.T2?.[viewportId];
+  assert.match(t1?.leadId ?? '', UUID, 'T7 requires the real T1 primary lead fixture');
+  assert.match(
+    t2?.salesOrderNumber ?? '',
+    /^[A-Za-z0-9-]+$/u,
+    'T7 requires the real T2 sales order name',
+  );
   const orderOperatorId = roleEmployee(accounts, 'KT_ORDER_OPERATOR');
   const complaintCoordinatorEmployeeId = roleEmployee(accounts, 'KT_COMPLAINT_COORDINATOR');
   const qualityInvestigatorEmployeeId = roleEmployee(accounts, 'KT_QUALITY_INVESTIGATOR');
@@ -70,6 +85,8 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, sui
     [viewportId]: {
       companyId,
       viewportId,
+      salesOrderNumber: t2.salesOrderNumber,
+      primaryLeadId: t1.leadId,
       revokeeEmployeeId,
       unaffectedEmployeeId,
       complaintCoordinatorEmployeeId,
