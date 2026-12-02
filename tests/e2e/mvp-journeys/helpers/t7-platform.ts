@@ -164,8 +164,6 @@ export async function runT7QueueDocument(
       title?: unknown;
       state?: unknown;
       customerId?: unknown;
-      subjectId?: unknown;
-      subjectType?: unknown;
       currentVersion?: unknown;
     };
     expect(created).toMatchObject({
@@ -215,7 +213,7 @@ export async function runT7QueueDocument(
         assertion(
           'document_uses_t1_quote_revision_subject',
           source.revisionId,
-          String(created.subjectId),
+          persistedDocument.rows[0]?.subjectId ?? '',
         ),
       ],
     );
@@ -584,6 +582,18 @@ export async function runT7DirectorySearchPage(context: JourneyRunContext): Prom
   await page.goto('/#/governance/identity');
   const roleCatalogResponse = await roleCatalogResponsePromise;
   expect(roleCatalogResponse.status(), 'IAM administrator must read the role catalog').toBe(200);
+  const nextRead = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === 'GET' &&
+      url.pathname === '/api/v1/user-access-profiles' &&
+      Boolean(url.searchParams.get('cursor'))
+    );
+  });
+  await page.getByTestId('kt-directory-next').click();
+  const nextPage = await nextRead;
+  expect(nextPage.status()).toBe(200);
+  await expect(page.getByRole('status').filter({ hasText: '第 2 页' })).toBeVisible();
   const directorySearch = page.getByRole('searchbox', { name: '账号查询' });
   await directorySearch.fill(revokeeLogin);
   const pageResponsePromise = page.waitForResponse(
@@ -595,6 +605,9 @@ export async function runT7DirectorySearchPage(context: JourneyRunContext): Prom
   await page.getByRole('button', { name: '查询', exact: true }).click();
   const pageResponse = await pageResponsePromise;
   expect(pageResponse.status()).toBe(200);
+  const searchCursor = new URL(pageResponse.url()).searchParams.get('cursor');
+  expect(searchCursor).toBeNull();
+  await expect(page.getByRole('status').filter({ hasText: '第 1 页' })).toBeVisible();
   const targetRow = page.locator('tr').filter({ hasText: revokeeLogin });
   await expect(targetRow).toHaveCount(1);
   const visibleLogin = page.getByText(revokeeLogin, { exact: true });
@@ -613,7 +626,15 @@ export async function runT7DirectorySearchPage(context: JourneyRunContext): Prom
         pageResponse.status(),
       ),
     ],
-    [assertion('searched_login_is_exact_synthetic_auditor', revokeeLogin, searchedLogin)],
+    [
+      assertion(
+        'directory_next_page_uses_server_cursor',
+        true,
+        new URL(nextPage.url()).searchParams.has('cursor'),
+      ),
+      assertion('directory_search_resets_previous_cursor', null, searchCursor),
+      assertion('searched_login_is_exact_synthetic_auditor', revokeeLogin, searchedLogin),
+    ],
   );
   return revokeeEmployeeId;
 }
