@@ -15,6 +15,14 @@ describe('CRM domain invariants', () => {
   });
   it('normalizes valid contact identities and rejects blank or malformed values', () => {
     expect(normalizeContactEmail(' Buyer@Example.TEST ')).toBe('buyer@example.test');
+    expect(normalizeContactEmail('buyer@sale.eu.example')).toBe('buyer@sale.eu.example');
+    for (const invalid of [
+      'buyer@@example.test',
+      'buyer@.test',
+      'buyer@example.',
+      'b uyer@example.test',
+    ])
+      expect(() => normalizeContactEmail(invalid)).toThrow(/malformed/u);
     expect(normalizeContactPhone(' +86 138-0013-8000 ')).toBe('+8613800138000');
     for (const email of ['', '   ', 'missing-at.example.test', 'buyer@example'])
       expect(() => normalizeContactEmail(email)).toThrow(/malformed/u);
