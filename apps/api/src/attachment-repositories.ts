@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Database } from '@kingturf/database';
+import type { Database, SqlClient } from '@kingturf/database';
 import { writeFoundationEmptyAudit as audit } from './audit-outbox.ts';
 import { eventPublisher } from './event-repositories.ts';
 import {
@@ -44,6 +44,16 @@ type AttachmentDeleteRow = Readonly<{
   opaque_key: string;
   version: number;
 }>;
+type TransactionalObjectAccess = ObjectAccessAuthorizer & {
+  authorizeInTransaction?: (
+    tx: SqlClient,
+    objectType: string,
+    objectId: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ) => Promise<boolean>;
+};
 
 export class LocalAttachmentStorage implements ObjectStorage {
   public constructor(private readonly root: string) {}
@@ -148,29 +158,30 @@ export class PostgresAttachmentRepository {
     anchors: readonly ScopeAnchor[],
     correlationId: string,
   ): Promise<AttachmentDto> {
-    const locked = await this.db.query<AttachmentWithBindingRow>(
-      "SELECT a.*,b.object_type,b.object_id FROM attachments a LEFT JOIN attachment_bindings b ON b.attachment_id=a.id AND b.tenant_id=a.tenant_id AND b.unbound_at IS NULL WHERE a.id=$1 AND a.tenant_id=$2 AND (a.state='PENDING' OR (a.state='UPLOADING' AND a.upload_lease_until<now()))",
-      [id, actor.companyId],
-    );
-    const metadata = locked.rows[0];
-    if (!metadata) throw new DomainError('not_found', 'Attachment not found');
-    if (
-      metadata.created_by !== actor.employeeId &&
-      !(await this.anyAuthorized(
-        locked.rows.filter((row) => row.object_id),
-        actor,
-        scopes,
-        anchors,
-      ))
-    )
-      throw new DomainError('not_found', 'Attachment not found');
-    if (
-      bytes.byteLength !== Number(metadata.expected_size) ||
-      createHash('sha256').update(bytes).digest('hex') !== metadata.expected_checksum
-    )
-      throw new DomainError('invalid_request', 'Attachment size or checksum mismatch');
     const token = randomUUID();
     const reserved = await this.db.transaction(async (tx) => {
+      const locked = await tx.query<AttachmentWithBindingRow>(
+        "SELECT a.*,b.object_type,b.object_id FROM attachments a LEFT JOIN attachment_bindings b ON b.attachment_id=a.id AND b.tenant_id=a.tenant_id AND b.unbound_at IS NULL WHERE a.id=$1 AND a.tenant_id=$2 AND (a.state='PENDING' OR (a.state='UPLOADING' AND a.upload_lease_until<now())) FOR UPDATE OF a",
+        [id, actor.companyId],
+      );
+      const metadata = locked.rows[0];
+      if (!metadata) throw new DomainError('not_found', 'Attachment not found');
+      if (
+        metadata.created_by !== actor.employeeId &&
+        !(await this.anyAuthorizedInTransaction(
+          tx,
+          locked.rows.filter((row) => row.object_id),
+          actor,
+          scopes,
+          anchors,
+        ))
+      )
+        throw new DomainError('not_found', 'Attachment not found');
+      if (
+        bytes.byteLength !== Number(metadata.expected_size) ||
+        createHash('sha256').update(bytes).digest('hex') !== metadata.expected_checksum
+      )
+        throw new DomainError('invalid_request', 'Attachment size or checksum mismatch');
       const result = await tx.query<AttachmentRow>(
         "UPDATE attachments SET state='UPLOADING',upload_token=$3,upload_lease_until=now()+interval '5 minutes' WHERE id=$1 AND tenant_id=$2 AND (state='PENDING' OR (state='UPLOADING' AND upload_lease_until<now())) RETURNING *",
         [id, actor.companyId, token],
@@ -188,7 +199,7 @@ export class PostgresAttachmentRepository {
       return await this.db.transaction(async (tx) => {
         const r = await tx.query<AttachmentRow>(
           "UPDATE attachments SET state='AVAILABLE',actual_size=$4,actual_checksum=$5,actual_storage_key=$6,finalized_at=now(),version=version+1,upload_token=NULL,upload_lease_until=NULL WHERE id=$1 AND tenant_id=$2 AND state='UPLOADING' AND upload_token=$3 RETURNING *",
-          [id, actor.companyId, token, bytes.byteLength, metadata.expected_checksum, storageKey],
+          [id, actor.companyId, token, bytes.byteLength, reserved.expected_checksum, storageKey],
         );
         if (!r.rows[0]) throw new DomainError('conflict', 'Attachment lifecycle conflict');
         await audit(tx, 'attachment.finalize', actor, 'attachment', id, correlationId);
@@ -216,20 +227,20 @@ export class PostgresAttachmentRepository {
     anchors: readonly ScopeAnchor[],
     correlationId: string,
   ): Promise<void> {
-    if (!(await this.objectAccess.authorize(objectType, objectId, actor, scopes, anchors)))
-      throw new DomainError('not_found', 'Bindable object not found');
-    const existing = await this.db.query<AttachmentBindingRow>(
-      'SELECT a.created_by,b.object_type,b.object_id FROM attachments a LEFT JOIN attachment_bindings b ON b.attachment_id=a.id AND b.tenant_id=a.tenant_id AND b.unbound_at IS NULL WHERE a.id=$1 AND a.tenant_id=$2',
-      [id, actor.companyId],
-    );
-    if (!existing.rows[0]) throw new DomainError('not_found', 'Attachment not found');
-    const prior = existing.rows.filter((row) => row.object_id);
-    if (
-      existing.rows[0].created_by !== actor.employeeId &&
-      !(await this.anyAuthorized(prior, actor, scopes, anchors))
-    )
-      throw new DomainError('not_found', 'Attachment not found');
     await this.db.transaction(async (tx) => {
+      if (!(await this.authorizeInTransaction(tx, objectType, objectId, actor, scopes, anchors)))
+        throw new DomainError('not_found', 'Bindable object not found');
+      const existing = await tx.query<AttachmentBindingRow>(
+        'SELECT a.created_by,b.object_type,b.object_id FROM attachments a LEFT JOIN attachment_bindings b ON b.attachment_id=a.id AND b.tenant_id=a.tenant_id AND b.unbound_at IS NULL WHERE a.id=$1 AND a.tenant_id=$2 FOR UPDATE OF a',
+        [id, actor.companyId],
+      );
+      if (!existing.rows[0]) throw new DomainError('not_found', 'Attachment not found');
+      const prior = existing.rows.filter((row) => row.object_id);
+      if (
+        existing.rows[0].created_by !== actor.employeeId &&
+        !(await this.anyAuthorizedInTransaction(tx, prior, actor, scopes, anchors))
+      )
+        throw new DomainError('not_found', 'Attachment not found');
       const r = await tx.query(
         "INSERT INTO attachment_bindings(tenant_id,attachment_id,object_type,object_id,bound_by) SELECT tenant_id,id,$3,$4,$5 FROM attachments WHERE id=$1 AND tenant_id=$2 AND state='AVAILABLE' ON CONFLICT DO NOTHING RETURNING id",
         [id, actor.companyId, objectType, objectId, actor.employeeId],
@@ -247,9 +258,9 @@ export class PostgresAttachmentRepository {
     anchors: readonly ScopeAnchor[],
     correlationId: string,
   ): Promise<void> {
-    if (!(await this.objectAccess.authorize(objectType, objectId, actor, scopes, anchors)))
-      throw new DomainError('not_found', 'Bindable object not found');
     await this.db.transaction(async (tx) => {
+      if (!(await this.authorizeInTransaction(tx, objectType, objectId, actor, scopes, anchors)))
+        throw new DomainError('not_found', 'Bindable object not found');
       const result = await tx.query(
         'UPDATE attachment_bindings SET unbound_at=now() WHERE tenant_id=$1 AND attachment_id=$2 AND object_type=$3 AND object_id=$4 AND unbound_at IS NULL',
         [actor.companyId, id, objectType, objectId],
@@ -264,19 +275,16 @@ export class PostgresAttachmentRepository {
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
   ): Promise<{ metadata: AttachmentDto; bytes: Uint8Array } | null> {
-    const r = await this.db.query<AttachmentWithBindingRow>(
-      "SELECT a.*,b.object_type,b.object_id FROM attachments a JOIN attachment_bindings b ON b.attachment_id=a.id AND b.tenant_id=a.tenant_id AND b.unbound_at IS NULL WHERE a.id=$1 AND a.tenant_id=$2 AND a.state='AVAILABLE'",
-      [id, actor.companyId],
-    );
-    if (!r.rows[0]) return null;
-    const allowed = await Promise.all(
-      r.rows.map((row) =>
-        this.objectAccess.authorize(row.object_type, row.object_id, actor, scopes, anchors),
-      ),
-    );
-    if (!allowed.some(Boolean)) return null;
-    const bytes = await this.storage.get(r.rows[0].actual_storage_key ?? r.rows[0].opaque_key);
-    return bytes ? { metadata: this.map(r.rows[0]), bytes } : null;
+    return this.db.transaction(async (tx) => {
+      const r = await tx.query<AttachmentWithBindingRow>(
+        "SELECT a.*,b.object_type,b.object_id FROM attachments a JOIN attachment_bindings b ON b.attachment_id=a.id AND b.tenant_id=a.tenant_id AND b.unbound_at IS NULL WHERE a.id=$1 AND a.tenant_id=$2 AND a.state='AVAILABLE' FOR SHARE OF a",
+        [id, actor.companyId],
+      );
+      if (!r.rows[0]) return null;
+      if (!(await this.anyAuthorizedInTransaction(tx, r.rows, actor, scopes, anchors))) return null;
+      const bytes = await this.storage.get(r.rows[0].actual_storage_key ?? r.rows[0].opaque_key);
+      return bytes ? { metadata: this.map(r.rows[0]), bytes } : null;
+    });
   }
   public async remove(
     id: string,
@@ -297,7 +305,7 @@ export class PostgresAttachmentRepository {
       if (
         !bindings.rows[0] ||
         (!creatorMayDeleteUnbound &&
-          !(await this.anyAuthorized(activeBindings, actor, scopes, anchors)))
+          !(await this.anyAuthorizedInTransaction(tx, activeBindings, actor, scopes, anchors)))
       )
         throw new DomainError('not_found', 'Attachment not found');
       const r = await tx.query<AttachmentDeleteRow>(
@@ -325,7 +333,8 @@ export class PostgresAttachmentRepository {
       await audit(tx, 'attachment.delete.finalize', actor, 'attachment', id, correlationId);
     });
   }
-  private async anyAuthorized(
+  private async anyAuthorizedInTransaction(
+    tx: SqlClient,
     rows: readonly AttachmentBindingRow[],
     actor: Actor,
     scopes: readonly DataScope[],
@@ -333,9 +342,22 @@ export class PostgresAttachmentRepository {
   ): Promise<boolean> {
     const allowed = await Promise.all(
       rows.map((row) =>
-        this.objectAccess.authorize(row.object_type, row.object_id, actor, scopes, anchors),
+        this.authorizeInTransaction(tx, row.object_type, row.object_id, actor, scopes, anchors),
       ),
     );
     return allowed.some(Boolean);
+  }
+
+  private async authorizeInTransaction(
+    tx: SqlClient,
+    objectType: string,
+    objectId: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ): Promise<boolean> {
+    const authorizer = this.objectAccess as TransactionalObjectAccess;
+    if (typeof authorizer.authorizeInTransaction !== 'function') return false;
+    return authorizer.authorizeInTransaction(tx, objectType, objectId, actor, scopes, anchors);
   }
 }

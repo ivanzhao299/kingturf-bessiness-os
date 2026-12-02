@@ -25,6 +25,43 @@ type Row = Readonly<Record<string, unknown>>;
 const displayField = (v: unknown): string =>
   v == null ? '—' : typeof v === 'string' ? v : JSON.stringify(v);
 
+function workflowTaskHistory(detail: Row) {
+  const decisions = Array.isArray(detail.decisions) ? detail.decisions : [];
+  const transitions = Array.isArray(detail.transitions) ? detail.transitions : [];
+  return (
+    <section aria-label="工作流决定历史" data-testid="kt-workflow-task-history">
+      <h3>决定与状态回执</h3>
+      {decisions.length > 0 ? (
+        decisions.map((entry) => {
+          const decision = recordOf(entry);
+          return (
+            <p>
+              {textOf(decision.decision, '决定')} · {textOf(decision.actorId, '操作者')} ·{' '}
+              {textOf(decision.decidedAt, '时间')}
+              {decision.comment ? ` · ${textOf(decision.comment)}` : ''}
+            </p>
+          );
+        })
+      ) : (
+        <p>该任务还没有决定记录。</p>
+      )}
+      {transitions.length > 0 ? (
+        <ol>
+          {transitions.map((entry) => {
+            const transition = recordOf(entry);
+            return (
+              <li>
+                {textOf(transition.fromState, '开始')} → {textOf(transition.toState)} ·{' '}
+                {textOf(transition.reason)}
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+    </section>
+  );
+}
+
 export type ConfigActionSubmit = Readonly<{
   path: string;
   payload: Record<string, unknown>;
@@ -166,9 +203,14 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
     notice.value = '';
     compare.open(row);
     const request = ++detailRequest;
-    if (!['governance/system', 'governance/notifications'].includes(spec.route)) return;
+    if (!['governance/system', 'governance/notifications', 'governance/tasks'].includes(spec.route))
+      return;
     try {
-      const result = await ports.fetchRecord(spec.entity.path + '/' + textOf(row.id));
+      const path =
+        spec.route === 'governance/tasks'
+          ? `${spec.entity.path}/${textOf(row.id)}/history`
+          : spec.entity.path + '/' + textOf(row.id);
+      const result = await ports.fetchRecord(path);
       if (request === detailRequest) detail.value = result;
     } catch (reason) {
       if (request === detailRequest) detailError.value = failureMessage(reason, '详情读取失败');
@@ -482,16 +524,32 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
               {detail.value && spec.route === 'governance/system' && (
                 <pre>{JSON.stringify(detail.value, null, 2)}</pre>
               )}
+              {detail.value && spec.route === 'governance/tasks'
+                ? workflowTaskHistory(detail.value)
+                : null}
               {spec.route === 'governance/notifications' && (
-                <button
-                  class="secondary compact"
-                  type="button"
-                  onClick={() => {
-                    void markNotification(selected);
-                  }}
-                >
-                  {selected.readAt ? '标为未读' : '标为已读'}
-                </button>
+                <>
+                  {ports.permissions.has('quote:approve') &&
+                    ['quote-revision', 'quote_revision'].includes(textOf(selected.subjectType)) &&
+                    textOf(selected.subjectId) && (
+                      <a
+                        class="button secondary compact"
+                        href={`#/quotes?approval=${encodeURIComponent(textOf(selected.subjectId))}`}
+                        data-testid="kt-notification-open-quote-approval"
+                      >
+                        查看报价审批
+                      </a>
+                    )}
+                  <button
+                    class="secondary compact"
+                    type="button"
+                    onClick={() => {
+                      void markNotification(selected);
+                    }}
+                  >
+                    {selected.readAt ? '标为未读' : '标为已读'}
+                  </button>
+                </>
               )}
               {spec.route === 'governance/numbering' && <NumberPreview row={selected} />}
               {comparison ? <VersionCompare view={comparison} /> : null}

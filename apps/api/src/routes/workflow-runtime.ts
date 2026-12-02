@@ -1,4 +1,6 @@
 import type { ApiDependencies } from '../app.ts';
+import type { DataScope } from '@kingturf/types';
+import type { ScopeAnchor } from '@kingturf/domain';
 import { defineRoute, type RouteDefinition, type RouteMatch } from './types.ts';
 import { parseSearchPage, type PageFilter } from '../pagination.ts';
 
@@ -6,6 +8,7 @@ type Workflows = NonNullable<ApiDependencies['workflows']>;
 type StartArgs = Parameters<Workflows['start']>;
 type ListArgs = Parameters<Workflows['listTasks']>;
 type DecisionArgs = Parameters<Workflows['decide']>;
+type HistoryArgs = Parameters<Workflows['taskHistory']>;
 type StartInput = Readonly<{
   definitionId: StartArgs[0];
   subjectType: StartArgs[1];
@@ -29,6 +32,8 @@ type WriteParsers = Readonly<{
 type StartContext = Readonly<{
   repository: Pick<Workflows, 'start'>;
   actor: StartArgs[4];
+  scopes: readonly DataScope[];
+  anchors: readonly ScopeAnchor[];
   correlationId: StartArgs[5];
   parsers: WriteParsers;
   missingKey: () => never;
@@ -40,9 +45,18 @@ type ListContext = Readonly<{
 type DecisionContext = Readonly<{
   repository: Pick<Workflows, 'decide'>;
   actor: DecisionArgs[5];
+  scopes: readonly DataScope[];
+  anchors: readonly ScopeAnchor[];
   correlationId: DecisionArgs[6];
   parsers: WriteParsers & Readonly<{ version: (value: unknown) => number }>;
   missingKey: () => never;
+}>;
+type HistoryContext = Readonly<{
+  repository: Pick<Workflows, 'taskHistory'>;
+  actor: HistoryArgs[1];
+  scopes: HistoryArgs[2];
+  anchors: HistoryArgs[3];
+  parsers: Readonly<{ uuid: (value: unknown, name: string) => string }>;
 }>;
 
 function matchStart(pathname: string): RouteMatch | null {
@@ -52,6 +66,11 @@ function matchStart(pathname: string): RouteMatch | null {
 
 function matchDecision(pathname: string): RouteMatch | null {
   const match = /^\/api\/v1\/workflow-tasks\/([0-9a-f-]+)\/decisions$/u.exec(pathname);
+  return match?.[1] ? { params: [match[1]] } : null;
+}
+
+function matchHistory(pathname: string): RouteMatch | null {
+  const match = /^\/api\/v1\/workflow-tasks\/([0-9a-f-]+)\/history$/u.exec(pathname);
   return match?.[1] ? { params: [match[1]] } : null;
 }
 
@@ -82,6 +101,8 @@ export function workflowRuntimeStartRoutes(context: StartContext): readonly Rout
           input.key,
           context.actor,
           context.correlationId,
+          context.scopes,
+          context.anchors,
         ),
       }),
     }),
@@ -100,6 +121,27 @@ export function workflowRuntimeTaskListRoutes(context: ListContext): readonly Ro
       handler: async (_request, _match, input) => ({
         statusCode: 200,
         body: await context.repository.listTasks(input.actor, input.filter),
+      }),
+    }),
+  ];
+}
+
+export function workflowRuntimeTaskHistoryRoutes(
+  context: HistoryContext,
+): readonly RouteDefinition[] {
+  return [
+    defineRoute({
+      method: 'GET',
+      match: matchHistory,
+      validate: (_request, match) => context.parsers.uuid(match.params[0], 'taskId'),
+      handler: async (_request, _match, taskId) => ({
+        statusCode: 200,
+        body: await context.repository.taskHistory(
+          taskId,
+          context.actor,
+          context.scopes,
+          context.anchors,
+        ),
       }),
     }),
   ];
@@ -136,6 +178,8 @@ export function workflowRuntimeDecisionRoutes(
           input.version,
           context.actor,
           context.correlationId,
+          context.scopes,
+          context.anchors,
         ),
       }),
     }),

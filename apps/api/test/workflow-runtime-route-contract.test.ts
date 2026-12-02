@@ -190,6 +190,8 @@ describe('old workflow runtime contracts', () => {
         key,
         actor,
         correlationId,
+        ['TEAM'],
+        [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
       );
       expect(f.repository.start.mock.contexts).toEqual([f.repository]);
       expect(f.repository.start.mock.calls[0]?.[4]).toBe(actor);
@@ -207,6 +209,8 @@ describe('old workflow runtime contracts', () => {
         1,
         actor,
         correlationId,
+        ['TEAM'],
+        [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
       );
       expect(f.repository.decide.mock.contexts).toEqual([f.repository]);
       expect(f.repository.decide.mock.calls[0]?.[5]).toBe(actor);
@@ -380,15 +384,72 @@ describe('old workflow runtime contracts', () => {
       });
       if (route.kind === 'start') {
         expect(f.repository.start.mock.calls).toEqual([
-          [id, 'generic', subjectId, key, actor, correlationId],
-          [id, 'generic', subjectId, key, actor, correlationId],
-          [id, 'changed', id, key, actor, correlationId],
+          [
+            id,
+            'generic',
+            subjectId,
+            key,
+            actor,
+            correlationId,
+            ['TEAM'],
+            [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+          ],
+          [
+            id,
+            'generic',
+            subjectId,
+            key,
+            actor,
+            correlationId,
+            ['TEAM'],
+            [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+          ],
+          [
+            id,
+            'changed',
+            id,
+            key,
+            actor,
+            correlationId,
+            ['TEAM'],
+            [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+          ],
         ]);
       } else
         expect(f.repository.decide.mock.calls).toEqual([
-          [id, 'approve', null, key, 1, actor, correlationId],
-          [id, 'approve', null, key, 1, actor, correlationId],
-          [id, 'changed', 'different', key, 2, actor, correlationId],
+          [
+            id,
+            'approve',
+            null,
+            key,
+            1,
+            actor,
+            correlationId,
+            ['TEAM'],
+            [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+          ],
+          [
+            id,
+            'approve',
+            null,
+            key,
+            1,
+            actor,
+            correlationId,
+            ['TEAM'],
+            [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+          ],
+          [
+            id,
+            'changed',
+            'different',
+            key,
+            2,
+            actor,
+            correlationId,
+            ['TEAM'],
+            [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+          ],
         ]);
     });
   }
@@ -439,6 +500,8 @@ describe('old workflow runtime contracts', () => {
       key,
       actor,
       correlationId,
+      ['TEAM'],
+      [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
     );
   });
   it('start getter order reads type then subject once each', async () => {
@@ -489,6 +552,8 @@ describe('old workflow runtime contracts', () => {
       1,
       actor,
       correlationId,
+      ['TEAM'],
+      [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
     );
   });
   it.each([
@@ -506,6 +571,8 @@ describe('old workflow runtime contracts', () => {
       1,
       actor,
       correlationId,
+      ['TEAM'],
+      [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
     );
   });
   it.each([
@@ -557,6 +624,8 @@ describe('old workflow runtime contracts', () => {
       1,
       actor,
       correlationId,
+      ['TEAM'],
+      [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
     );
   });
   it.each([{ value: undefined }, { value: null }])(
@@ -622,6 +691,8 @@ describe('old workflow runtime contracts', () => {
       Number.MAX_SAFE_INTEGER,
       actor,
       correlationId,
+      ['TEAM'],
+      [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
     );
   });
   it.each([

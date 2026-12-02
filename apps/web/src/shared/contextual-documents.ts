@@ -26,7 +26,7 @@ type ContextualDocumentPorts = Readonly<{
       translate: boolean;
       configure: boolean;
     }>,
-    onSaved?: (currentVersion: number) => void,
+    onSaved?: (currentVersion: number, state?: OnlineBusinessDocument['state']) => void,
   ) => void;
 }>;
 
@@ -342,6 +342,7 @@ function createSavedDocumentButton(
   allPermissions: ReadonlySet<string>,
   selectionStatus: HTMLElement,
   ports: ContextualDocumentPorts,
+  onArchived?: () => void,
 ): HTMLButtonElement {
   const { onlineDocumentApi, openOnlineDocumentEditor } = ports;
   const open = el(
@@ -363,7 +364,17 @@ function createSavedDocumentButton(
             translate: allPermissions.has('business-document:translate'),
             configure: allPermissions.has('business-document:configure'),
           },
-          (currentVersion) => {
+          (currentVersion, state) => {
+            if (state === 'ARCHIVED') {
+              open.remove();
+              onArchived?.();
+              setOperationStatus(
+                selectionStatus,
+                'success',
+                `${item.title} 已归档，可在“已归档在线文档”中查询历史和回执。`,
+              );
+              return;
+            }
             open.textContent = `${item.title} · V${String(currentVersion)}${item.assigneeName ? ` · 待办：${item.assigneeName}` : ''}`;
             setOperationStatus(
               selectionStatus,
@@ -393,33 +404,131 @@ function appendSavedDocuments(
   selectionStatus: HTMLElement,
   ports: ContextualDocumentPorts,
 ): void {
+  if (!allPermissions.has('business-document:read')) return;
   const { onlineDocumentRead } = ports;
-  if (allPermissions.has('business-document:read')) {
-    const savedDocuments = el('div', 'business-document-register');
-    savedDocuments.append(el('strong', '', '已保存在线文档'), el('span', 'muted', '正在加载…'));
-    void onlineDocumentRead<{ items: readonly OnlineBusinessDocument[] }>(
-      `/api/v1/business-documents?route=${encodeURIComponent(route)}`,
-    )
-      .then((result) => {
-        savedDocuments.replaceChildren(el('strong', '', '已保存在线文档'));
-        if (result.items.length === 0) {
-          savedDocuments.append(el('span', 'muted', '暂无，选择上方模板新建'));
-          return;
-        }
-        for (const item of result.items.slice(0, 8)) {
-          savedDocuments.append(
-            createSavedDocumentButton(item, allPermissions, selectionStatus, ports),
-          );
-        }
-      })
-      .catch((failure: unknown) => {
-        savedDocuments.replaceChildren(
-          el('strong', '', '已保存在线文档'),
-          el('span', 'error', failure instanceof Error ? failure.message : '读取失败'),
+  const savedDocuments = el('div', 'business-document-register');
+  const title = el('strong', '', '已保存在线文档');
+  const searchForm = el('form', 'business-document-search');
+  const search = el('input');
+  search.type = 'search';
+  search.maxLength = 200;
+  search.placeholder = '按文档标题搜索';
+  search.setAttribute('aria-label', '按文档标题搜索');
+  const searchButton = el('button', 'secondary compact', '搜索');
+  searchButton.type = 'submit';
+  searchForm.append(search, searchButton);
+  const results = el('div', 'business-document-register-results');
+  const archivedToggle = el('button', 'secondary compact', '查看已归档文档');
+  archivedToggle.type = 'button';
+  archivedToggle.setAttribute('data-testid', 'kt-business-document-archived-toggle');
+  const archivedResults = el('div', 'business-document-register-results');
+  archivedResults.hidden = true;
+  let archivedCursor: string | null = null;
+  let archivedLoaded = false;
+  let archivedMore: HTMLButtonElement | null = null;
+  const loadArchived = async (append: boolean): Promise<void> => {
+    if (!append) {
+      archivedCursor = null;
+      archivedResults.replaceChildren();
+      archivedMore = null;
+    }
+    const query = new URLSearchParams({ route, limit: '8' });
+    if (append && archivedCursor) query.set('cursor', archivedCursor);
+    try {
+      const page = await onlineDocumentRead<{
+        items: readonly OnlineBusinessDocument[];
+        nextCursor: string | null;
+        total: number;
+      }>(`/api/v1/business-documents/archived?${query.toString()}`);
+      archivedCursor = page.nextCursor;
+      for (const item of page.items)
+        archivedResults.append(
+          createSavedDocumentButton(item, allPermissions, selectionStatus, ports),
         );
-      });
-    contextualDocuments.append(savedDocuments);
-  }
+      if (archivedResults.childElementCount === 0)
+        archivedResults.append(el('span', 'muted', '当前业务暂无已归档文档'));
+      archivedLoaded = true;
+      archivedToggle.textContent = `已归档文档（${String(page.total)}）`;
+      archivedMore?.remove();
+      archivedMore = null;
+      if (archivedCursor) {
+        const more = el('button', 'secondary compact', '继续加载归档文档');
+        more.type = 'button';
+        more.setAttribute('data-testid', 'kt-archived-load-more');
+        more.addEventListener('click', () => void loadArchived(true));
+        archivedMore = more;
+        archivedResults.append(more);
+      }
+    } catch (failure: unknown) {
+      archivedLoaded = false;
+      archivedResults.replaceChildren(
+        el('span', 'error', failure instanceof Error ? failure.message : '归档历史读取失败'),
+      );
+    }
+  };
+  archivedToggle.addEventListener('click', () => {
+    archivedResults.hidden = !archivedResults.hidden;
+    if (!archivedResults.hidden && !archivedLoaded) void loadArchived(false);
+  });
+  const total = el('span', 'muted', '正在加载…');
+  const next = el('button', 'secondary compact', '继续加载');
+  next.type = 'button';
+  next.hidden = true;
+  let cursor: string | null = null;
+  let sequence = 0;
+  const load = async (append: boolean): Promise<void> => {
+    const current = ++sequence;
+    if (!append) {
+      cursor = null;
+      results.replaceChildren();
+      total.className = 'muted';
+      total.textContent = '正在加载…';
+    }
+    const query = new URLSearchParams({ route, limit: '8' });
+    if (search.value.trim()) query.set('q', search.value.trim());
+    if (append && cursor) query.set('cursor', cursor);
+    try {
+      const page = await onlineDocumentRead<{
+        items: readonly OnlineBusinessDocument[];
+        nextCursor: string | null;
+        total: number;
+      }>(`/api/v1/business-documents?${query.toString()}`);
+      if (current !== sequence) return;
+      cursor = page.nextCursor ?? null;
+      total.textContent = `已找到 ${String(page.total)} 份文档`;
+      for (const item of page.items)
+        results.append(
+          createSavedDocumentButton(item, allPermissions, selectionStatus, ports, () => {
+            archivedLoaded = false;
+            if (!archivedResults.hidden) void loadArchived(false);
+          }),
+        );
+      if (results.childElementCount === 0)
+        results.append(
+          el(
+            'span',
+            'muted',
+            search.value.trim() === ''
+              ? '暂无，选择上方模板新建'
+              : '暂无匹配文档，选择上方模板新建',
+          ),
+        );
+      next.hidden = cursor === null;
+    } catch (failure: unknown) {
+      if (current !== sequence) return;
+      total.className = 'error';
+      total.textContent = failure instanceof Error ? failure.message : '读取失败';
+      next.hidden = true;
+    }
+  };
+  searchForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void load(false);
+  });
+  next.addEventListener('click', () => void load(true));
+  savedDocuments.append(title, searchForm, total, results, next, archivedToggle, archivedResults);
+  void load(false);
+  contextualDocuments.append(savedDocuments);
 }
 
 export function appendContextualDocuments(

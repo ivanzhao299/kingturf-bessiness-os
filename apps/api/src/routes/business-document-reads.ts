@@ -7,6 +7,7 @@ import { defineRoute, type RouteDefinition } from './types.ts';
 const DETAIL_NESTED_COLLECTIONS = [
   'versions',
   'translations',
+  'deliveryReceipts',
   'reviewEvents',
   'dispatches',
 ] as const;
@@ -44,6 +45,8 @@ type Repository = Pick<
   NonNullable<ApiDependencies['businessDocuments']>,
   'listConnectors' | 'activityLog' | 'list' | 'referenceData' | 'get'
 >;
+type ListRepository = Pick<NonNullable<ApiDependencies['businessDocuments']>, 'list'> &
+  Partial<Pick<NonNullable<ApiDependencies['businessDocuments']>, 'listPage'>>;
 type ListConnectorsContext = Readonly<{
   repository: () => Repository;
   authorization: AuthorizationContext;
@@ -133,14 +136,15 @@ export function businessDocumentActivityLogReadRoutes(
 }
 
 type ListContext = Readonly<{
-  repository: () => Repository;
+  repository: () => ListRepository;
   authorization: AuthorizationContext;
   grant: ReturnType<typeof authorizeQuery>;
 }>;
 type ValidatedList = Readonly<{
-  repository: Repository;
-  method: Repository['list'];
-  args: Parameters<Repository['list']>;
+  repository: ListRepository;
+  run: () => Promise<unknown>;
+  page: boolean;
+  fields: readonly string[] | null;
 }>;
 export function businessDocumentListReadRoutes(context: ListContext): readonly RouteDefinition[] {
   return [
@@ -149,22 +153,72 @@ export function businessDocumentListReadRoutes(context: ListContext): readonly R
       match: (pathname) => (pathname === '/api/v1/business-documents' ? { params: [] } : null),
       validate: (request): ValidatedList => {
         const repository = context.repository();
-        const method = repository.list;
-        const args: Parameters<Repository['list']> = [
-          request.query?.route,
-          {
-            actor: context.authorization.actor,
-            scopes: context.grant.scopes,
-          },
-        ];
-        return { repository, method, args };
+        const query = request.query ?? {};
+        const page =
+          query.limit !== undefined || query.cursor !== undefined || query.q !== undefined;
+        const commonContext = {
+          actor: context.authorization.actor,
+          scopes: context.grant.scopes,
+        };
+        const fields =
+          context.authorization.permissions.get('business-document:read')?.fields ?? null;
+        if (!page) {
+          const method = repository.list;
+          const route = query.route;
+          return {
+            repository,
+            run: () => method.call(repository, route, commonContext),
+            page: false,
+            fields,
+          };
+        }
+        const limit = query.limit === undefined ? 8 : Number(query.limit);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+          throw new DomainError('invalid_request', 'Invalid document page size');
+        if (query.cursor !== undefined && !/^[0-9a-f-]{36}$/iu.test(query.cursor))
+          throw new DomainError('invalid_request', 'Invalid document cursor');
+        if ((query.q?.length ?? 0) > 200)
+          throw new DomainError('invalid_request', 'Document search is too long');
+        const listPage = repository.listPage;
+        if (!listPage)
+          throw Object.assign(new Error('Business document paging unavailable'), {
+            statusCode: 503,
+          });
+        return {
+          repository,
+          run: () =>
+            listPage.call(repository, query.route, commonContext, {
+              limit,
+              ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+              ...(query.q === undefined ? {} : { query: query.q }),
+              searchTitle: fields === null || fields.includes('title'),
+            }),
+          page: true,
+          fields,
+        };
       },
       handler: async (_request, _match, validated) => {
-        const result: Awaited<ReturnType<Repository['list']>> = await validated.method.call(
-          validated.repository,
-          ...validated.args,
-        );
-        return { statusCode: 200, body: { items: result } };
+        const result: unknown = await validated.run();
+        if (validated.page) {
+          const project = (item: Record<string, unknown>) => permittedDto(item, validated.fields);
+          const page = result as {
+            items: readonly Record<string, unknown>[];
+            nextCursor: string | null;
+            total: number;
+          };
+          return {
+            statusCode: 200,
+            body: { ...page, items: page.items.map(project) },
+          };
+        }
+        const legacyItems =
+          validated.fields !== null && Array.isArray(result)
+            ? result.map((item) => permittedDto(item as Record<string, unknown>, validated.fields))
+            : result;
+        return {
+          statusCode: 200,
+          body: { items: legacyItems },
+        };
       },
     }),
   ];

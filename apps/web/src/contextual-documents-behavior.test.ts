@@ -52,6 +52,8 @@ const setup = (permissions: readonly string[] = []) => {
   const read = vi.fn<(path: string) => Promise<unknown>>((path) => {
     if (path === '/subjects') return Promise.resolve([]);
     if (path.endsWith('/reference-data')) return Promise.resolve(references);
+    if (path.startsWith('/api/v1/business-documents/archived?'))
+      return Promise.resolve({ items: [], nextCursor: null, total: 0 });
     if (path.startsWith('/api/v1/business-documents?')) return Promise.resolve({ items: [] });
     throw new Error('Unexpected read path');
   });
@@ -285,7 +287,7 @@ describe('contextual documents real callback behavior through explicit ports', (
     expect(fixture.editor).not.toHaveBeenCalled();
   });
 
-  it('reads at most eight saved documents and defers full reads until clicks', async () => {
+  it('searches saved documents and loads later pages on demand, deferring full reads until clicks', async () => {
     const fixture = setup(['business-document:read', 'business-document:approve']);
     const items: OnlineBusinessDocument[] = Array.from({ length: 9 }, (_, index) => ({
       id: `saved-${String(index)}`,
@@ -295,16 +297,45 @@ describe('contextual documents real callback behavior through explicit ports', (
       currentVersion: 2,
       ...(index === 0 ? { assigneeName: 'Assignee A' } : {}),
     }));
-    fixture.read.mockResolvedValue({ items });
+    fixture.read.mockImplementation((path) => {
+      const query = new URL(path, 'https://example.test').searchParams;
+      if (query.has('q'))
+        return Promise.resolve({ items: items.slice(8), nextCursor: null, total: 1 });
+      if (query.has('cursor'))
+        return Promise.resolve({ items: items.slice(8), nextCursor: null, total: 9 });
+      return Promise.resolve({
+        items: items.slice(0, 8),
+        nextCursor: items[8]?.id ?? null,
+        total: 9,
+      });
+    });
     const pending = deferred<OnlineBusinessDocument>();
     fixture.api.mockReturnValueOnce(pending.promise);
     fixture.mount();
     await flushBehaviorPromises();
-    expect(fixture.read).toHaveBeenCalledExactlyOnceWith('/api/v1/business-documents?route=quotes');
+    expect(fixture.read).toHaveBeenCalledExactlyOnceWith(
+      '/api/v1/business-documents?route=quotes&limit=8',
+    );
     expect(fixture.api).not.toHaveBeenCalled();
     const saved = fixture.content.querySelectorAll('.business-document-open');
     expect(saved).toHaveLength(8);
     expect(saved.some((node) => node.textContent.includes('Saved 8'))).toBe(false);
+    const nextPage = buttons(fixture.content, '继续加载')[0];
+    if (!nextPage) throw new Error('Next page button missing');
+    nextPage.click();
+    await flushBehaviorPromises();
+    expect(fixture.content.querySelectorAll('.business-document-open')).toHaveLength(9);
+    expect(fixture.content.textContent).toContain('Saved 8');
+    const search = byLabel(fixture.content, '按文档标题搜索');
+    search.value = 'Saved 8';
+    const searchForm = fixture.content.querySelector('.business-document-search');
+    if (!searchForm) throw new Error('Document search form missing');
+    searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushBehaviorPromises();
+    expect(fixture.read).toHaveBeenLastCalledWith(
+      '/api/v1/business-documents?route=quotes&limit=8&q=Saved+8',
+    );
+    expect(fixture.content.querySelectorAll('.business-document-open')).toHaveLength(1);
     const first = saved[0];
     if (!first) throw new Error('Saved button missing');
     expect(first.textContent).toBe('Saved 0 · V2 · 待办：Assignee A');
@@ -360,6 +391,41 @@ describe('contextual documents real callback behavior through explicit ports', (
       expect(fixture.editor).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('loads authorized archived documents when the history view is opened', async () => {
+    const fixture = setup(['business-document:read']);
+    const active: OnlineBusinessDocument = {
+      id: 'active-document',
+      templateKey: 'fixed-template',
+      title: 'Active source document',
+      route: 'quotes',
+      currentVersion: 1,
+    };
+    const archived: OnlineBusinessDocument = { ...active, state: 'ARCHIVED' };
+    fixture.read.mockImplementation((path) => {
+      if (path.startsWith('/api/v1/business-documents/archived?'))
+        return Promise.resolve({ items: [archived], nextCursor: null, total: 1 });
+      return Promise.resolve({ items: [active], nextCursor: null, total: 1 });
+    });
+    fixture.mount();
+    await flushBehaviorPromises();
+    const toggle = findElement(
+      fixture.content,
+      (node) => node.getAttribute('data-testid') === 'kt-business-document-archived-toggle',
+    );
+    expect(fixture.content.querySelectorAll('.business-document-open')).toHaveLength(1);
+    const current = fixture.content.querySelector('.business-document-open');
+    if (!current) throw new Error('Active document button missing');
+    toggle.click();
+    await flushBehaviorPromises();
+    expect(fixture.read).toHaveBeenCalledWith(
+      '/api/v1/business-documents/archived?route=quotes&limit=8',
+    );
+    expect(fixture.content.textContent).toContain('已归档文档（1）');
+    expect(fixture.content.textContent).toContain('Active source document');
+    expect(fixture.content.querySelectorAll('.business-document-open')).toHaveLength(2);
+    expect(fixture.content.textContent).toContain('Active source document');
+  });
 
   it('keeps empty and failed saved registers distinct and supports routes without subject config', async () => {
     const fixture = setup(['business-document:manage', 'business-document:read']);

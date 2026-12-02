@@ -486,6 +486,37 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     }
   });
 
+  it('报价 revision 通知仅对报价审批人显示来源直达链接', async () => {
+    const notification = {
+      id: 'n-1',
+      title: '报价待审批',
+      kind: 'quote-approval',
+      subjectType: 'quote-revision',
+      subjectId: 'revision-1',
+      readAt: null,
+    };
+    const noAccess = cfgMount('governance/notifications', {
+      '/api/v1/notifications': [notification],
+    });
+    element(noAccess.querySelector('[data-testid="kt-cfg-open"]')).click();
+    await flush();
+    expect(
+      noAccess.querySelector('[data-testid="kt-notification-open-quote-approval"]'),
+    ).toBeNull();
+
+    const approver = cfgMount(
+      'governance/notifications',
+      { '/api/v1/notifications': [notification] },
+      ['quote:approve'],
+    );
+    element(approver.querySelector('[data-testid="kt-cfg-open"]')).click();
+    await flush();
+    const link = element(
+      approver.querySelector('[data-testid="kt-notification-open-quote-approval"]'),
+    );
+    expect(link.getAttribute('href')).toBe('#/quotes?approval=revision-1');
+  });
+
   it('master-data：主表+辅表渲染；停用条目走 DELETE+version 且提交文案触发敏感确认', async () => {
     const host = cfgMount(
       'governance/master-data',

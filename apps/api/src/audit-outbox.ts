@@ -484,10 +484,10 @@ export async function writeAuditOutbox(
   payload: JsonObject,
   auditTargetType = aggregateType,
   auditTargetId = aggregateId,
-): Promise<void> {
+): Promise<string> {
   const actor = actorOf(actorContext);
-  await tx.query(
-    "INSERT INTO audit_events(action,outcome,actor_id,organization_id,target_type,target_id,correlation_id,metadata) VALUES($1,'SUCCESS',$2,$3,$4,$5,$6,$7)",
+  const audit = await tx.query<{ id: string }>(
+    "INSERT INTO audit_events(action,outcome,actor_id,organization_id,target_type,target_id,correlation_id,metadata) VALUES($1,'SUCCESS',$2,$3,$4,$5,$6,$7) RETURNING id",
     [
       action,
       actor.employeeId,
@@ -511,6 +511,9 @@ export async function writeAuditOutbox(
       payload,
     ],
   );
+  const auditId = audit.rows[0]?.id;
+  if (!auditId) throw new Error('Audit event insert returned no id');
+  return auditId;
 }
 
 export const writeCommercialEvidence = (
