@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AuthorizationContext } from '@kingturf/domain';
+import type { ApiDependencies } from '../src/app.js';
 import { PostgresComplaintRepository } from '../src/complaint-repositories.js';
 import { PostgresQualityRepository } from '../src/quality-repositories.js';
 import { PostgresShipmentRepository } from '../src/shipment-repositories.js';
+import { dispatchFastifyRouteGroup } from '../src/routes/fastify/registry.js';
 import { ownedCommercialGraph } from './fixtures/owned-commercial-graph.js';
 import { createShipmentProductionSource } from './fixtures/shipment-production-source.js';
 
@@ -151,27 +154,71 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
       context,
       randomUUID(),
     );
-    const issue = await warehouse.createWarehouseIssue(
-      {
-        issueNumber: `SHIP-CAP-ISSUE-${randomUUID()}`,
-        releaseRequestId: request.id,
-        locationId: source.locationId,
-        reason: 'Issue the exact seven-unit roll',
-        idempotencyKey: `SHIP-CAP-ISSUE-${randomUUID()}`,
-      },
-      context,
-      randomUUID(),
+    const drafts = await Promise.all(
+      ['A', 'B'].map((label) =>
+        warehouse.createWarehouseIssue(
+          {
+            issueNumber: `SHIP-CAP-ISSUE-${label}-${randomUUID()}`,
+            releaseRequestId: request.id,
+            locationId: source.locationId,
+            reason: 'Issue the exact seven-unit roll',
+            idempotencyKey: `SHIP-CAP-ISSUE-${randomUUID()}`,
+          },
+          context,
+          randomUUID(),
+        ),
+      ),
     );
-    await warehouse.postWarehouseIssue(
-      issue.id,
-      {
-        reason: 'Post the seven-unit warehouse issue',
-        evidence: { source: 'shipment-capacity-postgres-integration' },
-        idempotencyKey: `SHIP-CAP-POST-${randomUUID()}`,
-      },
-      context,
-      randomUUID(),
+    const authorization: AuthorizationContext = {
+      actor: context.actor,
+      permissions: new Map([
+        ['warehouse:issue', { scopes: context.scopes, fields: null, anchors: context.anchors }],
+        ['shipment:read', { scopes: context.scopes, fields: null, anchors: context.anchors }],
+      ]),
+    };
+    const dependencies = { shipments: warehouse, commercial: {} } as unknown as ApiDependencies;
+    const postings = await Promise.all(
+      drafts.map((draft) =>
+        dispatchFastifyRouteGroup(
+          {
+            method: 'POST',
+            pathname: `/api/v1/warehouse-issues/${draft.id}/post`,
+            headers: {},
+            body: {
+              reason: 'Post the seven-unit warehouse issue',
+              evidence: { source: 'shipment-capacity-postgres-integration' },
+              idempotencyKey: `SHIP-CAP-POST-${randomUUID()}`,
+            },
+          },
+          { authorization, dependencies, correlationId: randomUUID() },
+        ),
+      ),
     );
+    expect(postings.map((response) => response?.statusCode).sort()).toEqual([200, 409]);
+    expect(postings.find((response) => response?.statusCode === 409)?.body).toMatchObject({
+      error: { code: 'conflict', message: '出库条件已变化，请刷新并核对放行状态、质量和库存。' },
+    });
+    const issue = drafts[postings.findIndex((response) => response?.statusCode === 200)];
+    const rejectedIssue = drafts[postings.findIndex((response) => response?.statusCode === 409)];
+    if (!issue || !rejectedIssue) throw new Error('Warehouse posting outcomes are missing');
+    expect(
+      (
+        await db.query<{ state: string }>(
+          'SELECT state FROM warehouse_issue_effective_states WHERE tenant_id=$1 AND warehouse_issue_id=$2',
+          [context.actor.companyId, rejectedIssue.id],
+        )
+      ).rows,
+    ).toEqual([{ state: 'DRAFT' }]);
+    expect(
+      (
+        await db.query<{ warehouse_issue_id: string; quantity_delta: string }>(
+          `SELECT source_id AS warehouse_issue_id,quantity_delta::text
+           FROM inventory_movements WHERE tenant_id=$1 AND source_type='WAREHOUSE_ISSUE'
+             AND source_id=ANY($2::uuid[])`,
+          [context.actor.companyId, [issue.id, rejectedIssue.id]],
+        )
+      ).rows,
+    ).toEqual([{ warehouse_issue_id: issue.id, quantity_delta: '-7.000000' }]);
 
     const attempts = [
       { correlationId: randomUUID(), key: `SHIP-CAP-CONFIRM-A-${randomUUID()}` },
