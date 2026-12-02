@@ -1842,10 +1842,13 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     throughDate.setUTCDate(0);
     const through = throughDate.toISOString().slice(0, 10);
     await page.goto(`${new URL(page.url()).origin}/#/overview`);
-    await page.getByTestId('kt-dashboard').waitFor();
-    await page.getByLabel('币种', { exact: true }).selectOption(order.currency);
-    await page.getByLabel('开始日期', { exact: true }).fill(from.slice(0, 10));
-    await page.getByLabel('结束日期', { exact: true }).fill(through);
+    const filters = page.getByTestId('kt-dashboard').locator('form.dashboard-period-controls');
+    await expect(filters).toBeVisible();
+    await filters.getByRole('combobox', { name: '币种', exact: true }).selectOption(order.currency);
+    const dates = filters.locator('input[type="date"]');
+    await expect(dates).toHaveCount(2);
+    await dates.first().fill(from.slice(0, 10));
+    await dates.last().fill(through);
     const dashboardResponsePromise = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return (
@@ -1856,7 +1859,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         url.searchParams.get('currency') === order.currency
       );
     });
-    await page.getByRole('button', { name: '更新指标', exact: true }).click();
+    await filters.getByRole('button', { name: '更新指标', exact: true }).click();
     const dashboardResponse = await dashboardResponsePromise;
     const dashboard = {
       response: dashboardResponse,
@@ -1864,6 +1867,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       requestId: dashboardResponse.headers()['x-correlation-id'] ?? '',
     };
     expect(dashboard.response.status()).toBe(200);
+    await expect(filters.getByRole('status')).toHaveText('指标已更新');
     const metrics = obj(dashboard.body.metrics);
     const accrualMetric = obj(metrics.commissionAccrued);
     const paidMetric = obj(metrics.commissionPaid);
