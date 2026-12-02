@@ -26,7 +26,7 @@ const prefix = 'MVP3B-';
 process.env.E2E_LOCAL_DATABASE = `kingturf_test_3b_${runId}`;
 process.env.E2E_LOCAL_OUT = mkdtempSync(join(tmpdir(), `kingturf-3b-directory-${runId}-`));
 process.env.E2E_LOCAL_API_PORT = '3990';
-process.env.E2E_LOCAL_WEB_PORT = '4190';
+process.env.E2E_LOCAL_WEB_PORT = '4191';
 const context = resolveContext();
 context.container = newContainerName();
 let credentials;

@@ -767,8 +767,8 @@ describe('JTF-P1-E05..E10 PostgreSQL acceptance', () => {
     );
     expect(issuedSnapshot.rows[0]).toEqual({
       status: 'ISSUED',
-      total_type: 'string',
-      line_quantity_type: 'string',
+      total_type: 'number',
+      line_quantity_type: 'number',
     });
     const priorIntegerSnapshot = await db.query<{ snapshot: Record<string, unknown> }>(
       `SELECT to_jsonb(r) || jsonb_build_object(

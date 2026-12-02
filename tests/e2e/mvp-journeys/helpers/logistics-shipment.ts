@@ -821,10 +821,19 @@ export async function runT5ShipmentSteps(
       }
     >();
     const allocationObservations: EvidenceObservation[] = [];
+    let rollbackAssertions: EvidenceAssertion[] = [];
     for (const index of [1, 0, 2]) {
       const item = required(requests[index], `shipment request ${String(index)}`);
       if (index === 1) {
-        await probeT5LateEventRollback(journey, fixture, item.source, item.id, item.issueId);
+        const rollback = await probeT5LateEventRollback(
+          journey,
+          fixture,
+          item.source,
+          item.id,
+          item.issueId,
+        );
+        allocationObservations.push(rollback.observation);
+        rollbackAssertions = rollback.assertions;
       }
       const shipmentNumber = safeKey(`T5-SHIP-${String(index + 1)}`);
       const trackingNumber = `TR-${randomUUID()}`;
@@ -849,21 +858,7 @@ export async function runT5ShipmentSteps(
         'KT_WAREHOUSE_SHIPMENT_RELEASER',
         shipmentId,
       );
-      if (index === 1) {
-        recordStep(
-          'shipment.confirm-late-event-recovery',
-          [allocationObservation],
-          [
-            assertion(
-              '晚事件事务回滚后同一出库分配通过正常页面确认成功',
-              item.issueId,
-              item.issueId,
-            ),
-          ],
-        );
-      } else {
-        allocationObservations.push(allocationObservation);
-      }
+      allocationObservations.push(allocationObservation);
       allocatedByIndex.set(index, {
         releaseRequestId: item.id,
         shipmentId,
@@ -889,6 +884,7 @@ export async function runT5ShipmentSteps(
     );
     expect(shipmentRows.rows[0]).toMatchObject({ count: 3, quantity: '10.000000', line_count: 2 });
     recordStep('shipment.allocate-4-2-4', allocationObservations, [
+      ...rollbackAssertions,
       assertion(
         '三张整卷运单保留两个原订单行、总量10',
         '4/2/4;2 lines;10',

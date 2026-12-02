@@ -151,6 +151,11 @@
               "actorRoles": ["KT_QUOTE_APPROVER"]
             },
             {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
               "id": "contract.sign",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CONTRACT_SIGNATORY"]
@@ -483,19 +488,15 @@
               ]
             },
             {
-              "id": "shipment.confirm-late-event-rollback",
-              "outcomes": ["rolled-back"],
-              "errorCode": "INTERNAL_ERROR",
-              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
-            },
-            {
               "id": "shipment.allocate-4-2-4",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["rolled-back", "committed", "committed", "committed"],
               "actorRoles": [
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER"
-              ]
+              ],
+              "errorCode": "INTERNAL_ERROR"
             },
             {
               "id": "shipment.block-isolated-roll",
@@ -1003,6 +1004,11 @@
               "actorRoles": ["KT_QUOTE_APPROVER"]
             },
             {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
               "id": "contract.sign",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CONTRACT_SIGNATORY"]
@@ -1193,6 +1199,11 @@
               "actorRoles": ["KT_QUOTE_APPROVER"]
             },
             {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
               "id": "contract.sign",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CONTRACT_SIGNATORY"]
@@ -1311,6 +1322,7 @@
       ],
       "roles": [
         "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
         "KT_COST_ANALYST",
         "KT_CREDIT_ANALYST",
         "KT_CREDIT_APPROVER",
@@ -1454,6 +1466,11 @@
               "id": "quote.approval-task-visible",
               "outcomes": ["observed"],
               "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
             },
             {
               "id": "contract.sign",
@@ -1668,6 +1685,7 @@
       ],
       "roles": [
         "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
         "KT_COST_ANALYST",
         "KT_CREDIT_ANALYST",
         "KT_CREDIT_APPROVER",
@@ -1820,6 +1838,11 @@
               "actorRoles": ["KT_QUOTE_APPROVER"]
             },
             {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
               "id": "contract.sign",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CONTRACT_SIGNATORY"]
@@ -2081,33 +2104,34 @@
         }
       ],
       "roles": [
-        "KT_LEAD_OPERATOR",
-        "KT_CUSTOMER_STEWARD",
-        "KT_OPPORTUNITY_OWNER",
-        "KT_CTR_REVIEWER",
-        "KT_SOLUTION_ENGINEER",
-        "KT_COST_ANALYST",
-        "KT_QUOTE_EDITOR",
-        "KT_QUOTE_APPROVER",
-        "KT_QUOTE_ISSUER",
-        "KT_CREDIT_ANALYST",
-        "KT_CREDIT_APPROVER",
-        "KT_CONTRACT_SIGNATORY",
-        "KT_ORDER_OPERATOR",
-        "KT_MFG_MASTER_DATA_ENGINEER",
-        "KT_PROCUREMENT_BUYER",
-        "KT_DEMAND_PLANNER",
-        "KT_PRODUCTION_PLANNER",
-        "KT_SHOPFLOOR_OPERATOR",
-        "KT_PRODUCTION_SUPERVISOR",
-        "KT_MANUFACTURING_COST_ACCOUNTANT",
-        "KT_MANUFACTURING_COST_APPROVER",
-        "KT_QUALITY_INSPECTOR",
-        "KT_QUALITY_MANAGER",
         "KT_AR_ACCOUNTANT",
         "KT_CASHIER",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_LEAD_OPERATOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_MANAGER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
         "KT_RECONCILIATION_ACCOUNTANT",
         "KT_SHIPMENT_REQUESTER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
         "KT_WAREHOUSE_SHIPMENT_RELEASER"
       ]
     },
@@ -2239,6 +2263,11 @@
               "actorRoles": ["KT_QUOTE_APPROVER"]
             },
             {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
               "id": "contract.sign",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CONTRACT_SIGNATORY"]
@@ -2571,19 +2600,15 @@
               ]
             },
             {
-              "id": "shipment.confirm-late-event-rollback",
-              "outcomes": ["rolled-back"],
-              "errorCode": "INTERNAL_ERROR",
-              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
-            },
-            {
               "id": "shipment.allocate-4-2-4",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["rolled-back", "committed", "committed", "committed"],
               "actorRoles": [
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER"
-              ]
+              ],
+              "errorCode": "INTERNAL_ERROR"
             },
             {
               "id": "shipment.block-isolated-roll",
@@ -2663,36 +2688,37 @@
         }
       ],
       "roles": [
-        "KT_LEAD_OPERATOR",
-        "KT_CUSTOMER_STEWARD",
-        "KT_OPPORTUNITY_OWNER",
-        "KT_CTR_REVIEWER",
-        "KT_SOLUTION_ENGINEER",
-        "KT_COST_ANALYST",
-        "KT_QUOTE_EDITOR",
-        "KT_QUOTE_APPROVER",
-        "KT_QUOTE_ISSUER",
-        "KT_CREDIT_ANALYST",
-        "KT_CREDIT_APPROVER",
-        "KT_CONTRACT_SIGNATORY",
-        "KT_ORDER_OPERATOR",
-        "KT_MFG_MASTER_DATA_ENGINEER",
-        "KT_PROCUREMENT_BUYER",
-        "KT_DEMAND_PLANNER",
-        "KT_PRODUCTION_PLANNER",
-        "KT_SHOPFLOOR_OPERATOR",
-        "KT_PRODUCTION_SUPERVISOR",
-        "KT_MANUFACTURING_COST_ACCOUNTANT",
-        "KT_MANUFACTURING_COST_APPROVER",
-        "KT_QUALITY_PLAN_ENGINEER",
-        "KT_QUALITY_INSPECTOR",
-        "KT_QUALITY_MANAGER",
         "KT_AR_ACCOUNTANT",
         "KT_CASHIER",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_LEAD_OPERATOR",
+        "KT_LOGISTICS_COORDINATOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_MANAGER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
         "KT_RECONCILIATION_ACCOUNTANT",
         "KT_SHIPMENT_REQUESTER",
-        "KT_WAREHOUSE_SHIPMENT_RELEASER",
-        "KT_LOGISTICS_COORDINATOR"
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
+        "KT_WAREHOUSE_SHIPMENT_RELEASER"
       ]
     },
     "mvp-t6-batch": {
@@ -2824,6 +2850,11 @@
               "actorRoles": ["KT_QUOTE_APPROVER"]
             },
             {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
               "id": "contract.sign",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CONTRACT_SIGNATORY"]
@@ -3156,19 +3187,15 @@
               ]
             },
             {
-              "id": "shipment.confirm-late-event-rollback",
-              "outcomes": ["rolled-back"],
-              "errorCode": "INTERNAL_ERROR",
-              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
-            },
-            {
               "id": "shipment.allocate-4-2-4",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["rolled-back", "committed", "committed", "committed"],
               "actorRoles": [
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER"
-              ]
+              ],
+              "errorCode": "INTERNAL_ERROR"
             },
             {
               "id": "shipment.block-isolated-roll",
@@ -3352,42 +3379,43 @@
         }
       ],
       "roles": [
-        "KT_LEAD_OPERATOR",
-        "KT_CUSTOMER_STEWARD",
-        "KT_OPPORTUNITY_OWNER",
-        "KT_CTR_REVIEWER",
-        "KT_SOLUTION_ENGINEER",
-        "KT_COST_ANALYST",
-        "KT_QUOTE_EDITOR",
-        "KT_QUOTE_APPROVER",
-        "KT_QUOTE_ISSUER",
-        "KT_CREDIT_ANALYST",
-        "KT_CREDIT_APPROVER",
-        "KT_CONTRACT_SIGNATORY",
-        "KT_ORDER_OPERATOR",
-        "KT_MFG_MASTER_DATA_ENGINEER",
-        "KT_PROCUREMENT_BUYER",
-        "KT_DEMAND_PLANNER",
-        "KT_PRODUCTION_PLANNER",
-        "KT_SHOPFLOOR_OPERATOR",
-        "KT_PRODUCTION_SUPERVISOR",
-        "KT_MANUFACTURING_COST_ACCOUNTANT",
-        "KT_MANUFACTURING_COST_APPROVER",
-        "KT_QUALITY_PLAN_ENGINEER",
-        "KT_QUALITY_INSPECTOR",
-        "KT_QUALITY_MANAGER",
         "KT_AR_ACCOUNTANT",
         "KT_CASHIER",
+        "KT_COLLECTION_SPECIALIST",
+        "KT_COMMISSION_ACCOUNTANT",
+        "KT_COMMISSION_PAYROLL_APPROVER",
+        "KT_COMMISSION_POLICY_ADMIN",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_LEAD_OPERATOR",
+        "KT_LOGISTICS_COORDINATOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_MANAGER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
         "KT_RECONCILIATION_ACCOUNTANT",
         "KT_RISK_MANAGER",
         "KT_SHIPMENT_REQUESTER",
-        "KT_WAREHOUSE_SHIPMENT_RELEASER",
-        "KT_LOGISTICS_COORDINATOR",
-        "KT_COMMISSION_POLICY_ADMIN",
-        "KT_COMMISSION_ACCOUNTANT",
-        "KT_COMMISSION_PAYROLL_APPROVER",
-        "KT_COLLECTION_SPECIALIST",
-        "KT_SYSTEM_AUDITOR"
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
+        "KT_SYSTEM_AUDITOR",
+        "KT_WAREHOUSE_SHIPMENT_RELEASER"
       ]
     },
     "mvp-t7-batch": {
@@ -3518,6 +3546,11 @@
               "id": "quote.approval-task-visible",
               "outcomes": ["observed"],
               "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
             },
             {
               "id": "contract.sign",
@@ -3852,19 +3885,15 @@
               ]
             },
             {
-              "id": "shipment.confirm-late-event-rollback",
-              "outcomes": ["rolled-back"],
-              "errorCode": "INTERNAL_ERROR",
-              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
-            },
-            {
               "id": "shipment.allocate-4-2-4",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["rolled-back", "committed", "committed", "committed"],
               "actorRoles": [
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER"
-              ]
+              ],
+              "errorCode": "INTERNAL_ERROR"
             },
             {
               "id": "shipment.block-isolated-roll",
@@ -4164,48 +4193,49 @@
         }
       ],
       "roles": [
-        "KT_LEAD_OPERATOR",
-        "KT_CUSTOMER_STEWARD",
-        "KT_OPPORTUNITY_OWNER",
-        "KT_CTR_REVIEWER",
-        "KT_SOLUTION_ENGINEER",
+        "KT_AR_ACCOUNTANT",
+        "KT_CAPA_OWNER",
+        "KT_CASHIER",
+        "KT_COLLECTION_SPECIALIST",
+        "KT_COMMISSION_ACCOUNTANT",
+        "KT_COMMISSION_PAYROLL_APPROVER",
+        "KT_COMMISSION_POLICY_ADMIN",
+        "KT_COMPLAINT_COORDINATOR",
+        "KT_COMPLAINT_REGISTRAR",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
         "KT_COST_ANALYST",
-        "KT_QUOTE_EDITOR",
-        "KT_QUOTE_APPROVER",
-        "KT_QUOTE_ISSUER",
         "KT_CREDIT_ANALYST",
         "KT_CREDIT_APPROVER",
-        "KT_CONTRACT_SIGNATORY",
-        "KT_ORDER_OPERATOR",
-        "KT_MFG_MASTER_DATA_ENGINEER",
-        "KT_PROCUREMENT_BUYER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
         "KT_DEMAND_PLANNER",
-        "KT_PRODUCTION_PLANNER",
-        "KT_SHOPFLOOR_OPERATOR",
-        "KT_PRODUCTION_SUPERVISOR",
+        "KT_EXECUTIVE_VIEWER",
+        "KT_IAM_ADMIN",
+        "KT_LEAD_OPERATOR",
+        "KT_LOGISTICS_COORDINATOR",
         "KT_MANUFACTURING_COST_ACCOUNTANT",
         "KT_MANUFACTURING_COST_APPROVER",
-        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_PRODUCTION_SUPERVISOR",
         "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_INVESTIGATOR",
         "KT_QUALITY_MANAGER",
-        "KT_AR_ACCOUNTANT",
-        "KT_CASHIER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
         "KT_RECONCILIATION_ACCOUNTANT",
         "KT_RISK_MANAGER",
         "KT_SHIPMENT_REQUESTER",
-        "KT_WAREHOUSE_SHIPMENT_RELEASER",
-        "KT_LOGISTICS_COORDINATOR",
-        "KT_COMMISSION_POLICY_ADMIN",
-        "KT_COMMISSION_ACCOUNTANT",
-        "KT_COMMISSION_PAYROLL_APPROVER",
-        "KT_COLLECTION_SPECIALIST",
-        "KT_COMPLAINT_REGISTRAR",
-        "KT_COMPLAINT_COORDINATOR",
-        "KT_QUALITY_INVESTIGATOR",
-        "KT_CAPA_OWNER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
         "KT_SYSTEM_AUDITOR",
-        "KT_IAM_ADMIN",
-        "KT_EXECUTIVE_VIEWER"
+        "KT_WAREHOUSE_SHIPMENT_RELEASER"
       ]
     }
   }

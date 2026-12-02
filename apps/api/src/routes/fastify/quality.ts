@@ -136,32 +136,44 @@ function registerQualityReads(
 }
 
 export function registerQualityRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
-  app.get('/api/v1/quality-inspection-sources', async (request) => {
-    const { authorization } = scope;
-    const grant = authorizeQuery(authorization, 'quality:inspect');
-    const { kind, query, cursor, limit, itemVersionId } = request.query as Readonly<
-      Record<string, string | undefined>
-    >;
-    if (kind !== 'plans' && kind !== 'rolls' && kind !== 'reinspection-rolls' && kind !== 'returns')
-      throw new DomainError(
-        'invalid_request',
-        'kind must be plans, rolls, reinspection-rolls, or returns',
+  app.get(
+    '/api/v1/quality-inspection-sources',
+    { config: { rateLimit: { max: 60, timeWindow: 60_000 } } },
+    async (request) => {
+      const { authorization } = scope;
+      const grant = authorizeQuery(authorization, 'quality:inspect');
+      const { kind, query, cursor, limit, itemVersionId } = request.query as Readonly<
+        Record<string, string | undefined>
+      >;
+      if (
+        kind !== 'plans' &&
+        kind !== 'rolls' &&
+        kind !== 'reinspection-rolls' &&
+        kind !== 'returns'
+      )
+        throw new DomainError(
+          'invalid_request',
+          'kind must be plans, rolls, reinspection-rolls, or returns',
+        );
+      if (query && query.length > 100)
+        throw new DomainError('invalid_request', 'query exceeds 100 characters');
+      if ((kind === 'rolls' || kind === 'reinspection-rolls') && itemVersionId)
+        throw new DomainError(
+          'invalid_request',
+          'itemVersionId is only valid for plans or returns',
+        );
+      return qualityRepository(scope).listInspectionSources(
+        kind,
+        {
+          limit: limit ? integer(Number(limit), 'limit', 1, 100) : 25,
+          ...(query?.trim() ? { query: query.trim() } : {}),
+          ...(cursor ? { cursor: uuid(cursor, 'cursor') } : {}),
+          ...(itemVersionId ? { itemVersionId: uuid(itemVersionId, 'itemVersionId') } : {}),
+        },
+        { actor: authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
       );
-    if (query && query.length > 100)
-      throw new DomainError('invalid_request', 'query exceeds 100 characters');
-    if ((kind === 'rolls' || kind === 'reinspection-rolls') && itemVersionId)
-      throw new DomainError('invalid_request', 'itemVersionId is only valid for plans or returns');
-    return qualityRepository(scope).listInspectionSources(
-      kind,
-      {
-        limit: limit ? integer(Number(limit), 'limit', 1, 100) : 25,
-        ...(query?.trim() ? { query: query.trim() } : {}),
-        ...(cursor ? { cursor: uuid(cursor, 'cursor') } : {}),
-        ...(itemVersionId ? { itemVersionId: uuid(itemVersionId, 'itemVersionId') } : {}),
-      },
-      { actor: authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-    );
-  });
+    },
+  );
   for (const view of ['plans', 'inspections', 'lots'] as const)
     registerQualityReads(app, scope, view);
   for (const path of [

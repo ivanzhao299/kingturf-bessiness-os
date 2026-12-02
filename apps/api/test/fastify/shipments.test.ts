@@ -113,3 +113,69 @@ describe('shipment confirmation allocation conflicts', () => {
     });
   });
 });
+
+describe('shipment route rate limits', () => {
+  it('caps bounded source reads at 60/minute before repository access', async () => {
+    const listShipmentRequestSources = vi.fn().mockResolvedValue({ items: [], nextCursor: null });
+    const scope = {
+      authorization: {
+        actor: { companyId: tenant, employeeId: 'shipment-source-read-rate-test' },
+        permissions: new Map([['shipment:request', { scopes: ['COMPANY'], fields: null }]]),
+      } as unknown as AuthorizationContext,
+      dependencies: {
+        shipments: { listShipmentRequestSources },
+        commercial: {},
+      } as unknown as ApiDependencies,
+      correlationId: 'shipment-source-rate-limit',
+    };
+    const request = {
+      method: 'GET',
+      pathname: '/api/v1/shipment-request-sources',
+      headers: { 'x-correlation-id': scope.correlationId },
+    } as ApiRequest;
+
+    for (let attempt = 0; attempt < 60; attempt++)
+      expect((await dispatchFastifyRouteGroup(request, scope))?.statusCode).toBe(200);
+    const limited = await dispatchFastifyRouteGroup(request, scope);
+
+    expect(limited?.statusCode).toBe(429);
+    expect(listShipmentRequestSources).toHaveBeenCalledTimes(60);
+  }, 20_000);
+
+  it('caps warehouse issue writes at 30/minute before repository access', async () => {
+    const createWarehouseIssue = vi.fn().mockResolvedValue({ id: shipment.id, version: 1 });
+    const scope = {
+      authorization: {
+        actor: { companyId: tenant, employeeId: 'warehouse-issue-rate-test' },
+        permissions: new Map([
+          ['warehouse:issue', { scopes: ['COMPANY'], fields: null }],
+          ['shipment:read', { scopes: ['COMPANY'], fields: null }],
+        ]),
+      } as unknown as AuthorizationContext,
+      dependencies: {
+        shipments: { createWarehouseIssue },
+        commercial: {},
+      } as unknown as ApiDependencies,
+      correlationId: 'warehouse-issue-rate-limit',
+    };
+    const request = {
+      method: 'POST',
+      pathname: '/api/v1/warehouse-issues',
+      headers: { 'x-correlation-id': scope.correlationId },
+      body: {
+        issueNumber: 'ISSUE-RATE-TEST',
+        releaseRequestId: shipment.id,
+        locationId: '44444444-4444-4444-8444-444444444444',
+        reason: 'rate limit contract',
+        idempotencyKey: 'ISSUE-RATE-TEST',
+      },
+    } as ApiRequest;
+
+    for (let attempt = 0; attempt < 30; attempt++)
+      expect((await dispatchFastifyRouteGroup(request, scope))?.statusCode).toBe(200);
+    const limited = await dispatchFastifyRouteGroup(request, scope);
+
+    expect(limited?.statusCode).toBe(429);
+    expect(createWarehouseIssue).toHaveBeenCalledTimes(30);
+  }, 20_000);
+});

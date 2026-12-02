@@ -182,6 +182,8 @@ class ReleasePipelineContract(unittest.TestCase):
         production_read = deploy_names.index('Read production migration registry (read-only)')
         self.assertLess(candidate_download, candidate_reverify)
         self.assertLess(candidate_reverify, production_read)
+        self.assertIn('candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}',
+                      deploy['steps'][candidate_download]['with']['name'])
         self.assertIn('--recovery-dir "$RUNNER_TEMP/approved-bundle/extracted/compatible-recovery"',
                       deploy['steps'][candidate_reverify]['run'])
 
@@ -195,8 +197,18 @@ class ReleasePipelineContract(unittest.TestCase):
         self.assertIn('candidateRehearsalSha256', post_run)
         post_env = '\n'.join(str(step.get('env', {})) for step in post['steps'])
         self.assertIn('CANDIDATE_REHEARSAL_SHA256', post_env)
-        self.assertIn('candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}',
-                      deploy['steps'][candidate_download]['with']['name'])
+
+    def test_release_jobs_do_not_restore_or_write_shared_package_manager_caches(self):
+        release_text = RELEASE.read_text()
+        self.assertNotRegex(release_text, r'(?m)^\s*cache:\s*pnpm\s*$')
+        self.assertNotIn('actions/cache@', release_text)
+        # Routine CI may retain its isolated branch-scoped package cache; release
+        # jobs must not consume or populate that mutable cross-workflow state.
+        ci_text = (ROOT / '.github/workflows/ci.yml').read_text()
+        self.assertIn('cache: pnpm', ci_text)
+        self.assertIn('actions/upload-artifact@v4', release_text)
+        self.assertIn('actions/download-artifact@v4', release_text)
+        self.assertIn('mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}', release_text)
 
 
 if __name__ == '__main__':

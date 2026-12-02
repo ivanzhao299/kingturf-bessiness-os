@@ -220,37 +220,41 @@ export function registerQuoteRoutes(app: FastifyRouteGroupApp, scope: FastifyRou
     );
   });
 
-  app.post('/api/v1/quotes/policy-evaluation', async (request, reply) => {
-    const body = objectBody(request.body);
-    allow(body, ['policyVersionId', 'costDecisionId', 'discount', 'lines']);
-    const grant = authorizeQuery(scope.authorization, 'quote:create', Object.keys(body));
-    const entries = array(body.lines, 'lines').map((value, index) => {
-      const line = jsonObject(value, `lines[${String(index)}]`);
-      return {
-        quantity: decimal(line.quantity, 'quantity'),
-        unitPrice: decimal(line.unitPrice, 'unitPrice'),
-      };
-    });
-    const result = await repository.evaluateQuotePolicy(
-      {
-        policyVersionId: uuid(body.policyVersionId, 'policyVersionId'),
-        costDecisionId: uuid(body.costDecisionId, 'costDecisionId'),
-        discount: decimal(body.discount, 'discount'),
-        lines: entries,
-        idempotencyKey: idempotency(request as unknown as ApiRequest),
-      },
-      scope.authorization.actor,
-      grant.scopes,
-      grant.anchors,
-      scope.correlationId,
-    );
-    void reply.code(201);
-    return mutationDto(
-      result as unknown as Record<string, unknown>,
-      scope.authorization,
-      'sales-policy:read',
-    );
-  });
+  app.post(
+    '/api/v1/quotes/policy-evaluation',
+    { config: { rateLimit: { max: 10, timeWindow: 60_000 } } },
+    async (request, reply) => {
+      const body = objectBody(request.body);
+      allow(body, ['policyVersionId', 'costDecisionId', 'discount', 'lines']);
+      const grant = authorizeQuery(scope.authorization, 'quote:create', Object.keys(body));
+      const entries = array(body.lines, 'lines').map((value, index) => {
+        const line = jsonObject(value, `lines[${String(index)}]`);
+        return {
+          quantity: decimal(line.quantity, 'quantity'),
+          unitPrice: decimal(line.unitPrice, 'unitPrice'),
+        };
+      });
+      const result = await repository.evaluateQuotePolicy(
+        {
+          policyVersionId: uuid(body.policyVersionId, 'policyVersionId'),
+          costDecisionId: uuid(body.costDecisionId, 'costDecisionId'),
+          discount: decimal(body.discount, 'discount'),
+          lines: entries,
+          idempotencyKey: idempotency(request as unknown as ApiRequest),
+        },
+        scope.authorization.actor,
+        grant.scopes,
+        grant.anchors,
+        scope.correlationId,
+      );
+      void reply.code(201);
+      return mutationDto(
+        result as unknown as Record<string, unknown>,
+        scope.authorization,
+        'sales-policy:read',
+      );
+    },
+  );
 
   // PUT 版本 = 经不可变新修订更新报价（与 legacy POST /:quoteId/revisions 同仓储同
   // 规则同解析链；PUT 为现代化动词别名，legacy POST 轨逐字不动）。

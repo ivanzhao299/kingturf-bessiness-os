@@ -9,9 +9,18 @@ export function writeRateLimitGroup(route: string): string {
   if (route.startsWith('/api/v1/quotes')) return 'quote-write';
   if (route.startsWith('/api/v1/bank-payments')) return 'bank-payment';
   if (route.startsWith('/api/v1/reconciliation-')) return 'reconciliation';
-  if (route.startsWith('/api/v1/shipments') || route.startsWith('/api/v1/shipment-returns'))
+  if (
+    route.startsWith('/api/v1/shipments') ||
+    route.startsWith('/api/v1/shipment-returns') ||
+    route.startsWith('/api/v1/shipment-return-') ||
+    route.startsWith('/api/v1/shipment-request-sources')
+  )
     return 'shipment-fulfillment';
-  if (route.startsWith('/api/v1/warehouse-issues')) return 'warehouse-issue';
+  if (
+    route.startsWith('/api/v1/warehouse-issues') ||
+    route.startsWith('/api/v1/warehouse-issue-locations')
+  )
+    return 'warehouse-issue';
   if (route.startsWith('/api/v1/purchase-orders')) return 'purchase-order';
   if (route.startsWith('/api/v1/procurement-rfqs')) return 'procurement-rfq';
   if (route.startsWith('/api/v1/goods-receipts')) return 'goods-receipt';
@@ -54,15 +63,33 @@ export function writeRateLimitGroup(route: string): string {
   return 'other-write';
 }
 
-export function writeRateLimitKey(actor: WriteRateLimitActor, route: string): string {
-  return `${actor.companyId}:${actor.employeeId}:write:${writeRateLimitGroup(route)}`;
+export function writeRateLimitKey(
+  actor: WriteRateLimitActor,
+  route: string,
+  method = 'POST',
+): string {
+  const group = writeRateLimitGroup(route);
+  // Contact list/detail/create/update intentionally keep one shared bucket, matching
+  // their existing route-level quota. Other domains get independent bounded read and
+  // write buckets, so read-heavy source lookups cannot consume a mutation budget.
+  const traffic =
+    group === 'customer-contacts'
+      ? 'shared'
+      : ['GET', 'HEAD', 'OPTIONS'].includes(method)
+        ? 'read'
+        : 'write';
+  return `${actor.companyId}:${actor.employeeId}:${traffic}:${group}`;
 }
 
 export function writeRateLimitRequestKeyGenerator(
   actor: WriteRateLimitActor,
 ): (request: FastifyRequest) => string {
   return (request) =>
-    writeRateLimitKey(actor, request.routeOptions.url ?? request.url.split('?')[0] ?? request.url);
+    writeRateLimitKey(
+      actor,
+      request.routeOptions.url ?? request.url.split('?')[0] ?? request.url,
+      request.method,
+    );
 }
 
 export function writeRateLimitForRoute(route: string): number {

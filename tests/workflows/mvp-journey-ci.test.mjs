@@ -31,6 +31,25 @@ test('changed code has a nonempty mandatory M0 suite and transparent future jour
   assert.equal(selection.unclassifiedPathCount, 0);
 });
 
+test('complete T1–T7 browser journeys have a bounded long budget while M0 keeps the default', () => {
+  const driver = readFileSync(
+    fileURLToPath(new URL('../../tests/e2e/journey-driver.ts', import.meta.url)),
+    'utf8',
+  );
+  assert.match(driver, /if \(\/\^T\[1-7\]\$\/u\.test\(journeyId\)\)/u);
+  assert.match(driver, /testInfo\.setTimeout\(8 \* 60_000\)/u);
+  assert.match(driver, /page\.setDefaultTimeout\(10_000\)/u);
+  assert.match(driver, /page\.setDefaultNavigationTimeout\(10_000\)/u);
+  assert.doesNotMatch(driver, /testInfo\.setTimeout\([^)]*\)[\s\S]{0,120}M0-GOV-PEOPLE/u);
+
+  const baseConfig = readFileSync(
+    fileURLToPath(new URL('../../playwright.config.ts', import.meta.url)),
+    'utf8',
+  );
+  assert.match(baseConfig, /retries:\s*0/u);
+  assert.doesNotMatch(baseConfig, /^\s*timeout:/mu);
+});
+
 test('docs-only and no-diff selections remain explicit and never yield an empty checklist', () => {
   assert.equal(select(['docs/CI.md']).selectedSuites.length, 1);
   const noDiff = select([]);
@@ -237,6 +256,10 @@ test('workflow wires unconditional report upload and an always-run aggregate che
     );
   }
   assert.match(release, /journey:candidate-images/u);
+  assert.doesNotMatch(release, /^\s*cache:\s*pnpm\s*$/mu);
+  assert.doesNotMatch(release, /actions\/cache@/u);
+  assert.match(release, /actions\/upload-artifact@v4/u);
+  assert.match(release, /actions\/download-artifact@v4/u);
   assert.match(release, /needs\.build\.outputs\.api_digest/u);
   assert.match(release, /needs\.build\.outputs\.web_digest/u);
   assert.match(release, /if-no-files-found:\s*error/u);

@@ -1,12 +1,16 @@
 // Fixed inline expectations on 05046d2, before quote creation/revision extraction.
-import { describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
 import type { PermissionKey } from '@kingturf/types';
 import { buildApp, type ApiDependencies } from '../src/app.js';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const correlationId = '33333333-3333-4333-8333-333333333333';
-const actor = { companyId: 'tenant', employeeId: 'actor' };
+let actor: AuthorizationContext['actor'];
+beforeEach(() => {
+  actor = { companyId: 'tenant', employeeId: randomUUID() };
+});
 const anchors = [{ scope: 'TEAM', organizationId: id }] as const;
 type Grant = NonNullable<ReturnType<AuthorizationContext['permissions']['get']>>;
 const grant: Grant = { scopes: ['TEAM'], fields: null };

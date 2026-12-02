@@ -95,7 +95,10 @@ export function registerCustomerRoutes(app: FastifyRouteGroupApp, scope: Fastify
   // legacy 契约：CRM 依赖缺失 503 先于权限校验（CRM matcher 门）。
   app.get(
     '/api/v1/customers',
-    { schema: { querystring: customerListQuerySchema } },
+    {
+      schema: { querystring: customerListQuerySchema },
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+    },
     async (request) => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'customer:read');

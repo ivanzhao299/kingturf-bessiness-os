@@ -87,6 +87,14 @@ export function testJourneyAcrossViewports(
   expect(viewports.length, 'selected journey viewport must be registered').toBeGreaterThan(0);
   for (const viewport of viewports) {
     test(`${suiteId}/${journeyId} ${viewport.id}`, async ({ page }, testInfo) => {
+      if (/^T[1-7]$/u.test(journeyId)) {
+        // A business journey is a complete multi-role UI chain, not a small smoke.
+        // Keep each action bounded so a missing control fails quickly, while allowing
+        // enough total time for real logins, writes, and independent DB assertions.
+        testInfo.setTimeout(8 * 60_000);
+        page.setDefaultTimeout(10_000);
+        page.setDefaultNavigationTimeout(10_000);
+      }
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       const steps: EvidenceStep[] = [];
       const recordStep = (

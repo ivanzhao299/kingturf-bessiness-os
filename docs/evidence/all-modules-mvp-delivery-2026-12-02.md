@@ -16,9 +16,9 @@
 
 ## API 限流与遗留失败修复（2026-12-02）
 
-Fastify 写接口由 registry 的全局 `@fastify/rate-limit` 在 `preHandler` 按租户、员工、固定业务操作组限流，窗口 60 秒：报价策略评估与对账各 10 次，MRP 运算 30 次，报价写、银行收款与发运各 30 次，其余写组 120 次。联系人路由沿用 120 次共享桶；采购短交关闭沿用独立 30 次桶。实际规则与多进程限制见 [CI 配置决定 §6](../CI.md#6-fastify-写接口限流2026-12-02)。验证包括报价第 31 次请求在仓储前被 429 拒绝、不同操作/员工额度隔离、联系人 list/detail 共享额度、采购短交独立额度，以及报价策略评估与 legacy 在合法金额、字段校验、授权和错误映射上的对照。
+Fastify 写接口由 registry 的全局 `@fastify/rate-limit` 在 `preHandler` 按租户、员工、写操作组限流，窗口 60 秒：报价策略评估与对账各 10 次，MRP 运算 30 次，报价写、银行收款与发运各 30 次，其余写组 120 次。客户分页读取显式限 120 次，质检来源及发运/仓库有界读取显式限 60 次，并与写额度分桶；超额在仓储前返回 429。联系人路由沿用跨读写 120 次共享桶；采购短交关闭沿用独立 30 次桶。实际规则与多进程限制见 [CI 配置决定 §6](../CI.md#6-fastify-写接口限流2026-12-02)。验证包括报价第 31 次、发运来源 GET 第 61 次及仓库出库 POST 第 31 次请求在仓储前被 429 拒绝、读写操作/员工额度隔离、联系人 list/detail 共享额度、采购短交独立额度，以及报价策略评估与 legacy 在合法金额、字段校验、授权和错误映射上的对照。
 
-另修复真 PostgreSQL CRM 转化用例误用非 UUID 关联 ID：数据库 `correlation_id` 列为 UUID，测试现使用生成的 UUID 并继续验证并发成功/冲突、幂等重放和审计关联。工作流运行时契约补齐 `workflow:start` 授权所得 SELF scopes 与过滤后的 anchors 参数断言，确保运行时仓储按授权范围校验 subject。验证回执：`crm-postgres.integration.test.ts` 真 PG 11/11；`workflow-definition-route-contract.test.ts` 112/112；限流/联系人/采购短交/报价策略评估及 legacy 对照 38/38；API typecheck 与本批 ESLint 通过。
+另修复真 PostgreSQL CRM 转化用例误用非 UUID 关联 ID：数据库 `correlation_id` 列为 UUID，测试现使用生成的 UUID 并继续验证并发成功/冲突、幂等重放和审计关联。工作流运行时契约补齐 `workflow:start` 授权所得 SELF scopes 与过滤后的 anchors 参数断言，确保运行时仓储按授权范围校验 subject。验证回执：`crm-postgres.integration.test.ts` 真 PG 11/11；`workflow-definition-route-contract.test.ts` 112/112；限流/联系人/采购短交/报价评估、客户列表、质检来源及发运路由共 1363/1363；API typecheck 与本批 ESLint 通过。CodeQL 告警 #124–139 对应的路由已添加静态可见 `config.rateLimit`；待 PR 合并树上重新扫描确认告警消除。
 
 ## 中期候选的直接验证
 

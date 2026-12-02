@@ -4,6 +4,7 @@
 
 [物流历史 PG 风险对照](evidence/logistics-risk-crosswalk-2026-12-02.md) 逐项记录旧发货套件八项保障在当前模型的替代行为、已实跑范围与未覆盖项。
 
+| [隔离数据库中应用版本切换及授权写入重放](evidence/m4-b-to-r-isolated-rehearsal-2026-12-02.md) | 中期候选与兼容镜像的本地实测 |
 [运行监测手册](runbooks/runtime-monitoring-mvp.md)记录发布后的探测和告警处置。隔离实测见[运行监测记录](evidence/m4-runtime-monitoring-2026-12-02.md)及[迁移前缀演练](evidence/m4-migration-prefix-2026-12-02.md)。
 
 [系统管理模块审查与 MVP 改造提案](tasks/system-admin-mvp-review-2026-12-01.md) 收录身份与员工双列表的人工复核、205 条合成数据的浏览器走查、全治理域后端复核、逐页改造与分批验收条件。

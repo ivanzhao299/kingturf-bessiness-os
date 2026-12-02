@@ -29,8 +29,27 @@ describe('Fastify write rate-limit grouping', () => {
   });
 
   it('keeps all contact endpoints in their existing shared actor bucket', () => {
-    expect(writeRateLimitGroup('/api/v1/customers/:customerId/contacts')).toBe(
-      writeRateLimitGroup('/api/v1/customers/:customerId/contacts/:contactId'),
+    const actor = { companyId: 'tenant-1', employeeId: 'employee-1' };
+    const list = '/api/v1/customers/:customerId/contacts';
+    const detail = '/api/v1/customers/:customerId/contacts/:contactId';
+    expect(writeRateLimitGroup(list)).toBe(writeRateLimitGroup(detail));
+    expect(writeRateLimitKey(actor, list, 'GET')).toBe(writeRateLimitKey(actor, detail, 'GET'));
+    expect(writeRateLimitKey(actor, list, 'GET')).toBe(writeRateLimitKey(actor, detail, 'POST'));
+  });
+
+  it('separates read and mutation buckets while retaining actor and operation grouping', () => {
+    const actor = { companyId: 'tenant-1', employeeId: 'employee-1' };
+    const shipmentSource = '/api/v1/shipment-request-sources';
+    const shipmentList = '/api/v1/shipment-releases';
+    const warehouseIssue = '/api/v1/warehouse-issues';
+    expect(writeRateLimitKey(actor, shipmentSource, 'GET')).not.toBe(
+      writeRateLimitKey(actor, warehouseIssue, 'POST'),
+    );
+    expect(writeRateLimitKey(actor, shipmentList, 'GET')).not.toBe(
+      writeRateLimitKey(actor, shipmentList, 'POST'),
+    );
+    expect(writeRateLimitKey(actor, shipmentSource, 'GET')).not.toBe(
+      writeRateLimitKey({ ...actor, employeeId: 'employee-2' }, shipmentSource, 'GET'),
     );
   });
 });

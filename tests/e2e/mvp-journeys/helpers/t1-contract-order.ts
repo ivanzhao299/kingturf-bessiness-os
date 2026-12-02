@@ -222,12 +222,21 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
       contractBody.id ?? contractBody.contractRevisionId,
       'contract revision ID',
     );
-    const contractRow = await database.query<{ quote_revision_id: string }>(
-      'SELECT quote_revision_id FROM contract_revisions WHERE id=$1',
+    const contractId = id(contractBody.contractId, 'contract ID');
+    const contractRow = await database.query<{
+      quote_revision_id: string;
+      quote_snapshot_id: string;
+      contract_id: string;
+    }>(
+      'SELECT quote_revision_id,quote_snapshot_id,contract_id FROM contract_revisions WHERE id=$1',
       [contractRevisionId],
     );
     expect(contractRow.rows).toHaveLength(1);
-    expect(contractRow.rows[0]?.quote_revision_id).toBe(flow.approvedQuoteRevisionId);
+    expect(contractRow.rows[0]).toMatchObject({
+      quote_revision_id: flow.approvedQuoteRevisionId,
+      quote_snapshot_id: flow.issuedSnapshotId,
+      contract_id: contractId,
+    });
     const plan = await database.query<{
       id: string;
       quote_snapshot_id: string;
@@ -305,6 +314,32 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
         cumulativeDueAmount: flow.quoteTotal,
       },
     ]);
+    recordStep(
+      'contract.create',
+      [
+        await observed(
+          database,
+          'KT_CONTRACT_SPECIALIST',
+          contractRevisionId,
+          contractId,
+          'contract.revised',
+          contractResponse,
+        ),
+      ],
+      [
+        assertion(
+          'contract_create_uses_issued_quote_revision',
+          flow.approvedQuoteRevisionId,
+          requiredRow(contractRow.rows, 'contract revision').quote_revision_id,
+        ),
+        assertion(
+          'contract_create_pins_issued_snapshot',
+          flow.issuedSnapshotId,
+          requiredRow(contractRow.rows, 'contract revision').quote_snapshot_id,
+        ),
+        assertion('contract_create_saves_four_payment_stages', 4, paymentPlanStages.length),
+      ],
+    );
     await logout(page);
 
     await signInAsRole(page, 'KT_CONTRACT_SIGNATORY');
@@ -465,14 +500,18 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
 
     await signInAsRole(page, 'KT_CREDIT_APPROVER');
     await openRoute(page, 'credit-review');
-    const quote = await database.query<{ quote_number: string }>(
+    const quoteForApproval = await database.query<{ quote_number: string }>(
       'SELECT q.quote_number FROM quotes q JOIN quote_revisions r ON r.quote_id=q.id AND r.tenant_id=q.tenant_id WHERE r.id=$1',
       [flow.approvedQuoteRevisionId],
     );
-    expect(quote.rows).toHaveLength(1);
-    const quoteNumber = requiredRow(quote.rows, 'quote number').quote_number;
-    await page.getByTestId('kt-credit-search').fill(quoteNumber);
-    const targetRow = page.getByRole('row').filter({ hasText: quoteNumber });
+    const quoteNumberForApproval = requiredRow(
+      quoteForApproval.rows,
+      'credit decision quote',
+    ).quote_number;
+    // Credit approvers get only this linked quote number/revision label on the
+    // credit decision projection; they still cannot read the quote ledger.
+    await page.getByTestId('kt-credit-search').fill(quoteNumberForApproval);
+    const targetRow = page.getByRole('row').filter({ hasText: quoteNumberForApproval });
     await expect(targetRow).toHaveCount(1);
     await targetRow.getByTestId('kt-credit-open').click();
     const detail = page.getByTestId('kt-credit-detail');
@@ -518,6 +557,12 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
         ),
       ],
     );
+    await page.locator('.detail-drawer').getByRole('button', { name: '关闭详情' }).click();
+    const issuedQuote = await database.query<{ quote_number: string }>(
+      'SELECT q.quote_number FROM quotes q JOIN quote_revisions r ON r.quote_id=q.id AND r.tenant_id=q.tenant_id WHERE r.id=$1',
+      [flow.approvedQuoteRevisionId],
+    );
+    const quoteNumber = requiredRow(issuedQuote.rows, 'issued quote').quote_number;
     await logout(page);
 
     await signInAsRole(page, 'KT_ORDER_OPERATOR');
@@ -539,7 +584,9 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
     const quoteCard = page.getByRole('button', { name: `释放 ${quoteNumber}`, exact: true });
     await expect(quoteCard).toHaveCount(1);
     await quoteCard.click();
-    await expect(page.getByRole('heading', { name: /释放/ })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: `释放 ${quoteNumber}`, exact: true }),
+    ).toBeVisible();
     await page.getByLabel('信用决定').selectOption(creditDecisionId);
     await page.getByLabel('已签合同与计划').selectOption(contractRevisionId);
     await page.getByLabel('订单编号').fill(orderNumber);

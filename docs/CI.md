@@ -72,18 +72,20 @@ Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成�
 
 ## 6. Fastify 写接口限流（2026-12-02）
 
-`apps/api/src/routes/fastify/registry.ts` 注册的 `@fastify/rate-limit` 使用跨逐请求 Fastify 实例共享的 `ContactRateLimitStore`。对已认证写请求（POST/PUT/PATCH/DELETE）在 `preHandler` 阶段执行，超额返回 429，业务 handler 和仓储不会运行。默认键由租户、员工和固定业务操作组构成；路径参数不进入键，防止按对象 ID 绕过配额。普通 GET/HEAD/OPTIONS 不计入全局写额度。下面的限制均按 **60 秒窗口**计算：
+`apps/api/src/routes/fastify/registry.ts` 注册的 `@fastify/rate-limit` 使用跨逐请求 Fastify 实例共享的 `ContactRateLimitStore`。对已认证写请求（POST/PUT/PATCH/DELETE）在 `preHandler` 阶段执行，超额返回 429，业务 handler 和仓储不会运行。默认键由租户、员工、读写类别和固定业务操作组构成；路径参数不进入键，防止按对象 ID 绕过配额。一般 GET/HEAD/OPTIONS 不计入全局写额度；客户分页、质检来源、发运/仓库来源与列表等有界但较重的读取在 Fastify route `config.rateLimit` 上显式限流。下面的限制均按 **60 秒窗口**计算：
 
-| 操作组 / 路由范围                                                    | 每租户、员工额度 | 说明                                                   |
-| -------------------------------------------------------------------- | ---------------: | ------------------------------------------------------ |
-| 报价策略评估 `/quotes/policy-evaluation`、对账 `/reconciliation-*`   |               10 | 高成本计算分别独立计数                                 |
-| MRP 计算 `/mrp-runs`                                                 |               30 | 与 MRP 策略、需求及建议操作分桶                        |
-| 报价写入 `/quotes`、银行收款 `/bank-payments`、物流发运 `/shipments` |               30 | 物流发运与仓库出库分桶；仓库出库属于下一行的默认额度组 |
-| 其它 Fastify 写接口                                                  |              120 | 包括仓库出库、CRM、采购、制造、质检、催收等固定操作组  |
-| 客户联系人路由                                                       |              120 | 显式规则；列表、详情、创建共用同一 actor 桶            |
-| 采购单短交关闭 `/purchase-orders/:orderId/lines/:lineId/short-close` |               30 | 显式 `groupId` 桶，与普通采购单写操作分开              |
+| 操作组 / 路由范围                                                    | 每租户、员工额度 | 说明                                         |
+| -------------------------------------------------------------------- | ---------------: | -------------------------------------------- |
+| 报价策略评估 `/quotes/policy-evaluation`、对账 `/reconciliation-*`   |               10 | 高成本计算分别独立计数                       |
+| MRP 计算 `/mrp-runs`                                                 |               30 | 与 MRP 策略、需求及建议操作分桶              |
+| 报价写入 `/quotes`、银行收款 `/bank-payments`、发运与仓库出入库      |               30 | 报价、收款、发运、仓库操作分别按业务组计数   |
+| 其它 Fastify 写接口                                                  |              120 | 包括 CRM、采购、制造、质检、催收等固定操作组 |
+| 客户列表读取 `/customers`                                            |              120 | 显式路由额度；独立于客户写额度               |
+| 质检来源、发运/仓库来源与位置、发运列表/详情读取                     |               60 | 显式路由额度；独立于对应写额度               |
+| 客户联系人路由                                                       |              120 | 显式规则；列表、详情、创建共用同一 actor 桶  |
+| 采购单短交关闭 `/purchase-orders/:orderId/lines/:lineId/short-close` |               30 | 显式 `groupId` 桶，与普通采购单写操作分开    |
 
-限流键使用经认证的 `companyId` 和 `employeeId`，再加受控操作组；门槛不信任请求体提供的租户或员工标识。`ContactRateLimitStore` 的计数 map 为进程共享、短窗口过期清理，适配每请求创建的 Fastify 路由组；多进程/多副本部署若要跨进程统一配额，需换集中式 store。验证记录：报价写入第 31 次为 429 且仓储调用数不再增加；相同 actor 的报价与报价策略评估分桶、不同 actor 独立；联系人列表与详情共用既有额度；采购短交额度仍独立。定向 Fastify 测试与实现证据登记在 `docs/evidence/all-modules-mvp-delivery-2026-12-02.md`。
+限流键使用经认证的 `companyId` 和 `employeeId`，再加读写类别与受控操作组；门槛不信任请求体提供的租户或员工标识。联系人有意跨读写共享既有额度，采购短交通过独立 `groupId` 保持独立。`ContactRateLimitStore` 的计数 map 为进程共享、短窗口过期清理，适配每请求创建的 Fastify 路由组；多进程/多副本部署若要跨进程统一配额，需换集中式 store。验证记录：报价写入第 31 次为 429 且仓储调用数不再增加；受限来源 GET 第 61 次及仓库出库 POST 第 31 次在仓储前返回 429；不同读写操作/员工额度隔离；联系人列表与详情共用既有额度；采购短交额度仍独立。定向 Fastify 测试与实现证据登记在 `docs/evidence/all-modules-mvp-delivery-2026-12-02.md`。
 
 2026-11-26，不可变恢复报告格式口径（TD-GATE-008）：原manual报告与C内report.json必须原字节全等，不能由格式化重写后仅重算批准摘要。独立修复4f934cd仅在.prettierignore排除 `release-materials/compatible-recovery/*/report.json`；真实非报告canonical夹具旧退出1、新退出0，另五类文件仍受检查，六项边界符合预期且原字节不变。完整format:check通过；内容、来源、时序、原件与摘要绑定继续经既有材料门。见[集成验收§9.2](evidence/ux-wave-integration-2026-11-26.md#92-不可变恢复报告的格式门禁冲突)。
 

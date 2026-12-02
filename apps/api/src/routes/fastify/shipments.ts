@@ -62,7 +62,7 @@ function readContext(scope: FastifyRouteScope) {
 function registerShipmentReads(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
   const fields = scope.authorization.permissions.get('shipment:read')?.fields ?? null;
   const canRead = (field: string) => fields === null || fields.includes(field);
-  app.get(pathname, async (request) => {
+  app.get(pathname, { config: { rateLimit: { max: 60, timeWindow: 60_000 } } }, async (request) => {
     const { state, query, limit, cursor, summary } = request.query as Readonly<
       Record<string, string | undefined>
     >;
@@ -94,296 +94,366 @@ function registerShipmentReads(app: FastifyRouteGroupApp, scope: FastifyRouteSco
       ...(counts ? { summary: counts } : {}),
     };
   });
-  app.get(`${pathname}/:id`, async (request) => {
-    const context = readContext(scope);
-    const id = uuid((request.params as { id: string }).id, 'releaseRequestId');
-    const row = await shipmentRepository(scope).findShipmentRelease(id, context);
-    if (!row) throw new DomainError('not_found', 'Shipment release not found');
-    return permittedDto(row, fields);
-  });
+  app.get(
+    `${pathname}/:id`,
+    { config: { rateLimit: { max: 60, timeWindow: 60_000 } } },
+    async (request) => {
+      const context = readContext(scope);
+      const id = uuid((request.params as { id: string }).id, 'releaseRequestId');
+      const row = await shipmentRepository(scope).findShipmentRelease(id, context);
+      if (!row) throw new DomainError('not_found', 'Shipment release not found');
+      return permittedDto(row, fields);
+    },
+  );
 }
 
 function registerShipmentSourceRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
-  app.get('/api/v1/shipment-request-sources', async (request) => {
-    const grant = authorizeQuery(scope.authorization, 'shipment:request', [
-      'salesOrderNumber',
-      'salesOrderLineId',
-      'lineDescription',
-      'productionOrderNumber',
-      'productionRollId',
-      'finishedLotId',
-      'rollNumber',
-      'lotNumber',
-      'quantity',
-      'baseUnitCode',
-      'sku',
-    ]);
-    const { query, cursor, limit } = request.query as Readonly<Record<string, string | undefined>>;
-    if (query && query.length > 100)
-      throw new DomainError('invalid_request', 'query exceeds 100 characters');
-    let cursorLineId: string | undefined;
-    let cursorRollId: string | undefined;
-    if (cursor) {
-      const parts = cursor.split(':');
-      if (parts.length !== 2) throw new DomainError('invalid_request', 'cursor is invalid');
-      cursorLineId = uuid(parts[0], 'cursor line');
-      cursorRollId = uuid(parts[1], 'cursor roll');
-    }
-    const filter = {
-      limit: limit ? integer(Number(limit), 'limit', 1, 100) : 25,
-      ...(query?.trim() ? { query: query.trim() } : {}),
-      ...(cursorLineId && cursorRollId ? { cursorLineId, cursorRollId } : {}),
-    };
-    return shipmentRepository(scope).listShipmentRequestSources(filter, {
-      actor: scope.authorization.actor,
-      scopes: grant.scopes,
-      anchors: grant.anchors,
-    });
-  });
-  app.get('/api/v1/warehouse-issue-locations', async (request) => {
-    const grant = authorizeQuery(scope.authorization, 'warehouse:issue', [
-      'id',
-      'code',
-      'name',
-      'availableQuantity',
-    ]);
-    const { releaseRequestId } = request.query as Readonly<Record<string, string | undefined>>;
-    if (!releaseRequestId) throw new DomainError('invalid_request', 'releaseRequestId is required');
-    return {
-      items: await shipmentRepository(scope).listWarehouseIssueLocations(
-        uuid(releaseRequestId, 'releaseRequestId'),
-        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-      ),
-    };
-  });
+  app.get(
+    '/api/v1/shipment-request-sources',
+    { config: { rateLimit: { max: 60, timeWindow: 60_000 } } },
+    async (request) => {
+      const grant = authorizeQuery(scope.authorization, 'shipment:request', [
+        'salesOrderNumber',
+        'salesOrderLineId',
+        'lineDescription',
+        'productionOrderNumber',
+        'productionRollId',
+        'finishedLotId',
+        'rollNumber',
+        'lotNumber',
+        'quantity',
+        'baseUnitCode',
+        'sku',
+      ]);
+      const { query, cursor, limit } = request.query as Readonly<
+        Record<string, string | undefined>
+      >;
+      if (query && query.length > 100)
+        throw new DomainError('invalid_request', 'query exceeds 100 characters');
+      let cursorLineId: string | undefined;
+      let cursorRollId: string | undefined;
+      if (cursor) {
+        const parts = cursor.split(':');
+        if (parts.length !== 2) throw new DomainError('invalid_request', 'cursor is invalid');
+        cursorLineId = uuid(parts[0], 'cursor line');
+        cursorRollId = uuid(parts[1], 'cursor roll');
+      }
+      const filter = {
+        limit: limit ? integer(Number(limit), 'limit', 1, 100) : 25,
+        ...(query?.trim() ? { query: query.trim() } : {}),
+        ...(cursorLineId && cursorRollId ? { cursorLineId, cursorRollId } : {}),
+      };
+      return shipmentRepository(scope).listShipmentRequestSources(filter, {
+        actor: scope.authorization.actor,
+        scopes: grant.scopes,
+        anchors: grant.anchors,
+      });
+    },
+  );
+  app.get(
+    '/api/v1/warehouse-issue-locations',
+    { config: { rateLimit: { max: 60, timeWindow: 60_000 } } },
+    async (request) => {
+      const grant = authorizeQuery(scope.authorization, 'warehouse:issue', [
+        'id',
+        'code',
+        'name',
+        'availableQuantity',
+      ]);
+      const { releaseRequestId } = request.query as Readonly<Record<string, string | undefined>>;
+      if (!releaseRequestId)
+        throw new DomainError('invalid_request', 'releaseRequestId is required');
+      return {
+        items: await shipmentRepository(scope).listWarehouseIssueLocations(
+          uuid(releaseRequestId, 'releaseRequestId'),
+          { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+        ),
+      };
+    },
+  );
 }
 
 function registerWarehouseIssueRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
-  app.post('/api/v1/warehouse-issues', async (request) => {
-    const parsed = objectBody(request.body);
-    allow(parsed, ['issueNumber', 'releaseRequestId', 'locationId', 'reason', 'idempotencyKey']);
-    const grant = authorizeQuery(scope.authorization, 'warehouse:issue', Object.keys(parsed));
-    const result = await shipmentRepository(scope).createWarehouseIssue(
-      {
-        issueNumber: string(parsed.issueNumber, 'issueNumber'),
-        releaseRequestId: uuid(parsed.releaseRequestId, 'releaseRequestId'),
-        locationId: uuid(parsed.locationId, 'locationId'),
-        reason: string(parsed.reason, 'reason'),
-        idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
-      },
-      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-      scope.correlationId,
-    );
-    return mutationDto(result, scope.authorization, 'shipment:read');
-  });
-  app.post('/api/v1/warehouse-issues/:id/post', async (request) => {
-    const parsed = objectBody(request.body);
-    allow(parsed, ['reason', 'evidence', 'idempotencyKey']);
-    const grant = authorizeQuery(scope.authorization, 'warehouse:issue', Object.keys(parsed));
-    let result;
-    try {
-      result = await shipmentRepository(scope).postWarehouseIssue(
+  app.post(
+    '/api/v1/warehouse-issues',
+    { config: { rateLimit: { max: 30, timeWindow: 60_000 } } },
+    async (request) => {
+      const parsed = objectBody(request.body);
+      allow(parsed, ['issueNumber', 'releaseRequestId', 'locationId', 'reason', 'idempotencyKey']);
+      const grant = authorizeQuery(scope.authorization, 'warehouse:issue', Object.keys(parsed));
+      const result = await shipmentRepository(scope).createWarehouseIssue(
+        {
+          issueNumber: string(parsed.issueNumber, 'issueNumber'),
+          releaseRequestId: uuid(parsed.releaseRequestId, 'releaseRequestId'),
+          locationId: uuid(parsed.locationId, 'locationId'),
+          reason: string(parsed.reason, 'reason'),
+          idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
+        },
+        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+        scope.correlationId,
+      );
+      return mutationDto(result, scope.authorization, 'shipment:read');
+    },
+  );
+  app.post(
+    '/api/v1/warehouse-issues/:id/post',
+    { config: { rateLimit: { max: 30, timeWindow: 60_000 } } },
+    async (request) => {
+      const parsed = objectBody(request.body);
+      allow(parsed, ['reason', 'evidence', 'idempotencyKey']);
+      const grant = authorizeQuery(scope.authorization, 'warehouse:issue', Object.keys(parsed));
+      let result;
+      try {
+        result = await shipmentRepository(scope).postWarehouseIssue(
+          uuid((request.params as { id: string }).id, 'id'),
+          {
+            reason: string(parsed.reason, 'reason'),
+            evidence: jsonObject(parsed.evidence ?? {}, 'evidence'),
+            idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
+          },
+          { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+          scope.correlationId,
+        );
+      } catch (error: unknown) {
+        const hint = guardRejection(error, shipmentGuardHints);
+        if (hint) throw new DomainError('conflict', hint);
+        throw error;
+      }
+      return mutationDto(result, scope.authorization, 'shipment:read');
+    },
+  );
+  app.post(
+    '/api/v1/warehouse-issues/:id/cancel',
+    { config: { rateLimit: { max: 30, timeWindow: 60_000 } } },
+    async (request) => {
+      const parsed = objectBody(request.body);
+      allow(parsed, ['reason', 'idempotencyKey']);
+      const grant = authorizeQuery(scope.authorization, 'warehouse:issue', Object.keys(parsed));
+      const result = await shipmentRepository(scope).cancelWarehouseIssue(
         uuid((request.params as { id: string }).id, 'id'),
         {
           reason: string(parsed.reason, 'reason'),
-          evidence: jsonObject(parsed.evidence ?? {}, 'evidence'),
           idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
         },
         { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
         scope.correlationId,
       );
-    } catch (error: unknown) {
-      const hint = guardRejection(error, shipmentGuardHints);
-      if (hint) throw new DomainError('conflict', hint);
-      throw error;
-    }
-    return mutationDto(result, scope.authorization, 'shipment:read');
-  });
-  app.post('/api/v1/warehouse-issues/:id/cancel', async (request) => {
-    const parsed = objectBody(request.body);
-    allow(parsed, ['reason', 'idempotencyKey']);
-    const grant = authorizeQuery(scope.authorization, 'warehouse:issue', Object.keys(parsed));
-    const result = await shipmentRepository(scope).cancelWarehouseIssue(
-      uuid((request.params as { id: string }).id, 'id'),
-      {
-        reason: string(parsed.reason, 'reason'),
-        idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
-      },
-      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-      scope.correlationId,
-    );
-    return mutationDto(result, scope.authorization, 'shipment:read');
-  });
+      return mutationDto(result, scope.authorization, 'shipment:read');
+    },
+  );
 }
 
 function registerShipmentLifecycleRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
-  app.post(`${pathname}/:id/shipments`, async (request) => {
-    const parsed = objectBody(request.body);
-    allow(parsed, [
-      'shipmentNumber',
-      'warehouseIssueId',
-      'quantity',
-      'carrierName',
-      'trackingNumber',
-      'idempotencyKey',
-    ]);
-    const grant = authorizeQuery(scope.authorization, 'shipment:dispatch', Object.keys(parsed));
-    let result;
-    try {
-      result = await shipmentRepository(scope).confirmShipment(
-        uuid((request.params as { id: string }).id, 'releaseRequestId'),
-        {
-          shipmentNumber: string(parsed.shipmentNumber, 'shipmentNumber'),
-          warehouseIssueId: uuid(parsed.warehouseIssueId, 'warehouseIssueId'),
-          quantity: decimal(parsed.quantity, 'quantity'),
-          carrierName: string(parsed.carrierName, 'carrierName'),
-          trackingNumber: string(parsed.trackingNumber, 'trackingNumber'),
-          idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
-        },
-        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-        scope.correlationId,
-      );
-    } catch (error: unknown) {
-      const hint = guardRejection(error, shipmentGuardHints);
-      if (hint) throw new DomainError('conflict', hint);
-      throw error;
-    }
-    return mutationDto(result, scope.authorization, 'shipment:read');
-  });
-  app.post('/api/v1/shipments/:id/dispatch', async (request) => {
-    const parsed = objectBody(request.body);
-    allow(parsed, ['dispatchedAt', 'location', 'evidence', 'idempotencyKey']);
-    const grant = authorizeQuery(scope.authorization, 'shipment:dispatch', Object.keys(parsed));
-    let result;
-    try {
-      result = await shipmentRepository(scope).dispatchConfirmedShipment(
+  app.post(
+    `${pathname}/:id/shipments`,
+    { config: { rateLimit: { max: 30, timeWindow: 60_000 } } },
+    async (request) => {
+      const parsed = objectBody(request.body);
+      allow(parsed, [
+        'shipmentNumber',
+        'warehouseIssueId',
+        'quantity',
+        'carrierName',
+        'trackingNumber',
+        'idempotencyKey',
+      ]);
+      const grant = authorizeQuery(scope.authorization, 'shipment:dispatch', Object.keys(parsed));
+      let result;
+      try {
+        result = await shipmentRepository(scope).confirmShipment(
+          uuid((request.params as { id: string }).id, 'releaseRequestId'),
+          {
+            shipmentNumber: string(parsed.shipmentNumber, 'shipmentNumber'),
+            warehouseIssueId: uuid(parsed.warehouseIssueId, 'warehouseIssueId'),
+            quantity: decimal(parsed.quantity, 'quantity'),
+            carrierName: string(parsed.carrierName, 'carrierName'),
+            trackingNumber: string(parsed.trackingNumber, 'trackingNumber'),
+            idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
+          },
+          { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+          scope.correlationId,
+        );
+      } catch (error: unknown) {
+        const hint = guardRejection(error, shipmentGuardHints);
+        if (hint) throw new DomainError('conflict', hint);
+        throw error;
+      }
+      return mutationDto(result, scope.authorization, 'shipment:read');
+    },
+  );
+  app.post(
+    '/api/v1/shipments/:id/dispatch',
+    { config: { rateLimit: { max: 30, timeWindow: 60_000 } } },
+    async (request) => {
+      const parsed = objectBody(request.body);
+      allow(parsed, ['dispatchedAt', 'location', 'evidence', 'idempotencyKey']);
+      const grant = authorizeQuery(scope.authorization, 'shipment:dispatch', Object.keys(parsed));
+      let result;
+      try {
+        result = await shipmentRepository(scope).dispatchConfirmedShipment(
+          uuid((request.params as { id: string }).id, 'shipmentId'),
+          {
+            dispatchedAt: string(parsed.dispatchedAt, 'dispatchedAt'),
+            location: string(parsed.location, 'location'),
+            evidence: jsonObject(parsed.evidence ?? {}, 'evidence'),
+            idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
+          },
+          { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+          scope.correlationId,
+        );
+      } catch (error: unknown) {
+        const hint = guardRejection(error, shipmentGuardHints);
+        if (hint) throw new DomainError('conflict', hint);
+        throw error;
+      }
+      return mutationDto(result, scope.authorization, 'shipment:read');
+    },
+  );
+  app.post(
+    '/api/v1/shipments/:id/cancel',
+    { config: { rateLimit: { max: 30, timeWindow: 60_000 } } },
+    async (request) => {
+      const parsed = objectBody(request.body);
+      allow(parsed, ['reason', 'idempotencyKey']);
+      const grant = authorizeQuery(scope.authorization, 'shipment:dispatch', Object.keys(parsed));
+      const result = await shipmentRepository(scope).cancelConfirmedShipment(
         uuid((request.params as { id: string }).id, 'shipmentId'),
         {
-          dispatchedAt: string(parsed.dispatchedAt, 'dispatchedAt'),
-          location: string(parsed.location, 'location'),
-          evidence: jsonObject(parsed.evidence ?? {}, 'evidence'),
+          reason: string(parsed.reason, 'reason'),
           idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
         },
         { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
         scope.correlationId,
       );
-    } catch (error: unknown) {
-      const hint = guardRejection(error, shipmentGuardHints);
-      if (hint) throw new DomainError('conflict', hint);
-      throw error;
-    }
-    return mutationDto(result, scope.authorization, 'shipment:read');
-  });
-  app.post('/api/v1/shipments/:id/cancel', async (request) => {
-    const parsed = objectBody(request.body);
-    allow(parsed, ['reason', 'idempotencyKey']);
-    const grant = authorizeQuery(scope.authorization, 'shipment:dispatch', Object.keys(parsed));
-    const result = await shipmentRepository(scope).cancelConfirmedShipment(
-      uuid((request.params as { id: string }).id, 'shipmentId'),
-      {
-        reason: string(parsed.reason, 'reason'),
-        idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
-      },
-      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-      scope.correlationId,
-    );
-    return mutationDto(result, scope.authorization, 'shipment:read');
-  });
+      return mutationDto(result, scope.authorization, 'shipment:read');
+    },
+  );
 }
 
 function registerShipmentReturnRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
-  app.get('/api/v1/shipment-return-locations', async () => {
-    const grant = authorizeQuery(scope.authorization, 'shipment:return', ['id', 'code', 'name']);
-    return {
-      items: await shipmentRepository(scope).listShipmentReturnLocations({
-        actor: scope.authorization.actor,
-        scopes: grant.scopes,
-        anchors: grant.anchors,
-      }),
-    };
-  });
-  app.get('/api/v1/shipment-return-putaway-locations', async () => {
-    const grant = authorizeQuery(scope.authorization, 'shipment:return', ['id', 'code', 'name']);
-    return {
-      items: await shipmentRepository(scope).listShipmentReturnPutawayLocations({
-        actor: scope.authorization.actor,
-        scopes: grant.scopes,
-        anchors: grant.anchors,
-      }),
-    };
-  });
-  app.get('/api/v1/shipment-return-sources', async (request) => {
-    const grant = authorizeQuery(scope.authorization, 'quality:inspect', [
-      'id',
-      'returnNumber',
-      'shipmentNumber',
-      'returnLotId',
-      'lotNumber',
-      'itemVersionId',
-      'itemName',
-      'sku',
-      'quantity',
-      'sourceType',
-    ]);
-    const { query, cursor, limit } = request.query as Readonly<Record<string, string | undefined>>;
-    if (query && query.length > 100)
-      throw new DomainError('invalid_request', 'query exceeds 100 characters');
-    const page = await shipmentRepository(scope).listShipmentReturnSources(
-      {
-        limit: limit ? integer(Number(limit), 'limit', 1, 100) : 25,
-        ...(query?.trim() ? { query: query.trim() } : {}),
-        ...(cursor ? { cursor: uuid(cursor, 'cursor') } : {}),
-      },
-      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-    );
-    return {
-      ...page,
-      items: page.items.map((item) =>
-        permittedDto(item, scope.authorization.permissions.get('quality:inspect')?.fields ?? null),
-      ),
-    };
-  });
-  app.post('/api/v1/shipments/:id/returns', async (request) => {
-    const parsed = objectBody(request.body);
-    allow(parsed, ['returnNumber', 'quantity', 'quarantineLocationId', 'reason', 'idempotencyKey']);
-    const grant = authorizeQuery(scope.authorization, 'shipment:return', Object.keys(parsed));
-    const result = await shipmentRepository(scope).receiveReturn(
-      uuid((request.params as { id: string }).id, 'shipmentId'),
-      {
-        returnNumber: string(parsed.returnNumber, 'returnNumber'),
-        quantity: decimal(parsed.quantity, 'quantity'),
-        quarantineLocationId: uuid(parsed.quarantineLocationId, 'quarantineLocationId'),
-        reason: string(parsed.reason, 'reason'),
-        idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
-      },
-      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-      scope.correlationId,
-    );
-    return mutationDto(result, scope.authorization, 'shipment:read');
-  });
-  app.post('/api/v1/shipment-returns/:id/disposition', async (request) => {
-    const parsed = objectBody(request.body);
-    allow(parsed, ['state', 'reason', 'evidence', 'putawayLocationId', 'idempotencyKey']);
-    const grant = authorizeQuery(scope.authorization, 'shipment:return', Object.keys(parsed));
-    const state = string(parsed.state, 'state');
-    if (state !== 'POSTED' && state !== 'REJECTED')
-      throw new DomainError('invalid_request', 'state must be POSTED or REJECTED');
-    const result = await shipmentRepository(scope).postReturn(
-      uuid((request.params as { id: string }).id, 'returnReceiptId'),
-      {
-        state,
-        reason: string(parsed.reason, 'reason'),
-        evidence: jsonObject(parsed.evidence ?? {}, 'evidence'),
-        ...(state === 'POSTED'
-          ? { putawayLocationId: uuid(parsed.putawayLocationId, 'putawayLocationId') }
-          : {}),
-        idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
-      },
-      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-      scope.correlationId,
-    );
-    return mutationDto(result, scope.authorization, 'shipment:read');
-  });
+  app.get(
+    '/api/v1/shipment-return-locations',
+    { config: { rateLimit: { max: 60, timeWindow: 60_000 } } },
+    async () => {
+      const grant = authorizeQuery(scope.authorization, 'shipment:return', ['id', 'code', 'name']);
+      return {
+        items: await shipmentRepository(scope).listShipmentReturnLocations({
+          actor: scope.authorization.actor,
+          scopes: grant.scopes,
+          anchors: grant.anchors,
+        }),
+      };
+    },
+  );
+  app.get(
+    '/api/v1/shipment-return-putaway-locations',
+    { config: { rateLimit: { max: 60, timeWindow: 60_000 } } },
+    async () => {
+      const grant = authorizeQuery(scope.authorization, 'shipment:return', ['id', 'code', 'name']);
+      return {
+        items: await shipmentRepository(scope).listShipmentReturnPutawayLocations({
+          actor: scope.authorization.actor,
+          scopes: grant.scopes,
+          anchors: grant.anchors,
+        }),
+      };
+    },
+  );
+  app.get(
+    '/api/v1/shipment-return-sources',
+    { config: { rateLimit: { max: 60, timeWindow: 60_000 } } },
+    async (request) => {
+      const grant = authorizeQuery(scope.authorization, 'quality:inspect', [
+        'id',
+        'returnNumber',
+        'shipmentNumber',
+        'returnLotId',
+        'lotNumber',
+        'itemVersionId',
+        'itemName',
+        'sku',
+        'quantity',
+        'sourceType',
+      ]);
+      const { query, cursor, limit } = request.query as Readonly<
+        Record<string, string | undefined>
+      >;
+      if (query && query.length > 100)
+        throw new DomainError('invalid_request', 'query exceeds 100 characters');
+      const page = await shipmentRepository(scope).listShipmentReturnSources(
+        {
+          limit: limit ? integer(Number(limit), 'limit', 1, 100) : 25,
+          ...(query?.trim() ? { query: query.trim() } : {}),
+          ...(cursor ? { cursor: uuid(cursor, 'cursor') } : {}),
+        },
+        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+      );
+      return {
+        ...page,
+        items: page.items.map((item) =>
+          permittedDto(
+            item,
+            scope.authorization.permissions.get('quality:inspect')?.fields ?? null,
+          ),
+        ),
+      };
+    },
+  );
+  app.post(
+    '/api/v1/shipments/:id/returns',
+    { config: { rateLimit: { max: 30, timeWindow: 60_000 } } },
+    async (request) => {
+      const parsed = objectBody(request.body);
+      allow(parsed, [
+        'returnNumber',
+        'quantity',
+        'quarantineLocationId',
+        'reason',
+        'idempotencyKey',
+      ]);
+      const grant = authorizeQuery(scope.authorization, 'shipment:return', Object.keys(parsed));
+      const result = await shipmentRepository(scope).receiveReturn(
+        uuid((request.params as { id: string }).id, 'shipmentId'),
+        {
+          returnNumber: string(parsed.returnNumber, 'returnNumber'),
+          quantity: decimal(parsed.quantity, 'quantity'),
+          quarantineLocationId: uuid(parsed.quarantineLocationId, 'quarantineLocationId'),
+          reason: string(parsed.reason, 'reason'),
+          idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
+        },
+        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+        scope.correlationId,
+      );
+      return mutationDto(result, scope.authorization, 'shipment:read');
+    },
+  );
+  app.post(
+    '/api/v1/shipment-returns/:id/disposition',
+    { config: { rateLimit: { max: 30, timeWindow: 60_000 } } },
+    async (request) => {
+      const parsed = objectBody(request.body);
+      allow(parsed, ['state', 'reason', 'evidence', 'putawayLocationId', 'idempotencyKey']);
+      const grant = authorizeQuery(scope.authorization, 'shipment:return', Object.keys(parsed));
+      const state = string(parsed.state, 'state');
+      if (state !== 'POSTED' && state !== 'REJECTED')
+        throw new DomainError('invalid_request', 'state must be POSTED or REJECTED');
+      const result = await shipmentRepository(scope).postReturn(
+        uuid((request.params as { id: string }).id, 'returnReceiptId'),
+        {
+          state,
+          reason: string(parsed.reason, 'reason'),
+          evidence: jsonObject(parsed.evidence ?? {}, 'evidence'),
+          ...(state === 'POSTED'
+            ? { putawayLocationId: uuid(parsed.putawayLocationId, 'putawayLocationId') }
+            : {}),
+          idempotencyKey: string(parsed.idempotencyKey, 'idempotencyKey'),
+        },
+        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+        scope.correlationId,
+      );
+      return mutationDto(result, scope.authorization, 'shipment:read');
+    },
+  );
 }
 
 function registerShipmentLegacyRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
