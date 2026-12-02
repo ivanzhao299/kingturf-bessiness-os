@@ -700,7 +700,7 @@ describe('commission repository real PostgreSQL contracts', () => {
     ).toEqual([{ version: 1 }]);
     expect(await evidenceCounts(correlation)).toEqual({ audit: '0', outbox: '0' });
   });
-  it('TD-SEC-010 characterization: a known accrual key bypasses current owner scope', async () => {
+  it('TD-SEC-010 rejects accrual replay outside the current owner scope', async () => {
     const { context, reviewerEmployee } = state();
     const policy = await repository.createPolicy(
       policyInput('SEC010-ACCRUE'),
@@ -726,7 +726,7 @@ describe('commission repository real PostgreSQL contracts', () => {
     expect(await counts()).toEqual(baseline);
     expect(await evidenceCounts(correlation)).toEqual({ audit: '0', outbox: '0' });
   });
-  it('TD-SEC-010 characterization: an old event key returns another inaccessible case evidence', async () => {
+  it('TD-SEC-010 rejects replay of a case event through a different case', async () => {
     const { context, reviewerEmployee } = state();
     const first = await accrue('SEC010-EVENT-A');
     const other = await accrue('SEC010-EVENT-B');

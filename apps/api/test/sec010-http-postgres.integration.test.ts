@@ -6,7 +6,7 @@ import { ownedCommercialGraph } from './fixtures/owned-commercial-graph.js';
 import { ownedHttpApi } from './fixtures/owned-http-api.js';
 
 // Characterization of the existing defect, not a passing security acceptance contract.
-describe('TD-SEC-010 actual HTTP characterization on owned PostgreSQL', () => {
+describe('TD-SEC-010 replay authorization over real HTTP and PostgreSQL', () => {
   let fixture: Awaited<ReturnType<typeof ownedCommercialGraph>>;
   let http: Awaited<ReturnType<typeof ownedHttpApi>> | undefined;
   let owner: Awaited<ReturnType<NonNullable<typeof http>['user']>>;
@@ -72,7 +72,7 @@ describe('TD-SEC-010 actual HTTP characterization on owned PostgreSQL', () => {
       await fixture.close();
     }
   });
-  it('known accrual key returns inaccessible data although fresh key and current list reject it', async () => {
+  it('denies accrual replay when the order is outside the current scope', async () => {
     const body = await commission('SEC010-HTTP-ACCRUE'),
       key = randomUUID();
     const first = await json(
