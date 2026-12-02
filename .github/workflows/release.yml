@@ -197,7 +197,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Prepare original approved OCI bytes
-        run: bash .release-control/scripts/prepare_release_bundle.sh "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST" "$RUNNER_TEMP/recovery-bundle"
+        run: bash "$GITHUB_WORKSPACE/.release-control/scripts/prepare_release_bundle.sh" "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST" "$RUNNER_TEMP/recovery-bundle"
+        working-directory: ${{ runner.temp }}/release-candidate
       - name: Import and verify approved images on isolated runner
         run: python3 .release-control/scripts/oci_image_transport.py import "$RUNNER_TEMP/recovery-bundle" > "$RUNNER_TEMP/recovery-bundle/transport.json"
       - name: Real API and Web startup against fully migrated CI database
@@ -264,7 +265,7 @@ jobs:
           set -euo pipefail
           python3 -I .release-control/scripts/recovery_material_transport.py prepare \
             --control-root .release-control --control-sha "$CONTROL_SHA" \
-            --source-root "$GITHUB_WORKSPACE" --candidate-sha "$RELEASE_SHA" \
+            --source-root "$RUNNER_TEMP/release-candidate" --candidate-sha "$RELEASE_SHA" \
             --require-compatible-recovery \
             --output "$RUNNER_TEMP/recovery-bundle"
       - name: Bind migration, runtime, and compatible R evidence to this B/R/C candidate run

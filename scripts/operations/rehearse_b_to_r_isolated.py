@@ -145,14 +145,38 @@ def main():
                      '--entrypoint', 'node', image, '--experimental-transform-types',
                      'packages/database/src/cli.ts', 'migrate'])
 
-        def start_api(name, image, sha, publish=False):
+        def start_api(name, image, sha, publish=False, *, write_fence='disabled', api_port='3000'):
             args_run = ['docker', 'run', '-d', '--name', name, '--network', names['network'],
-                        '--env-file', env_path, '-e', f'KINGTURF_RELEASE_SHA={sha}']
+                        '--env-file', env_path, '-e', f'KINGTURF_RELEASE_SHA={sha}',
+                        '-e', f'KINGTURF_WRITE_FENCE={write_fence}', '-e', f'API_PORT={api_port}']
             if publish:
                 args_run.extend(['--publish', f'127.0.0.1:{port}:3000'])
             args_run.append(image)
             command(args_run)
             created.append(name)
+
+        def wait_exit(name):
+            for _ in range(30):
+                state = command(['docker', 'inspect', '-f', '{{.State.Status}}', name], check=False).stdout.strip()
+                if state == b'exited':
+                    code = command(['docker', 'inspect', '-f', '{{.State.ExitCode}}', name]).stdout.strip()
+                    return int(code)
+                if state in (b'dead', b'removing'):
+                    raise RuntimeError('failure-injection container entered an unexpected state')
+                time.sleep(0.2)
+            raise RuntimeError('injected failed candidate did not exit within the bounded wait')
+
+        def expect_unavailable():
+            try:
+                status, _ = request(base, '/health')
+            except (OSError, urllib.error.URLError, TimeoutError):
+                return None
+            # A stale local port proxy may briefly return an HTTP error after
+            # Docker removes the stopped container. Treat only an actual healthy
+            # endpoint as a false failover signal; keep any observed status.
+            if status == 200:
+                raise RuntimeError('host loopback unexpectedly reached a healthy API during the outage')
+            return status
 
         migrate(args.b_image)
         start_api(names['b'], args.b_image, args.b_sha, True)
@@ -196,8 +220,37 @@ await db.close(); console.log(JSON.stringify({login,password}));'''
         command(['docker', 'kill', names['b']])
         command(['docker', 'rm', names['b']])
         created.remove(names['b'])
+        outage_probe_after_b_stop = expect_unavailable()
+
+        # Exercise a real API startup rejection with a deliberately invalid
+        # configuration value. The candidate image is unchanged; the failure is
+        # isolated to this disposable container and never reaches the database.
+        failed_name = names['b'] + '-failed-start'
+        start_api(failed_name, args.b_image, args.b_sha, False, api_port='0')
+        failed_exit_code = wait_exit(failed_name)
+        if failed_exit_code == 0:
+            raise RuntimeError('invalid API_PORT unexpectedly started the failed candidate')
+        command(['docker', 'rm', failed_name])
+        created.remove(failed_name)
+        outage_probe_after_b_failure = expect_unavailable()
+
         migrate(args.r_image)
-        start_api(names['r'], args.r_image, args.r_sha, True)
+        # R is exposed only on loopback and begins behind the same application
+        # write fence used by the release recovery path.
+        start_api(names['r'], args.r_image, args.r_sha, True, write_fence='enabled')
+        wait_ready(base, args.r_sha)
+        fenced_status, _ = request(base, '/api/v1/tenant-settings', method='PUT', body=draft,
+                                    headers={**auth, 'idempotency-key': idem_draft})
+        if fenced_status != 503:
+            raise RuntimeError('R write fence did not reject a mutating request')
+
+        # Recreate only the API container with the exact image and database;
+        # flipping the environment models the controlled unfence after R passed
+        # health, readiness, and exact-version checks.
+        command(['docker', 'kill', names['r']])
+        command(['docker', 'rm', names['r']])
+        created.remove(names['r'])
+        start_api(names['r'], args.r_image, args.r_sha, True, write_fence='disabled')
         wait_ready(base, args.r_sha)
         replay_status, replay_receipt = request(base, '/api/v1/tenant-settings', method='PUT', body=draft,
                                                 headers={**auth, 'idempotency-key': idem_draft})
@@ -226,8 +279,14 @@ await db.close(); console.log(JSON.stringify({login,password}));'''
                   'migration_count': len(b_manifest),
                   'migration_manifest_sha256': hashlib.sha256(json.dumps(b_manifest, sort_keys=True).encode()).hexdigest(),
                   'registry_sha256': hashlib.sha256(before).hexdigest(), 'registry_unchanged': True,
-                  'steps': ['B_ready', 'B_authorized_write', 'B_stopped', 'R_same_database_ready',
+                  'steps': ['B_ready', 'B_authorized_write', 'B_stopped', 'B_startup_failure_exit_nonzero',
+                            'outage_unavailable', 'R_same_database_ready_fenced', 'R_write_rejected_503',
+                            'R_write_fence_disabled',
                             'R_idempotent_write_replay', 'R_idempotent_publish_replay', 'R_authorized_read'],
+                  'candidate_failure_exit_code': failed_exit_code,
+                  'outage_probe_after_b_stop_status': outage_probe_after_b_stop,
+                  'outage_probe_after_b_failure_status': outage_probe_after_b_failure,
+                  'fenced_write_status': fenced_status,
                   'write_status': write_status, 'write_replay_status': replay_status,
                   'write_receipt_equal': True, 'publish_status': publish_status,
                   'publish_replay_status': replay_publish_status, 'publish_receipt_equal': True,

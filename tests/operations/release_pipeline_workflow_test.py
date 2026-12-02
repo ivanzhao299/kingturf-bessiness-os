@@ -29,7 +29,7 @@ class ReleasePipelineContract(unittest.TestCase):
             'api_digest=${{ steps.api.outputs.digest }}',
             'web_digest=${{ steps.web.outputs.digest }}',
             'packages: write',
-            'prepare_release_bundle.sh "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST"',
+            'prepare_release_bundle.sh" "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST"',
             'smoke_release_images.sh',
             'rehearse_0082_migration_prefix.sh',
             'rehearse_runtime_alerts.sh',
@@ -138,6 +138,22 @@ class ReleasePipelineContract(unittest.TestCase):
         self.assertIn('"worktree", "add", "--detach"', materializer)
         self.assertIn('merge-base", "--is-ancestor"', materializer)
 
+    def test_candidate_migration_manifest_uses_B_cwd_and_fixed_C_prepare_script(self):
+        import yaml
+
+        release = yaml.safe_load(RELEASE.read_text())
+        verify = release['jobs']['verify']
+        prepare = next(
+            step for step in verify['steps']
+            if step.get('name') == 'Prepare original approved OCI bytes'
+        )
+        self.assertEqual(prepare['working-directory'], '${{ runner.temp }}/release-candidate')
+        self.assertIn(
+            'bash "$GITHUB_WORKSPACE/.release-control/scripts/prepare_release_bundle.sh"',
+            prepare['run'],
+        )
+        self.assertNotIn('bash .release-control/scripts/prepare_release_bundle.sh', prepare['run'])
+
         rollback = yaml.safe_load(ROLLBACK.read_text())
         self.assertEqual(list(rollback['jobs'].keys()), ['validate', 'restore', 'deploy'])
         self.assertEqual(rollback['jobs']['restore']['needs'], 'validate')
@@ -187,6 +203,9 @@ class ReleasePipelineContract(unittest.TestCase):
         self.assertLess(runtime, binding)
         self.assertLess(binding, upload)
         self.assertLess(recover_material, binding)
+        recovery_step = verify['steps'][recover_material]
+        self.assertIn('python3 -I .release-control/scripts/recovery_material_transport.py prepare', recovery_step['run'])
+        self.assertIn('--source-root "$RUNNER_TEMP/release-candidate" --candidate-sha "$RELEASE_SHA"', recovery_step['run'])
         self.assertLess(binding, upload)
         self.assertIn('verify', release['jobs']['deploy']['needs'])
         self.assertIn('m4-report', release['jobs']['deploy']['needs'])

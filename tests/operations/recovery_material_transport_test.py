@@ -338,6 +338,24 @@ class RecoveryTransportTest(unittest.TestCase):
         shutil.copytree(self.base/'source/packages/database/migrations', source/'packages/database/migrations')
         for name, sql in (extra_migrations or {}).items():
             (source/'packages/database/migrations'/name).write_text(sql)
+        # Model immutable release control C as a separate tree whose manifest
+        # differs from business candidate B. The fixed C script must run while
+        # cwd is B so its relative migration lookup binds the candidate bytes.
+        control = case/'fixed-control'
+        control_scripts = control/'scripts'
+        control_scripts.mkdir(parents=True)
+        for name in ('prepare_release_bundle.sh', 'oci_image_transport.py'):
+            shutil.copyfile(ROOT/'scripts'/name, control_scripts/name)
+        control_migrations = control/'packages/database/migrations'
+        shutil.copytree(source/'packages/database/migrations', control_migrations)
+        (control_migrations/'0082_control_only.sql').write_text('SELECT 8200;\n')
+        candidate_manifest = {path.name: tm.digest(path) for path in sorted((source/'packages/database/migrations').glob('*.sql'))}
+        control_manifest = {path.name: tm.digest(path) for path in sorted(control_migrations.glob('*.sql'))}
+        self.assertNotEqual(candidate_manifest, control_manifest)
+        decoy = source/'scripts/prepare_release_bundle.sh'
+        decoy.parent.mkdir(parents=True)
+        sentinel = case/'business-control-ran'
+        decoy.write_text('#!/bin/sh\ntouch '+str(sentinel)+'\n')
         docker = tools/'docker'
         docker.write_text('#!'+sys.executable+' -I\n'+r'''
 import json, os
@@ -366,7 +384,10 @@ else:
         log = case/'docker.jsonl'
         out = case/'bundle'
         env = dict(os.environ, PATH=str(tools)+os.pathsep+os.environ['PATH'], DOCKER_CONFIG=str(auth), TEST_DOCKER_LOG=str(log), TEST_DOCKER_FIXTURE=str(self.base/'oci'), TEST_DOCKER_MISMATCH='1' if mismatch else '', TEST_DOCKER_FAILURE=failure)
-        run = subprocess.run(['bash', str(ROOT/'scripts/prepare_release_bundle.sh'), release_sha or self.recovery, self.images['api']['digest'], self.images['web']['digest'], str(out)], cwd=source, env=env, capture_output=True, text=True, timeout=30)
+        run = subprocess.run(['bash', str(control_scripts/'prepare_release_bundle.sh'), release_sha or self.recovery, self.images['api']['digest'], self.images['web']['digest'], str(out)], cwd=source, env=env, capture_output=True, text=True, timeout=30)
+        self.assertFalse(sentinel.exists(), 'candidate B control script must never execute')
+        if run.returncode == 0:
+            self.assertEqual(json.loads((out/'migrations.json').read_bytes()), candidate_manifest)
         return run, [json.loads(line) for line in log.read_text().splitlines()], out, auth
 
     def test_prepare_shell_aligns_inspect_and_copy_with_runner_and_private_auth(self):
