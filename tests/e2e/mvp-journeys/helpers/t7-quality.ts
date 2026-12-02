@@ -822,7 +822,12 @@ export async function runT7ComplaintQualitySteps(
     await page.getByRole('button', { name: '验证整改效果', exact: true }).click();
     await field(page, '验证标准').fill('复测合格且工艺修订覆盖已交付批次。');
     await field(page, '抽样范围').fill(source.rollNumber);
-    await field(page, '观察期截止').fill(datetimeLocal);
+    const observationUntil = await page.evaluate(() => {
+      const deadline = new Date(Date.now() + 86_400_000);
+      const local = new Date(deadline.getTime() - deadline.getTimezoneOffset() * 60_000);
+      return local.toISOString().slice(0, 16);
+    });
+    await field(page, '观察期截止').fill(observationUntil);
     await field(page, '验证结论').selectOption('PASSED');
     await field(page, '验证报告编号').fill(`T7-VERIFIED-${run}`);
     const verified = await submitVisibleForm(page, `/api/v1/capas/${capaId}/verify`, '提交验证');
