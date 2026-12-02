@@ -10,6 +10,7 @@ const POLICIES_PATH = '/api/v1/production-cost-policies';
 export type ProductionCostViewContext = FulfillmentViewContext & {
   controller: FulfillmentViewContext['controller'] & {
     refreshViews(paths: readonly string[]): Promise<void>;
+    api?: Readonly<{ get?: (path: string) => Promise<Record<string, unknown>> }>;
   };
   onListUpdated(): void;
 };
@@ -137,7 +138,7 @@ function createProductionCostCard(
 }
 
 function renderProductionCostPanel(
-  context: FulfillmentViewContext,
+  context: ProductionCostViewContext,
   panel: HTMLElement,
   refresh: (path: string) => Promise<void>,
 ): void {
@@ -169,17 +170,7 @@ function renderProductionCostPanel(
   );
   panel.append(summary);
   if (permissions.has('manufacturing-cost:policy')) {
-    const materialItems = (controller.views.get('/api/v1/manufacturing-items') ?? []).filter(
-      (item) =>
-        recordText(item, 'status', 'status') === 'PUBLISHED' &&
-        recordText(item, 'sku', 'sku').startsWith('RM-'),
-    );
-    if (materialItems.length) {
-      const createPolicy = createProductionCostPolicyButton(context, policies, materialItems, () =>
-        refresh(POLICIES_PATH),
-      );
-      panel.append(createPolicy);
-    }
+    panel.append(createProductionCostPolicyButton(context, policies, () => refresh(POLICIES_PATH)));
   }
   if (permissions.has('manufacturing-cost:calculate') && policies.length) {
     const latestRunByOrder = new Map<string, Record<string, unknown>>();

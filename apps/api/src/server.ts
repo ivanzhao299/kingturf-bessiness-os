@@ -44,6 +44,7 @@ import { PostgresProcurementRepository } from './procurement-repositories.ts';
 import { PostgresMrpRepository } from './mrp-repositories.ts';
 import { PostgresProductionRepository } from './production-repositories.ts';
 import { PostgresProductionCostRepository } from './production-cost-repositories.ts';
+import { PostgresProductionCostPolicyMaterialRepository } from './production-cost-policy-material-repository.ts';
 import { PostgresQualityRepository } from './quality-repositories.ts';
 import { PostgresShipmentRepository } from './shipment-repositories.ts';
 import { PostgresCollectionRepository } from './collection-repositories.ts';
@@ -120,6 +121,7 @@ const application = buildApp(
     mrp: new PostgresMrpRepository(database),
     production: new PostgresProductionRepository(database),
     productionCosts: new PostgresProductionCostRepository(database),
+    productionCostPolicyMaterials: new PostgresProductionCostPolicyMaterialRepository(database),
     quality: new PostgresQualityRepository(database),
     shipments: new PostgresShipmentRepository(database),
     collections: new PostgresCollectionRepository(database),

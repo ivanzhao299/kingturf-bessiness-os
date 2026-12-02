@@ -2081,6 +2081,60 @@ button {
   margin: 0;
   line-height: 1.55;
 }
+.cost-policy-material-picker {
+  width: min(680px, calc(100vw - 28px));
+}
+.cost-policy-material-picker .entity-form {
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+}
+.cost-policy-selected-materials,
+.cost-policy-material-results {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cost-policy-selected-material,
+.cost-policy-material-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border: 1px solid #e0e7e3;
+  border-radius: 8px;
+  color: #34483e;
+  font-size: 12px;
+}
+.cost-policy-selected-material > span,
+.cost-policy-material-option > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cost-policy-material-picker
+  > .entity-form
+  > [data-testid='kt-cost-policy-material-search-submit'] {
+  justify-self: start;
+}
+.cost-policy-material-picker .dialog-actions {
+  position: sticky;
+  bottom: -26px;
+  margin: 0 -26px -26px;
+  padding: 12px 26px;
+  border-top: 1px solid #e5ebe7;
+  background: #fff;
+}
+@media (max-width: 520px) {
+  .cost-policy-selected-material,
+  .cost-policy-material-option {
+    align-items: flex-start;
+  }
+  .cost-policy-material-picker .dialog-actions {
+    flex-wrap: wrap;
+  }
+}
 .form-field {
   display: grid;
   gap: 7px;

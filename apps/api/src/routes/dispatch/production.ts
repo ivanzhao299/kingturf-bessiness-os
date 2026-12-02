@@ -17,11 +17,28 @@ import { productionOrderCommandRoutes } from '../production-order-commands.ts';
 import { productionOrderCreateRoutes } from '../production-order-create.ts';
 import { productionOutputRoutes } from '../production-output.ts';
 import { productionOrderReadRoutes } from '../production-reads.ts';
+import { productionCostPolicyMaterialOptionRoutes } from '../production-cost-policy-material-options.ts';
 import { productionReportRoutes } from '../production-report.ts';
 import { dispatchRoutes } from '../types.ts';
 import { routeReply, type RouteAttempts, type RouteDispatchContext } from './context.ts';
 export function* productionAttempts(scope: RouteDispatchContext): RouteAttempts {
   const { request, dependencies, context, correlationId } = scope;
+  if (
+    dependencies.productionCostPolicyMaterials &&
+    request.method === 'GET' &&
+    request.pathname === '/api/v1/production-cost-policy-material-options'
+  ) {
+    yield routeReply(
+      dispatchRoutes(
+        productionCostPolicyMaterialOptionRoutes({
+          repository: dependencies.productionCostPolicyMaterials,
+          authorization: context,
+          authorizeQuery,
+        }),
+        request,
+      ),
+    );
+  }
   if (dependencies.production) {
     if (request.method === 'GET' && request.pathname === '/api/v1/production-orders') {
       yield routeReply(
