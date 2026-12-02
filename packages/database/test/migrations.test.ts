@@ -20,6 +20,24 @@ describe('CI database target safety', () => {
   });
 });
 
+describe('manufactured roll sales-line provenance migration', () => {
+  it('0094 stores one immutable exact roll-to-line allocation and requires downstream shipment to preserve it', async () => {
+    const sql = await readFile(
+      join(process.cwd(), 'migrations/0094_production_roll_line_allocations.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('CREATE TABLE production_roll_line_allocations');
+    expect(sql).toContain('UNIQUE (tenant_id, production_roll_id)');
+    expect(sql).toContain('FOR UPDATE');
+    expect(sql).toContain('roll.quantity<>NEW.allocated_quantity');
+    expect(sql).toContain('exceeds remaining sales line quantity');
+    expect(sql).toContain('production roll sales-line allocation is immutable');
+    expect(sql).toContain(
+      'shipment request must preserve the production roll sales-line allocation',
+    );
+  });
+});
+
 describe('identity and authorization migration', () => {
   it('0074 creates tenant settings with immutable published versions (D5)', async () => {
     const sql = await readFile(join(process.cwd(), 'migrations/0074_tenant_settings.sql'), 'utf8');
@@ -469,6 +487,100 @@ describe('identity and authorization migration', () => {
     expect(adminGrantRepair).toContain("ARRAY['SUPER_ADMIN','SYSTEM_ADMIN']");
     expect(adminGrantRepair).toContain("'manufacturing-cost:approve'");
     expect(adminGrantRepair).toContain("'COMPANY'::data_scope");
+  });
+  it('freezes the production BOM and appends controlled actual-cost revisions', async () => {
+    const sql = await readFile(
+      join(process.cwd(), 'migrations/0086_frozen_bom_and_cost_revisions.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('ADD COLUMN bom_version_id uuid');
+    expect(sql).toContain('production_cost_runs_order_revision_unique');
+    expect(sql).toContain('production_cost_runs_one_successor');
+    expect(sql).toContain('CREATE VIEW production_cost_current_runs AS');
+    expect(sql).toContain('only the rejected current manufacturing cost run may be revised');
+    expect(sql).toContain('approved current actual manufacturing cost');
+    const functionSource = (source: string, name: string) => {
+      const match = new RegExp(
+        `CREATE (?:OR REPLACE )?FUNCTION ${name}\\(\\)[\\s\\S]*?\\$\\$;`,
+      ).exec(source);
+      if (!match) throw new Error(`Missing migration function ${name}`);
+      return match[0];
+    };
+    const migration0072 = await readFile(
+      join(process.cwd(), 'migrations/0072_production_return_guards.sql'),
+      'utf8',
+    );
+    const originalExecutionGuard = functionSource(
+      migration0072,
+      'validate_production_execution_entry',
+    );
+    const executionGuardReplacement = `    SELECT o.bom_version_id INTO frozen_bom FROM production_orders o
+    WHERE o.tenant_id=NEW.tenant_id AND o.id=NEW.production_order_id;
+    IF frozen_bom IS NOT NULL THEN
+      SELECT EXISTS(
+        SELECT 1 FROM manufacturing_bom_lines l
+        WHERE l.tenant_id=NEW.tenant_id AND l.bom_version_id=frozen_bom
+          AND l.component_item_version_id=NEW.item_version_id
+      ) INTO bom_component;
+    ELSE
+      SELECT EXISTS(
+        SELECT 1
+        FROM production_orders o
+        JOIN manufacturing_bom_versions b
+          ON b.tenant_id=o.tenant_id AND b.product_item_version_id=o.item_version_id AND b.status='PUBLISHED'
+        JOIN manufacturing_bom_lines l
+          ON l.tenant_id=b.tenant_id AND l.bom_version_id=b.id
+        WHERE o.tenant_id=NEW.tenant_id AND o.id=NEW.production_order_id
+          AND l.component_item_version_id=NEW.item_version_id
+      ) INTO bom_component;
+    END IF;`;
+    const oldExecutionQuery = `    SELECT EXISTS(
+      SELECT 1
+      FROM production_orders o
+      JOIN manufacturing_bom_versions b
+        ON b.tenant_id=o.tenant_id AND b.product_item_version_id=o.item_version_id AND b.status='PUBLISHED'
+      JOIN manufacturing_bom_lines l
+        ON l.tenant_id=b.tenant_id AND l.bom_version_id=b.id
+      WHERE o.tenant_id=NEW.tenant_id AND o.id=NEW.production_order_id
+        AND l.component_item_version_id=NEW.item_version_id
+    ) INTO bom_component;`;
+    expect(functionSource(sql, 'validate_production_execution_entry')).toBe(
+      originalExecutionGuard
+        .replace('  bom_component boolean;\n', '  bom_component boolean;\n  frozen_bom uuid;\n')
+        .replace(oldExecutionQuery, executionGuardReplacement),
+    );
+    const migration0048 = await readFile(
+      join(process.cwd(), 'migrations/0048_actual_manufacturing_cost.sql'),
+      'utf8',
+    );
+    const originalCostGuard = functionSource(migration0048, 'validate_production_cost_run');
+    const frozenRateCheck = `  SELECT bom_version_id INTO frozen_bom FROM production_orders WHERE tenant_id=NEW.tenant_id AND id=NEW.production_order_id;
+  IF frozen_bom IS NOT NULL THEN
+    SELECT count(*) INTO missing FROM manufacturing_bom_lines l JOIN manufacturing_bom_versions b ON b.id=l.bom_version_id AND b.tenant_id=l.tenant_id
+    WHERE b.tenant_id=NEW.tenant_id AND b.id=frozen_bom
+    AND NOT EXISTS(SELECT 1 FROM production_cost_policy_material_rates x WHERE x.tenant_id=NEW.tenant_id AND x.policy_id=NEW.policy_id AND x.item_version_id=l.component_item_version_id);
+  ELSE
+    SELECT count(*) INTO missing FROM manufacturing_bom_lines l JOIN manufacturing_bom_versions b ON b.id=l.bom_version_id AND b.tenant_id=l.tenant_id
+    WHERE b.tenant_id=NEW.tenant_id AND b.product_item_version_id=(SELECT item_version_id FROM production_orders WHERE tenant_id=NEW.tenant_id AND id=NEW.production_order_id)
+    AND b.status='PUBLISHED' AND NOT EXISTS(SELECT 1 FROM production_cost_policy_material_rates x WHERE x.tenant_id=NEW.tenant_id AND x.policy_id=NEW.policy_id AND x.item_version_id=l.component_item_version_id);
+  END IF;
+  IF missing>0 THEN RAISE EXCEPTION 'manufacturing cost policy is missing BOM material rates'; END IF; RETURN NEW;`;
+    const oldRateCheck = `  SELECT count(*) INTO missing FROM manufacturing_bom_lines l JOIN manufacturing_bom_versions b ON b.id=l.bom_version_id AND b.tenant_id=l.tenant_id
+  WHERE b.tenant_id=NEW.tenant_id AND b.product_item_version_id=(SELECT item_version_id FROM production_orders WHERE tenant_id=NEW.tenant_id AND id=NEW.production_order_id)
+  AND b.status='PUBLISHED' AND NOT EXISTS(SELECT 1 FROM production_cost_policy_material_rates x WHERE x.tenant_id=NEW.tenant_id AND x.policy_id=NEW.policy_id AND x.item_version_id=l.component_item_version_id);
+  IF missing>0 THEN RAISE EXCEPTION 'manufacturing cost policy is missing BOM material rates'; END IF; RETURN NEW;`;
+    expect(functionSource(sql, 'validate_production_cost_run')).toBe(
+      originalCostGuard
+        .replace(
+          'DECLARE order_state production_order_state; missing integer; BEGIN',
+          'DECLARE order_state production_order_state; frozen_bom uuid; missing integer; BEGIN',
+        )
+        .replace(oldRateCheck, frozenRateCheck)
+        .replace(
+          'CREATE FUNCTION validate_production_cost_run()',
+          'CREATE OR REPLACE FUNCTION validate_production_cost_run()',
+        ),
+    );
   });
   it('adds atomic company roles with explicit segregation of critical duties', async () => {
     const sql = await readFile(
@@ -1172,5 +1284,25 @@ describe('identity and authorization migration', () => {
       expect(sql).toContain(`ADD COLUMN ${column}`);
     expect(sql).toContain('business document order does not belong to selected customer');
     expect(sql).toContain('business_documents_assignee_idx');
+  });
+
+  it('records one immutable, auditable first conversion per lead', async () => {
+    const sql = await readFile(
+      join(process.cwd(), 'migrations/0085_lead_conversion_command.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('CREATE TABLE lead_conversions');
+    expect(sql).toContain('UNIQUE(tenant_id,lead_id)');
+    expect(sql).toContain('UNIQUE(tenant_id,idempotency_key)');
+    expect(sql).toContain('receipt_id uuid NOT NULL REFERENCES audit_events(id)');
+    expect(sql).toContain('lead_conversions_immutable');
+    expect(sql).toContain(
+      "SELECT 'KT_LEAD_OPERATOR',id FROM permissions WHERE capability='lead:convert'",
+    );
+    expect(sql).toContain(
+      "WHERE r.code='KT_LEAD_OPERATOR' AND p.capability='lead:convert' AND r.deleted_at IS NULL",
+    );
+    expect(sql).toContain("'lead-website-inquiry:read'");
+    expect(sql).not.toContain("'lead:website-inquiry:read'");
   });
 });

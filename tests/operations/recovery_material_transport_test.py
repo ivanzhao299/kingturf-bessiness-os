@@ -529,6 +529,12 @@ else:
         c = self.selection_commit()
         (self.bundle/'compatible_recovery.json').write_text('{}')
         with mock.patch.object(tm, 'download_approved') as called:
+            with self.assertRaisesRegex(RuntimeError, 'compatible recovery approval/report'):
+                tm.prepare_material(self.repo, c, self.repo, self.candidate, self.bundle,
+                                    require_compatible_recovery=True)
+            called.assert_not_called()
+        self.assertFalse((self.bundle/'compatible-recovery').exists())
+        with mock.patch.object(tm, 'download_approved') as called:
             self.assertEqual(tm.prepare_material(self.repo, c, self.repo, self.candidate, self.bundle), {'mode': 'legacy'})
             called.assert_not_called()
         with mock.patch.object(stage.transport, 'command', wraps=stage.transport.command) as commands:
@@ -867,6 +873,13 @@ class RecoveryWorkflowContract(unittest.TestCase):
         self.assertLess(release.index('Prepare explicitly approved compatible'), release.index('Bind fixed control scripts'))
         self.assertLess(release.index('Stage control and candidate migrations'), release.index('Stage approved recovery material'))
         self.assertLess(release.index('Stage approved recovery material'), release.index('Apply approved migrations'))
+        self.assertIn('--require-compatible-recovery', release)
+        self.assertIn('MVP_JOURNEY_VIEWPORT: desktop', release)
+        self.assertIn('MVP_JOURNEY_VIEWPORT: mobile', release)
+        self.assertIn('Aggregate and verify both M4 viewport reports', release)
+        self.assertLess(release.index('Aggregate and verify both M4 viewport reports'),
+                        release.index('Prepare explicitly approved compatible recovery material'))
+        self.assertIn("needs: [validate, build, verify]", release.split('  deploy:', 1)[1])
         readonly = release.split('      - name: Plan (read-only)', 1)[1].split('      - name: Stage control', 1)[0]
         self.assertNotIn('recovery_material', readonly)
         self.assertNotIn('rsync', readonly)

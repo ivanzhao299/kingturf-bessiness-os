@@ -42,6 +42,21 @@ test('only docker options before the first operand are inspected', () => {
     ]),
     ['A'],
   );
+  assert.deepEqual(
+    forwardedEnvNames([
+      'run',
+      '--network',
+      'mvp-test-network',
+      '--network-alias',
+      'api',
+      '--add-host',
+      'host.docker.internal:host-gateway',
+      '-e',
+      'DATABASE_URL',
+      'candidate-api@sha256:abc',
+    ]),
+    ['DATABASE_URL'],
+  );
 });
 
 test('commands without env forwarding yield no names and stop at the operand', () => {

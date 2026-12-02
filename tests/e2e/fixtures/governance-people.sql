@@ -1,6 +1,6 @@
 BEGIN;
 DO $$ BEGIN
-  IF current_database() <> 'kingturf_test_gov_mvp' THEN RAISE EXCEPTION 'dedicated governance fixture required'; END IF;
+  IF current_database() <> 'kingturf_test_gov_mvp' AND current_database() !~ '^kingturf_test_m0_[a-f0-9]{8}$' THEN RAISE EXCEPTION 'dedicated governance fixture required'; END IF;
 END $$;
 WITH company AS (SELECT e.company_id id FROM employees e JOIN identities i ON i.employee_id=e.id WHERE i.login_name='admin')
 INSERT INTO organizations(owner_organization_id,parent_id,code,name,organization_type)
@@ -27,7 +27,7 @@ INSERT INTO identities(employee_id,login_name) SELECT id,'other-tenant-051' FROM
 COMMIT;
 DO $$
 BEGIN
-  IF current_database() <> 'kingturf_test_gov_mvp' THEN RAISE EXCEPTION 'dedicated governance fixture required'; END IF;
+  IF current_database() <> 'kingturf_test_gov_mvp' AND current_database() !~ '^kingturf_test_m0_[a-f0-9]{8}$' THEN RAISE EXCEPTION 'dedicated governance fixture required'; END IF;
   DELETE FROM role_permission_grants g USING employee_role_assignments a,identities i,permissions p
     WHERE i.login_name='credit.approver' AND a.employee_id=i.employee_id AND g.role_id=a.role_id
       AND p.id=g.permission_id AND p.capability<>'employee:read';

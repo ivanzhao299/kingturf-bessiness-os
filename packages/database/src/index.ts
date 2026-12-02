@@ -27,6 +27,33 @@ export function assertTestDatabaseTarget(
     );
 }
 
+/**
+ * Guard for the repository's disposable local Docker browser harness. The API and
+ * browser container reach its host-owned one-off PostgreSQL server through the
+ * fixed Docker gateway alias; this exception must never broaden the normal
+ * DATABASE_URL guard above.
+ */
+export function assertE2ELocalDatabaseTarget(
+  connectionString: string,
+  nodeEnvironment: string | undefined,
+  expectedDatabaseName: string,
+): void {
+  const target = new URL(connectionString);
+  const databaseName = target.pathname.slice(1);
+  const harnessHost = ['localhost', '127.0.0.1', '::1', '[::1]', 'host.docker.internal'].includes(
+    target.hostname,
+  );
+  if (
+    nodeEnvironment !== 'test' ||
+    !harnessHost ||
+    databaseName !== expectedDatabaseName ||
+    !/^kingturf_test_(?:m0_[a-f0-9]{8}|gov_mvp(?:_(?:desktop|mobile))?)$/u.test(databaseName)
+  )
+    throw new Error(
+      'Refusing local E2E database target: require NODE_ENV=test, a loopback or Docker gateway host, and the exact disposable MVP database name',
+    );
+}
+
 export class Database {
   readonly #pool: Pool;
   public constructor(connectionString: string) {

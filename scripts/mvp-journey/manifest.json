@@ -1,0 +1,682 @@
+{
+  "schemaVersion": 1,
+  "manifestVersion": "mvp-journeys-v1",
+  "enabledSuites": ["m0-governance-smoke"],
+  "releaseSuites": ["m0-governance-smoke", "mvp-full"],
+  "viewports": [
+    {
+      "id": "desktop",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "mobile",
+      "width": 390,
+      "height": 844
+    }
+  ],
+  "suites": {
+    "mvp-full": {
+      "specs": [
+        "tests/e2e/mvp-journeys/t1.spec.ts",
+        "tests/e2e/mvp-journeys/t2.spec.ts",
+        "tests/e2e/mvp-journeys/t3.spec.ts",
+        "tests/e2e/mvp-journeys/t4.spec.ts",
+        "tests/e2e/mvp-journeys/t5.spec.ts",
+        "tests/e2e/mvp-journeys/t6.spec.ts",
+        "tests/e2e/mvp-journeys/t7.spec.ts"
+      ],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR"
+            }
+          ]
+        },
+        {
+          "id": "T2",
+          "steps": [
+            {
+              "id": "order-line.allocate",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "purchase.receive-partial",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "purchase.close-short",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "purchase.receive-closed-line",
+              "outcomes": ["rejected"]
+            },
+            {
+              "id": "purchase.create-replenishment",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "purchase.receive-remainder",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "work-order.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "bom.publish-v2",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "work-order.consume-frozen-bom",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "roll.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "work-order.complete",
+              "outcomes": ["committed"]
+            }
+          ]
+        },
+        {
+          "id": "T3",
+          "steps": [
+            {
+              "id": "cost.calculate-v1",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.reject-v1",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.revise-v2",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "work-order.reject-close-current-rejected",
+              "outcomes": ["rejected"]
+            },
+            {
+              "id": "cost.approve-v2",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "work-order.close-after-approved",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quality.inspection.open",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "quality.inspection.sample",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "quality.inspection.result",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "quality.inspection.complete",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "quality.isolate-roll",
+              "outcomes": ["rejected", "rejected"]
+            },
+            {
+              "id": "quality.inspection.reinspect",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quality.inspection.sample-recheck",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quality.inspection.result-recheck",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quality.inspection.complete-recheck",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quality.release-rolls",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "quality.reject-wrong-source",
+              "outcomes": ["rejected"]
+            }
+          ]
+        },
+        {
+          "id": "T4",
+          "steps": [
+            {
+              "id": "ar.seed-competing-invoices",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "cash.allocate-fifo-first",
+              "outcomes": ["committed", "committed", "rejected"]
+            },
+            {
+              "id": "shipment.block-unallocated-cash",
+              "outcomes": ["rejected"]
+            },
+            {
+              "id": "cash.allocate-target-order",
+              "outcomes": ["committed", "committed"]
+            },
+            {
+              "id": "cash.allocate-shipment-balance",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "shipment.release-prepayment",
+              "outcomes": ["committed", "committed"]
+            },
+            {
+              "id": "shipment.release-credit-sale",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "payment.block-cross-currency",
+              "outcomes": ["committed", "committed"]
+            }
+          ]
+        },
+        {
+          "id": "T5",
+          "steps": [
+            {
+              "id": "warehouse.post-issue",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "shipment.allocate-4-2-4",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "shipment.block-stale-credit",
+              "outcomes": ["rejected"]
+            },
+            {
+              "id": "shipment.block-isolated-roll",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "shipment.dispatch",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "shipment.pod",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "return.receive-original-roll",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "shipment.reject-implicit-replenishment",
+              "outcomes": ["rejected"]
+            },
+            {
+              "id": "shipment.reject-concurrent-overissue",
+              "outcomes": ["committed", "rejected"]
+            }
+          ]
+        },
+        {
+          "id": "T6",
+          "steps": [
+            {
+              "id": "commission.prepare-policy-period",
+              "outcomes": ["committed", "committed", "committed", "committed"]
+            },
+            {
+              "id": "ar.apply-credit-note",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "collection.reject-credit-note",
+              "outcomes": ["rejected"]
+            },
+            {
+              "id": "risk.evaluate-invoice",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "commission.collect-to-49",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "commission.accrue-at-49",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "commission.reject-below-threshold",
+              "outcomes": ["rejected"]
+            },
+            {
+              "id": "commission.top-up-to-50",
+              "outcomes": ["committed", "committed", "committed"]
+            },
+            {
+              "id": "commission.release-at-threshold",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "commission.pay",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "commission.reject-closed-period",
+              "outcomes": ["rejected"]
+            },
+            {
+              "id": "commission.approve-open-period-repost",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "commission.clawback",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "dashboard.reconcile-ledger",
+              "outcomes": ["observed"]
+            }
+          ]
+        },
+        {
+          "id": "T7",
+          "steps": [
+            {
+              "id": "navigation.open-task",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "handoff.find-receipt",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "quote.approve-source-task",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "documents.read-queued-receipt",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "documents.archive",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quality.create-complaint",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quality.link-capa",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "directory.search-page",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "authorization.revoke",
+              "outcomes": ["committed", "rejected"]
+            },
+            {
+              "id": "session.logout",
+              "outcomes": ["committed"]
+            }
+          ]
+        }
+      ],
+      "roles": [
+        "KT_LEAD_OPERATOR",
+        "KT_CUSTOMER_STEWARD",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_CTR_REVIEWER",
+        "KT_SOLUTION_ENGINEER",
+        "KT_COST_ANALYST",
+        "KT_SALES_POLICY_ADMIN",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_ISSUER",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_ORDER_OPERATOR",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_PROCUREMENT_BUYER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_DEMAND_PLANNER",
+        "KT_MRP_APPROVER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_MANAGER",
+        "KT_AR_ACCOUNTANT",
+        "KT_CASHIER",
+        "KT_RECONCILIATION_ACCOUNTANT",
+        "KT_RISK_MANAGER",
+        "KT_SHIPMENT_REQUESTER",
+        "KT_SHIPMENT_EXCEPTION_APPROVER",
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_LOGISTICS_COORDINATOR",
+        "KT_COMMISSION_POLICY_ADMIN",
+        "KT_COMMISSION_ACCOUNTANT",
+        "KT_COMMISSION_PAYROLL_APPROVER",
+        "KT_COLLECTION_SPECIALIST",
+        "KT_COLLECTION_MANAGER",
+        "KT_LEGAL_CASE_MANAGER",
+        "KT_COMPLAINT_REGISTRAR",
+        "KT_COMPLAINT_COORDINATOR",
+        "KT_QUALITY_INVESTIGATOR",
+        "KT_CAPA_OWNER",
+        "KT_CAPA_VERIFIER",
+        "KT_SYSTEM_AUDITOR",
+        "KT_IAM_ADMIN",
+        "KT_PLATFORM_OPERATOR"
+      ]
+    },
+    "m0-governance-smoke": {
+      "specs": ["tests/e2e/mvp-governance-smoke.spec.ts"],
+      "journeys": [
+        {
+          "id": "M0-GOV-PEOPLE",
+          "steps": [
+            {
+              "id": "employee.search",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "employee.update",
+              "outcomes": ["committed"],
+              "requireReceipt": false
+            },
+            {
+              "id": "reviewer.find-updated-employee",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "reviewer.cannot-edit",
+              "outcomes": ["rejected"]
+            }
+          ]
+        }
+      ]
+    },
+    "mvp-t1-batch": {
+      "specs": ["tests/e2e/mvp-journeys/t1.spec.ts"],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR"
+            }
+          ]
+        }
+      ],
+      "roles": [
+        "KT_LEAD_OPERATOR",
+        "KT_CUSTOMER_STEWARD",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_CTR_REVIEWER",
+        "KT_SOLUTION_ENGINEER",
+        "KT_COST_ANALYST",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_ISSUER",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_ORDER_OPERATOR",
+        "KT_MANUFACTURING_COST_APPROVER"
+      ]
+    }
+  }
+}

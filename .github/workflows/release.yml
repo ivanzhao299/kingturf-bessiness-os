@@ -137,6 +137,12 @@ jobs:
       WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
       DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/kingturf_test
       NODE_ENV: test
+      E2E_LOCAL_ADMIN_DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/postgres
+      MVP_JOURNEY_COMMIT_SHA: ${{ needs.validate.outputs.commit_sha }}
+      MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+      MVP_JOURNEY_API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      MVP_JOURNEY_WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      MVP_JOURNEY_SUITE_ID: m0-governance-smoke
     services:
       postgres:
         image: postgres:17.7-alpine3.23
@@ -183,6 +189,71 @@ jobs:
         run: python3 .release-control/scripts/oci_image_transport.py import "$RUNNER_TEMP/recovery-bundle" > "$RUNNER_TEMP/recovery-bundle/transport.json"
       - name: Real API and Web startup against fully migrated CI database
         run: bash .release-control/scripts/smoke_release_images.sh "$RUNNER_TEMP/recovery-bundle"
+      - name: Run M0 role handoff in the exact release candidate OCI images
+        run: pnpm journey:candidate-images
+        env:
+          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-mvp-journey
+          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-mvp-journey/journey-evidence.json
+      - name: Retain sanitized candidate image evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-candidate-image-evidence-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate-mvp-journey/journey-evidence.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Record candidate image journey coverage boundary
+        if: always()
+        run: |
+          {
+            echo '## Candidate image browser acceptance'
+            printf -- '- Source commit: `%s`\n' "$RELEASE_SHA"
+            printf -- '- API digest: `%s`\n' "$API_DIGEST"
+            printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
+            echo '- Executed suite: `m0-governance-smoke` (admin → employee-reader role handoff)'
+            echo '- T1–T7 business journeys remain disabled until their real browser fixtures and evidence steps are registered.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run M4 T1–T7 in an isolated desktop database
+        run: pnpm journey:candidate-images
+        env:
+          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-m4-journey/desktop
+          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-m4-journey/desktop/journey-evidence.json
+          MVP_JOURNEY_SUITE_ID: mvp-full
+          MVP_JOURNEY_VIEWPORT: desktop
+      - name: Run M4 T1–T7 in an isolated mobile database
+        run: pnpm journey:candidate-images
+        env:
+          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-m4-journey/mobile
+          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-m4-journey/mobile/journey-evidence.json
+          MVP_JOURNEY_SUITE_ID: mvp-full
+          MVP_JOURNEY_VIEWPORT: mobile
+      - name: Aggregate and verify both M4 viewport reports
+        run: |
+          set -euo pipefail
+          node scripts/mvp-journey/aggregate-viewports.mjs \
+            --desktop "$RUNNER_TEMP/candidate-m4-journey/desktop/journey-evidence.json" \
+            --mobile "$RUNNER_TEMP/candidate-m4-journey/mobile/journey-evidence.json" \
+            --out "$RUNNER_TEMP/candidate-m4-journey/journey-evidence.json"
+          node scripts/mvp-journey/verify-evidence.mjs \
+            --report "$RUNNER_TEMP/candidate-m4-journey/journey-evidence.json" \
+            --suite mvp-full --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
+            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
+          {
+            echo '## M4 viewport-isolated business journey acceptance'
+            printf -- '- Source commit: `%s`\n' "$RELEASE_SHA"
+            printf -- '- API digest: `%s`\n' "$API_DIGEST"
+            printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
+            echo '- T1–T7 each ran sequentially against isolated desktop and mobile databases.'
+            echo '- Aggregated evidence contains all 14 journey/viewport cases.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain M4 journey evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-full-candidate-evidence-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate-m4-journey/**/journey-evidence.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Prepare explicitly approved compatible recovery material
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
@@ -192,6 +263,7 @@ jobs:
           python3 -I .release-control/scripts/recovery_material_transport.py prepare \
             --control-root .release-control --control-sha "$CONTROL_SHA" \
             --source-root "$GITHUB_WORKSPACE" --candidate-sha "$RELEASE_SHA" \
+            --require-compatible-recovery \
             --output "$RUNNER_TEMP/recovery-bundle"
       - name: Bind fixed control scripts and transfer artifact
         env:

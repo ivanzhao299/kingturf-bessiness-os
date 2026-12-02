@@ -53,3 +53,109 @@ jobs:
       - name: Assert third-party actions are SHA-pinned (A-F3a)
         run: node --test tests/workflows/actions-sha-pinning.test.mjs
       - run: pnpm ci:local
+
+  select-changes:
+    name: Select enabled journey checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Calculate fail-closed scope selection
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          SELECTION: ${{ runner.temp }}/mvp-journey-selection.json
+        run: |
+          set -euo pipefail
+          node scripts/mvp-journey/select-changed-suites.mjs \
+            --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --output "$RUNNER_TEMP/mvp-journey-selection.json"
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const value = JSON.parse(readFileSync(process.env.SELECTION, "utf8"));
+            if (value.selectedSuites.length === 0) process.exit(1);
+            console.log(`Selected ${value.selectedSuites.join(", ")} for ${value.changedPathCount} changed paths; SHA-256 ${value.changedPathDigest}`);
+          '
+      - name: Retain selection receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-journey-selection-${{ github.run_id }}
+          path: ${{ runner.temp }}/mvp-journey-selection.json
+          if-no-files-found: error
+          retention-days: 7
+
+  m0-browser:
+    name: M0 real browser role handoff
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [select-changes]
+    services:
+      postgres:
+        image: postgres:17.7-alpine3.23
+        env:
+          POSTGRES_DB: kingturf_test
+          POSTGRES_USER: kingturf_test
+          POSTGRES_PASSWORD: ephemeral-ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U kingturf_test -d kingturf_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      E2E_LOCAL_ADMIN_DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/postgres
+      E2E_LOCAL_OUT: ${{ runner.temp }}/mvp-journey
+      MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/mvp-journey/journey-evidence.json
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.13.0
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run isolated M0 real browser suite and report verifier
+        run: pnpm journey:smoke:governance
+      - name: Retain sanitized browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-journey-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/mvp-journey/journey-evidence.json
+          if-no-files-found: error
+          retention-days: 14
+
+  merge-tree-summary:
+    name: Required merged-tree quality and journey summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: always()
+    needs: [quality, select-changes, m0-browser]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: mvp-journey-selection-${{ github.run_id }}
+          path: ${{ runner.temp }}/mvp-journey-selection
+      - name: Always emit tested-tree gate conclusion
+        if: always()
+        env:
+          NEEDS_QUALITY_RESULT: ${{ needs.quality.result }}
+          NEEDS_BROWSER_RESULT: ${{ needs.m0-browser.result }}
+          NEEDS_SELECTION_RESULT: ${{ needs.select-changes.result }}
+          MVP_JOURNEY_EXPECTED_HEAD_SHA: ${{ github.sha }}
+          MVP_JOURNEY_SELECTION_PATH: ${{ runner.temp }}/mvp-journey-selection/mvp-journey-selection.json
+        run: node scripts/mvp-journey/summarize-required-jobs.mjs

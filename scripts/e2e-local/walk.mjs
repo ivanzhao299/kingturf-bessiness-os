@@ -50,6 +50,14 @@ const settleTransitions = (page) =>
   );
 
 async function openRoute(page, route) {
+  const mobileToggle = page.locator('.mobile-nav-toggle').first();
+  if (
+    (await mobileToggle.isVisible()) &&
+    (await mobileToggle.getAttribute('aria-expanded')) !== 'true'
+  ) {
+    await mobileToggle.click();
+    await settleTransitions(page);
+  }
   const parent = page.locator(`[data-nav-routes~="${route}"]`).first();
   await parent.waitFor({ state: 'attached', timeout: 20000 });
   if ((await parent.isVisible()) && (await parent.getAttribute('aria-expanded')) !== 'true') {
@@ -198,6 +206,21 @@ async function main() {
 
   const started = Date.now();
   await page.goto(values.base);
+  const actualViewport = await page.evaluate(() => ({
+    width: globalThis.innerWidth,
+    height: globalThis.innerHeight,
+    deviceScaleFactor: globalThis.devicePixelRatio,
+  }));
+  assert.equal(
+    actualViewport.width,
+    preset.viewport.width,
+    `actual viewport width ${actualViewport.width} differs from requested ${preset.viewport.width}`,
+  );
+  assert.equal(
+    actualViewport.height,
+    preset.viewport.height,
+    `actual viewport height ${actualViewport.height} differs from requested ${preset.viewport.height}`,
+  );
   await page.getByPlaceholder('账号').fill(credentials.admin.login);
   await page.getByPlaceholder('密码').fill(credentials.admin.password);
   const login = page.waitForResponse(
@@ -245,7 +268,7 @@ async function main() {
 
   const report = {
     viewport: preset.label,
-    viewportSize: preset.viewport,
+    viewportSize: actualViewport,
     base: values.base,
     timeToShellMs,
     navRoutes,

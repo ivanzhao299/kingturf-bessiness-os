@@ -30,7 +30,9 @@ const READY_PROBE = `const ok = async (url) => {
 const api = 'http://127.0.0.1:' + process.env.E2E_LOCAL_API_PORT;
 const web = 'http://127.0.0.1:' + process.env.E2E_LOCAL_WEB_PORT;
 // 经预览代理探 /ready，同时验证代理与 API。
-process.exit((await ok(api + '/ready')) && (await ok(web + '/ready')) ? 0 : 1);`;
+const page = await fetch(web + '/', { signal: AbortSignal.timeout(1500) }).catch(() => null);
+const pageReady = page?.ok && page.headers.get('content-type')?.includes('text/html');
+process.exit((await ok(api + '/ready')) && (await ok(web + '/ready')) && pageReady ? 0 : 1);`;
 const API_COMMAND =
   'mkdir -p "$E2E_LOCAL_OUT/logs" "$ATTACHMENT_LOCAL_DIRECTORY" && exec node --experimental-transform-types apps/api/src/server.ts >> "$E2E_LOCAL_OUT/logs/api.log" 2>&1';
 const WEB_COMMAND =
@@ -99,6 +101,8 @@ export function knownSecrets(credentials) {
     encoded,
     decoded,
     ...Object.values(credentials ?? {}).map((account) => account.password),
+    credentials?.__journeyOracleDatabaseUrl,
+    dedicatedUrl({ fromContainer: true }),
   ].filter(Boolean);
 }
 
@@ -366,13 +370,24 @@ export async function waitUntilReady(context, options = {}, attempts = 120) {
 }
 
 /** 用仓库自带的 scripts/seed_p1_demo.mjs（在容器内经 API 写入专用库）灌 P1 演示数据。 */
-export async function seedDemoData(context, credentials, options = {}) {
+export async function seedDemoData(context, credentials, options = {}, baseUrl = null) {
   const settings = {
-    KINGTURF_BASE_URL: `http://127.0.0.1:${context.apiPort}`,
+    KINGTURF_BASE_URL: baseUrl ?? `http://127.0.0.1:${context.apiPort}`,
     KINGTURF_ADMIN_LOGIN: credentials.admin.login,
     KINGTURF_ADMIN_PASSWORD: credentials.admin.password,
-    KINGTURF_CREDIT_APPROVER_LOGIN: credentials.approver.login,
-    KINGTURF_CREDIT_APPROVER_PASSWORD: credentials.approver.password,
+    KINGTURF_CREDIT_APPROVER_LOGIN: (credentials.creditApprover ?? credentials.approver).login,
+    KINGTURF_CREDIT_APPROVER_PASSWORD: (credentials.creditApprover ?? credentials.approver)
+      .password,
+    ...((credentials.KT_MANUFACTURING_COST_APPROVER ?? credentials.manufacturingCostApprover)
+      ? {
+          KINGTURF_MANUFACTURING_COST_APPROVER_LOGIN: (
+            credentials.KT_MANUFACTURING_COST_APPROVER ?? credentials.manufacturingCostApprover
+          ).login,
+          KINGTURF_MANUFACTURING_COST_APPROVER_PASSWORD: (
+            credentials.KT_MANUFACTURING_COST_APPROVER ?? credentials.manufacturingCostApprover
+          ).password,
+        }
+      : {}),
   };
   const seeded = await docker(
     [
@@ -393,6 +408,103 @@ export async function seedDemoData(context, credentials, options = {}) {
   assert.equal(seeded.code, 0, `P1 demo seed failed; see ${join(context.out, 'logs', 'seed.log')}`);
 }
 
+/** Run strict per-domain MVP SQL fixtures only after the synthetic source graph and services exist. */
+export async function seedMvpJourneyData(context, options = {}) {
+  assert.equal(process.env.E2E_LOCAL_MVP_JOURNEYS, '1', 'MVP journey fixture opt-in is required');
+  const suiteId = process.env.MVP_JOURNEY_SUITE_ID ?? 'mvp-full';
+  assert.equal(
+    ['mvp-full', 'mvp-t1-batch'].includes(suiteId),
+    true,
+    'unsupported MVP suite may not seed fixtures',
+  );
+  const settings = {
+    NODE_ENV: 'test',
+    DATABASE_URL: dedicatedUrl({ fromContainer: true }),
+    E2E_LOCAL_DATABASE_URL: dedicatedUrl({ fromContainer: true }),
+    E2E_LOCAL_DATABASE:
+      process.env.E2E_LOCAL_DATABASE ??
+      (suiteId === 'mvp-full' && ['desktop', 'mobile'].includes(process.env.MVP_JOURNEY_VIEWPORT)
+        ? `kingturf_test_gov_mvp_${process.env.MVP_JOURNEY_VIEWPORT}`
+        : 'kingturf_test_gov_mvp'),
+    E2E_LOCAL_MVP_ACCEPTANCE: '1',
+    E2E_LOCAL_MVP_JOURNEYS: '1',
+    E2E_LOCAL_GOVERNANCE: '1',
+    E2E_LOCAL_CREDS_FILE: context.credsFile,
+    MVP_JOURNEY_SUITE_ID: suiteId,
+    MVP_JOURNEY_RUN_ID: process.env.MVP_JOURNEY_RUN_ID,
+    ...(process.env.MVP_JOURNEY_VIEWPORT
+      ? { MVP_JOURNEY_VIEWPORT: process.env.MVP_JOURNEY_VIEWPORT }
+      : {}),
+  };
+  const seeded = await docker(
+    [
+      'exec',
+      '--workdir',
+      context.root,
+      ...Object.keys(settings).flatMap((name) => ['-e', name]),
+      context.container,
+      'node',
+      '--experimental-transform-types',
+      'scripts/e2e-local/mvp-seeds/seed.mjs',
+    ],
+    { ...options, env: { ...process.env, ...settings }, capture: true },
+  );
+  mkdirSync(join(context.out, 'logs'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(context.out, 'logs', 'mvp-fixtures.log'), `${seeded.stdout}${seeded.stderr}`, {
+    mode: 0o600,
+  });
+  assert.equal(
+    seeded.code,
+    0,
+    `MVP journey database fixture setup failed; see ${join(context.out, 'logs', 'mvp-fixtures.log')}`,
+  );
+}
+
+export async function cleanupMvpJourneyData(context, options = {}) {
+  if (!existsSync(context.credsFile)) return;
+  const credentials = readCredentials(context);
+  if (!credentials.__journeyOracleRoleName && !credentials.__journeyFixtures) return;
+  const suiteId = process.env.MVP_JOURNEY_SUITE_ID ?? 'mvp-full';
+  assert.ok(['mvp-full', 'mvp-t1-batch'].includes(suiteId), 'unsupported MVP cleanup suite');
+  const settings = {
+    NODE_ENV: 'test',
+    DATABASE_URL: dedicatedUrl({ fromContainer: true }),
+    E2E_LOCAL_MVP_JOURNEYS: '1',
+    E2E_LOCAL_CREDS_FILE: context.credsFile,
+    MVP_JOURNEY_SUITE_ID: suiteId,
+    MVP_JOURNEY_RUN_ID: process.env.MVP_JOURNEY_RUN_ID,
+    ...(process.env.MVP_JOURNEY_VIEWPORT
+      ? { MVP_JOURNEY_VIEWPORT: process.env.MVP_JOURNEY_VIEWPORT }
+      : {}),
+  };
+  const cleaned = await docker(
+    [
+      'exec',
+      '--workdir',
+      context.root,
+      ...Object.keys(settings).flatMap((name) => ['-e', name]),
+      context.container,
+      'node',
+      '--experimental-transform-types',
+      'scripts/e2e-local/mvp-seeds/cleanup.mjs',
+    ],
+    { ...options, env: { ...process.env, ...settings }, capture: true },
+  );
+  mkdirSync(join(context.out, 'logs'), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(context.out, 'logs', 'mvp-cleanup.log'),
+    `${cleaned.stdout}${cleaned.stderr}`,
+    {
+      mode: 0o600,
+    },
+  );
+  assert.equal(
+    cleaned.code,
+    0,
+    `MVP journey cleanup failed; see ${join(context.out, 'logs', 'mvp-cleanup.log')}`,
+  );
+}
+
 /** 构建 web 产物（宿主机执行，产物留在源码树的 apps/web/dist，容器直接读取）。 */
 export async function buildWeb(context, options = {}) {
   const built = await run('pnpm', ['--silent', '--filter', '@kingturf/web', 'build'], {
@@ -404,11 +516,22 @@ export async function buildWeb(context, options = {}) {
 
 /** 起栈：构建 → 起容器 → 起同容器内的 API 与预览 → 等就绪 → 灌演示数据。 */
 export async function bringUp(context, { skipBuild = false, skipSeed = false, ...options } = {}) {
+  if (process.env.E2E_LOCAL_MVP_JOURNEYS === '1')
+    assert.equal(
+      skipSeed,
+      false,
+      'MVP business journeys require their synthetic P1 source baseline',
+    );
   if (!skipBuild) await buildWeb(context, options);
   await startContainer(context, options);
   await startServices(context, options);
   await waitUntilReady(context, options);
-  if (!skipSeed) await seedDemoData(context, readCredentials(context), options);
+  if (!skipSeed) {
+    const credentials = readCredentials(context);
+    await seedDemoData(context, credentials, options);
+    if (process.env.E2E_LOCAL_MVP_JOURNEYS === '1')
+      await seedMvpJourneyData(context, { ...options, secrets: knownSecrets(credentials) });
+  }
 }
 
 /** 在容器内跑 Playwright（仓库原配置经 pw.config.ts 包装：改用自带 Chromium）。 */
@@ -428,7 +551,37 @@ export async function runPlaywright(context, credentials, options = {}, args = [
     ),
     KINGTURF_APPROVER_LOGIN: credentials.approver.login,
     KINGTURF_APPROVER_PASSWORD: credentials.approver.password,
+    ...(credentials.__journeyOracleDatabaseUrl
+      ? { E2E_LOCAL_DATABASE_URL: credentials.__journeyOracleDatabaseUrl }
+      : {}),
+    MVP_JOURNEY_FIXTURE_DATA: JSON.stringify(credentials.__journeyFixtures ?? {}),
+    MVP_JOURNEY_ROLE_CREDENTIALS: JSON.stringify(
+      Object.fromEntries(
+        Object.values(credentials)
+          .filter((account) => account.roleKey)
+          .map((account) => [
+            account.roleKey,
+            { login: account.login, password: account.password },
+          ]),
+      ),
+    ),
+    ...(process.env.E2E_LOCAL_MVP_JOURNEYS === '1'
+      ? { E2E_LOCAL_MVP_JOURNEYS: '1', NODE_ENV: 'test' }
+      : {}),
     E2E_LOCAL_RESULTS: join(context.out, 'results'),
+    ...Object.fromEntries(
+      [
+        'MVP_JOURNEY_COMMIT_SHA',
+        'MVP_JOURNEY_RUN_ID',
+        'MVP_JOURNEY_API_DIGEST',
+        'MVP_JOURNEY_WEB_DIGEST',
+        'MVP_JOURNEY_REPORT_PATH',
+        'MVP_JOURNEY_SUITE_ID',
+        'MVP_JOURNEY_VIEWPORT',
+      ]
+        .filter((name) => process.env[name])
+        .map((name) => [name, process.env[name]]),
+    ),
   };
   const played = await docker(
     [
