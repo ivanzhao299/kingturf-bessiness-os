@@ -35,6 +35,8 @@ import type {
 type Db = SqlClient & Pick<Database, 'transaction'>;
 const isoTimestamp = (value: string | Date): string =>
   value instanceof Date ? value.toISOString() : value;
+const normalizeLegacyDate = (value: string | Date): string =>
+  value instanceof Date ? value.toISOString().slice(0, 10) : value;
 type OpportunityRow = {
   id: string;
   tenant_id: string;
@@ -77,10 +79,19 @@ export type OpportunityPageFilter = Readonly<{
   cursor?: string;
   status?: OpportunityDto['status'];
   customerId?: string;
+  query?: string;
+  searchName?: boolean;
 }>;
 export type OpportunityPage = Readonly<{
   items: readonly OpportunityDto[];
   nextCursor: string | null;
+  total?: number;
+  summary?: Readonly<{
+    active: number;
+    overdue: number;
+    closingSoon: number;
+    customerMissing: number;
+  }>;
 }>;
 
 // U3-COM-3（ADR-0015）：报价列表 keyset 分页契约（单一来源，fastify/quotes.ts 引用）。
@@ -119,12 +130,12 @@ const retainCommand = (
 // / listQuotePage / findQuoteRevision 三处复用，SQL 字节与提取前逐字一致。
 // TD-WF-001：加选 o.customer_id（报价 → 商机 → 客户）。信用评估的创建要求 customerId，而此前视图
 // 不带客户字段，控制台「执行信用评估」拿不到客户、请求发不出去。视图本就 JOIN opportunities，行数不变。
-const QUOTES_VIEW_SELECT = `SELECT r.id,q.id AS "quoteId",q.opportunity_id AS "opportunityId",o.customer_id AS "customerId",q.quote_number AS "quoteNumber",r.revision,r.status,r.opportunity_version AS "opportunityVersion",r.opportunity_snapshot_id AS "opportunitySnapshotId",r.ctr_version_id AS "ctrVersionId",r.technical_solution_revision_id AS "technicalSolutionRevisionId",r.cost_decision_id AS "costDecisionId",r.sales_policy_version_id AS "policyVersionId",r.sales_policy_evaluation_id AS "policyEvaluationId",r.currency,r.subtotal,r.discount,r.total,r.cost_total AS "costTotal",r.margin,r.margin_basis_points AS "marginBasisPoints",r.valid_until AS "validUntil",r.issued_at AS "issuedAt",
+const QUOTES_VIEW_SELECT = `SELECT r.id,q.id AS "quoteId",q.opportunity_id AS "opportunityId",o.customer_id AS "customerId",q.quote_number AS "quoteNumber",r.revision,r.status,r.opportunity_version AS "opportunityVersion",r.opportunity_snapshot_id AS "opportunitySnapshotId",r.ctr_version_id AS "ctrVersionId",r.technical_solution_revision_id AS "technicalSolutionRevisionId",r.cost_decision_id AS "costDecisionId",r.sales_policy_version_id AS "policyVersionId",r.sales_policy_evaluation_id AS "policyEvaluationId",spe.approval_required AS "approvalRequired",r.currency,r.subtotal,r.discount,r.total,r.cost_total AS "costTotal",r.margin,r.margin_basis_points AS "marginBasisPoints",r.valid_until AS "validUntil",r.issued_at AS "issuedAt",
         (SELECT coalesce(jsonb_agg(to_jsonb(l) ORDER BY l.line_number),'[]'::jsonb) FROM quote_lines l WHERE l.tenant_id=r.tenant_id AND l.quote_revision_id=r.id) lines,
         (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.decided_at),'[]'::jsonb) FROM quote_approvals a WHERE a.tenant_id=r.tenant_id AND a.quote_revision_id=r.id) approvals,
         (SELECT s.id FROM quote_issued_snapshots s WHERE s.tenant_id=r.tenant_id AND s.quote_revision_id=r.id) AS "issuedSnapshotId",
         (SELECT s.snapshot_hash FROM quote_issued_snapshots s WHERE s.tenant_id=r.tenant_id AND s.quote_revision_id=r.id) AS "issuedSnapshotHash"
-        FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN opportunities o ON o.id=q.opportunity_id AND o.tenant_id=q.tenant_id`;
+        FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN opportunities o ON o.id=q.opportunity_id AND o.tenant_id=q.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id`;
 
 // U3-COM-5（ADR-0015）：CTR 视图 SELECT 提取为共享常量（listCommercialView /
 // findCtr 两处复用，SQL 字节与提取前逐字一致）。
@@ -852,10 +863,15 @@ export class PostgresCommercialRepository {
     const clauses = ['o.tenant_id=$1', 'o.deleted_at IS NULL', secured.sql];
     if (filter.status) clauses.push(`o.status=${add(filter.status)}`);
     if (filter.customerId) clauses.push(`o.customer_id=${add(filter.customerId)}::uuid`);
+    const query = filter.query?.trim();
+    if (query) clauses.push(filter.searchName ? `o.name ILIKE ${add(`%${query}%`)}` : 'FALSE');
+    const countValues = [...values];
+    // These predicates are generated from fixed SQL fragments; caller values are bound in `values`.
+    const opportunityPageCountPredicates = [...clauses];
     if (filter.cursor) {
       const parameter = add(filter.cursor);
       clauses.push(
-        `(o.updated_at,o.id)<(SELECT x.updated_at,x.id FROM opportunities x WHERE x.tenant_id=$1 AND x.id=${parameter}::uuid)`,
+        `EXISTS(SELECT 1 FROM opportunities page_cursor WHERE page_cursor.tenant_id=$1 AND page_cursor.id=${parameter}::uuid AND page_cursor.deleted_at IS NULL AND (o.updated_at < page_cursor.updated_at OR (o.updated_at=page_cursor.updated_at AND o.id > page_cursor.id)))`,
       );
     }
     const limit = Math.min(Math.max(filter.limit, 1), 100);
@@ -866,9 +882,40 @@ export class PostgresCommercialRepository {
         values,
       )
     ).rows;
+    const total = Number(
+      (
+        await this.db.query<{ total: string }>(
+          `SELECT count(*)::text AS total FROM opportunities o WHERE ${opportunityPageCountPredicates.join(' AND ')}`,
+          countValues,
+        )
+      ).rows[0]?.total ?? '0',
+    );
+    const summaryRow = (
+      await this.db.query<{
+        active: string;
+        overdue: string;
+        closingSoon: string;
+        customerMissing: string;
+      }>(
+        `SELECT
+          count(*) FILTER (WHERE o.status NOT IN ('WON','LOST','CANCELLED'))::text AS active,
+          count(*) FILTER (WHERE o.status NOT IN ('WON','LOST','CANCELLED') AND o.expected_close_date < CURRENT_DATE)::text AS overdue,
+          count(*) FILTER (WHERE o.status NOT IN ('WON','LOST','CANCELLED') AND o.expected_close_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 30)::text AS "closingSoon",
+          count(*) FILTER (WHERE o.status NOT IN ('WON','LOST','CANCELLED') AND o.customer_id IS NULL)::text AS "customerMissing"
+         FROM opportunities o WHERE o.tenant_id=$1 AND o.deleted_at IS NULL AND ${secured.sql}`,
+        [actor.companyId, ...secured.values],
+      )
+    ).rows[0];
     return {
       items: rows.slice(0, limit).map(dto),
       nextCursor: rows.length > limit ? (rows[limit - 1]?.id ?? null) : null,
+      total,
+      summary: {
+        active: Number(summaryRow?.active ?? '0'),
+        overdue: Number(summaryRow?.overdue ?? '0'),
+        closingSoon: Number(summaryRow?.closingSoon ?? '0'),
+        customerMissing: Number(summaryRow?.customerMissing ?? '0'),
+      },
     };
   }
   public async findOpportunity(
@@ -954,6 +1001,82 @@ export class PostgresCommercialRepository {
         status: row.status,
       });
       return dto(row);
+    });
+  }
+  /** Explicit, auditable repair for historical lead-only opportunities. */
+  public async linkLegacyOpportunityCustomer(
+    id: string,
+    input: { customerId: string; reason: string; expectedVersion: number; idempotencyKey: string },
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+    correlationId: string,
+  ) {
+    return this.db.transaction(async (tx) => {
+      const identity = commandIdentity('opportunity.customer.link', id, actor, input);
+      const replay = await replayCommand(tx, actor.companyId, input.idempotencyKey, identity);
+      if (replay) return replay as unknown as OpportunityDto;
+
+      const secured = recordScopeSql(scopes, anchors, actor, 'o', 3);
+      const current = (
+        await tx.query<OpportunityRow>(
+          `SELECT o.* FROM opportunities o WHERE o.id=$1 AND o.tenant_id=$2
+           AND o.deleted_at IS NULL AND ${secured.sql} FOR UPDATE`,
+          [id, actor.companyId, ...secured.values],
+        )
+      ).rows[0];
+      if (!current) throw new DomainError('not_found', 'Opportunity not found');
+      if (current.version !== input.expectedVersion)
+        throw new DomainError('conflict', 'Opportunity version conflict');
+      if (current.customer_id !== null || current.lead_id === null)
+        throw new DomainError('conflict', 'Only an unlinked lead opportunity can be repaired');
+
+      const customer = (
+        await tx.query<{ id: string }>(
+          'SELECT id FROM customers WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL FOR KEY SHARE',
+          [input.customerId, actor.companyId],
+        )
+      ).rows[0];
+      if (!customer) throw new DomainError('not_found', 'Customer not found');
+
+      const hasCommercialRecords = (
+        await tx.query<{ exists: boolean }>(
+          'SELECT EXISTS(SELECT 1 FROM quotes WHERE tenant_id=$1 AND opportunity_id=$2) AS exists',
+          [actor.companyId, id],
+        )
+      ).rows[0]?.exists;
+      if (hasCommercialRecords)
+        throw new DomainError('conflict', 'Opportunity with quotes cannot be relinked');
+
+      const row = (
+        await tx.query<OpportunityRow>(
+          'UPDATE opportunities SET customer_id=$3,version=version+1,updated_at=now(),updated_by=$4 WHERE id=$1 AND tenant_id=$2 RETURNING *',
+          [id, actor.companyId, customer.id, actor.employeeId],
+        )
+      ).rows[0];
+      if (!row) throw new DomainError('conflict', 'Opportunity customer link failed');
+      const mapped = dto(row);
+      const result = {
+        ...mapped,
+        createdAt: isoTimestamp(row.created_at),
+        updatedAt: isoTimestamp(row.updated_at),
+        expectedCloseDate: normalizeLegacyDate(row.expected_close_date),
+      };
+      await evidence(
+        tx,
+        'opportunity.legacy_customer_linked',
+        actor,
+        id,
+        row.version,
+        correlationId,
+        {
+          leadId: row.lead_id,
+          customerId: row.customer_id,
+          reason: input.reason,
+        },
+      );
+      await retainCommand(tx, actor.companyId, input.idempotencyKey, identity, result);
+      return result;
     });
   }
   public async updateOpportunity(
@@ -1127,6 +1250,30 @@ export class PostgresCommercialRepository {
     ).rows[0];
     if (!row) throw new DomainError('not_found', 'Commercial subject not found');
     return row;
+  }
+
+  private async requireApprovedCtrPin(
+    tx: SqlClient,
+    ctrVersionId: string,
+    opportunityId: string,
+    tenantId: string,
+  ) {
+    const row = (
+      await tx.query<{ status: string; opportunity_id: string }>(
+        `SELECT v.status,c.opportunity_id FROM ctr_versions v JOIN ctrs c ON c.id=v.ctr_id AND c.tenant_id=v.tenant_id WHERE v.id=$1 AND v.tenant_id=$2`,
+        [ctrVersionId, tenantId],
+      )
+    ).rows[0];
+    if (row?.opportunity_id !== opportunityId)
+      throw new DomainError(
+        'invalid_request',
+        'Technical demand must belong to the same opportunity',
+      );
+    if (row.status !== 'APPROVED')
+      throw new DomainError(
+        'conflict',
+        'A final technical solution requires approved technical demand',
+      );
   }
 
   public async createCtr(
@@ -1468,6 +1615,13 @@ export class PostgresCommercialRepository {
   ) {
     return this.db.transaction(async (tx) => {
       await this.requireOpportunityScope(tx, input.opportunityId, actor, scopes, anchors);
+      if (input.final)
+        await this.requireApprovedCtrPin(
+          tx,
+          input.ctrVersionId,
+          input.opportunityId,
+          actor.companyId,
+        );
       const root = (
         await tx.query<{ id: string }>(
           'INSERT INTO technical_solutions(tenant_id,opportunity_id,code,created_by) VALUES($1,$2,$3,$4) RETURNING id',
@@ -1526,6 +1680,13 @@ export class PostgresCommercialRepository {
       ).rows[0];
       if (!root) throw new DomainError('not_found', 'Technical solution not found');
       await this.requireOpportunityScope(tx, root.opportunity_id, actor, scopes, anchors);
+      if (input.final)
+        await this.requireApprovedCtrPin(
+          tx,
+          input.ctrVersionId,
+          root.opportunity_id,
+          actor.companyId,
+        );
       const result = (
         await tx.query<JsonObject>(
           'INSERT INTO technical_solution_revisions(tenant_id,technical_solution_id,revision,status,ctr_version_id,specification,assumptions,created_by) SELECT $1,$2,coalesce(max(revision),0)+1,$3,$4,$5,$6,$7 FROM technical_solution_revisions WHERE tenant_id=$1 AND technical_solution_id=$2 RETURNING id,technical_solution_id AS "technicalSolutionId",revision,status,ctr_version_id AS "ctrVersionId",specification,assumptions,created_at AS "createdAt"',
@@ -1923,6 +2084,72 @@ export class PostgresCommercialRepository {
     });
   }
 
+  /** Quote editor policy evaluation is quote:create scoped and derives economics from the pinned cost. */
+  public async evaluateQuotePolicy(
+    input: {
+      policyVersionId: string;
+      costDecisionId: string;
+      discount: string;
+      lines: readonly { quantity: string; unitPrice: string }[];
+      idempotencyKey: string;
+    },
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+    correlationId: string,
+  ) {
+    const pin = await this.db.transaction(async (tx) => {
+      const row = (
+        await tx.query<{
+          opportunity_id: string;
+          cost_total: string;
+          currency: string;
+          revision_status: string;
+          ctr_status: string;
+        }>(
+          `SELECT s.opportunity_id,d.total::text AS cost_total,d.currency,
+              r.status AS revision_status,c.status AS ctr_status
+         FROM cost_sheet_decisions d
+         JOIN technical_solution_revisions r ON r.id=d.technical_solution_revision_id AND r.tenant_id=d.tenant_id
+         JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id
+         JOIN ctr_versions c ON c.id=r.ctr_version_id AND c.tenant_id=r.tenant_id
+        WHERE d.id=$1 AND d.tenant_id=$2`,
+          [input.costDecisionId, actor.companyId],
+        )
+      ).rows[0];
+      if (!row) throw new DomainError('not_found', 'Cost decision not found');
+      await this.requireOpportunityScope(tx, row.opportunity_id, actor, scopes, anchors);
+      return row;
+    });
+    if (pin.revision_status !== 'FINAL' || pin.ctr_status !== 'APPROVED')
+      throw new DomainError(
+        'conflict',
+        'Quote policy requires a final solution and approved technical demand',
+      );
+    let subtotal = '0';
+    for (const line of input.lines)
+      subtotal = addDecimal(subtotal, multiplyDecimal(line.quantity, line.unitPrice));
+    const total = addDecimal(subtotal, `-${normalizeDecimal(input.discount)}`);
+    if (Number(total) <= 0)
+      throw new DomainError('invalid_request', 'Quote total must be greater than zero');
+    const margin = addDecimal(total, `-${normalizeDecimal(pin.cost_total)}`);
+    return this.evaluatePolicy(
+      {
+        policyVersionId: input.policyVersionId,
+        costDecisionId: input.costDecisionId,
+        context: {
+          marginBasisPoints: calculateBasisPoints(margin, total),
+          discountBasisPoints: calculateBasisPoints(normalizeDecimal(input.discount), subtotal),
+        },
+        idempotencyKey: input.idempotencyKey,
+      },
+      actor,
+      scopes,
+      anchors,
+      correlationId,
+    );
+  }
+
   public async createQuote(
     input: {
       quoteId?: string;
@@ -2139,8 +2366,9 @@ export class PostgresCommercialRepository {
           revision: number;
           opportunity_id: string;
           status: string;
+          approval_required: boolean;
         }>(
-          'SELECT r.quote_id,r.revision,q.opportunity_id,r.status FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r',
+          'SELECT r.quote_id,r.revision,q.opportunity_id,r.status,spe.approval_required FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r',
           [revisionId, actor.companyId],
         )
       ).rows[0];
@@ -2196,8 +2424,9 @@ export class PostgresCommercialRepository {
           revision: number;
           opportunity_id: string;
           status: string;
+          approval_required: boolean;
         }>(
-          'SELECT r.quote_id,r.revision,q.opportunity_id,r.status FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r',
+          'SELECT r.quote_id,r.revision,q.opportunity_id,r.status,spe.approval_required FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r',
           [revisionId, actor.companyId],
         )
       ).rows[0];
@@ -2205,7 +2434,7 @@ export class PostgresCommercialRepository {
       await this.requireOpportunityScope(tx, row.opportunity_id, actor, scopes, anchors);
       const retained = await replayCommand(tx, actor.companyId, idempotencyKey, identity);
       if (retained) return retained;
-      if (!['DRAFT', 'APPROVED'].includes(row.status))
+      if (!(row.status === 'APPROVED' || (row.status === 'DRAFT' && !row.approval_required)))
         throw new DomainError('conflict', 'Quote revision cannot be issued');
       await tx.query(
         "UPDATE quote_revisions SET status='ISSUED',issued_at=now() WHERE id=$1 AND tenant_id=$2",

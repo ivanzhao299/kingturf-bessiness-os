@@ -31,10 +31,16 @@ import { costMatrixFactorRoutes } from '../cost-matrix-factors.ts';
 import { ctrRoutes } from '../ctr.ts';
 import { dispatchOpportunityRoutes } from '../opportunities.ts';
 import { quoteCommandRoutes } from '../quote-commands.ts';
+import { quoteApprovalTaskRoutes } from '../quote-approval-tasks.ts';
 import { quoteWriteRoutes } from '../quote-writes.ts';
 import { technicalSolutionRoutes } from '../technical-solutions.ts';
 import { dispatchRoutes } from '../types.ts';
-import { routeReply, type RouteAttempts, type RouteDispatchContext } from './context.ts';
+import {
+  directReply,
+  routeReply,
+  type RouteAttempts,
+  type RouteDispatchContext,
+} from './context.ts';
 function* commercialPart1(scope: RouteDispatchContext): RouteAttempts {
   const { request, dependencies, context, correlationId } = scope;
   yield routeReply(
@@ -59,6 +65,7 @@ function* commercialPart1(scope: RouteDispatchContext): RouteAttempts {
           currency,
           integer,
           expectedVersion,
+          idempotency,
         },
       },
       request,
@@ -228,6 +235,25 @@ function* commercialPart1(scope: RouteDispatchContext): RouteAttempts {
 }
 function* commercialPart2(scope: RouteDispatchContext): RouteAttempts {
   const { request, dependencies, context, correlationId } = scope;
+  if (request.pathname === '/api/v1/quote-approval-tasks' && request.method === 'GET') {
+    const grant = authorizeQuery(context, 'quote:approve');
+    if (!dependencies.quoteApprovalTasks) {
+      yield directReply(
+        error(503, 'internal_error', 'Quote approval task repository unavailable', correlationId),
+      );
+      return;
+    }
+    yield routeReply(
+      dispatchRoutes(
+        quoteApprovalTaskRoutes({
+          repository: dependencies.quoteApprovalTasks,
+          authorization: context,
+          grant,
+        }),
+        request,
+      ),
+    );
+  }
   if (dependencies.commercial) {
     yield routeReply(
       dispatchRoutes(
@@ -236,7 +262,8 @@ function* commercialPart2(scope: RouteDispatchContext): RouteAttempts {
           authorization: context,
           correlationId,
           authorize: (capability, fields) => authorizeQuery(context, capability, fields),
-          mutationDto: (value) => mutationDto(value, context, 'quote:read'),
+          mutationDto: (value, capability = 'quote:read') =>
+            mutationDto(value, context, capability),
           parsers: {
             objectBody,
             allow,
@@ -248,6 +275,7 @@ function* commercialPart2(scope: RouteDispatchContext): RouteAttempts {
             timestamp,
             array,
             jsonObject,
+            idempotency,
           },
         }),
         request,

@@ -6,6 +6,7 @@
 // 校验语义与消息逐字节一致——quote-write 契约钉死 legacy 消息文本，zod body 校验会
 // 破坏冻结契约，故 POST/PUT 走 handler 侧 legacy parser 链，zod 承载查询串与响应）。
 import { z } from 'zod';
+import type { PermissionKey } from '@kingturf/types';
 import { authorizeQuery } from '../../policy.ts';
 import {
   allow,
@@ -13,6 +14,7 @@ import {
   currency,
   decimal,
   integer,
+  idempotency,
   jsonObject,
   mutationDto,
   objectBody,
@@ -32,7 +34,7 @@ export type { QuotePage, QuotePageFilter };
 // 仓储端口自真实依赖派生（S4：禁止结构重注解抹掉 provenance）。
 export type QuotePageRepository = Pick<
   NonNullable<ApiDependencies['commercial']>,
-  'listQuotePage' | 'findQuoteRevision' | 'createQuote'
+  'listQuotePage' | 'findQuoteRevision' | 'createQuote' | 'evaluateQuotePolicy'
 >;
 
 const QUOTE_STATUSES = [
@@ -59,6 +61,7 @@ const QUOTE_ROW_SCHEMA = z
     costDecisionId: z.string(),
     policyVersionId: z.string(),
     policyEvaluationId: z.string(),
+    approvalRequired: z.boolean(),
     currency: z.string(),
     subtotal: z.string(),
     discount: z.string(),
@@ -114,6 +117,7 @@ const legacyParsers = {
   timestamp,
   array,
   jsonObject,
+  idempotency,
 } as const;
 
 export function registerQuoteRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope): void {
@@ -129,8 +133,8 @@ export function registerQuoteRoutes(app: FastifyRouteGroupApp, scope: FastifyRou
       capabilityOfGrant: Parameters<typeof authorizeQuery>[1],
       fields: readonly string[],
     ) => authorizeQuery(scope.authorization, capabilityOfGrant, fields),
-    mutationDto: (value: Record<string, unknown>) =>
-      mutationDto(value, scope.authorization, 'quote:read'),
+    mutationDto: (value: Record<string, unknown>, capability: PermissionKey = 'quote:read') =>
+      mutationDto(value, scope.authorization, capability),
     parsers: legacyParsers,
   });
 
@@ -213,6 +217,38 @@ export function registerQuoteRoutes(app: FastifyRouteGroupApp, scope: FastifyRou
       created as unknown as Record<string, unknown>,
       scope.authorization,
       'quote:read',
+    );
+  });
+
+  app.post('/api/v1/quotes/policy-evaluation', async (request, reply) => {
+    const body = objectBody(request.body);
+    allow(body, ['policyVersionId', 'costDecisionId', 'discount', 'lines']);
+    const grant = authorizeQuery(scope.authorization, 'quote:create', Object.keys(body));
+    const entries = array(body.lines, 'lines').map((value, index) => {
+      const line = jsonObject(value, `lines[${String(index)}]`);
+      return {
+        quantity: decimal(line.quantity, 'quantity'),
+        unitPrice: decimal(line.unitPrice, 'unitPrice'),
+      };
+    });
+    const result = await repository.evaluateQuotePolicy(
+      {
+        policyVersionId: uuid(body.policyVersionId, 'policyVersionId'),
+        costDecisionId: uuid(body.costDecisionId, 'costDecisionId'),
+        discount: decimal(body.discount, 'discount'),
+        lines: entries,
+        idempotencyKey: idempotency(request as unknown as ApiRequest),
+      },
+      scope.authorization.actor,
+      grant.scopes,
+      grant.anchors,
+      scope.correlationId,
+    );
+    void reply.code(201);
+    return mutationDto(
+      result as unknown as Record<string, unknown>,
+      scope.authorization,
+      'sales-policy:read',
     );
   });
 

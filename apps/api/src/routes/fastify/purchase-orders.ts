@@ -138,12 +138,24 @@ export function registerPurchaseOrderRoutes(
     items: readonly import('@kingturf/types').JsonObject[],
   ) => {
     const grant = scope.authorization.permissions.get('mrp:read');
-    if (
-      items.length === 0 ||
-      grant?.fields !== null ||
-      (!grant.scopes.includes('COMPANY') && !grant.scopes.includes('GROUP'))
-    )
-      return items;
+    const mayReadLineage =
+      grant?.fields === null &&
+      (grant.scopes.includes('COMPANY') || grant.scopes.includes('GROUP'));
+    if (items.length === 0) return items;
+    if (!mayReadLineage)
+      return items.map((item) => {
+        if (!Array.isArray(item.lines)) return item;
+        const lines = item.lines as unknown[];
+        return {
+          ...item,
+          lines: lines.map((value: unknown): unknown => {
+            if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+            const line: Record<string, unknown> = { ...value };
+            delete line.mrpAllocations;
+            return line;
+          }),
+        };
+      });
     return repo.withMrpOrigins(items, {
       actor: scope.authorization.actor,
       scopes: grant.scopes,

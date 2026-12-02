@@ -331,6 +331,8 @@ export const CRM_CAPABILITIES = [
   'lead-pool:release',
   'lead:assign',
   'lead:reassign',
+  'lead:convert',
+  'lead:website-inquiry:read',
 ] as const satisfies readonly PermissionKey[];
 export type CustomerStatus = 'PROSPECT' | 'ACTIVE' | 'INACTIVE' | 'ARCHIVED';
 export type LeadStatus = 'NEW' | 'POOL' | 'CLAIMED' | 'QUALIFIED' | 'DISQUALIFIED' | 'CONVERTED';

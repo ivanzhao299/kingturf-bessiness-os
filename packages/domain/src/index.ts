@@ -244,7 +244,7 @@ const CUSTOMER_TRANSITIONS = new Map([
 const LEAD_TRANSITIONS = new Map([
   ['NEW', new Set(['POOL', 'CLAIMED', 'DISQUALIFIED'])],
   ['POOL', new Set(['CLAIMED', 'DISQUALIFIED'])],
-  ['CLAIMED', new Set(['POOL', 'QUALIFIED', 'DISQUALIFIED'])],
+  ['CLAIMED', new Set(['POOL', 'QUALIFIED', 'CONVERTED', 'DISQUALIFIED'])],
   ['QUALIFIED', new Set(['CONVERTED', 'DISQUALIFIED'])],
   ['DISQUALIFIED', new Set<string>()],
   ['CONVERTED', new Set<string>()],

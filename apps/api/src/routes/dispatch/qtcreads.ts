@@ -11,13 +11,23 @@ export function* qtcreadsAttempts(scope: RouteDispatchContext): RouteAttempts {
     string,
     readonly [
       `${string}:${string}`,
-      'limits' | 'credit' | 'contracts' | 'orders' | 'ar' | 'payments' | 'reconciliation',
+      (
+        | 'limits'
+        | 'credit'
+        | 'contracts'
+        | 'orders'
+        | 'order-release-options'
+        | 'ar'
+        | 'payments'
+        | 'reconciliation'
+      ),
     ]
   >([
     ['/api/v1/credit-limits', ['credit:read', 'limits']],
     ['/api/v1/credit-decisions', ['credit:read', 'credit']],
     ['/api/v1/contracts', ['contract:read', 'contracts']],
     ['/api/v1/sales-orders', ['sales-order:read', 'orders']],
+    ['/api/v1/sales-order-release-options', ['sales-order:create', 'order-release-options']],
     ['/api/v1/ar-open-items', ['ar:read', 'ar']],
     ['/api/v1/bank-payments', ['bank-payment:read', 'payments']],
     ['/api/v1/reconciliation-runs', ['reconciliation:read', 'reconciliation']],
