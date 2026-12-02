@@ -60,12 +60,17 @@ const verdictsOf = async (db: Fixture['db'], id: string): Promise<Record<string,
     }
   return table;
 };
+// Isolate the CHECK truth table from the lifecycle guard and the separate 0084 settlement guard.
 const withGuardDisabled = async <T>(db: Fixture['db'], work: () => Promise<T>): Promise<T> => {
-  await db.query('ALTER TABLE purchase_orders DISABLE TRIGGER purchase_order_update_guard');
+  await db.query(
+    'ALTER TABLE purchase_orders DISABLE TRIGGER purchase_order_update_guard, DISABLE TRIGGER zz_purchase_order_received_settlement_guard',
+  );
   try {
     return await work();
   } finally {
-    await db.query('ALTER TABLE purchase_orders ENABLE TRIGGER purchase_order_update_guard');
+    await db.query(
+      'ALTER TABLE purchase_orders ENABLE TRIGGER purchase_order_update_guard, ENABLE TRIGGER zz_purchase_order_received_settlement_guard',
+    );
   }
 };
 const RELAXED_TABLE: Readonly<Record<string, boolean>> = {
@@ -429,7 +434,10 @@ describe('TD-PROC-015 cancelling a draft purchase order against real PostgreSQL'
     expect(await definition()).toEqual(before.definition);
     expect(await columns()).toEqual(before.columns);
     expect(await triggers()).toEqual(before.triggers);
-    expect(await triggers()).toEqual(['purchase_order_update_guard']);
+    expect(await triggers()).toEqual([
+      'purchase_order_update_guard',
+      'zz_purchase_order_received_settlement_guard',
+    ]);
   });
 
   it('the update guard is untouched: a draft can still only be issued or cancelled, and content stays immutable', async () => {
