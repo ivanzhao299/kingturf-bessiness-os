@@ -24,7 +24,7 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
     fixture = undefined;
   });
 
-  it('creates a real MRP-linked 7+3 source and prevents concurrent double allocation of the 7-unit roll', async () => {
+  it('prevents concurrent double allocation and dispatches the posted seven-unit roll', async () => {
     const { db, context, graph, reviewerEmployee } = requiredFixture();
     expect(graph.orderLineId).toMatch(/^[0-9a-f-]{36}$/iu);
     expect(graph.itemVersionId).toMatch(/^[0-9a-f-]{36}$/iu);
@@ -261,6 +261,35 @@ describe('ten-unit product shipment capacity on real PostgreSQL', () => {
         rejected_outbox: 0,
       },
     ]);
+    const dispatchedAt = new Date().toISOString();
+    const dispatchCorrelation = randomUUID();
+    const dispatch = await warehouse.dispatchConfirmedShipment(
+      winner.value.id,
+      {
+        dispatchedAt,
+        location: 'Synthetic warehouse',
+        evidence: { reference: 'DISPATCH-01' },
+        idempotencyKey: `SHIP-CAP-DISPATCH-${randomUUID()}`,
+      },
+      context,
+      dispatchCorrelation,
+    );
+    expect(dispatch).toMatchObject({ shipmentId: winner.value.id, state: 'DISPATCHED' });
+    expect(
+      await db.query(
+        `SELECT s.state,
+                (SELECT count(*)::int FROM shipment_events WHERE tenant_id=$1 AND shipment_id=$2
+                   AND state='DISPATCHED' AND correlation_id=$3) AS dispatched_events,
+                (SELECT count(*)::int FROM audit_events WHERE organization_id=$1 AND target_id=$2
+                   AND action='shipment.dispatched' AND correlation_id=$3 AND outcome='SUCCESS') AS audits,
+                (SELECT count(*)::int FROM domain_event_outbox WHERE tenant_id=$1 AND aggregate_id=$2
+                   AND event_type='shipment.dispatched' AND correlation_id=$3) AS outbox
+             FROM shipment_effective_states s WHERE s.tenant_id=$1 AND s.shipment_id=$2`,
+        [context.actor.companyId, winner.value.id, dispatchCorrelation],
+      ),
+    ).toMatchObject({
+      rows: [{ state: 'DISPATCHED', dispatched_events: 1, audits: 1, outbox: 1 }],
+    });
   }, 60_000);
 
   function requiredFixture() {
