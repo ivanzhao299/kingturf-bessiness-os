@@ -191,4 +191,27 @@ describe('shipment source provenance on real PostgreSQL', () => {
     );
     expect(result.rows[0]?.count).toBe(0);
   });
+
+  it('keeps shipment reads tenant-bound and rejects SELF or TEAM scopes on real PostgreSQL', async () => {
+    const { db, context, otherContext } = owned();
+    const groupRows = await shipment.listShipmentPage(
+      { limit: 25 },
+      { actor: context.actor, scopes: ['GROUP'], anchors: [] },
+    );
+    const foreignRows = await shipment.listShipmentPage(
+      { limit: 25 },
+      { actor: otherContext.actor, scopes: ['GROUP'], anchors: [] },
+    );
+    expect(groupRows.items).toEqual([]);
+    expect(foreignRows.items).toEqual([]);
+    for (const scopes of [[], ['SELF'], ['TEAM']] as const)
+      await expect(
+        shipment.listShipmentPage({ limit: 25 }, { actor: context.actor, scopes, anchors: [] }),
+      ).rejects.toMatchObject({ code: 'forbidden' });
+    const tenants = await db.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM shipment_release_requests WHERE tenant_id=$1',
+      [context.actor.companyId],
+    );
+    expect(tenants.rows[0]?.count).toBe(0);
+  });
 });
