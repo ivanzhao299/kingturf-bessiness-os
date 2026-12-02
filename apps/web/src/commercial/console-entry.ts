@@ -172,6 +172,19 @@ export function appendQuoteConsole(
       await controller.load();
       return initialSnapshot();
     },
+    ...(controller.api.get
+      ? {
+          loadQuotePreparationCtrs: async (opportunityId: string) => {
+            const response = await controller.api.get?.(
+              `/api/v1/opportunities/${encodeURIComponent(opportunityId)}/quote-preparation-ctrs`,
+            );
+            const record = pricingViewPorts.recordValue(response);
+            return Array.isArray(record.items)
+              ? record.items.map((item) => pricingViewPorts.recordValue(item))
+              : [];
+          },
+        }
+      : {}),
     ...(getQuoteApprovalTasks
       ? {
           loadApprovalTasks: async (input: Readonly<{ query?: string; cursor?: string }>) => {

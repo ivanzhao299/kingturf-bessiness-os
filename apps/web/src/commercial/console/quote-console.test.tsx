@@ -226,6 +226,31 @@ describe('U3-COM-3 报价控制台', () => {
     expect(ports.clearPreferredCostDecisionId).toHaveBeenCalledTimes(1);
   });
 
+  it('报价编制只读取当前商机的已批准技术需求最小投影，不依赖 CTR 台账', async () => {
+    const current = snapshot();
+    const loadQuotePreparationCtrs = vi
+      .fn()
+      .mockResolvedValue([{ id: 'ctr-v1', opportunityId: 'op-1', version: 1, status: 'APPROVED' }]);
+    const ports = portsFor(['quote:create'], {
+      initialSnapshot: { ...current, ctrs: [] },
+      loadQuotePreparationCtrs,
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    for (const [name, value] of CREATE_FORM) fillField(host, name, value);
+    await flush();
+    element(
+      element(host.querySelector('.detail-drawer')).querySelector('button[type="submit"]'),
+    ).click();
+    await flush();
+    expect(loadQuotePreparationCtrs).toHaveBeenCalledExactlyOnceWith('op-1');
+    expect(ports.submit).toHaveBeenCalledWith(
+      '/api/v1/quotes',
+      expect.objectContaining({ ctrVersionId: 'ctr-v1', opportunityId: 'op-1' }),
+    );
+  });
+
   it('使用与服务端相同的六位截断计算折扣和行额', async () => {
     const current = snapshot();
     const ports = portsFor(['quote:create'], {

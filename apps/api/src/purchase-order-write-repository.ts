@@ -16,6 +16,33 @@ import { company, json, type Context, type Db } from './procurement-read-reposit
 
 const hash = (value: unknown) => createHash('sha256').update(canonicalize(value)).digest('hex');
 
+const PURCHASE_PROPOSAL_SOURCE_CAPACITY_SQL = `SELECT source.id,source.sales_order_line_id,source.proposal_unit_code,
+source.allocated_quantity::text,coalesce(res.active_reserved,0)::text active_quantity
+FROM mrp_proposal_line_allocations source
+LEFT JOIN LATERAL(
+SELECT sum(a.allocated_quantity-coalesce(r.released,0)) active_reserved
+FROM purchase_order_line_mrp_allocations a
+LEFT JOIN LATERAL(
+SELECT sum(x.released_quantity) released FROM purchase_order_line_mrp_releases x
+WHERE x.tenant_id=a.tenant_id AND x.purchase_order_line_mrp_allocation_id=a.id
+) r ON true
+WHERE a.tenant_id=source.tenant_id AND a.mrp_proposal_line_allocation_id=source.id
+) res ON true
+WHERE source.tenant_id=$1 AND source.proposal_id=$2
+ORDER BY (SELECT l.line_number FROM sales_order_lines l
+WHERE l.id=source.sales_order_line_id AND l.tenant_id=source.tenant_id),source.sales_order_line_id
+FOR UPDATE OF source`;
+
+const PURCHASE_PROPOSAL_CAPACITY_SQL = `SELECT p.quantity::text,
+coalesce((SELECT sum(a.allocated_quantity-coalesce(r.released,0))
+FROM purchase_order_line_mrp_allocations a
+LEFT JOIN LATERAL(
+SELECT sum(x.released_quantity) released FROM purchase_order_line_mrp_releases x
+WHERE x.tenant_id=a.tenant_id AND x.purchase_order_line_mrp_allocation_id=a.id
+) r ON true
+WHERE a.tenant_id=p.tenant_id AND a.mrp_proposal_id=p.id),0)::text reserved
+FROM mrp_proposals p WHERE p.id=$1 AND p.tenant_id=$2 FOR UPDATE`;
+
 // TD-MFG-013：沿用工单建单时写建议引用的机制；新增引用只接受本租户的采购类建议。
 export async function assertPurchaseProposal(
   tx: SqlClient,
@@ -52,35 +79,9 @@ export async function allocatePurchaseOrderLineMrpCapacity(
     proposal_unit_code: string;
     allocated_quantity: string;
     active_quantity: string;
-  }>(
-    `SELECT source.id,source.sales_order_line_id,source.proposal_unit_code,
-            source.allocated_quantity::text,
-            coalesce(res.active_reserved,0)::text active_quantity
-       FROM mrp_proposal_line_allocations source
-       LEFT JOIN LATERAL(
-         SELECT sum(a.allocated_quantity-coalesce(r.released,0)) active_reserved
-         FROM purchase_order_line_mrp_allocations a
-         LEFT JOIN LATERAL(SELECT sum(x.released_quantity) released
-           FROM purchase_order_line_mrp_releases x
-           WHERE x.tenant_id=a.tenant_id AND x.purchase_order_line_mrp_allocation_id=a.id) r ON true
-         WHERE a.tenant_id=source.tenant_id AND a.mrp_proposal_line_allocation_id=source.id
-       ) res ON true
-      WHERE source.tenant_id=$1 AND source.proposal_id=$2
-      ORDER BY (SELECT l.line_number FROM sales_order_lines l
-                 WHERE l.id=source.sales_order_line_id AND l.tenant_id=source.tenant_id),
-               source.sales_order_line_id
-      FOR UPDATE OF source`,
-    [context.actor.companyId, input.proposalId],
-  );
+  }>(PURCHASE_PROPOSAL_SOURCE_CAPACITY_SQL, [context.actor.companyId, input.proposalId]);
   const proposalCapacity = await tx.query<{ quantity: string; reserved: string }>(
-    `SELECT p.quantity::text,
-            coalesce((SELECT sum(a.allocated_quantity-coalesce(r.released,0))
-              FROM purchase_order_line_mrp_allocations a
-              LEFT JOIN LATERAL(SELECT sum(x.released_quantity) released
-                FROM purchase_order_line_mrp_releases x
-                WHERE x.tenant_id=a.tenant_id AND x.purchase_order_line_mrp_allocation_id=a.id) r ON true
-              WHERE a.tenant_id=p.tenant_id AND a.mrp_proposal_id=p.id),0)::text reserved
-       FROM mrp_proposals p WHERE p.id=$1 AND p.tenant_id=$2 FOR UPDATE`,
+    PURCHASE_PROPOSAL_CAPACITY_SQL,
     [input.proposalId, context.actor.companyId],
   );
   const proposal = proposalCapacity.rows[0];

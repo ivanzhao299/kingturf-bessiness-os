@@ -39,6 +39,43 @@ const linesOf = (row: PurchaseOrderRow | null): readonly Record<string, unknown>
 const receiptsOf = (row: PurchaseOrderRow | null): readonly Record<string, unknown>[] =>
   row && Array.isArray(row.receipts) ? (row.receipts as Record<string, unknown>[]) : [];
 
+const BomPaths = ({ paths }: Readonly<{ paths: readonly unknown[] }>) => {
+  if (paths.length === 0) return null;
+  return (
+    <details>
+      <summary>{`BOM 路径 ${String(paths.length)} 条`}</summary>
+      <ul>
+        {paths.map((path, index) => (
+          <li key={String(index)}>
+            {Array.isArray(path) ? path.map(String).join(' → ') : String(path)}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+};
+
+const PoMrpLineage = ({
+  allocation,
+  index,
+  ports,
+}: Readonly<{
+  allocation: Record<string, unknown>;
+  index: number;
+  ports: PurchaseOrderConsolePorts;
+}>) => {
+  const orderNumber = ports.textValue(allocation.sourceSalesOrderNumber, '销售订单');
+  const lineNumber = ports.textValue(allocation.sourceSalesOrderLineNumber, String(index + 1));
+  const trace = allocation.mrpTrace as Record<string, unknown> | undefined;
+  const bomPaths = Array.isArray(trace?.bomPaths) ? trace.bomPaths : [];
+  return (
+    <li key={ports.textValue(allocation.id, String(index))}>
+      {`${orderNumber} · 第 ${lineNumber} 行：销售需求 ${ports.textValue(allocation.sourceSalesQuantity, '—')} ${ports.textValue(allocation.sourceSalesUnitCode, '')}，建议分配 ${ports.textValue(allocation.allocated_quantity ?? allocation.allocatedQuantity, '—')} ${ports.textValue(allocation.proposal_unit_code ?? allocation.proposalUnitCode, '')}；已释放 ${ports.textValue(allocation.released_quantity ?? allocation.releasedQuantity, '0')}，仍占用 ${ports.textValue(allocation.active_quantity ?? allocation.activeQuantity, '0')}`}
+      <BomPaths paths={bomPaths} />
+    </li>
+  );
+};
+
 export const PoLines = ({ state }: Readonly<{ state: PoDetailState }>) => {
   const row = state.selected;
   if (!row) return null;
@@ -68,35 +105,14 @@ export const PoLines = ({ state }: Readonly<{ state: PoDetailState }>) => {
             <span>{`${state.ports.textValue(line.sku, '—')} · ${state.ports.textValue(line.itemName, '—')} · 订购 ${state.ports.textValue(line.quantity, '—')} · 单价 ${state.ports.textValue(line.unit_price ?? line.unitPrice, '—')} · 要求到货 ${state.ports.textValue(line.requiredAt ?? line.required_at, '—')} · 已收 ${state.ports.textValue(line.receivedQuantity ?? line.received_quantity, '0')} · 短交关闭 ${state.ports.textValue(line.shortClosedQuantity ?? line.short_closed_quantity, '0')} · 剩余 ${state.ports.textValue(line.openQuantity ?? line.open_quantity, '0')}`}</span>
             {mrpAllocations.length > 0 ? (
               <ul aria-label="建议来源销售订单行" data-testid="kt-po-mrp-line-sources">
-                {mrpAllocations.map((allocation, sourceIndex) => {
-                  const orderNumber = state.ports.textValue(
-                    allocation.sourceSalesOrderNumber,
-                    '销售订单',
-                  );
-                  const lineNumber = state.ports.textValue(
-                    allocation.sourceSalesOrderLineNumber,
-                    String(sourceIndex + 1),
-                  );
-                  const trace = allocation.mrpTrace as Record<string, unknown> | undefined;
-                  const bomPaths = Array.isArray(trace?.bomPaths) ? trace.bomPaths : [];
-                  return (
-                    <li key={state.ports.textValue(allocation.id, String(sourceIndex))}>
-                      {`${orderNumber} · 第 ${lineNumber} 行：销售需求 ${state.ports.textValue(allocation.sourceSalesQuantity, '—')} ${state.ports.textValue(allocation.sourceSalesUnitCode, '')}，建议分配 ${state.ports.textValue(allocation.allocated_quantity ?? allocation.allocatedQuantity, '—')} ${state.ports.textValue(allocation.proposal_unit_code ?? allocation.proposalUnitCode, '')}；已释放 ${state.ports.textValue(allocation.released_quantity ?? allocation.releasedQuantity, '0')}，仍占用 ${state.ports.textValue(allocation.active_quantity ?? allocation.activeQuantity, '0')}`}
-                      {bomPaths.length > 0 ? (
-                        <details>
-                          <summary>{`BOM 路径 ${String(bomPaths.length)} 条`}</summary>
-                          <ul>
-                            {bomPaths.map((path, pathIndex) => (
-                              <li key={String(pathIndex)}>
-                                {Array.isArray(path) ? path.map(String).join(' → ') : String(path)}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      ) : null}
-                    </li>
-                  );
-                })}
+                {mrpAllocations.map((allocation, sourceIndex) => (
+                  <PoMrpLineage
+                    key={state.ports.textValue(allocation.id, String(sourceIndex))}
+                    allocation={allocation}
+                    index={sourceIndex}
+                    ports={state.ports}
+                  />
+                ))}
               </ul>
             ) : null}
             {mayClose ? (

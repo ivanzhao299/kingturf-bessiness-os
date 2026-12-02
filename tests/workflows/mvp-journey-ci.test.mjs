@@ -308,7 +308,8 @@ test('workflow wires unconditional report upload and an always-run aggregate che
     ),
     'utf8',
   );
-  assert.match(dependencyRunner, /for \(const viewport of manifest\.viewports\)/u);
+  assert.match(dependencyRunner, /planLocalDependencyBatch\(manifest,/u);
+  assert.match(dependencyRunner, /for \(const viewport of viewports\)/u);
   assert.match(dependencyRunner, /E2E_LOCAL_DATABASE: databaseName/u);
   assert.match(dependencyRunner, /kingturf_test_gov_mvp_t\$\{target\}_/u);
 });

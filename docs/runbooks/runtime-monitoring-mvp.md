@@ -30,10 +30,12 @@ Run it from a supervised timer at the desired interval. Capture stdout as the sa
 Run the real-container harness on a development machine with Docker and the candidate API image already available locally:
 
 ```sh
-scripts/operations/rehearse_runtime_alerts.sh <local-api-image-id-or-digest> /tmp/kingturf-runtime-watch-<new-id>
+scripts/operations/rehearse_runtime_alerts.sh \
+  <immutable-api-image-ref-or-local-image-id> <full-candidate-git-sha> \
+  /tmp/kingturf-runtime-watch-<new-id>
 ```
 
-The harness creates a run-labeled private Docker bridge, a PostgreSQL 17 container whose data directory is tmpfs, and a local API container. It tests baseline health, stops only its own database to trigger readiness/5xx/queue-unavailable alerts, restarts it and verifies recovery, then inserts one synthetic event in the ephemeral database to trigger queue backlog and latency thresholds and records a synthetic delivery to verify recovery. The only retained outputs are sanitized monitor samples. Temporary environment files and owned containers/network are removed on exit. Never point this harness at an existing database or service.
+Use an OCI image reference pinned with `@sha256:` or the full local `sha256:` image ID, plus a full source commit SHA. The harness first binds the image's copied API/config/database/domain/type source trees and migration files to that committed Git tree by file hash. It creates a run-labeled private Docker bridge, a PostgreSQL 17 container whose data directory is tmpfs, and a local API container. It tests baseline health, stops only its own database to trigger readiness/5xx/queue-unavailable alerts, restarts it and verifies recovery, then inserts one synthetic event in the ephemeral database to trigger queue backlog and latency thresholds and records a synthetic delivery to verify recovery. The only retained outputs are sanitized monitor samples and a source/image binding record. Temporary environment files and owned containers/network are removed on exit. Never point this harness at an existing database or service.
 
 For local source debugging only, `MVP_RUNTIME_API_SOURCE=checkout` read-only mounts the current database implementation into the local image. An optional `MVP_RUNTIME_SERVER_PATCH=/tmp/server.ts` read-only mount can overlay a server entry copied from that image with a sanitized diagnostic callback. These overlays are for engineering diagnosis; release evidence must use the exact merged image with neither variable set.
 

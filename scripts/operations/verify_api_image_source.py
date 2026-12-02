@@ -32,8 +32,8 @@ def verify(image: str, commit: str, repository: Path) -> dict:
     if not re.fullmatch(r'[a-f0-9]{40}', commit):
         raise RuntimeError('candidate_sha_must_be_full_commit')
     run(['git', '-C', str(repository), 'cat-file', '-e', f'{commit}^{{commit}}'])
-    if not re.search(r'@sha256:[a-f0-9]{64}$', image):
-        raise RuntimeError('candidate_image_must_use_immutable_digest')
+    if not (re.search(r'@sha256:[a-f0-9]{64}$', image) or re.fullmatch(r'sha256:[a-f0-9]{64}', image)):
+        raise RuntimeError('candidate_image_must_use_immutable_digest_or_local_image_id')
     image_id = str(run(['docker', 'image', 'inspect', '--format', '{{.Id}}', image])).strip()
     if not re.fullmatch(r'sha256:[a-f0-9]{64}', image_id):
         raise RuntimeError('candidate_image_id_invalid')

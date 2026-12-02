@@ -71,6 +71,7 @@ PY
 
 IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$API_IMAGE")
 test "$IMAGE_ID" != '<no value>'
+python3 "$ROOT/scripts/operations/verify_api_image_source.py" "$API_IMAGE" "$TARGET_SHA" > "$OUT/source-binding.json"
 docker image inspect --format '{{.Config.WorkingDir}}' "$API_IMAGE" | grep -qx /app
 python3 - "$API_IMAGE" "$TARGET_SHA" "$OUT/image-manifest.json" <<'PY'
 import json, subprocess, sys

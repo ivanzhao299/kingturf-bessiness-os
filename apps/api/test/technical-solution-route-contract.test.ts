@@ -75,6 +75,9 @@ function fixture(
     createTechnicalSolutionRevision: vi.fn().mockResolvedValue(result),
     listCommercialView: vi.fn().mockResolvedValue([result]),
     listTechnicalSolutions: vi.fn().mockResolvedValue([result]),
+    listQuotePreparationCtrs: vi
+      .fn()
+      .mockResolvedValue([{ id, opportunityId: ctrId, version: 2, status: 'APPROVED' }]),
   };
   const authenticate = vi.fn().mockResolvedValue(context);
   const app = buildApp({
@@ -346,6 +349,37 @@ describe('technical solution inline write contracts', () => {
       anchors,
     );
     for (const method of methods) expect(f.repository[method]).not.toHaveBeenCalled();
+  });
+  it('quote preparation returns only approved CTR identity under technical-solution:read', async () => {
+    const f = fixture([['technical-solution:read', grant]]);
+    const projection = await f.dispatch(
+      `/api/v1/opportunities/${ctrId}/quote-preparation-ctrs`,
+      null,
+      { method: 'GET' },
+    );
+    expect(projection).toEqual(
+      response(200, { items: [{ id, opportunityId: ctrId, version: 2, status: 'APPROVED' }] }),
+    );
+    expect(f.repository.listQuotePreparationCtrs).toHaveBeenCalledExactlyOnceWith(
+      ctrId,
+      actor,
+      ['TEAM'],
+      anchors,
+    );
+    expect(
+      await f.dispatch(`/api/v1/opportunities/${ctrId}/quote-preparation-ctrs`, null, {
+        method: 'POST',
+      }),
+    ).toEqual(missing);
+  });
+  it('quote preparation does not grant CTR projection without technical-solution:read', async () => {
+    const f = fixture([]);
+    expect(
+      await f.dispatch(`/api/v1/opportunities/${ctrId}/quote-preparation-ctrs`, null, {
+        method: 'GET',
+      }),
+    ).toEqual(error(403, 'forbidden', 'The required capability is not granted'));
+    expect(f.repository.listQuotePreparationCtrs).not.toHaveBeenCalled();
   });
   it.each(operations)(
     '$path preserves repository domain/internal envelopes and correlation',

@@ -470,6 +470,10 @@ function appendSavedDocuments(
     archivedResults.hidden = !archivedResults.hidden;
     if (!archivedResults.hidden && !archivedLoaded) void loadArchived(false);
   });
+  const refreshArchive = () => {
+    archivedLoaded = false;
+    if (!archivedResults.hidden) void loadArchived(false);
+  };
   const total = el('span', 'muted', '正在加载…');
   const next = el('button', 'secondary compact', '继续加载');
   next.type = 'button';
@@ -498,10 +502,7 @@ function appendSavedDocuments(
       total.textContent = `已找到 ${String(page.total)} 份文档`;
       for (const item of page.items)
         results.append(
-          createSavedDocumentButton(item, allPermissions, selectionStatus, ports, () => {
-            archivedLoaded = false;
-            if (!archivedResults.hidden) void loadArchived(false);
-          }),
+          createSavedDocumentButton(item, allPermissions, selectionStatus, ports, refreshArchive),
         );
       if (results.childElementCount === 0)
         results.append(

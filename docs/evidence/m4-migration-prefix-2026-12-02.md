@@ -2,15 +2,20 @@
 
 ## Run binding
 
-- Verdict: `PASS` for the exact 0082-prefix CLI rehearsal.
-- Prefix source commit: `e7cd326e8e8d9a520027b64152caa49eaca0e3bd` (ends at `0082_tenant_setting_publish_receipt.sql`).
-- Candidate source commit: `6b67c28b340bc3f5a1f751676811d83fa83823ed`.
-- Candidate API image ID: `sha256:967e89e39b3794a6cde93d53ec820c2c0d4c349f460a8b29bbd36fa096162d08`.
-- Image binding: the embedded API/config/database/domain/types source files and every embedded migration were compared by Git blob identity against the candidate commit; 350 files matched exactly.
-- Environment: a run-owned PostgreSQL 17.7 container on a private RFC 2544 bridge, with its database directory on tmpfs. No production host, database, credential, or deployment control was accessed.
+- Verdict: `PASS` for fixed-0082 prefix → candidate migration CLI rehearsal.
+- Prefix source commit: `e7cd326e8e8d9a520027b64152caa49eaca0e3bd`, whose last migration is `0082_tenant_setting_publish_receipt.sql`.
+- Candidate source commit: `58d13f1cab3401d65f27d2624c2351f2370790f2` (the clean project worktree supplied for PR #74).
+- Candidate API image ID: `sha256:ff52cae1a5ffbba9fce5d24b15b334eaf710665cab793bdb9c0271356a7a9e9f`.
+- Image binding: API, config, database, domain and type source files plus migrations were compared by Git blob identity against the candidate commit; all 363 files matched exactly.
+- Environment: run-owned PostgreSQL 17.7 on a private RFC 2544 bridge, database data on tmpfs. No production host, database, credential, or deployment control was accessed.
 
-## What ran
+## Rehearsal result
 
-The tracked `scripts/operations/rehearse_0082_migration_prefix.sh` exported migration files from the fixed prefix commit, checked the image's embedded migration manifest against the candidate commit, and invoked the real `node --experimental-transform-types packages/database/src/cli.ts migrate` command against the isolated database. It then required the `status` CLI output to contain exactly 82 migrations, all `applied`, after the prefix run and after the candidate run. Both registries returned `FULLY_MATCHED`. The sanitized machine receipt was retained at `/tmp/kingturf-m4-migration-20261202-source-match3`.
+The tracked `scripts/operations/rehearse_0082_migration_prefix.sh` exported the exact 82-file prefix from the fixed commit and checked the image's complete migration manifest against candidate commit `58d13f1`. It invoked the image's real `node --experimental-transform-types packages/database/src/cli.ts migrate` command on that prefix, then invoked the same CLI on the full candidate image's migration directory.
 
-This committed candidate itself contains only migrations through 0082. The run therefore validates prefix import, the production CLI, and exact checksums, but it exercises no post-0082 migration suffix. The current 0083+ files are still being authored and were not used as a committed candidate. After the current work is merged, rerun the same script on the exact final candidate image and commit; that run must prove the real suffix is applied and fully matched before the recovery/release gate can pass.
+- Prefix phase: 82 migrations, last `0082_tenant_setting_publish_receipt.sql`, all `applied`, `FULLY_MATCHED`.
+- Candidate phase: 94 migrations, last `0094_production_roll_line_allocations.sql`, all `applied`, `FULLY_MATCHED`.
+- The 12 migrations `0083` through `0094` were therefore actually applied in the isolated PostgreSQL database and matched their embedded checksum registry.
+- Sanitized machine receipt and status reports: `/tmp/kingturf-m4-migration-20261202-58d13f1`.
+
+An earlier rehearsal on commit `6b67c28` proved the 0082 prefix mechanics but had no post-0082 suffix; the `58d13f1` run above supersedes it and does test the 12-migration suffix. The current 0095+ changes were not part of that clean candidate. After the final implementation is merged, rerun this exact script on the final source commit and OCI image to prove its complete migration suffix before signing the final recovery/release receipt. A successful isolated rehearsal does not itself approve any release, B/R/C material, or production write.

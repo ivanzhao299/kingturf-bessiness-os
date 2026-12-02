@@ -47,7 +47,9 @@ export function assertE2ELocalDatabaseTarget(
     nodeEnvironment !== 'test' ||
     !harnessHost ||
     databaseName !== expectedDatabaseName ||
-    !/^kingturf_test_(?:m0_[a-f0-9]{8}|gov_mvp(?:_(?:desktop|mobile))?)$/u.test(databaseName)
+    !/^kingturf_test_(?:m0_[a-f0-9]{8}|gov_mvp(?:_(?:desktop|mobile)|_t[1-7]_[a-f0-9]{12}_(?:desktop|mobile))?)$/u.test(
+      databaseName,
+    )
   )
     throw new Error(
       'Refusing local E2E database target: require NODE_ENV=test, a loopback or Docker gateway host, and the exact disposable MVP database name',

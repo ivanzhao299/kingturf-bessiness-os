@@ -439,8 +439,14 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
       const solution = bundle.snapshot.value.solutions.find((item) => item.id === solutionId);
       if (!solution) throw new Error('成本决策对应的技术方案不可见');
       const ctrVersionId = ports.textValue(solution.ctrVersionId, '');
-      const ctr = bundle.snapshot.value.ctrs.find((item) => item.id === ctrVersionId);
-      if (!ctr) throw new Error('技术方案对应的技术需求版本不可见');
+      const opportunityId = ports.textValue(cost.opportunityId, '');
+      const preparationCtrs = ports.loadQuotePreparationCtrs
+        ? await ports.loadQuotePreparationCtrs(opportunityId)
+        : bundle.snapshot.value.ctrs;
+      const ctr = preparationCtrs.find(
+        (item) => item.id === ctrVersionId && item.status === 'APPROVED',
+      );
+      if (!ctr) throw new Error('技术方案关联的已批准技术需求版本不可用');
       const lines = quoteLinesFrom(values);
       const economics = quoteEconomics(
         lines,
@@ -464,7 +470,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
       }
       await ports.submit('/api/v1/quotes', {
         quoteNumber: values.quoteNumber ?? '',
-        opportunityId: ports.textValue(cost.opportunityId, ''),
+        opportunityId,
         ctrVersionId,
         technicalSolutionRevisionId: solutionId,
         costDecisionId: values.costDecisionId ?? '',

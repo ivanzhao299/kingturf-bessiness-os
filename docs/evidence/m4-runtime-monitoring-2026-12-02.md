@@ -22,4 +22,6 @@ Sanitized samples were retained outside the repository at `/tmp/kingturf-m4-runt
 
 ## Remaining release gate
 
-Run `scripts/operations/rehearse_runtime_alerts.sh` against the exact final merged API image, without `MVP_RUNTIME_API_SOURCE` or `MVP_RUNTIME_SERVER_PATCH`, and retain its sanitized output alongside the final migration/recovery approvals. This document does not bind or approve any B/R/C recovery material and does not claim the final merged candidate was tested.
+The exact `58d13f1` API image was then tested without overlays with image-source binding enabled. This correctly failed at the database-stop stage: the pre-fix API process exited with code 1 before returning the designed 503 (the loopback proxy returned 502, and the application completion log had no outage status). This is negative evidence for the old candidate and confirms why the Pool listener fix is required; it is not evidence that the fixed final image passes.
+
+After the Pool fix is merged, build the exact final API image and rerun `scripts/operations/rehearse_runtime_alerts.sh` with no source overlays. Retain that new sanitized result alongside the final migration/recovery approvals. This document does not bind or approve any B/R/C recovery material and does not claim the final fixed candidate was tested.

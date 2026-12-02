@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { combineViewportBatchReports, planLocalDependencyBatch } from './local-batch-contract.mjs';
 
 const viewports = [
@@ -51,6 +53,54 @@ test('disabled suite can be planned only through explicit local acceptance overr
     planLocalDependencyBatch(manifest, 'mvp-t1-batch', { allowDisabled: true }).journeyIds,
     ['T1'],
   );
+});
+
+test('manifest registers ordered T1..TN local batches without enabling or releasing them', () => {
+  const manifestPath = fileURLToPath(new URL('./manifest.json', import.meta.url));
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const fullRoles = new Set(manifest.suites['mvp-full'].roles);
+
+  for (let target = 1; target <= 7; target += 1) {
+    const suiteId = `mvp-t${target}-batch`;
+    const suite = manifest.suites[suiteId];
+    assert.ok(suite, `${suiteId} must be explicitly registered`);
+    assert.deepEqual(
+      suite.journeys.map(({ id }) => id),
+      Array.from({ length: target }, (_, index) => `T${index + 1}`),
+      `${suiteId} must include the complete dependency prefix`,
+    );
+    assert.deepEqual(
+      suite.prBatch.journeyIds,
+      suite.journeys.map(({ id }) => id),
+    );
+    assert.deepEqual(
+      suite.specs,
+      suite.journeys.map(({ id }) => `tests/e2e/mvp-journeys/${id.toLowerCase()}.spec.ts`),
+    );
+    assert.equal(
+      suite.prBatch.runner,
+      target === 1
+        ? 'scripts/mvp-journey/run-local-t1-batch.mjs'
+        : 'scripts/mvp-journey/run-local-dependency-batch.mjs',
+    );
+    assert.equal(manifest.enabledSuites.includes(suiteId), false);
+    assert.equal(manifest.releaseSuites.includes(suiteId), false);
+    for (const journey of suite.journeys)
+      for (const step of journey.steps)
+        for (const role of step.actorRoles ?? []) {
+          assert.ok(fullRoles.has(role), `${suiteId} uses a role absent from mvp-full: ${role}`);
+          assert.ok(suite.roles.includes(role), `${suiteId} omits actor role ${role}`);
+        }
+    assert.throws(
+      () => planLocalDependencyBatch(manifest, suiteId),
+      /not enabled/u,
+      `${suiteId} must remain fail-closed until its batch is actually accepted`,
+    );
+  }
+
+  assert.deepEqual(manifest.releaseSuites, ['m0-governance-smoke', 'mvp-full']);
+  assert.equal(manifest.suites['mvp-full'].journeys.length, 7);
+  assert.equal(manifest.suites['mvp-full'].specs.length, 7);
 });
 
 test('viewport reports combine only with identical candidate and exact viewport identity', () => {

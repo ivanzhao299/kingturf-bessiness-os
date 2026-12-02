@@ -6,12 +6,12 @@ API_IMAGE=${1:-}
 EXPECTED_SHA=${2:-}
 OUT=${3:-}
 if [[ -z "$API_IMAGE" || -z "$EXPECTED_SHA" || -z "$OUT" ]]; then
-  echo 'usage: scripts/operations/rehearse_runtime_alerts.sh <immutable-api-image-ref> <full-candidate-git-sha> <new-outside-repository-dir>' >&2
+  echo 'usage: scripts/operations/rehearse_runtime_alerts.sh <immutable-api-image-ref-or-local-image-id> <full-candidate-git-sha> <new-outside-repository-dir>' >&2
   exit 2
 fi
 [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
 git -C "$ROOT" cat-file -e "$EXPECTED_SHA^{commit}"
-[[ "$API_IMAGE" =~ @sha256:[a-f0-9]{64}$ ]]
+[[ "$API_IMAGE" =~ @sha256:[a-f0-9]{64}$ || "$API_IMAGE" =~ ^sha256:[a-f0-9]{64}$ ]]
 OUT=$(python3 -c 'import pathlib,sys;print(pathlib.Path(sys.argv[1]).resolve())' "$OUT")
 case "$OUT" in "$ROOT"|"$ROOT"/*) echo 'output directory must be outside the repository' >&2; exit 2;; esac
 test ! -e "$OUT"

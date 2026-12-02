@@ -56,23 +56,7 @@ function* complaintsPart1(scope: DependencyScope<'complaints'>): RouteAttempts {
     ),
     'truthy',
   );
-  if (
-    request.method === 'GET' &&
-    (request.pathname === '/api/v1/complaint-customer-options' ||
-      request.pathname === '/api/v1/complaint-source-options')
-  ) {
-    yield routeReply(
-      dispatchRoutes(
-        complaintSourceOptionRoutes({
-          repository: dependencies.complaints,
-          authorization: context,
-          authorize: (capability) => authorizeQuery(context, capability),
-        }),
-        request,
-      ),
-      'truthy',
-    );
-  }
+  yield* complaintSourceOptionAttempts(scope);
   yield routeReply(
     dispatchRoutes(
       complaintReadRoutes({
@@ -237,6 +221,27 @@ function* complaintsPart1(scope: DependencyScope<'complaints'>): RouteAttempts {
           integer,
           jsonObject,
         },
+      }),
+      request,
+    ),
+    'truthy',
+  );
+}
+
+function* complaintSourceOptionAttempts(scope: DependencyScope<'complaints'>): RouteAttempts {
+  const { request, dependencies, context } = scope;
+  if (
+    request.method !== 'GET' ||
+    (request.pathname !== '/api/v1/complaint-customer-options' &&
+      request.pathname !== '/api/v1/complaint-source-options')
+  )
+    return;
+  yield routeReply(
+    dispatchRoutes(
+      complaintSourceOptionRoutes({
+        repository: dependencies.complaints,
+        authorization: context,
+        authorize: (capability) => authorizeQuery(context, capability),
       }),
       request,
     ),

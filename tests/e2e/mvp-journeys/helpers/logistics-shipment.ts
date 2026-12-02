@@ -476,6 +476,71 @@ export async function runT5ShipmentSteps(
       assertion('三张运单申请均经仓库放行', 3, releaseObservations.length),
     ]);
 
+    const terminalReleaseObservations: EvidenceObservation[] = [];
+    for (const item of requests) {
+      const key = safeKey('T5-TERMINAL-RELEASE');
+      const before = await database.query<{ events: number; successfulAudits: number }>(
+        `SELECT
+           (SELECT count(*)::int FROM shipment_release_events
+             WHERE tenant_id=$1 AND release_request_id=$2) AS events,
+           (SELECT count(*)::int FROM audit_events
+             WHERE tenant_id=$1 AND target_id=$2 AND outcome='SUCCESS') AS "successfulAudits"`,
+        [item.source.tenantId, item.id],
+      );
+      expect(before.rows[0]?.events).toBe(2);
+      expect(before.rows[0]?.successfulAudits).toBeGreaterThan(0);
+      const rejected = await executeCommand(
+        journey,
+        'KT_WAREHOUSE_SHIPMENT_RELEASER',
+        `/api/v1/shipment-releases/${item.id}/release`,
+        {
+          reason: '验证已放行申请不可重复流转',
+          evidence: { reference: key },
+          idempotencyKey: key,
+        },
+        key,
+      );
+      expect(rejected.response.status(), '已放行申请不能再次释放').toBe(409);
+      const errorCode = stringField(asRecord(rejected.body.error).code, 'conflict');
+      expect(errorCode).toBe('conflict');
+      const after = await database.query<{
+        events: number;
+        releasedEvents: number;
+        successfulAudits: number;
+      }>(
+        `SELECT
+           (SELECT count(*)::int FROM shipment_release_events
+             WHERE tenant_id=$1 AND release_request_id=$2) AS events,
+           (SELECT count(*)::int FROM shipment_release_events
+             WHERE tenant_id=$1 AND release_request_id=$2 AND state='RELEASED') AS "releasedEvents",
+           (SELECT count(*)::int FROM audit_events
+             WHERE tenant_id=$1 AND target_id=$2 AND outcome='SUCCESS') AS "successfulAudits"`,
+        [item.source.tenantId, item.id],
+      );
+      expect(after.rows).toEqual([
+        {
+          events: before.rows[0]?.events,
+          releasedEvents: 1,
+          successfulAudits: before.rows[0]?.successfulAudits,
+        },
+      ]);
+      terminalReleaseObservations.push({
+        outcome: 'rejected',
+        actorRole: 'KT_WAREHOUSE_SHIPMENT_RELEASER',
+        objectId: item.id,
+        requestId: rejected.requestId,
+        statusCode: rejected.response.status(),
+        errorCode,
+      });
+    }
+    recordStep('shipment.reject-terminal-release-replay', terminalReleaseObservations, [
+      assertion(
+        '已放行申请的重复释放被拒且没有新增状态或成功审计',
+        3,
+        terminalReleaseObservations.length,
+      ),
+    ]);
+
     const createIssueObservations: EvidenceObservation[] = [];
     for (let index = 0; index < requests.length; index++) {
       const item = required(requests[index], `shipment request ${String(index)}`);

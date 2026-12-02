@@ -384,11 +384,13 @@ export async function runT1CommercialMiddle(
         ),
       ],
     );
-    const modelResponse = await page.request.get(
-      `${new URL(page.url()).origin}/api/v1/cost-models`,
-    );
-    expect(modelResponse.status()).toBe(200);
-    const modelEnvelope = record(await modelResponse.json());
+    const modelResponse = await page.evaluate(async () => {
+      const response = await fetch('/api/v1/cost-models', { credentials: 'include' });
+      const body: unknown = await response.json();
+      return { status: response.status, body };
+    });
+    expect(modelResponse.status).toBe(200);
+    const modelEnvelope = record(modelResponse.body);
     const modelItems = Array.isArray(modelEnvelope.items)
       ? modelEnvelope.items
       : Array.isArray(modelEnvelope)

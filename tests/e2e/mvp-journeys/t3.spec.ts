@@ -41,4 +41,4 @@ async function executeT3(journey: JourneyRunContext): Promise<void> {
   });
 }
 
-testJourneyAcrossViewports('mvp-full', 'T3', executeT3);
+testJourneyAcrossViewports(process.env.MVP_JOURNEY_SUITE_ID ?? 'mvp-full', 'T3', executeT3);

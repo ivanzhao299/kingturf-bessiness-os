@@ -30,6 +30,7 @@ import {
 import { decisionActions, type MrpViewState } from './mrp-console-actions';
 import { ConsoleNotice } from './console-notice';
 import { FocusAnchor } from './focus-anchor';
+import { MrpPurchaseExecutionSection } from './mrp-purchase-execution';
 
 type Props = Readonly<{ state: MrpViewState }>;
 type Labeler = (value: unknown) => string;
@@ -451,49 +452,7 @@ export const MrpProposalDrawer = ({ state }: Props) => {
       <FreezeSection current={current} />
       <LedgerSection current={current} label={label} />
       <ExecutionSection current={current} detail={detail} label={label} />
-      {current.proposal_type === 'PURCHASE' ? (
-        <Section title="执行（引用这条建议的采购订单）" testId="kt-mrp-purchases">
-          {detail?.purchaseOrders === undefined ? (
-            <p class="mrp-muted">当前权限范围未提供采购订单明细</p>
-          ) : (
-            <ul class="mrp-ledger">
-              {records(detail.purchaseOrders)
-                .filter((order) => order.proposalId === idOf(current))
-                .map((order) => (
-                  <li key={textOf(order.orderId)} data-testid="kt-mrp-purchase">
-                    <strong>{textOf(order.poNumber)}</strong>
-                    <span>{label(order.status)}</span>
-                    <ul data-testid="kt-mrp-purchase-lines">
-                      {records(order.lines).map((line) => (
-                        <li
-                          key={`${textOf(order.orderId)}-${textOf(line.lineNumber)}`}
-                          data-testid="kt-mrp-purchase-line"
-                        >
-                          <span>{`采购行 ${textOf(line.lineNumber)} · ${textOf(line.sku)} · 建议 ${textOf(line.orderedQuantity)} · 已收 ${textOf(line.receivedQuantity)} · 短交关闭 ${textOf(line.shortClosedQuantity)} · 未到 ${textOf(line.openQuantity)}`}</span>
-                          <ul>
-                            {records(line.sourceAllocations).map((allocation) => {
-                              const trace = allocation.mrpTrace;
-                              const bomPaths =
-                                isRow(trace) && Array.isArray(trace.bomPaths) ? trace.bomPaths : [];
-                              return (
-                                <li
-                                  key={textOf(allocation.sourceSalesOrderLineId)}
-                                  data-testid="kt-mrp-purchase-source-allocation"
-                                >
-                                  {`销售行 ${textOf(allocation.sourceSalesOrderLineNumber)} · 销售量 ${textOf(allocation.sourceSalesQuantity)} ${textOf(allocation.sourceSalesUnitCode)} · 折算 ${textOf(allocation.sourceBaseQuantity)} ${textOf(allocation.sourceBaseUnitCode)}（系数 ${textOf(allocation.sourceConversionFactor)}）· 采购建议分配 ${textOf(allocation.allocatedQuantity)} ${textOf(allocation.proposalUnitCode)} · 已释放 ${textOf(allocation.releasedQuantity)} · 仍占用 ${textOf(allocation.activeQuantity)} · BOM 路径 ${String(bomPaths.length)} 条`}
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </li>
-                      ))}
-                    </ul>
-                  </li>
-                ))}
-            </ul>
-          )}
-        </Section>
-      ) : null}
+      <MrpPurchaseExecutionSection current={current} detail={detail} label={label} />
       {/* 建议决定之后按钮变化时，把键盘焦点带回抽屉。 */}
       <FocusAnchor token={`${status}|${String(actions.length)}`} />
     </DetailDrawer>

@@ -1343,6 +1343,28 @@ export class PostgresCommercialRepository {
     });
   }
 
+  /** Minimal, opportunity-scoped approved CTR versions used to validate quote preparation. */
+  public async listQuotePreparationCtrs(
+    opportunityId: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ): Promise<readonly JsonObject[]> {
+    const secured = recordScopeSql(scopes, anchors, actor, 'o', 3);
+    return (
+      await this.db.query<JsonObject>(
+        `SELECT v.id,c.opportunity_id AS "opportunityId",v.version,v.status
+         FROM ctr_versions v
+         JOIN ctrs c ON c.id=v.ctr_id AND c.tenant_id=v.tenant_id
+         JOIN opportunities o ON o.id=c.opportunity_id AND o.tenant_id=c.tenant_id
+         WHERE c.opportunity_id=$1 AND o.tenant_id=$2 AND o.deleted_at IS NULL
+           AND v.status='APPROVED' AND ${secured.sql}
+         ORDER BY c.code,v.version DESC`,
+        [opportunityId, actor.companyId, ...secured.values],
+      )
+    ).rows;
+  }
+
   public async createCtrVersion(
     ctrId: string,
     input: { title: string; requirements: JsonObject },

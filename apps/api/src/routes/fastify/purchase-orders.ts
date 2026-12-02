@@ -26,7 +26,7 @@ import {
 import type { RfqListFilter } from '../../procurement-repositories.ts';
 import type { FastifyRouteGroupApp, FastifyRouteScope } from './registry.ts';
 import type { ApiDependencies } from '../../app.ts';
-import type { PermissionKey } from '@kingturf/types';
+import type { JsonObject, JsonValue, PermissionKey } from '@kingturf/types';
 
 export type { RfqListFilter };
 
@@ -65,6 +65,22 @@ const listQuerySchema = z.object({
 const listResponseSchema = z.object({
   items: z.array(PURCHASE_ORDER_ROW_SCHEMA),
 });
+
+const redactMrpAllocations = (items: readonly JsonObject[]): JsonObject[] =>
+  items.map((item) => {
+    if (!Array.isArray(item.lines)) return item;
+    const lines: JsonValue[] = item.lines.map((value: unknown): JsonValue => {
+      if (typeof value !== 'object' || value === null || Array.isArray(value))
+        return value as JsonValue;
+      const line = { ...value } as Record<string, JsonValue>;
+      delete line.mrpAllocations;
+      return line;
+    });
+    return {
+      ...item,
+      lines,
+    };
+  });
 const notFoundSchema = z.object({
   error: z.object({ code: z.string(), message: z.string(), correlationId: z.string() }),
 });
@@ -142,20 +158,7 @@ export function registerPurchaseOrderRoutes(
       grant?.fields === null &&
       (grant.scopes.includes('COMPANY') || grant.scopes.includes('GROUP'));
     if (items.length === 0) return items;
-    if (!mayReadLineage)
-      return items.map((item) => {
-        if (!Array.isArray(item.lines)) return item;
-        const lines = item.lines as unknown[];
-        return {
-          ...item,
-          lines: lines.map((value: unknown): unknown => {
-            if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
-            const line: Record<string, unknown> = { ...value };
-            delete line.mrpAllocations;
-            return line;
-          }),
-        };
-      });
+    if (!mayReadLineage) return redactMrpAllocations(items);
     return repo.withMrpOrigins(items, {
       actor: scope.authorization.actor,
       scopes: grant.scopes,

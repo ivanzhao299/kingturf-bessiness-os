@@ -316,7 +316,7 @@ export class PostgresCommissionPeriodRepository {
       const row = (
         await tx.query<CommissionSupplementApprovalBasis>(
           `SELECT id,sales_order_id,beneficiary_employee_id,policy_version_id,attribution_period,
-            posting_period,request_actor_id,state FROM commission_supplement_adjustments
+          posting_period,request_actor_id,state FROM commission_supplement_adjustments
          WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
           [context.actor.companyId, id],
         )

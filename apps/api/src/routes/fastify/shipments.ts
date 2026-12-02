@@ -101,8 +101,7 @@ function registerShipmentReads(app: FastifyRouteGroupApp, scope: FastifyRouteSco
   });
 }
 
-export function registerShipmentRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
-  registerShipmentReads(app, scope);
+function registerShipmentSourceRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
   app.get('/api/v1/shipment-request-sources', async (request) => {
     const grant = authorizeQuery(scope.authorization, 'shipment:request', [
       'salesOrderNumber',
@@ -155,6 +154,9 @@ export function registerShipmentRoutes(app: FastifyRouteGroupApp, scope: Fastify
       ),
     };
   });
+}
+
+function registerWarehouseIssueRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
   app.post('/api/v1/warehouse-issues', async (request) => {
     const parsed = objectBody(request.body);
     allow(parsed, ['issueNumber', 'releaseRequestId', 'locationId', 'reason', 'idempotencyKey']);
@@ -210,6 +212,9 @@ export function registerShipmentRoutes(app: FastifyRouteGroupApp, scope: Fastify
     );
     return mutationDto(result, scope.authorization, 'shipment:read');
   });
+}
+
+function registerShipmentLifecycleRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
   app.post(`${pathname}/:id/shipments`, async (request) => {
     const parsed = objectBody(request.body);
     allow(parsed, [
@@ -275,6 +280,9 @@ export function registerShipmentRoutes(app: FastifyRouteGroupApp, scope: Fastify
     );
     return mutationDto(result, scope.authorization, 'shipment:read');
   });
+}
+
+function registerShipmentReturnRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
   app.get('/api/v1/shipment-return-locations', async () => {
     const grant = authorizeQuery(scope.authorization, 'shipment:return', ['id', 'code', 'name']);
     return {
@@ -367,6 +375,9 @@ export function registerShipmentRoutes(app: FastifyRouteGroupApp, scope: Fastify
     );
     return mutationDto(result, scope.authorization, 'shipment:read');
   });
+}
+
+function registerShipmentLegacyRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
   for (const path of [
     pathname,
     ...['approve-exception', 'reject-exception', 'release', 'dispatch'].map(
@@ -388,4 +399,13 @@ export function registerShipmentRoutes(app: FastifyRouteGroupApp, scope: Fastify
       }
     });
   }
+}
+
+export function registerShipmentRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
+  registerShipmentReads(app, scope);
+  registerShipmentSourceRoutes(app, scope);
+  registerWarehouseIssueRoutes(app, scope);
+  registerShipmentLifecycleRoutes(app, scope);
+  registerShipmentReturnRoutes(app, scope);
+  registerShipmentLegacyRoutes(app, scope);
 }

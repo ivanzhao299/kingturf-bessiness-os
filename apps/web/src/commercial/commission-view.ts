@@ -4,6 +4,20 @@ import type { FinanceRiskViewContext } from './finance-risk-view-ports';
 import { appendCommissionHeading, createCommissionPolicyCard } from './commission-policy';
 import { createCommissionCard } from './commission-ledger';
 
+async function submitCommissionAction(
+  context: FinanceRiskViewContext,
+  path: string,
+  fallbackMessage: string,
+): Promise<void> {
+  try {
+    await context.controller.submit(path, {});
+    await context.controller.load();
+    context.status.textContent = context.controller.message;
+  } catch (error) {
+    context.status.textContent = error instanceof Error ? error.message : fallbackMessage;
+  }
+}
+
 function appendCommissionAccrual(
   context: FinanceRiskViewContext,
   panel: HTMLElement,
@@ -131,18 +145,11 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
       ) {
         const close = el('button', 'secondary', '关闭期间');
         close.addEventListener('click', () => {
-          void controller
-            .submit(
-              `/api/v1/commission-periods/${encodeURIComponent(recordText(period, 'period', 'period'))}/close`,
-              {},
-            )
-            .then(() => controller.load())
-            .then(() => {
-              status.textContent = controller.message;
-            })
-            .catch((error: unknown) => {
-              status.textContent = error instanceof Error ? error.message : '关闭佣金期间失败';
-            });
+          void submitCommissionAction(
+            context,
+            `/api/v1/commission-periods/${encodeURIComponent(recordText(period, 'period', 'period'))}/close`,
+            '关闭佣金期间失败',
+          );
         });
         line.append(close);
       }
@@ -253,15 +260,11 @@ function appendCommissionPeriods(context: FinanceRiskViewContext, panel: HTMLEle
         );
         approve.addEventListener('click', () => {
           const id = textValue(supplement.id, '');
-          void controller
-            .submit(`/api/v1/commission-supplements/${id}/approve`, {})
-            .then(() => controller.load())
-            .then(() => {
-              status.textContent = controller.message;
-            })
-            .catch((error: unknown) => {
-              status.textContent = error instanceof Error ? error.message : '批准佣金补计失败';
-            });
+          void submitCommissionAction(
+            context,
+            `/api/v1/commission-supplements/${id}/approve`,
+            '批准佣金补计失败',
+          );
         });
         row.append(approve);
       }
