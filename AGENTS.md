@@ -113,6 +113,8 @@ Docker Playwright前置当前停点：三项人裁已落R7，回环/自然Cookie
 
 ## 工作方式
 
+- 本项目后续新建对话、派发子代理时，使用本项目目录作为工作目录；审查分工与结果保存在本项目内，方便从主对话核对。
+
 - 改动前先读相关 `docs/`；改动后同步更新受影响文档与 `docs/index.md`
 - 每阶段/子批次独立提交，通过门禁后在 `docs/exec-plans/active/harness-migration.md` §7 记录进度与回滚点
 - 发现新问题登记 `tech-debt-tracker.md`，不顺手修（R4）；存疑内容标「待核实」不删（R5）

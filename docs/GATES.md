@@ -5,6 +5,10 @@
 > 阶段 3 产出（规则 §5）。每项：触发时机 / 失败含义 / 修复指引。**任何新提交都必须通过全部 CI 链门禁**（A-F1 起 ci:local 为 15 步：audit:scan 已插入 build 与 security:check 之间）；本地提交另过两个 git hook。
 > 选型说明：git hooks 采用零依赖方案（`.githooks/` + `core.hooksPath`，等效 commitlint + lint-staged），与仓库零依赖哲学一致（core-beliefs「偏好可内化技术」）。
 
+## 全系统 MVP 重构的门禁演进（设计）
+
+实施时按契约区分持续必过项、兼容窗口、业务期望替换及旧入口退役。M0 建清单，M1–M3 随功能启用新必跑项，M4 对精确候选作双视口跨岗及迁移恢复验收。旧版 parity、界面快照和覆盖率分别提供不同证据。每个代表用例的处理方式及切换条件见[重构时如何接管旧测试](tasks/all-modules-mvp-implementation-2026-12-02.md#重构时如何接管旧测试)。
+
 ## CI 链（`pnpm ci:local`，GitHub Actions `ci.yml` 执行同一命令）
 
 2026-11-26（TD-GATE-008）：规定路径 `release-materials/compatible-recovery/*/report.json` 保存实际manual原报告的不可变字节，已通过既有.prettierignore精确排除格式改写。批准、descriptor与transport-source等其余JSON继续格式检查；原报告内容、来源、时序与摘要仍由严格材料门和automatic原件绑定核验。先登记／独立fix及六项真实formatter边界见[集成验收§9.2](evidence/ux-wave-integration-2026-11-26.md#92-不可变恢复报告的格式门禁冲突)。
