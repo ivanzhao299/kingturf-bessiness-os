@@ -36,6 +36,7 @@ export async function seedMvpJourneyFixture(
     'T7 requires the real T2 sales order name',
   );
   const orderOperatorId = roleEmployee(accounts, 'KT_ORDER_OPERATOR');
+  const complaintRegistrarEmployeeId = roleEmployee(accounts, 'KT_COMPLAINT_REGISTRAR');
   const complaintCoordinatorEmployeeId = roleEmployee(accounts, 'KT_COMPLAINT_COORDINATOR');
   const qualityInvestigatorEmployeeId = roleEmployee(accounts, 'KT_QUALITY_INVESTIGATOR');
   const qualityManagerEmployeeId = roleEmployee(accounts, 'KT_QUALITY_MANAGER');
@@ -43,6 +44,11 @@ export async function seedMvpJourneyFixture(
   const revokeeEmployeeId = roleEmployee(accounts, 'KT_SYSTEM_AUDITOR');
   const unaffectedEmployeeId = roleEmployee(accounts, 'KT_EXECUTIVE_VIEWER');
   assert.match(orderOperatorId ?? '', UUID, 'T7 requires the order operator fixture');
+  assert.match(
+    complaintRegistrarEmployeeId ?? '',
+    UUID,
+    'T7 requires the complaint registrar fixture',
+  );
   assert.match(
     complaintCoordinatorEmployeeId ?? '',
     UUID,
@@ -89,6 +95,7 @@ export async function seedMvpJourneyFixture(
       primaryLeadId: t1.leadId,
       revokeeEmployeeId,
       unaffectedEmployeeId,
+      complaintRegistrarEmployeeId,
       complaintCoordinatorEmployeeId,
       qualityInvestigatorEmployeeId,
       qualityManagerEmployeeId,

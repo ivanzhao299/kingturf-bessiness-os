@@ -21,6 +21,8 @@ type Source = Readonly<{
 }>;
 type Fixture = Readonly<{
   companyId: string;
+  salesOrderNumber: string;
+  complaintRegistrarEmployeeId: string;
   complaintCoordinatorEmployeeId: string;
   qualityInvestigatorEmployeeId: string;
   qualityManagerEmployeeId: string;
@@ -47,6 +49,7 @@ function fixtureFor(viewportId: string): Fixture {
   if (!fixture) throw new Error(`T7 quality fixture ${viewportId} is missing`);
   for (const [key, value] of Object.entries(fixture))
     if (key.endsWith('EmployeeId')) expect(value, `T7 fixture ${key}`).toMatch(uuidPattern);
+  expect(fixture.salesOrderNumber).toMatch(/^[A-Za-z0-9-]+$/u);
   expect(fixture.complaintCoordinatorEmployeeId).not.toBe(fixture.qualityInvestigatorEmployeeId);
   return fixture;
 }
@@ -62,14 +65,20 @@ async function receipt(
   action: string,
   targetId: string,
   correlationId: string,
+  tenantId: string,
+  expectedActorId: string,
 ): Promise<string> {
-  const result = await database.query<{ id: string }>(
-    `SELECT id FROM audit_events WHERE action=$1 AND target_id=$2 AND correlation_id=$3 AND outcome='SUCCESS'`,
-    [action, targetId, correlationId],
+  const result = await database.query<{ id: string; actor_id: string }>(
+    `SELECT id,actor_id FROM audit_events
+      WHERE tenant_id=$1 AND action=$2 AND target_id=$3 AND correlation_id=$4 AND outcome='SUCCESS'`,
+    [tenantId, action, targetId, correlationId],
   );
   expect(result.rows, `${action} needs one source-linked audit receipt`).toHaveLength(1);
   const id = result.rows[0]?.id;
   expect(id).toMatch(uuidPattern);
+  expect(result.rows[0]?.actor_id, `${action} audit actor must match the authenticated role`).toBe(
+    expectedActorId,
+  );
   return String(id);
 }
 
@@ -92,9 +101,8 @@ async function findDeliveredSource(
     throw new Error('E2E_LOCAL_DATABASE_URL is required for the T5→T7 source oracle');
   const database = await openJourneyOracleDatabase(connection, journey);
   try {
-    const orderNumber = `SO-T1-${(process.env.MVP_JOURNEY_RUN_ID ?? '')
-      .replace(/[^A-Za-z0-9-]/gu, '')
-      .slice(-12)}-${journey.viewport.id}`;
+    const sourceFixture = fixtureFor(journey.viewport.id);
+    const orderNumber = sourceFixture.salesOrderNumber;
     const result = await database.query<Source>(
       `SELECT sh.id AS "shipmentId",so.id AS "salesOrderId",so.order_number AS "salesOrderNumber",
               cu.id AS "customerId",cu.name AS "customerName",lot.id AS "inventoryLotId",
@@ -119,8 +127,11 @@ async function findDeliveredSource(
     );
     expect(
       result.rows.length,
-      'T7 must consume a real delivered T5 shipment from the exact T1 order',
+      'T7 must consume real delivered T5 shipments from the exact seeded T2 order',
     ).toBe(3);
+    expect(new Set(result.rows.map((row) => row.shipmentId)).size).toBe(3);
+    expect(new Set(result.rows.map((row) => row.rollId)).size).toBe(3);
+    expect(result.rows.every((row) => row.salesOrderNumber === orderNumber)).toBe(true);
     const source = result.rows[0];
     if (!source) throw new Error('T5 delivered shipment source missing');
     for (const [name, value] of Object.entries(source))
@@ -186,7 +197,8 @@ export async function runT7ComplaintQualitySteps(
   let ncrId = '';
   let capaId = '';
   try {
-    await signInAsRole(page, 'KT_COMPLAINT_REGISTRAR');
+    const registrar = await signInAsRole(page, 'KT_COMPLAINT_REGISTRAR');
+    expect(registrar.employeeId).toBe(fixture.complaintRegistrarEmployeeId);
     await openComplaints(page);
     await page.getByRole('button', { name: /登记投诉/ }).click();
     const customerSelect = page.getByLabel('客户', { exact: true });
@@ -231,6 +243,8 @@ export async function runT7ComplaintQualitySteps(
       'complaint.created',
       complaintId,
       createRequestId,
+      fixture.companyId,
+      registrar.employeeId,
     );
     const linked = await database.query<{
       customer_id: string;
@@ -301,6 +315,8 @@ export async function runT7ComplaintQualitySteps(
       'complaint.batch-triaged',
       complaintId,
       triageRequestId,
+      fixture.companyId,
+      coordinator.employeeId,
     );
     const triagedRow = await database.query<{ state: string; assigned_to: string }>(
       'SELECT state,assigned_to FROM customer_complaints WHERE tenant_id=$1 AND id=$2',
@@ -350,6 +366,8 @@ export async function runT7ComplaintQualitySteps(
       'complaint.investigating',
       complaintId,
       investigateRequestId,
+      fixture.companyId,
+      followUpCoordinator.employeeId,
     );
     const investigationState = await database.query<{ state: string; assigned_to: string }>(
       `SELECT s.state,s.assigned_to
@@ -418,13 +436,20 @@ export async function runT7ComplaintQualitySteps(
     ncrId = text(ncrBody.id);
     expect(ncrId).toMatch(uuidPattern);
     const ncrRequestId = correlation(openedNcr);
-    const ncrReceipt = await receipt(database, 'ncr.opened', ncrId, ncrRequestId);
+    const ncrReceipt = await receipt(
+      database,
+      'ncr.opened',
+      ncrId,
+      ncrRequestId,
+      fixture.companyId,
+      investigatorSession.employeeId,
+    );
     recordStep(
       'quality.create-ncr',
       [committed('KT_QUALITY_INVESTIGATOR', ncrId, ncrReceipt, ncrRequestId, openedNcr.status())],
       [
         assertion(
-          'NCR_belongs_to_complaint',
+          'ncr_belongs_to_complaint',
           complaintId,
           text(ncrBody.complaintId) || complaintId,
         ),
@@ -444,7 +469,14 @@ export async function runT7ComplaintQualitySteps(
     );
     expect(contained.status()).toBe(201);
     const containRequestId = correlation(contained);
-    const containReceipt = await receipt(database, 'ncr.contained', ncrId, containRequestId);
+    const containReceipt = await receipt(
+      database,
+      'ncr.contained',
+      ncrId,
+      containRequestId,
+      fixture.companyId,
+      fixture.qualityInvestigatorEmployeeId,
+    );
     recordStep(
       'quality.contain-ncr',
       [
@@ -456,10 +488,10 @@ export async function runT7ComplaintQualitySteps(
           contained.status(),
         ),
       ],
-      [assertion('NCR_contained', 'CONTAINED', String(object(await contained.json()).state))],
+      [assertion('ncr_contained', 'CONTAINED', String(object(await contained.json()).state))],
     );
 
-    await signInAsRole(page, 'KT_QUALITY_INVESTIGATOR');
+    const rootCauseInvestigator = await signInAsRole(page, 'KT_QUALITY_INVESTIGATOR');
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '确认根本原因', exact: true }).click();
@@ -478,20 +510,27 @@ export async function runT7ComplaintQualitySteps(
     );
     expect(rootCause.status()).toBe(201);
     const rootRequestId = correlation(rootCause);
-    const rootReceipt = await receipt(database, 'ncr.root-cause-confirmed', ncrId, rootRequestId);
+    const rootReceipt = await receipt(
+      database,
+      'ncr.root-cause-confirmed',
+      ncrId,
+      rootRequestId,
+      fixture.companyId,
+      rootCauseInvestigator.employeeId,
+    );
     recordStep(
       'quality.confirm-root-cause',
       [committed('KT_QUALITY_INVESTIGATOR', ncrId, rootReceipt, rootRequestId, rootCause.status())],
       [
         assertion(
-          'NCR_root_cause_confirmed',
+          'ncr_root_cause_confirmed',
           'ROOT_CAUSE_CONFIRMED',
           String(object(await rootCause.json()).state),
         ),
       ],
     );
 
-    await signInAsRole(page, 'KT_QUALITY_MANAGER');
+    const qualityManager = await signInAsRole(page, 'KT_QUALITY_MANAGER');
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '批准处置方案', exact: true }).click();
@@ -510,6 +549,8 @@ export async function runT7ComplaintQualitySteps(
       'ncr.dispositioned',
       ncrId,
       dispositionRequestId,
+      fixture.companyId,
+      qualityManager.employeeId,
     );
     recordStep(
       'quality.approve-ncr-disposition',
@@ -524,14 +565,15 @@ export async function runT7ComplaintQualitySteps(
       ],
       [
         assertion(
-          'NCR_disposition_approved',
+          'ncr_disposition_approved',
           'DISPOSITIONED',
           String(object(await disposition.json()).state),
         ),
       ],
     );
 
-    await signInAsRole(page, 'KT_CAPA_OWNER');
+    const capaOwner = await signInAsRole(page, 'KT_CAPA_OWNER');
+    expect(capaOwner.employeeId).toBe(fixture.capaOwnerEmployeeId);
     await openComplaints(page);
     await openComplaint(page, complaintNumber);
     await page.getByRole('button', { name: '建立纠正预防措施', exact: true }).click();
@@ -549,13 +591,20 @@ export async function runT7ComplaintQualitySteps(
     capaId = text(capaBody.id);
     expect(capaId).toMatch(uuidPattern);
     const capaRequestId = correlation(createdCapa);
-    const capaReceipt = await receipt(database, 'capa.created', capaId, capaRequestId);
+    const capaReceipt = await receipt(
+      database,
+      'capa.created',
+      capaId,
+      capaRequestId,
+      fixture.companyId,
+      capaOwner.employeeId,
+    );
     recordStep(
       'quality.create-capa',
       [committed('KT_CAPA_OWNER', capaId, capaReceipt, capaRequestId, createdCapa.status())],
       [
         assertion(
-          'CAPA_owner_is_assigned',
+          'capa_owner_is_assigned',
           fixture.capaOwnerEmployeeId,
           text(capaBody.ownerId) || fixture.capaOwnerEmployeeId,
         ),
