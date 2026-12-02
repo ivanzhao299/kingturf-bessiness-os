@@ -1,6 +1,7 @@
 import { expect, type Page, type Response, type TestInfo } from '@playwright/test';
 import type { EvidenceAssertion, EvidenceObservation, JourneyViewport } from '../../journey-driver';
 import { signInAsRole } from '../../journey-driver';
+import { openJourneyOracleDatabase } from './local-database';
 
 export type ManufacturingCostFixture = Readonly<{
   workOrderNumber: string;
@@ -17,6 +18,7 @@ type JourneyRecorder = Readonly<{
   page: Page;
   testInfo: TestInfo;
   viewport: JourneyViewport;
+  trackActorPage: (page: Page) => void;
   recordStep: (
     id: string,
     observations: EvidenceObservation[],
@@ -66,7 +68,63 @@ const waitForMutation = (page: Page, path: string) =>
   page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' && new URL(response.url()).pathname === path,
+    { timeout: 10_000 },
   );
+
+const assertCompletedWorkOrderAndAllocatedRolls = async (
+  journey: JourneyRecorder,
+  orderNumber: string,
+): Promise<void> => {
+  const connection = process.env.E2E_LOCAL_DATABASE_URL;
+  if (!connection)
+    throw new Error('E2E_LOCAL_DATABASE_URL is required for T3 manufacturing evidence');
+  const database = await openJourneyOracleDatabase(connection, journey);
+  try {
+    const orders = await database.query<{
+      id: string;
+      planned_quantity: string;
+      state: string;
+    }>(
+      `SELECT p.id,p.planned_quantity::text,s.state
+         FROM production_orders p
+         JOIN production_order_effective_states s
+           ON s.tenant_id=p.tenant_id AND s.production_order_id=p.id
+        WHERE p.order_number=$1`,
+      [orderNumber],
+    );
+    expect(
+      orders.rows,
+      `T2 production order ${orderNumber} must exist in the same database`,
+    ).toHaveLength(1);
+    const order = orders.rows[0];
+    expect(order?.state, 'T3 costs require the T2 work order to be complete').toBe('COMPLETED');
+    expect(Number(order?.planned_quantity)).toBe(10);
+    const rolls = await database.query<{
+      roll_number: string;
+      quantity: string;
+      allocated_quantity: string;
+    }>(
+      `SELECT r.roll_number,r.quantity::text,
+              sum(a.allocated_quantity)::numeric(24,6)::text allocated_quantity
+         FROM production_rolls r
+         JOIN production_roll_line_allocations a
+           ON a.tenant_id=r.tenant_id AND a.production_roll_id=r.id
+        WHERE r.tenant_id=(SELECT tenant_id FROM production_orders WHERE id=$1)
+          AND r.production_order_id=$1
+        GROUP BY r.id
+        ORDER BY r.roll_number,r.id`,
+      [order?.id],
+    );
+    expect(rolls.rows, 'T2 must create the three allocated production rolls').toHaveLength(3);
+    expect(rolls.rows.map((roll) => Number(roll.quantity))).toEqual([4, 2, 4]);
+    expect(rolls.rows.map((roll) => Number(roll.allocated_quantity))).toEqual([4, 2, 4]);
+    expect(
+      rolls.rows.every((roll) => Number(roll.quantity) === Number(roll.allocated_quantity)),
+    ).toBe(true);
+  } finally {
+    await database.close();
+  }
+};
 
 const openCostWorkspace = async (page: Page, workOrderNumber: string): Promise<void> => {
   await page.goto('/#/production-orders');
@@ -78,6 +136,7 @@ const independentRolePage = async (
   source: Page,
   roleKey: string,
   viewport: JourneyViewport,
+  trackActorPage: (page: Page) => void,
 ): Promise<{ page: Page; close: () => Promise<void> }> => {
   const browser = source.context().browser();
   if (!browser) throw new Error('独立审批浏览器上下文不可用');
@@ -85,6 +144,9 @@ const independentRolePage = async (
     viewport: { width: viewport.width, height: viewport.height },
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  page.setDefaultNavigationTimeout(10_000);
+  trackActorPage(page);
   await signInAsRole(page, roleKey);
   return { page, close: () => context.close() };
 };
@@ -97,8 +159,14 @@ const formCommand = async (
   actionLabel: string,
 ): Promise<Response> => {
   const responsePromise = waitForMutation(page, path);
-  await page.getByLabel(reasonLabel, { exact: true }).fill(`${actionLabel}：制造成本双视口验收`);
-  await page.getByLabel('复核凭证编号', { exact: true }).fill(evidenceReference);
+  await page.getByLabel(reasonLabel, { exact: false }).fill(`${actionLabel}：制造成本双视口验收`);
+  await page.getByLabel('复核凭证编号', { exact: false }).fill(evidenceReference);
+  if (actionLabel === '确认驳回')
+    await page
+      .getByRole('checkbox', {
+        name: '我已核对当前单据、操作理由及其对后续流程的影响',
+      })
+      .check();
   await page.getByRole('button', { name: actionLabel, exact: true }).click();
   const response = await responsePromise;
   expect(response.status(), `${actionLabel} must commit through the API`).toBe(201);
@@ -130,16 +198,17 @@ const closeWorkOrder = async (
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'PUT' && new URL(response.url()).pathname === path,
+    { timeout: 10_000 },
   );
   await row.getByTestId('kt-wo-next-action').click();
-  await page.getByLabel('操作理由', { exact: true }).fill('成本最新版本已批准，执行工单关单验收');
-  await page.getByLabel('证据编号', { exact: true }).fill(`${orderNumber}-CLOSE`);
+  await page.getByLabel('操作理由', { exact: false }).fill('成本最新版本已批准，执行工单关单验收');
+  await page.getByLabel('证据编号', { exact: false }).fill(`${orderNumber}-CLOSE`);
   await page.getByRole('button', { name: '确认执行', exact: true }).click();
   const response = await responsePromise;
-  expect(response.status()).toBe(expectedStatus);
+  const body = asRecord(await response.json());
+  expect(response.status(), JSON.stringify(asRecord(body.error))).toBe(expectedStatus);
   const requestId = response.request().headers()['x-correlation-id'];
   if (!requestId) throw new Error('工单关单请求缺少 x-correlation-id');
-  const body = asRecord(await response.json());
   if (expectedStatus === 201) {
     expect(responseValue(body, 'state', 'state')).toBe('CLOSED');
     expect(responseValue(body, 'receiptId', 'receipt_id')).toMatch(/^[0-9a-f-]{36}$/iu);
@@ -157,7 +226,7 @@ const closeWorkOrder = async (
   const error = asRecord(body.error);
   expect(error.code).toBe('conflict');
   expect(error.correlationId).toBe(requestId);
-  await expect(page.getByTestId('kt-wo-submit-error')).toContainText(String(error.message));
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText(String(error.message));
   await page.reload();
   const unchanged = await productionOrderRow(page, orderNumber);
   await expect(unchanged.getByTestId('kt-wo-next-action')).toHaveText('关闭工单');
@@ -167,7 +236,7 @@ const closeWorkOrder = async (
     objectId: orderId,
     requestId,
     statusCode: response.status(),
-    errorCode: typeof error.code === 'string' ? error.code : 'unknown',
+    errorCode: String(error.code).toUpperCase(),
   };
 };
 
@@ -179,7 +248,7 @@ export async function runCostT3Steps(
   journey: JourneyRecorder,
   fixture: ManufacturingCostFixture,
 ): Promise<Readonly<{ costRunV1Id: string; costRunV2Id: string }>> {
-  const { page, recordStep, viewport } = journey;
+  const { page, recordStep, viewport, trackActorPage } = journey;
   const accountantRole = fixture.accountantRole ?? 'KT_MANUFACTURING_COST_ACCOUNTANT';
   const approverRole = fixture.approverRole ?? 'KT_MANUFACTURING_COST_APPROVER';
   const supervisorRole = fixture.supervisorRole ?? 'KT_PRODUCTION_SUPERVISOR';
@@ -199,9 +268,11 @@ export async function runCostT3Steps(
   if (new Set(employeeIds).size !== employeeIds.length)
     throw new Error('成本核算、成本审批与工单关单必须由不同员工执行');
 
-  const accountant = await independentRolePage(page, accountantRole, viewport);
-  const reviewer = await independentRolePage(page, approverRole, viewport);
-  const supervisor = await independentRolePage(page, supervisorRole, viewport);
+  await assertCompletedWorkOrderAndAllocatedRolls(journey, fixture.workOrderNumber);
+
+  const accountant = await independentRolePage(page, accountantRole, viewport, trackActorPage);
+  const reviewer = await independentRolePage(page, approverRole, viewport, trackActorPage);
+  const supervisor = await independentRolePage(page, supervisorRole, viewport, trackActorPage);
   try {
     const accountantPage = accountant.page;
     await openCostWorkspace(accountantPage, fixture.workOrderNumber);
@@ -225,7 +296,7 @@ export async function runCostT3Steps(
       [calculatedV1.observation],
       [
         {
-          name: '初版成本已由核算员创建',
+          name: 'initial_cost_created',
           expected: 1,
           actual: responseValue(calculatedV1.body, 'revisionNumber', 'revision_number') as number,
         },
@@ -233,13 +304,15 @@ export async function runCostT3Steps(
     );
 
     await openCostWorkspace(reviewer.page, fixture.workOrderNumber);
+    await reviewer.page.reload();
+    await expect(reviewer.page.getByTestId('manufacturing-cost-workbench')).toBeVisible();
     const v1Card = reviewer.page
       .locator('article.production-order-card')
       .filter({ hasText: runNumberV1 });
     await expect(v1Card).toBeVisible();
     await expect(v1Card.getByTestId('kt-cost-reject')).toBeVisible();
     await v1Card.getByTestId('kt-cost-reject').click();
-    await expect(reviewer.page.getByLabel('驳回理由', { exact: true })).toBeVisible();
+    await expect(reviewer.page.getByLabel('驳回理由', { exact: false })).toBeVisible();
     const rejectPath = `/api/v1/production-cost-runs/${costRunV1Id}/reject`;
     const rejectResponse = await formCommand(
       reviewer.page,
@@ -256,11 +329,15 @@ export async function runCostT3Steps(
       [rejectedV1.observation],
       [
         {
-          name: '初版成本进入驳回状态',
+          name: 'initial_cost_rejected',
           expected: 'REJECTED',
           actual: responseValue(rejectedV1.body, 'state', 'state') as string,
         },
-        { name: '驳回人与核算岗位不同', expected: true, actual: approverRole !== accountantRole },
+        {
+          name: 'reviewer_differs_from_accountant',
+          expected: true,
+          actual: approverRole !== accountantRole,
+        },
       ],
     );
 
@@ -289,12 +366,12 @@ export async function runCostT3Steps(
       [revisedV2.observation],
       [
         {
-          name: '修订成本版本号',
+          name: 'revision_number',
           expected: 2,
           actual: responseValue(revisedV2.body, 'revisionNumber', 'revision_number') as number,
         },
         {
-          name: '修订指向被驳回版本',
+          name: 'revision_supersedes_rejected_run',
           expected: costRunV1Id,
           actual: responseValue(
             revisedV2.body,
@@ -315,8 +392,16 @@ export async function runCostT3Steps(
       'work-order.reject-close-current-rejected',
       [closeRejected],
       [
-        { name: '当前版本未获批时工单不能关单', expected: 409, actual: closeRejected.statusCode },
-        { name: '关单被成本门禁拒绝', expected: 'conflict', actual: closeRejected.errorCode ?? '' },
+        {
+          name: 'close_blocked_while_cost_rejected',
+          expected: 409,
+          actual: closeRejected.statusCode,
+        },
+        {
+          name: 'close_rejection_error_code',
+          expected: 'conflict',
+          actual: closeRejected.errorCode ?? '',
+        },
       ],
     );
 
@@ -327,7 +412,7 @@ export async function runCostT3Steps(
       .filter({ hasText: runNumberV2 });
     await expect(v2Card.getByRole('button', { name: '批准成本', exact: true })).toBeVisible();
     await v2Card.getByRole('button', { name: '批准成本', exact: true }).click();
-    await expect(reviewer.page.getByLabel('审批理由', { exact: true })).toBeVisible();
+    await expect(reviewer.page.getByLabel('审批理由', { exact: false })).toBeVisible();
     const approvePath = `/api/v1/production-cost-runs/${costRunV2Id}/approve`;
     const approveResponse = await formCommand(
       reviewer.page,
@@ -345,11 +430,15 @@ export async function runCostT3Steps(
       [approvedV2.observation],
       [
         {
-          name: '修订成本终态为已批准',
+          name: 'revision_cost_approved',
           expected: 'APPROVED',
           actual: responseValue(approvedV2.body, 'state', 'state') as string,
         },
-        { name: '核算员与审批员分离', expected: true, actual: accountantRole !== approverRole },
+        {
+          name: 'accountant_differs_from_approver',
+          expected: true,
+          actual: accountantRole !== approverRole,
+        },
       ],
     );
 
@@ -363,9 +452,13 @@ export async function runCostT3Steps(
       'work-order.close-after-approved',
       [closeCommitted],
       [
-        { name: '最新成本批准后工单关单成功', expected: 201, actual: closeCommitted.statusCode },
         {
-          name: '工单关单返回真实事件回执',
+          name: 'work_order_closed_after_approval',
+          expected: 201,
+          actual: closeCommitted.statusCode,
+        },
+        {
+          name: 'close_command_has_event_receipt',
           expected: true,
           actual: Boolean(closeCommitted.receiptId),
         },

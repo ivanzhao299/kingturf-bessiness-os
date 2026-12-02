@@ -224,6 +224,8 @@ export async function seedMvpJourneyFixture(
     Object.keys(t2).map((viewportId) => {
       const bomVersionId = t2[viewportId]?.bomV1Id;
       assert.ok(bomVersionId, `T2 ${viewportId} published BOM v1 ID is required`);
+      const workOrderNumber = t2[viewportId]?.workOrderNumber;
+      assert.ok(workOrderNumber, `T2 ${viewportId} work order number is required`);
       const productVersionId = productVersions.rows.find(
         (row) => row.bom_version_id === bomVersionId,
       )?.product_item_version_id;
@@ -237,7 +239,7 @@ export async function seedMvpJourneyFixture(
         viewportId,
         {
           companyId,
-          workOrderNumber: `WO-T2-${runId}-${viewportId}`,
+          workOrderNumber,
           policyId: policy,
           policyVersion: version,
           accountantEmployeeId: accountant.employeeId,

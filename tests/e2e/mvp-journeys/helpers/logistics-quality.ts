@@ -22,7 +22,7 @@ export type T3QualityFixture = Readonly<{
 }>;
 
 type JsonObject = Record<string, unknown>;
-type Recorder = Pick<JourneyRunContext, 'recordStep' | 'viewport'> &
+type Recorder = Pick<JourneyRunContext, 'recordStep' | 'viewport' | 'trackActorPage'> &
   Readonly<{ page: JourneyRunContext['page'] }>;
 
 const asRecord = (value: unknown): JsonObject =>
@@ -49,7 +49,7 @@ const receiptFor = async (
   const embedded = bodyData(body).receiptId;
   if (typeof embedded === 'string' && embedded) return embedded;
   const result = await database.query<{ id: string }>(
-    `SELECT id FROM audit_events WHERE correlation_id=$1 AND target_id=$2 AND outcome='SUCCESS' ORDER BY created_at DESC,id DESC LIMIT 1`,
+    `SELECT id FROM audit_events WHERE correlation_id=$1 AND target_id=$2 AND outcome='SUCCESS' ORDER BY occurred_at DESC,id DESC LIMIT 1`,
     [requestId, targetId],
   );
   expect(result.rows, '命令必须有对应的不可变审计回执').toHaveLength(1);
@@ -83,6 +83,7 @@ const waitForPost = (page: Page, path: string) =>
   page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' && new URL(response.url()).pathname === path,
+    { timeout: 10_000 },
   );
 
 const openQuality = async (page: Page) => {
@@ -97,7 +98,7 @@ const findInspectionRow = async (page: Page, inspectionNumber: string) => {
   const row = page.getByRole('row').filter({ hasText: inspectionNumber });
   await expect(row).toHaveCount(1);
   await row.getByTestId('kt-qi-inspections-open').click();
-  await expect(page.getByText(inspectionNumber, { exact: false }).last()).toBeVisible();
+  await expect(page.getByRole('dialog', { name: inspectionNumber })).toBeVisible();
 };
 
 const openInspection = async (
@@ -106,16 +107,67 @@ const openInspection = async (
   planVersionId: string,
   inspectionNumber: string,
 ): Promise<{ id: string; response: Response }> => {
+  await page.reload();
+  await openQuality(page);
   await page.getByRole('button', { name: /开立检验/ }).click();
-  const rollSelect = page.getByLabel('待检成品卷或退货批次', { exact: true });
+  const rollSelect = page.getByRole('combobox', { name: '待检成品卷或退货批次', exact: true });
+  const rollSearch = page.getByLabel('搜索成品卷', { exact: true });
+  const sourceSearchResponse = page.waitForResponse(
+    (response) => {
+      if (response.request().method() !== 'GET') return false;
+      const url = new URL(response.url());
+      return (
+        url.pathname === '/api/v1/quality-inspection-sources' &&
+        url.searchParams.get('kind') === 'rolls' &&
+        url.searchParams.get('query') === source.rollNumber
+      );
+    },
+    { timeout: 10_000 },
+  );
+  await rollSearch.fill(source.rollNumber);
+  const filteredSources = await sourceSearchResponse;
+  expect(filteredSources.status()).toBe(200);
+  const filteredBody = asRecord(await filteredSources.json());
+  const filteredItems = Array.isArray(bodyData(filteredBody).items)
+    ? (bodyData(filteredBody).items as unknown[])
+    : [];
+  expect(
+    filteredItems.some((item) => asRecord(item).id === source.productionRollId),
+    `搜索结果必须包含真实隔离卷 ${source.rollNumber}`,
+  ).toBe(true);
   await expect(rollSelect.locator(`option[value="${source.productionRollId}"]`)).toHaveCount(1);
+  const planSourceResponse = page.waitForResponse(
+    (response) => {
+      if (response.request().method() !== 'GET') return false;
+      const url = new URL(response.url());
+      return (
+        url.pathname === '/api/v1/quality-inspection-sources' &&
+        url.searchParams.get('kind') === 'plans' &&
+        url.searchParams.get('itemVersionId') === source.itemVersionId
+      );
+    },
+    { timeout: 10_000 },
+  );
   await rollSelect.selectOption(source.productionRollId);
-  const planSelect = page.getByLabel('检验计划', { exact: true });
+  const matchingPlans = await planSourceResponse;
+  expect(matchingPlans.status()).toBe(200);
+  const planBody = asRecord(await matchingPlans.json());
+  const planItems = Array.isArray(bodyData(planBody).items)
+    ? (bodyData(planBody).items as unknown[])
+    : [];
+  expect(
+    planItems.some((item) => asRecord(item).id === planVersionId),
+    `匹配该物料版本的计划列表必须含计划 ${planVersionId}`,
+  ).toBe(true);
+  const planSelect = page.getByRole('combobox', { name: '检验计划', exact: true });
   await expect(planSelect.locator(`option[value="${planVersionId}"]`)).toHaveCount(1);
   await planSelect.selectOption(planVersionId);
   await page.getByRole('button', { name: '继续填写检验单', exact: true }).click();
-  await page.getByLabel('检验单号', { exact: true }).fill(inspectionNumber);
-  await page.getByLabel('抽样数量', { exact: true }).fill('1');
+  const inspectionDialog = page.getByRole('dialog');
+  await expect(inspectionDialog.getByLabel('已发布计划')).toHaveValue(planVersionId);
+  await expect(inspectionDialog.getByLabel('成品卷号 · 批次')).toHaveValue(source.productionRollId);
+  await page.getByLabel('检验单号').fill(inspectionNumber);
+  await page.getByLabel('抽样数量').fill('1');
   const responsePromise = waitForPost(page, '/api/v1/quality-inspections');
   await page.getByRole('button', { name: '开立检验', exact: true }).click();
   const response = await responsePromise;
@@ -123,9 +175,9 @@ const openInspection = async (
   const body = bodyData(asRecord(await response.json()));
   const id = body.id;
   expect(id, '开立检验命令必须返回检验单ID').toMatch(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{12}$/iu,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu,
   );
-  await expect(page.getByText(`${inspectionNumber}成功`)).toBeVisible();
+  await expect(page.getByText('开立批次检验成功', { exact: true })).toBeVisible();
   return { id: id as string, response };
 };
 
@@ -145,20 +197,19 @@ const submitInspectionCommand = async (
   } as const;
   const label = labels[action];
   await page.getByRole('button', { name: label, exact: true }).click();
-  await page
-    .getByLabel(action === 'release' ? '处置理由' : '操作理由', { exact: true })
-    .fill(reason);
-  await page
-    .getByLabel('证据编号', { exact: true })
-    .fill(`${inspectionId}-${action.toUpperCase()}`);
-  const idempotencyKey = `${inspectionId}-${action.toUpperCase()}`;
-  await page.getByLabel('幂等键', { exact: true }).fill(idempotencyKey);
+  const actionDialog = page.getByRole('dialog').last();
+  const idempotencyKey = `QI-${inspectionId.replaceAll('-', '').toUpperCase().slice(0, 24)}-${action.toUpperCase()}`;
+  await actionDialog.getByLabel(action === 'release' ? '处置理由' : '操作理由').fill(reason);
+  await actionDialog.getByLabel('证据编号').fill(idempotencyKey);
+  await actionDialog.getByLabel('幂等键').fill(idempotencyKey);
   const path = `/api/v1/quality-inspections/${inspectionId}/${action}`;
   const responsePromise = waitForPost(page, path);
-  await page.getByRole('button', { name: `确认${label}`, exact: true }).click();
-  if (action === 'cancel' || action === 'release')
-    await page
-      .getByRole('dialog')
+  await actionDialog.getByRole('button', { name: `确认${label}`, exact: true }).click();
+  const irreversibleConfirmation = page
+    .getByRole('alertdialog')
+    .filter({ hasText: '确认后将追加不可撤回的质量状态记录。' });
+  if ((await irreversibleConfirmation.count()) > 0)
+    await irreversibleConfirmation
       .getByRole('button', { name: `确认${label}`, exact: true })
       .click();
   const response = await responsePromise;
@@ -175,16 +226,17 @@ const recordResult = async (
   database: JourneyOracleDatabase,
 ): Promise<EvidenceObservation> => {
   await page.getByRole('button', { name: '记录检验结果', exact: true }).click();
-  await page.getByLabel('特性编号', { exact: true }).selectOption(characteristicId);
-  await page.getByLabel('实测数值', { exact: true }).fill(measuredNumeric);
-  await page.getByLabel('通过（true/false）', { exact: true }).fill(String(passed));
-  await page
-    .getByLabel('备注', { exact: true })
+  const resultDialog = page.getByRole('dialog').last();
+  await resultDialog.getByLabel('特性编号').selectOption(characteristicId);
+  await resultDialog.getByLabel('实测数值').fill(measuredNumeric);
+  await resultDialog.getByLabel('通过（true/false）').fill(String(passed));
+  await resultDialog
+    .getByLabel('备注')
     .fill(passed ? '复检符合冻结标准' : '首检结果超出冻结标准，隔离待复检');
-  const key = `${inspectionId}-RESULT-${passed ? 'PASS' : 'FAIL'}`;
-  await page.getByLabel('幂等键', { exact: true }).fill(key);
+  const key = `QI-${inspectionId.replaceAll('-', '').toUpperCase().slice(0, 24)}-RESULT-${passed ? 'PASS' : 'FAIL'}`;
+  await resultDialog.getByLabel('幂等键').fill(key);
   const responsePromise = waitForPost(page, `/api/v1/quality-inspections/${inspectionId}/results`);
-  await page.getByRole('button', { name: '保存结果', exact: true }).click();
+  await resultDialog.getByRole('button', { name: '保存结果', exact: true }).click();
   const response = await responsePromise;
   expect(response.status()).toBe(201);
   return committedObservation(database, response, role, inspectionId);
@@ -196,21 +248,40 @@ const reloadInspection = async (page: Page, inspectionNumber: string) => {
   await findInspectionRow(page, inspectionNumber);
 };
 
-const requireAuthenticatedHeaders = async (page: Page, idempotencyKey: string) => {
-  const origin = new URL(page.url()).origin;
-  const response = await page.context().request.get(`${origin}/api/v1/auth/session`);
-  expect(response.status()).toBe(200);
-  const session = asRecord(await response.json());
-  const generation = stringField(session.generation, '');
-  const csrf = stringField(session.csrfToken, '');
-  expect(generation).toMatch(/^[A-Za-z0-9_-]{43}$/u);
-  expect(csrf).toMatch(/^v1\.s\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/u);
+type SessionWriteProof = Readonly<{ generation: string; csrfToken: string }>;
+type SameOriginWrite = Readonly<{ statusCode: number; requestId: string; body: JsonObject }>;
+
+const sameOriginPost = (
+  page: Page,
+  path: string,
+  headers: Readonly<Record<string, string>>,
+  body: JsonObject,
+): Promise<SameOriginWrite> =>
+  page.evaluate(
+    async ({ requestPath, requestHeaders, requestBody }) => {
+      const response = await fetch(requestPath, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: requestHeaders,
+        body: JSON.stringify(requestBody),
+      });
+      return {
+        statusCode: response.status,
+        requestId: response.headers.get('x-correlation-id') ?? '',
+        body: (await response.json()) as JsonObject,
+      };
+    },
+    { requestPath: path, requestHeaders: headers, requestBody: body },
+  );
+
+const requireAuthenticatedHeaders = (proof: SessionWriteProof, idempotencyKey: string) => {
+  expect(proof.generation).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+  expect(proof.csrfToken).toMatch(/^v1\.s\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/u);
   return {
-    origin,
     headers: {
       'content-type': 'application/json',
-      'x-kingturf-session-generation': generation,
-      'x-kingturf-csrf': csrf,
+      'x-kingturf-session-generation': proof.generation,
+      'x-kingturf-csrf': proof.csrfToken,
       'Idempotency-Key': idempotencyKey,
     },
   };
@@ -232,13 +303,21 @@ const attemptFailedInspectionRelease = async (
 > => {
   await reloadInspection(page, inspectionNumber);
   await page.getByRole('button', { name: '放行批次', exact: true }).click();
-  await page.getByLabel('处置理由', { exact: true }).fill('首检失败的批次必须继续隔离');
-  await page.getByLabel('证据编号', { exact: true }).fill(`${inspectionId}-BLOCKED-RELEASE`);
-  await page.getByLabel('幂等键', { exact: true }).fill(`${inspectionId}-BLOCKED-RELEASE`);
+  const releaseDialog = page.getByRole('dialog').last();
+  const blockedKey = `QI-${inspectionId.replaceAll('-', '').toUpperCase().slice(0, 24)}-BLOCKED-RELEASE`;
+  await releaseDialog.getByLabel('处置理由').fill('首检失败的批次必须继续隔离');
+  await releaseDialog.getByLabel('证据编号').fill(blockedKey);
+  await releaseDialog.getByLabel('幂等键').fill(blockedKey);
   const path = `/api/v1/quality-inspections/${inspectionId}/release`;
   const responsePromise = waitForPost(page, path);
-  await page.getByRole('button', { name: '确认放行批次', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '确认放行批次', exact: true }).click();
+  await releaseDialog.getByRole('button', { name: '确认放行批次', exact: true }).click();
+  const irreversibleConfirmation = page
+    .getByRole('alertdialog')
+    .filter({ hasText: '确认后将追加不可撤回的质量状态记录。' });
+  if ((await irreversibleConfirmation.count()) > 0)
+    await irreversibleConfirmation
+      .getByRole('button', { name: '确认放行批次', exact: true })
+      .click();
   const response = await responsePromise;
   expect(response.status(), '失败检验结果不得放行').toBe(409);
   const requestId = response.headers()['x-correlation-id'] ?? '';
@@ -258,6 +337,8 @@ const attemptFailedInspectionRelease = async (
   expect(lotState?.release_receipts).toBe(0);
   expect(lotState?.quality_status).toBe('QUARANTINE');
   const body = asRecord(await response.json());
+  const actualErrorCode = stringField(asRecord(body.error).code, 'conflict');
+  expect(actualErrorCode).toBe('conflict');
   return {
     observation: {
       outcome: 'rejected',
@@ -265,7 +346,7 @@ const attemptFailedInspectionRelease = async (
       objectId: inspectionId,
       requestId,
       statusCode: response.status(),
-      errorCode: stringField(asRecord(body.error).code, 'conflict'),
+      errorCode: actualErrorCode.toUpperCase(),
     },
     lotQualityStatus: required(lotState, 'lot state').quality_status,
     inspectionState: required(lotState, 'lot state').state,
@@ -277,9 +358,10 @@ const attemptShipmentRequestForIsolatedRoll = async (
   page: Page,
   source: LogisticsSource,
   database: JourneyOracleDatabase,
+  proof: SessionWriteProof,
 ): Promise<EvidenceObservation> => {
-  const key = `T3-ISOLATED-${randomUUID()}`;
-  const { origin, headers } = await requireAuthenticatedHeaders(page, key);
+  const key = `T3-ISOLATED-${randomUUID().replaceAll('-', '').toUpperCase()}`;
+  const { headers } = requireAuthenticatedHeaders(proof, key);
   const before =
     (
       await database.query<{ count: number }>(
@@ -287,17 +369,14 @@ const attemptShipmentRequestForIsolatedRoll = async (
         [source.tenantId, key],
       )
     ).rows[0]?.count ?? 0;
-  const response = await page.context().request.post(`${origin}/api/v1/shipment-releases`, {
-    headers,
-    data: {
-      requestNumber: key,
-      salesOrderLineId: source.salesOrderLineId,
-      productionRollId: source.productionRollId,
-      reason: '验证隔离批次不能发货',
-      idempotencyKey: key,
-    },
+  const response = await sameOriginPost(page, '/api/v1/shipment-releases', headers, {
+    requestNumber: key,
+    salesOrderLineId: source.salesOrderLineId,
+    productionRollId: source.productionRollId,
+    reason: '验证隔离批次不能发货',
+    idempotencyKey: key,
   });
-  expect([400, 404, 409]).toContain(response.status());
+  expect(response.statusCode, '未放行检验的隔离成品卷发运资格应由质量门禁拒绝').toBe(404);
   const after = (
     await database.query<{ count: number; quality_ok: boolean }>(
       `SELECT (SELECT count(*)::int FROM shipment_release_requests WHERE tenant_id=$1 AND idempotency_key=$2) count,
@@ -317,15 +396,16 @@ const attemptShipmentRequestForIsolatedRoll = async (
   expect(before).toBe(0);
   expect(after?.count).toBe(0);
   expect(after?.quality_ok).toBe(false);
-  const body = asRecord(await response.json());
-  const requestId = response.headers()['x-correlation-id'] ?? '';
+  const requestId = response.requestId;
+  const actualErrorCode = stringField(asRecord(response.body.error).code, 'conflict');
+  expect(actualErrorCode).toBe('not_found');
   return {
     outcome: 'rejected',
     actorRole: 'KT_SHIPMENT_REQUESTER',
     objectId: source.productionRollId,
     requestId,
-    statusCode: response.status(),
-    errorCode: stringField(asRecord(body.error).code, 'conflict'),
+    statusCode: response.statusCode,
+    errorCode: actualErrorCode.toUpperCase(),
   };
 };
 
@@ -333,44 +413,41 @@ async function submitWrongSourceProbe(
   page: Page,
   fixture: T3QualityFixture,
   source: LogisticsSource,
+  proof: SessionWriteProof,
 ): Promise<EvidenceObservation> {
-  const origin = new URL(page.url()).origin;
-  const sessionResponse = await page.context().request.get(`${origin}/api/v1/auth/session`);
-  expect(sessionResponse.status()).toBe(200);
-  const session = asRecord(await sessionResponse.json());
-  const generation = stringField(session.generation, '');
-  const csrf = stringField(session.csrfToken, '');
-  expect(generation).toMatch(/^[A-Za-z0-9_-]{43}$/u);
-  expect(csrf).toMatch(/^v1\.s\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/u);
+  expect(proof.generation).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+  expect(proof.csrfToken).toMatch(/^v1\.s\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/u);
   const fakeSourceId = randomUUID();
-  const response = await page.context().request.post(`${origin}/api/v1/quality-inspections`, {
-    headers: {
+  const response = await sameOriginPost(
+    page,
+    '/api/v1/quality-inspections',
+    {
       'content-type': 'application/json',
-      'x-kingturf-session-generation': generation,
-      'x-kingturf-csrf': csrf,
-      'Idempotency-Key': `T3-WRONG-SOURCE-${fakeSourceId}`,
+      'x-kingturf-session-generation': proof.generation,
+      'x-kingturf-csrf': proof.csrfToken,
+      'Idempotency-Key': `T3-WRONG-SOURCE-${fakeSourceId.replaceAll('-', '').toUpperCase()}`,
     },
-    data: {
-      inspectionNumber: `WRONG-${fakeSourceId.slice(0, 8)}`,
+    {
+      inspectionNumber: `WRONG-${fakeSourceId.slice(0, 8).toUpperCase()}`,
       planVersionId: fixture.qualityPlanVersionId,
       lotId: source.lotId,
       sourceType: 'PRODUCTION_ROLL',
       sourceId: fakeSourceId,
       sampleSize: '1',
     },
-  });
-  expect([400, 403, 404, 409]).toContain(response.status());
-  const body = asRecord(await response.json());
-  const errorCode = stringField(asRecord(body.error).code, 'rejected');
-  const requestId = response.headers()['x-correlation-id'];
+  );
+  expect(response.statusCode).toBe(409);
+  const errorCode = asRecord(response.body.error).code;
+  expect(errorCode).toBe('conflict');
+  const requestId = response.requestId;
   expect(requestId).toBeTruthy();
   return {
     outcome: 'rejected',
     actorRole: fixture.inspectorRole ?? 'KT_QUALITY_INSPECTOR',
     objectId: fakeSourceId,
-    requestId: requestId ?? '',
-    statusCode: response.status(),
-    errorCode,
+    requestId,
+    statusCode: response.statusCode,
+    errorCode: String(errorCode).toUpperCase(),
   };
 }
 
@@ -386,7 +463,7 @@ export async function runT3QualitySteps(
     releasedRollIds: readonly string[];
   }>
 > {
-  const { page, viewport, recordStep } = journey;
+  const { page, viewport, recordStep, trackActorPage } = journey;
   const inspectorRole = fixture.inspectorRole ?? 'KT_QUALITY_INSPECTOR';
   const managerRole = fixture.managerRole ?? 'KT_QUALITY_MANAGER';
   if (inspectorRole === managerRole) throw new Error('检验与质量处置必须使用不同岗位');
@@ -400,10 +477,16 @@ export async function runT3QualitySteps(
     viewport: { width: viewport.width, height: viewport.height },
   });
   const managerPage = await managerContext.newPage();
+  managerPage.setDefaultTimeout(10_000);
+  managerPage.setDefaultNavigationTimeout(10_000);
+  trackActorPage(managerPage);
   const requesterContext = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
   });
   const requesterPage = await requesterContext.newPage();
+  requesterPage.setDefaultTimeout(10_000);
+  requesterPage.setDefaultNavigationTimeout(10_000);
+  trackActorPage(requesterPage);
   try {
     const sources = await Promise.all(
       [0, 1, 2].map((index) =>
@@ -417,10 +500,10 @@ export async function runT3QualitySteps(
       expect(source.initialQualityCharacteristicId).toBeTruthy();
       expect(source.qualityCharacteristicId).toBeTruthy();
     }
-    await signInAsRole(page, inspectorRole);
+    const inspectorProof = await signInAsRole(page, inspectorRole);
     await openQuality(page);
     const inspectionNumbers = sources.map(
-      (_, index) => `QI-${randomUUID().slice(0, 12)}-${String(index + 1)}`,
+      (_, index) => `QI-${randomUUID().slice(0, 12).toUpperCase()}-${String(index + 1)}`,
     );
     const inspections: { id: string; response: Response }[] = [];
     for (let index = 0; index < sources.length; index++) {
@@ -440,7 +523,7 @@ export async function runT3QualitySteps(
           committedObservation(database, response, inspectorRole, id),
         ),
       ),
-      [assertion('三张实物卷已各自开立检验', 3, inspections.length)],
+      [assertion('three_rolls_inspected', 3, inspections.length)],
     );
 
     const sampleObservations: EvidenceObservation[] = [];
@@ -461,7 +544,7 @@ export async function runT3QualitySteps(
       );
     }
     recordStep('quality.inspection.sample', sampleObservations, [
-      assertion('三卷均已开始抽样', 3, sampleObservations.length),
+      assertion('three_rolls_sampled', 3, sampleObservations.length),
     ]);
 
     const isolateIndex = fixture.isolationRollIndex ?? 0;
@@ -502,16 +585,20 @@ export async function runT3QualitySteps(
       }),
     );
     recordStep('quality.inspection.result', firstResultObservations, [
-      assertion('受阻卷首检为规格外失败结果', false, firstResults[isolateIndex]?.passed ?? null),
       assertion(
-        '受阻卷首检记录指定样本值',
+        'isolated_first_inspection_failed',
+        false,
+        firstResults[isolateIndex]?.passed ?? null,
+      ),
+      assertion(
+        'isolated_failure_sample_value',
         Number(fixture.qualityFailSample),
         Number(firstResults[isolateIndex]?.measured_numeric),
       ),
       ...firstResults.flatMap((result, index) =>
         index === isolateIndex
           ? []
-          : [assertion(`第${String(index + 1)}卷首检通过`, true, result.passed)],
+          : [assertion(`roll_${String(index + 1)}_first_inspection_passed`, true, result.passed)],
       ),
     ]);
 
@@ -533,7 +620,7 @@ export async function runT3QualitySteps(
       );
     }
     recordStep('quality.inspection.complete', firstCompletionObservations, [
-      assertion('三份首检均已完成', 3, firstCompletionObservations.length),
+      assertion('three_first_inspections_completed', 3, firstCompletionObservations.length),
     ]);
 
     await signInAsRole(managerPage, managerRole);
@@ -545,17 +632,18 @@ export async function runT3QualitySteps(
       database,
       managerRole,
     );
-    await signInAsRole(requesterPage, 'KT_SHIPMENT_REQUESTER');
+    const requesterProof = await signInAsRole(requesterPage, 'KT_SHIPMENT_REQUESTER');
     const blockedShipmentRequest = await attemptShipmentRequestForIsolatedRoll(
       requesterPage,
       isolatedSource,
       database,
+      requesterProof,
     );
     await writeQualityIsolationHandoff(journey, {
       orderId: isolatedSource.salesOrderId,
       rollId: isolatedSource.productionRollId,
       statusCode: blockedShipmentRequest.statusCode,
-      errorCode: blockedShipmentRequest.errorCode ?? '',
+      errorCode: (blockedShipmentRequest.errorCode ?? '').toLowerCase(),
       correlationId: blockedShipmentRequest.requestId,
       observedState: blockedQualityRelease.lotQualityStatus,
     });
@@ -563,14 +651,26 @@ export async function runT3QualitySteps(
       'quality.isolate-roll',
       [blockedQualityRelease.observation, blockedShipmentRequest],
       [
-        assertion('失败放行被拒后批次仍隔离', 'QUARANTINE', blockedQualityRelease.lotQualityStatus),
-        assertion('失败检验未写入放行审计', 0, blockedQualityRelease.releaseReceipts),
-        assertion('失败检验记录保留待复检态', 'COMPLETED', blockedQualityRelease.inspectionState),
-        assertion('隔离卷不能成为可发货申请', 'rejected', blockedShipmentRequest.outcome),
+        assertion(
+          'failed_release_keeps_lot_quarantined',
+          'QUARANTINE',
+          blockedQualityRelease.lotQualityStatus,
+        ),
+        assertion('failed_release_has_no_audit_receipt', 0, blockedQualityRelease.releaseReceipts),
+        assertion(
+          'failed_inspection_remains_completed',
+          'COMPLETED',
+          blockedQualityRelease.inspectionState,
+        ),
+        assertion(
+          'isolated_roll_shipment_request_rejected',
+          'rejected',
+          blockedShipmentRequest.outcome,
+        ),
       ],
     );
 
-    const reinspectionNumber = `QI-RE-${randomUUID().slice(0, 12)}`;
+    const reinspectionNumber = `QI-RE-${randomUUID().slice(0, 12).toUpperCase()}`;
     const reinspection = await openInspection(
       page,
       isolatedSource,
@@ -588,12 +688,12 @@ export async function runT3QualitySteps(
       [await committedObservation(database, reinspection.response, inspectorRole, reinspection.id)],
       [
         assertion(
-          '复检绑定同一物理卷',
+          'reinspection_uses_same_roll',
           isolatedSource.productionRollId,
           reinspectionFacts?.source_id ?? null,
         ),
         assertion(
-          '复检使用新发布的计划版本',
+          'reinspection_uses_new_plan_version',
           fixture.qualityReinspectionPlanVersionId,
           reinspectionFacts?.inspection_plan_version_id ?? null,
         ),
@@ -617,7 +717,7 @@ export async function runT3QualitySteps(
     recordStep(
       'quality.inspection.sample-recheck',
       [resample],
-      [assertion('隔离卷已重新抽样', 'SAMPLED', resampleState ?? null)],
+      [assertion('isolated_roll_resampled', 'SAMPLED', resampleState ?? null)],
     );
 
     const reinspectionResult = await recordResult(
@@ -643,14 +743,18 @@ export async function runT3QualitySteps(
       'quality.inspection.result-recheck',
       [reinspectionResult],
       [
-        assertion('复检测量值通过冻结质量规格', true, reinspectionResultFacts?.passed ?? false),
         assertion(
-          '复检记录了预期数值',
+          'reinspection_value_passes_frozen_spec',
+          true,
+          reinspectionResultFacts?.passed ?? false,
+        ),
+        assertion(
+          'reinspection_expected_measurement',
           Number(fixture.qualityPassSample),
           Number(reinspectionResultFacts?.measured_numeric),
         ),
         assertion(
-          '复检使用v2冻结特性',
+          'reinspection_uses_v2_characteristic',
           isolatedSource.qualityCharacteristicId,
           reinspectionResultFacts?.characteristic_id ?? null,
         ),
@@ -674,7 +778,7 @@ export async function runT3QualitySteps(
     recordStep(
       'quality.inspection.complete-recheck',
       [reinspectionCompletion],
-      [assertion('受阻卷复检已完成', 'COMPLETED', reinspectionState ?? null)],
+      [assertion('isolated_roll_reinspection_completed', 'COMPLETED', reinspectionState ?? null)],
     );
 
     const releaseObservations: EvidenceObservation[] = [];
@@ -711,14 +815,14 @@ export async function runT3QualitySteps(
     );
     recordStep('quality.release-rolls', releaseObservations, [
       assertion(
-        '每张检验放行均有审计UUID',
+        'all_inspection_releases_have_audit_uuid',
         3,
         releaseObservations.filter((observation) =>
           /^[0-9a-f-]{36}$/iu.test(observation.receiptId ?? ''),
         ).length,
       ),
       ...releaseStates.map((state, index) =>
-        assertion(`实物卷${String(index + 1)}质量状态已放行`, 'RELEASED', state),
+        assertion(`roll_${String(index + 1)}_quality_released`, 'RELEASED', state),
       ),
     ]);
 
@@ -726,11 +830,21 @@ export async function runT3QualitySteps(
       page,
       fixture,
       required(sources[0], 'first source'),
+      inspectorProof,
     );
+    const invalidSourceRows = await database.query<{ count: number }>(
+      'SELECT count(*)::int count FROM quality_inspections WHERE tenant_id=$1 AND source_id=$2',
+      [required(sources[0], 'first source').tenantId, wrongSource.objectId],
+    );
+    const invalidCount = invalidSourceRows.rows[0]?.count;
+    expect(invalidCount).toBe(0);
     recordStep(
       'quality.reject-wrong-source',
       [wrongSource],
-      [assertion('伪造卷来源未产生质量检验单', true, wrongSource.outcome === 'rejected')],
+      [
+        assertion('forged_roll_source_rejected', true, wrongSource.outcome === 'rejected'),
+        assertion('forged_roll_source_inspections', 0, invalidCount ?? -1),
+      ],
     );
     return {
       rollIds: sources.map((source) => source.productionRollId),

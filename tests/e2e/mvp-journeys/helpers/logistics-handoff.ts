@@ -54,8 +54,10 @@ export async function writeQualityIsolationHandoff(
 ): Promise<void> {
   if (!isUuid(values.orderId) || !isUuid(values.rollId) || !isUuid(values.correlationId))
     throw new Error('T3 quality isolation handoff contains a malformed business UUID');
-  if (values.statusCode < 400 || values.statusCode >= 500 || values.errorCode !== 'conflict')
-    throw new Error('T3 blocked shipment handoff must contain the real conflict response');
+  if (values.statusCode !== 404 || values.errorCode !== 'not_found')
+    throw new Error(
+      'T3 blocked shipment handoff must contain the real quality-gate not-found response',
+    );
   if (values.observedState !== 'QUARANTINE')
     throw new Error('T3 blocked shipment handoff must read the quarantined lot state');
   const location = handoffPath(context);
@@ -121,8 +123,8 @@ export async function readQualityIsolationHandoff(
     handoff.sourceJourney !== 'T3' ||
     handoff.sourceStep !== 'quality.isolate-roll' ||
     handoff.observedState !== 'QUARANTINE' ||
-    handoff.statusCode !== 409 ||
-    handoff.errorCode !== 'conflict' ||
+    handoff.statusCode !== 404 ||
+    handoff.errorCode !== 'not_found' ||
     !isUuid(handoff.orderId) ||
     !isUuid(handoff.rollId) ||
     !isUuid(handoff.correlationId)
