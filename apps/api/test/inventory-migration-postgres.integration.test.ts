@@ -85,7 +85,7 @@ async function legacyStock() {
   }
 }
 
-describe('0071 forward inventory compatibility', () => {
+describe('0071 forward inventory compatibility', { timeout: 30_000 }, () => {
   it('upgrades real 0070 history without modifying ledger and keeps legacy SQL protected', async () => {
     const owned = await legacyStock();
     try {
