@@ -115,7 +115,7 @@ export function registerContactRoutes(app: FastifyRouteGroupApp, scope: FastifyR
   // GET 详情：additive 只读（findContact 按联接客户作用域过滤）。
   app.get(
     '/api/v1/customers/:customerId/contacts/:contactId',
-    { schema: { response: { 200: CONTACT_ROW_SCHEMA, 404: notFoundSchema } } },
+    { schema: { response: { 200: CONTACT_ROW_SCHEMA, 404: notFoundSchema, 429: notFoundSchema } } },
     async (request, reply) => {
       const limited = rateLimitResponse();
       if (limited) {
