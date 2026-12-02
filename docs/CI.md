@@ -14,7 +14,7 @@ GitHub 合并保护须由仓库管理员将 `quality` 和 `Required merged-tree 
 
 历史记录：2026-11-19（A-F1）当时发布入口为 `recover-application-images.yml`（仅已FULLY_MATCHED的**74**-schema应用发布；迁移计数已于Wave2对齐74）；原 `deploy-production.yml` 文件已于 A-F1 删除（其封闭首步骤的历史描述见 git 历史），以下原部署盘点是历史。新入口保留精确候选与固定控制SHA、完整ci:local、production审批/并发锁；新增批准OCI字节传输、真实API/Web启动、只读schema全等、联合恢复演练及运行身份校验。见[当前生产契约](deployment/PRODUCTION_PARK_HOST.md)。源码CI和模拟传输不代替真实跨daemon及生产验收。
 
-Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成桌面打包或 Release 流水线。源码质量链的本地入口为 `pnpm ci:local`。
+Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成桌面打包或 Release 流水线。源码质量链的本地入口为 `pnpm ci:local`。其中的 `pnpm typecheck` 检查应用、共享包和 Playwright 套件，以在浏览器运行前发现夹具与交接字段的类型错误。
 
 > 依据已归档的 `docs/exec-plans/completed/harness-2026-10-21.md`（原 `docs/HARNESS-RULES.md`）§3（框架识别与条件式 CI）与附录 C 模板建立。
 > 本文档记录框架判定结论、现有 CI 盘点与后续 CI 相关决策，长期保留（§14.3）。

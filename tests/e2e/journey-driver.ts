@@ -121,11 +121,16 @@ export function testJourneyAcrossViewports(
             observation.actorRole,
             `${id} command ${String(observationIndex)} used the wrong role`,
           ).toBe(expected.actorRoles[observationIndex]);
-          const identity =
-            actorRequests.get(page)?.get(observation.requestId) ??
-            identities?.get(observation.actorRole);
-          expect(identity, `${id} actor must have a verified authenticated session`).toBeTruthy();
-          if (!identity) throw new Error(`${id} actor session identity is unavailable`);
+          const roleIdentity = identities?.get(observation.actorRole);
+          const requestIdentity = actorRequests.get(page)?.get(observation.requestId);
+          if (!roleIdentity) throw new Error(`${id} actor session identity is unavailable`);
+          if (requestIdentity) {
+            expect(
+              requestIdentity.employeeId,
+              `${id} command must come from the employee authenticated for the expected role`,
+            ).toBe(roleIdentity.employeeId);
+          }
+          const identity = requestIdentity ?? roleIdentity;
           return {
             ...observation,
             actorEmployeeId: identity.employeeId,
@@ -292,7 +297,8 @@ export async function signInAsRole(
   if (!observedPages.has(page)) {
     page.on('response', (response) => {
       const request = response.request();
-      const correlationId = request.headers()['x-correlation-id'];
+      const correlationId =
+        response.headers()['x-correlation-id'] ?? request.headers()['x-correlation-id'];
       const generation = request.headers()['x-kingturf-session-generation'];
       if (!correlationId || !generation) return;
       const requestIdentity = sessionsByGeneration.get(page)?.get(generation);
