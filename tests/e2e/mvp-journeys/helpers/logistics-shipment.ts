@@ -9,11 +9,8 @@ import {
 import { findLogisticsSourceByWorkOrder, type LogisticsSource } from './logistics-source';
 import { probeT5LateEventRollback, type T5LateEventRollbackFixture } from './t5-shipment-rollback';
 import { openJourneyOracleDatabase, type JourneyOracleDatabase } from './local-database';
-import {
-  handoffObservation,
-  readQualityIsolationHandoff,
-  type QualityIsolationHandoff,
-} from './logistics-handoff';
+import { readQualityIsolationHandoff, type QualityIsolationHandoff } from './logistics-handoff';
+import { readT4ShipmentHandoff } from './t4-shipment-handoff';
 
 export type T5ShipmentFixture = Readonly<{
   workOrderNumber: string;
@@ -33,7 +30,9 @@ type IsolationOracle = Readonly<{
   reinspection_passed_results: number;
   reinspection_release_receipts: number;
   current_quality: string;
-  request_count: number;
+  t3_rejected_request_count: number;
+  t3_rejected_audit_count: number;
+  t3_rejected_outbox_count: number;
   quality_gate: boolean;
 }>;
 
@@ -47,6 +46,7 @@ const inspectIsolationChain = async (
   database: JourneyOracleDatabase,
   source: LogisticsSource,
   fixture: T5ShipmentFixture,
+  t3CorrelationId: string,
 ): Promise<IsolationOracle> => {
   const result = await database.query<IsolationOracle>(
     `SELECT l.sales_order_id AS order_id,l.id AS line_id,r.id AS roll_id,r.lot_id,
@@ -66,7 +66,11 @@ const inspectIsolationChain = async (
           AND qi.inspection_plan_version_id=$5 AND a.action='quality-inspection.released' AND a.outcome='SUCCESS') AS reinspection_release_receipts,
        q.quality_status AS current_quality,
        (SELECT count(*)::int FROM shipment_release_requests sr
-         WHERE sr.tenant_id=r.tenant_id AND sr.sales_order_line_id=l.id AND sr.production_roll_id=r.id) AS request_count,
+         WHERE sr.tenant_id=r.tenant_id AND sr.correlation_id=$6) AS t3_rejected_request_count,
+       (SELECT count(*)::int FROM audit_events a
+         WHERE a.tenant_id=r.tenant_id AND a.correlation_id=$6) AS t3_rejected_audit_count,
+       (SELECT count(*)::int FROM domain_event_outbox e
+         WHERE e.tenant_id=r.tenant_id AND e.correlation_id=$6) AS t3_rejected_outbox_count,
        (shipment_line_gates(r.tenant_id,l.sales_order_id,l.id,r.production_order_id,r.id,r.lot_id,r.quantity)->>'qualityOk')::boolean AS quality_gate
       FROM production_roll_line_allocations ra
       JOIN production_rolls r ON r.tenant_id=ra.tenant_id AND r.id=ra.production_roll_id
@@ -80,27 +84,88 @@ const inspectIsolationChain = async (
       source.productionRollId,
       fixture.qualityPlanVersionId,
       fixture.qualityReinspectionPlanVersionId,
+      t3CorrelationId,
     ],
   );
   expect(result.rows, '隔离/复检来源必须唯一绑定到当前工单实物卷').toHaveLength(1);
   return required(result.rows[0], 'T3 isolation oracle row');
 };
 
-/** Read-only T3→T5 handoff verification; no fixture rows or business states are created here. */
+/** Reads the exact T4-released request and verifies the historical T3 rejection wrote nothing. */
 export async function verifyT3IsolationHandoff(
   journey: Pick<JourneyRunContext, 'page' | 'viewport'>,
   fixture: T5ShipmentFixture,
   source: LogisticsSource,
   handoff?: QualityIsolationHandoff,
-): Promise<Readonly<{ observation: EvidenceObservation; assertions: EvidenceAssertion[] }>> {
+): Promise<
+  Readonly<{
+    observation: EvidenceObservation;
+    requestObservation: EvidenceObservation;
+    existingRequest: Readonly<{
+      id: string;
+      source: LogisticsSource;
+      issueId: string;
+      requestNumber: string;
+    }>;
+    assertions: EvidenceAssertion[];
+  }>
+> {
   const actualHandoff = handoff ?? (await readQualityIsolationHandoff(journey));
+  const t4Handoff = await readT4ShipmentHandoff(journey);
   expect(actualHandoff.orderId, 'handoff必须是同一销售订单').toBe(source.salesOrderId);
   expect(actualHandoff.rollId, 'handoff必须绑定T2创建的实际卷').toBe(source.productionRollId);
+  expect(actualHandoff.statusCode).toBe(404);
+  expect(actualHandoff.errorCode).toBe('not_found');
+  expect(t4Handoff.tenantId).toBe(source.tenantId);
+  expect(t4Handoff.salesOrderId).toBe(source.salesOrderId);
+  expect(t4Handoff.salesOrderLineId).toBe(source.salesOrderLineId);
+  expect(t4Handoff.productionOrderId).toBe(source.productionOrderId);
+  expect(t4Handoff.productionRollId).toBe(source.productionRollId);
+  expect(t4Handoff.requestNumber).toMatch(/^[A-Za-z0-9_-]{1,100}$/u);
+
+  const { page } = journey;
+  await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
+  await page.goto('/#/shipments');
+  await expect(page.getByTestId('kt-shipment-console')).toBeVisible();
+  const readT4Release = async () => {
+    const read = await readCommand(
+      { page },
+      `/api/v1/shipment-releases/${encodeURIComponent(t4Handoff.releaseRequestId)}`,
+    );
+    expect(read.status, 'T5 requester must read the exact T4 release request over HTTP').toBe(200);
+    expect(read.requestId).toMatch(/^[0-9a-f-]{36}$/iu);
+    const detail = bodyData(read.body);
+    expect(detail.id).toBe(t4Handoff.releaseRequestId);
+    expect(detail.requestNumber ?? detail.request_number).toBe(t4Handoff.requestNumber);
+    expect(detail.salesOrderId ?? detail.sales_order_id).toBe(t4Handoff.salesOrderId);
+    expect(detail.salesOrderLineId ?? detail.sales_order_line_id).toBe(t4Handoff.salesOrderLineId);
+    expect(detail.productionOrderId ?? detail.production_order_id).toBe(
+      t4Handoff.productionOrderId,
+    );
+    expect(detail.productionRollId ?? detail.production_roll_id).toBe(t4Handoff.productionRollId);
+    expect(detail.finishedLotId ?? detail.finished_lot_id).toBe(source.lotId);
+    expect(Number(detail.requestedQuantity ?? detail.requested_quantity)).toBe(
+      Number(source.quantity),
+    );
+    expect(detail.state).toBe('RELEASED');
+    return { ...read, detail };
+  };
+  const requesterRead = await readT4Release();
+  const currentHandoffRead = await readT4Release();
+  expect(actualHandoff.correlationId).not.toBe(requesterRead.requestId);
+  expect(t4Handoff.requestCorrelationId).not.toBe(requesterRead.requestId);
+  expect(t4Handoff.releaseCorrelationId).not.toBe(requesterRead.requestId);
+
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
   if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for T3→T5 oracle checks');
   const database = await openJourneyOracleDatabase(connection, journey);
   try {
-    const oracle = await inspectIsolationChain(database, source, fixture);
+    const oracle = await inspectIsolationChain(
+      database,
+      source,
+      fixture,
+      actualHandoff.correlationId,
+    );
     expect(oracle.order_id).toBe(actualHandoff.orderId);
     expect(oracle.line_id).toBe(source.salesOrderLineId);
     expect(oracle.roll_id).toBe(actualHandoff.rollId);
@@ -109,34 +174,130 @@ export async function verifyT3IsolationHandoff(
     expect(oracle.reinspection_passed_results).toBeGreaterThan(0);
     expect(oracle.reinspection_release_receipts).toBeGreaterThan(0);
     expect(oracle.current_quality).toBe('RELEASED');
-    expect(oracle.request_count).toBe(0);
+    expect(oracle.t3_rejected_request_count).toBe(0);
+    expect(oracle.t3_rejected_audit_count).toBe(0);
+    expect(oracle.t3_rejected_outbox_count).toBe(0);
     expect(oracle.quality_gate).toBe(true);
+
+    const t4Request = await database.query<{
+      tenant_id: string;
+      request_number: string;
+      sales_order_id: string;
+      sales_order_line_id: string;
+      production_order_id: string;
+      production_roll_id: string;
+      finished_lot_id: string;
+      requested_quantity: string;
+      state: string;
+      release_events: number;
+      same_roll_request_count: number;
+    }>(
+      `SELECT r.tenant_id,r.request_number,r.sales_order_id,r.sales_order_line_id,
+              r.production_order_id,r.production_roll_id,r.finished_lot_id,
+              r.requested_quantity::text AS requested_quantity,s.state,
+              (SELECT count(*)::int FROM shipment_release_events e
+                WHERE e.tenant_id=r.tenant_id AND e.release_request_id=r.id
+                  AND e.correlation_id=$3 AND e.state='RELEASED') AS release_events,
+              (SELECT count(*)::int FROM shipment_release_requests same_roll
+                WHERE same_roll.tenant_id=$1 AND same_roll.sales_order_line_id=$5
+                  AND same_roll.production_roll_id=$6) AS same_roll_request_count
+         FROM shipment_release_requests r
+         JOIN shipment_release_effective_states s ON s.tenant_id=r.tenant_id AND s.release_request_id=r.id
+        WHERE r.tenant_id=$1 AND r.id=$2 AND r.correlation_id=$4`,
+      [
+        t4Handoff.tenantId,
+        t4Handoff.releaseRequestId,
+        t4Handoff.releaseCorrelationId,
+        t4Handoff.requestCorrelationId,
+      ],
+    );
+    expect(t4Request.rows).toHaveLength(1);
+    expect(t4Request.rows[0]).toMatchObject({
+      tenant_id: t4Handoff.tenantId,
+      request_number: t4Handoff.requestNumber,
+      sales_order_id: t4Handoff.salesOrderId,
+      sales_order_line_id: t4Handoff.salesOrderLineId,
+      production_order_id: t4Handoff.productionOrderId,
+      production_roll_id: t4Handoff.productionRollId,
+      finished_lot_id: source.lotId,
+      requested_quantity: source.quantity,
+      state: 'RELEASED',
+      release_events: 1,
+      same_roll_request_count: 1,
+    });
     return {
-      observation: handoffObservation(actualHandoff),
+      observation: {
+        outcome: 'observed',
+        actorRole: 'KT_SHIPMENT_REQUESTER',
+        objectId: source.productionRollId,
+        requestId: currentHandoffRead.requestId,
+        statusCode: currentHandoffRead.status,
+      },
+      requestObservation: {
+        outcome: 'observed',
+        actorRole: 'KT_SHIPMENT_REQUESTER',
+        objectId: t4Handoff.releaseRequestId,
+        requestId: requesterRead.requestId,
+        statusCode: requesterRead.status,
+      },
+      existingRequest: {
+        id: t4Handoff.releaseRequestId,
+        source,
+        issueId: '',
+        requestNumber: t4Handoff.requestNumber,
+      },
       assertions: [
         assertion(
-          'T3拒绝回执关联本T2销售订单与实物卷',
+          't3_rejection_links_t2_order_and_roll',
           `${source.salesOrderId}/${source.productionRollId}`,
           `${oracle.order_id}/${oracle.roll_id}`,
         ),
         assertion(
-          'T3隔离期间真实发运请求被409拒绝',
-          '409 conflict',
+          'isolation_rejects_shipment_request',
+          '404 not_found',
           `${String(actualHandoff.statusCode)} ${actualHandoff.errorCode}`,
         ),
         assertion(
-          '同一物理卷有首检失败与合法V2复检放行',
+          't3_rejection_has_no_correlated_business_writes',
+          '0 requests/audits/outbox',
+          `${String(oracle.t3_rejected_request_count)}/${String(oracle.t3_rejected_audit_count)}/${String(oracle.t3_rejected_outbox_count)}`,
+        ),
+        assertion(
+          'exactly_one_request_exists_for_t4_roll',
+          1,
+          t4Request.rows[0]?.same_roll_request_count ?? 0,
+        ),
+        assertion(
+          't4_released_request_matches_same_order_line_workorder_roll',
+          true,
+          t4Request.rows[0]?.state === 'RELEASED' &&
+            t4Request.rows[0].release_events === 1 &&
+            requesterRead.detail.id === t4Handoff.releaseRequestId,
+        ),
+        assertion(
+          't4_source_handoff_read_is_not_historical_t3_rejection',
+          true,
+          new Set([
+            actualHandoff.correlationId,
+            t4Handoff.requestCorrelationId,
+            t4Handoff.releaseCorrelationId,
+            requesterRead.requestId,
+            currentHandoffRead.requestId,
+          ]).size === 5,
+        ),
+        assertion(
+          'first_inspection_failed_then_retest_released',
           true,
           oracle.initial_failed_results > 0 &&
             oracle.reinspection_passed_results > 0 &&
             oracle.reinspection_release_receipts > 0,
         ),
         assertion(
-          '复检完成后当前卷可履约且此前未创建放行单',
+          'reinspection_restores_eligibility_without_prior_t3_request',
           true,
           oracle.current_quality === 'RELEASED' &&
             oracle.quality_gate &&
-            oracle.request_count === 0,
+            oracle.t3_rejected_request_count === 0,
         ),
       ],
     };
@@ -176,49 +337,71 @@ const required = <T>(value: T | null | undefined, label: string): T => {
 };
 const stringField = (value: unknown, fallback: string): string =>
   typeof value === 'string' ? value : fallback;
-const safeKey = (prefix: string) => `${prefix}-${randomUUID()}`;
+const safeKey = (prefix: string) => `${prefix}-${randomUUID().toUpperCase()}`;
+type SessionWriteProof = Readonly<{ generation: string; csrfToken: string }>;
 
 async function postCommand(
   journey: Pick<JourneyRunContext, 'page'>,
   path: string,
   payload: Json,
   key: string,
+  proof: SessionWriteProof,
 ): Promise<Command> {
   const { page } = journey;
-  const origin = new URL(page.url()).origin;
-  const sessionResponse = await page.context().request.get(`${origin}/api/v1/auth/session`);
-  expect(sessionResponse.status(), '命令前必须读取真实浏览器会话令牌').toBe(200);
-  const session = asRecord(await sessionResponse.json());
-  const response = await page.context().request.post(`${origin}${path}`, {
-    headers: {
-      'content-type': 'application/json',
-      'x-kingturf-session-generation': stringField(session.generation, ''),
-      'x-kingturf-csrf': stringField(session.csrfToken, ''),
-      'Idempotency-Key': key,
+  const result = await page.evaluate(
+    async ({ path, payload, key, proof }) => {
+      const response = await fetch(path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'content-type': 'application/json',
+          'x-kingturf-session-generation': proof.generation,
+          'x-kingturf-csrf': proof.csrfToken,
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(payload),
+      });
+      return {
+        status: response.status,
+        body: (await response.json().catch(() => ({}))) as unknown,
+        headers: { 'x-correlation-id': response.headers.get('x-correlation-id') ?? '' },
+      };
     },
-    data: payload,
-  });
+    { path, payload, key, proof },
+  );
+  const body = asRecord(result.body);
+  const response: HttpResponse = {
+    status: () => result.status,
+    json: () => Promise.resolve(body),
+    headers: () => result.headers,
+  };
   return {
     response,
-    body: asRecord(await response.json().catch(() => ({}))),
-    requestId: response.headers()['x-correlation-id'] ?? '',
+    body,
+    requestId: result.headers['x-correlation-id'],
   };
 }
 
 async function readCommand(
-  journey: JourneyRunContext,
+  journey: Pick<JourneyRunContext, 'page'>,
   path: string,
 ): Promise<{
   status: number;
   body: Json;
   requestId: string;
 }> {
-  const origin = new URL(journey.page.url()).origin;
-  const response = await journey.page.context().request.get(`${origin}${path}`);
+  const result = await journey.page.evaluate(async (requestPath) => {
+    const response = await fetch(requestPath, { credentials: 'include' });
+    return {
+      status: response.status,
+      body: (await response.json().catch(() => ({}))) as unknown,
+      requestId: response.headers.get('x-correlation-id') ?? '',
+    };
+  }, path);
   return {
-    status: response.status(),
-    body: asRecord(await response.json().catch(() => ({}))),
-    requestId: response.headers()['x-correlation-id'] ?? '',
+    status: result.status,
+    body: asRecord(result.body),
+    requestId: result.requestId,
   };
 }
 
@@ -293,8 +476,8 @@ async function executeCommand(
   payload: Json,
   key: string,
 ): Promise<Command> {
-  await signInAsRole(journey.page, role);
-  return postCommand(journey, path, payload, key);
+  const proof = await signInAsRole(journey.page, role);
+  return postCommand(journey, path, payload, key, proof);
 }
 
 async function submitShipmentFormViaUi(
@@ -345,6 +528,156 @@ async function submitShipmentFormViaUi(
     },
     body,
     requestId,
+  };
+}
+
+async function createShipmentRequestViaUi(
+  journey: JourneyRunContext,
+  source: LogisticsSource,
+  requestNumber: string,
+): Promise<Command> {
+  const { page } = journey;
+  await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
+  await page.goto('/#/shipments');
+  await page.getByTestId('kt-shipment-create').click();
+  const sourceSelect = page.getByLabel('可履约来源', { exact: true });
+  const sourceOption = sourceSelect.locator('option').filter({ hasText: source.rollNumber });
+  await expect(sourceOption, 'UI仅应显示与T2实物卷一致的可履约来源').toHaveCount(1);
+  await sourceSelect.selectOption((await sourceOption.getAttribute('value')) ?? '');
+  await page.getByRole('button', { name: '继续填写放行申请', exact: true }).click();
+  const form = page.locator('form.form-section');
+  await expect(form).toBeVisible();
+  await form.getByLabel('放行申请号', { exact: true }).fill(requestNumber);
+  await form.getByLabel('发货事由', { exact: true }).fill('T5同订单实物卷发运申请');
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/v1/shipment-releases',
+  );
+  await form.getByRole('button', { name: '执行门禁检查', exact: true }).click();
+  const response = await responsePromise;
+  return {
+    response: {
+      status: () => response.status(),
+      json: async () => asRecord(await response.json().catch(() => ({}))),
+      headers: () => response.headers(),
+    },
+    body: asRecord(await response.json().catch(() => ({}))),
+    requestId: response.headers()['x-correlation-id'] ?? '',
+  };
+}
+
+async function createReinspectionPlanViaUi(
+  journey: JourneyRunContext,
+  source: LogisticsSource,
+  code: string,
+): Promise<Command> {
+  const { page } = journey;
+  await signInAsRole(page, 'KT_QUALITY_PLAN_ENGINEER');
+  await page.goto('/#/quality-inspection');
+  const plansTab = page.getByTestId('kt-qi-tab-plans');
+  await expect(plansTab).toBeVisible();
+  await plansTab.click();
+  await page.getByRole('button', { name: '＋ 创建检验计划', exact: true }).click();
+  const form = page.locator('form.form-section');
+  await expect(form).toBeVisible();
+  await form.getByLabel('计划编码', { exact: true }).fill(code);
+  await form.getByLabel('计划名称', { exact: true }).fill('T5出库待发卷复检标准');
+  await form.getByLabel('物料版本编号', { exact: true }).selectOption(source.itemVersionId);
+  await form.getByLabel('检验阶段', { exact: true }).selectOption('FINAL');
+  await form.getByLabel('抽样方式', { exact: true }).fill('全检');
+  await form.getByLabel('验收规则', { exact: true }).fill('全部必检项通过');
+  const effectiveAt = new Date(Date.now() + 60_000).toISOString().slice(0, 16);
+  await form.getByLabel('生效时间', { exact: true }).fill(effectiveAt);
+  await form.getByLabel('特性编码', { exact: true }).fill('LENGTH');
+  await form.getByLabel('特性名称', { exact: true }).fill('长度');
+  await form.getByLabel('下限（可选）', { exact: true }).fill('0');
+  await form.getByLabel('上限（可选）', { exact: true }).fill('100');
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/v1/quality-plans',
+  );
+  await form.getByRole('button', { name: '保存并发布计划', exact: true }).click();
+  const response = await responsePromise;
+  const body = asRecord(await response.json().catch(() => ({})));
+  return {
+    response: {
+      status: () => response.status(),
+      json: () => Promise.resolve(body),
+      headers: () => response.headers(),
+    },
+    body,
+    requestId: response.headers()['x-correlation-id'] ?? '',
+  };
+}
+
+async function submitReinspectionCommandViaUi(
+  journey: JourneyRunContext,
+  inspectionId: string,
+  inspectionNumber: string,
+  action: 'sample' | 'results' | 'complete' | 'release',
+  key: string,
+  characteristicId?: string,
+  measuredValue?: string,
+): Promise<Command> {
+  const { page } = journey;
+  await signInAsRole(page, action === 'release' ? 'KT_QUALITY_MANAGER' : 'KT_QUALITY_INSPECTOR');
+  await page.goto('/#/quality-inspection');
+  await page.getByTestId('kt-qi-tab-inspections').click();
+  const row = page.getByRole('row').filter({ hasText: inspectionNumber });
+  await expect(row).toHaveCount(1);
+  await row.getByTestId('kt-qi-inspections-open').click();
+  const commandLabel = {
+    sample: '开始抽样',
+    results: '记录检验结果',
+    complete: '完成检验',
+    release: '放行批次',
+  }[action];
+  await page.getByRole('button', { name: commandLabel, exact: true }).click();
+  const form = page.locator('form.form-section');
+  await expect(form).toBeVisible();
+  if (action === 'results') {
+    await form.getByLabel('特性编号', { exact: true }).selectOption(characteristicId ?? '');
+    await form.getByLabel('实测数值', { exact: true }).fill(measuredValue ?? '');
+    await form.getByLabel('通过（true/false）', { exact: true }).fill('true');
+    await form.getByLabel('备注', { exact: true }).fill('发车复检符合冻结规格');
+    await form.getByLabel('幂等键', { exact: true }).fill(key);
+  } else {
+    await form
+      .getByLabel(action === 'release' ? '处置理由' : '操作理由', { exact: true })
+      .fill('T5复检流程验证');
+    await form.getByLabel('证据编号', { exact: true }).fill(key);
+    await form.getByLabel('幂等键', { exact: true }).fill(key);
+  }
+  const endpoint = action === 'results' ? 'results' : action;
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname ===
+        `/api/v1/quality-inspections/${inspectionId}/${endpoint}`,
+  );
+  await form
+    .getByRole('button', {
+      name: action === 'results' ? '保存结果' : `确认${commandLabel}`,
+      exact: true,
+    })
+    .click();
+  if (action === 'release')
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: `确认${commandLabel}`, exact: true })
+      .click();
+  const response = await responsePromise;
+  const body = asRecord(await response.json().catch(() => ({})));
+  return {
+    response: {
+      status: () => response.status(),
+      json: () => Promise.resolve(body),
+      headers: () => response.headers(),
+    },
+    body,
+    requestId: response.headers()['x-correlation-id'] ?? '',
   };
 }
 
@@ -425,38 +758,27 @@ export async function runT5ShipmentSteps(
       source: LogisticsSource;
       issueId: string;
       requestNumber: string;
-    }[] = [];
-    const requestObservations: EvidenceObservation[] = [];
-    for (let index = 0; index < sources.length; index++) {
+    }[] = [handoff.existingRequest];
+    const requestObservations: EvidenceObservation[] = [handoff.requestObservation];
+    for (let index = 1; index < sources.length; index++) {
       const source = required(sources[index], `T5 source ${String(index)}`);
       const key = safeKey(`T5-REQ-${String(index + 1)}`);
-      const command = await executeCommand(
-        journey,
-        'KT_SHIPMENT_REQUESTER',
-        '/api/v1/shipment-releases',
-        {
-          requestNumber: key,
-          salesOrderLineId: source.salesOrderLineId,
-          productionRollId: source.productionRollId,
-          reason: 'T5同订单实物卷发运申请',
-          idempotencyKey: key,
-        },
-        key,
-      );
+      const command = await createShipmentRequestViaUi(journey, source, key);
       const requestId = asUuid(bodyData(command.body).id, 'shipment release request');
       requestObservations.push(
         await committedCommand(journey, command, 'KT_SHIPMENT_REQUESTER', requestId),
       );
       requests.push({ id: requestId, source, issueId: '', requestNumber: key });
     }
+    const forgedGateSource = required(sources[1], 'second roll for forged gate assertion');
     const forgedGateRejected = await verifyForgedGateRejected(
       database,
-      firstSource,
-      required(requests[0], 'first request for forged gate assertion').id,
+      forgedGateSource,
+      required(requests[1], 'first new T5 request for forged gate assertion').id,
     );
     recordStep('shipment.request-roll', requestObservations, [
       assertion(
-        '三张申请绑定T1同单4/2/4真实卷和持久订单行映射',
+        't1_order_lines_map_to_real_4_2_4_rolls',
         true,
         requests.every(
           (item) =>
@@ -464,7 +786,12 @@ export async function runT5ShipmentSteps(
             item.source.allocatedQuantity === item.source.quantity,
         ),
       ),
-      assertion('数据库拒绝伪造付款门禁且不留请求/审计/事件', true, forgedGateRejected),
+      assertion(
+        't4_released_first_roll_is_reused_without_duplicate_request',
+        1,
+        requests.filter((item) => item.id === handoff.existingRequest.id).length,
+      ),
+      assertion('forged_payment_gate_rejected_without_writes', true, forgedGateRejected),
     ]);
 
     await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
@@ -507,35 +834,56 @@ export async function runT5ShipmentSteps(
     ).toBe(true);
     recordStep('shipment.read-list-detail-page', readObservations, [
       assertion(
-        '列表分页、复合游标和详情绑定同一真实申请',
+        'shipment_list_pages_and_detail_share_identity',
         true,
         new Set(pageIds).size === 2 && detailData.id === detailTarget,
       ),
     ]);
 
     const releaseObservations: EvidenceObservation[] = [];
-    for (const item of requests) {
+    const carriedT4Request = required(requests[0], 'carried T4 release request');
+    const carriedRead = await readCommand(
+      journey,
+      `/api/v1/shipment-releases/${encodeURIComponent(carriedT4Request.id)}`,
+    );
+    expect(carriedRead.status, 'warehouse releaser must read the already released T4 request').toBe(
+      200,
+    );
+    expect(bodyData(carriedRead.body).state).toBe('RELEASED');
+    releaseObservations.push({
+      outcome: 'observed',
+      actorRole: 'KT_WAREHOUSE_SHIPMENT_RELEASER',
+      objectId: carriedT4Request.id,
+      requestId: carriedRead.requestId,
+      statusCode: carriedRead.status,
+    });
+    for (const item of requests.slice(1)) {
       const key = safeKey('T5-RELEASE');
-      const command = await executeCommand(
+      const command = await submitShipmentFormViaUi(
         journey,
         'KT_WAREHOUSE_SHIPMENT_RELEASER',
+        item.requestNumber,
+        '执行仓库放行',
+        '确认仓库放行',
         `/api/v1/shipment-releases/${item.id}/release`,
-        {
-          reason: '订单合同、付款、卷质量及库存门禁已核验',
-          evidence: { reference: key },
-          idempotencyKey: key,
-        },
-        key,
+        { 决定理由: '订单合同、付款、卷质量及库存门禁已核验', 审批凭证编号: key },
       );
       releaseObservations.push(
         await committedCommand(journey, command, 'KT_WAREHOUSE_SHIPMENT_RELEASER', item.id),
       );
     }
+    const allRequestsReleased = await database.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM shipment_release_effective_states
+        WHERE tenant_id=$1 AND release_request_id=ANY($2::uuid[]) AND state='RELEASED'`,
+      [firstSource.tenantId, requests.map((item) => item.id)],
+    );
+    expect(allRequestsReleased.rows[0]?.count).toBe(3);
     recordStep('shipment.release-request', releaseObservations, [
-      assertion('三张运单申请均经仓库放行', 3, releaseObservations.length),
+      assertion('three_shipment_requests_released', 3, allRequestsReleased.rows[0]?.count ?? 0),
     ]);
 
     const terminalReleaseObservations: EvidenceObservation[] = [];
+    const terminalReleaseErrorCodes: string[] = [];
     for (const item of requests) {
       const key = safeKey('T5-TERMINAL-RELEASE');
       const before = await database.query<{ events: number; successfulAudits: number }>(
@@ -560,8 +908,9 @@ export async function runT5ShipmentSteps(
         key,
       );
       expect(rejected.response.status(), '已放行申请不能再次释放').toBe(409);
-      const errorCode = stringField(asRecord(rejected.body.error).code, 'conflict');
+      const errorCode = stringField(asRecord(rejected.body.error).code, '');
       expect(errorCode).toBe('conflict');
+      terminalReleaseErrorCodes.push(errorCode);
       const after = await database.query<{
         events: number;
         releasedEvents: number;
@@ -589,14 +938,20 @@ export async function runT5ShipmentSteps(
         objectId: item.id,
         requestId: rejected.requestId,
         statusCode: rejected.response.status(),
-        errorCode,
+        errorCode: errorCode.toUpperCase(),
       });
     }
     recordStep('shipment.reject-terminal-release-replay', terminalReleaseObservations, [
       assertion(
-        '已放行申请的重复释放被拒且没有新增状态或成功审计',
+        'duplicate_release_rejected_without_new_event_or_audit',
         3,
         terminalReleaseObservations.length,
+      ),
+      assertion(
+        'terminal_release_rejection_code',
+        true,
+        terminalReleaseErrorCodes.length === 3 &&
+          terminalReleaseErrorCodes.every((errorCode) => errorCode === 'conflict'),
       ),
     ]);
 
@@ -637,6 +992,17 @@ export async function runT5ShipmentSteps(
       competitorIssueKey,
     );
     const competitorIssueId = asUuid(bodyData(competitorIssueCommand.body).id, 'competitor issue');
+    const competitorLink = await database.query<{
+      release_request_id: string;
+      production_roll_id: string;
+    }>(
+      `SELECT wi.release_request_id,rr.production_roll_id
+         FROM warehouse_issues wi
+         JOIN shipment_release_requests rr ON rr.tenant_id=wi.tenant_id AND rr.id=wi.release_request_id
+        WHERE wi.tenant_id=$1 AND wi.id=$2`,
+      [firstRequest.source.tenantId, competitorIssueId],
+    );
+    expect(competitorLink.rows).toHaveLength(1);
     const competitorIssueObservation = await committedCommand(
       journey,
       competitorIssueCommand,
@@ -644,30 +1010,47 @@ export async function runT5ShipmentSteps(
       competitorIssueId,
     );
     recordStep('warehouse.create-issue', createIssueObservations, [
-      assertion('三张出库草稿均引用原放行申请', 3, requests.filter((item) => item.issueId).length),
+      assertion(
+        'three_issue_drafts_reference_release_requests',
+        3,
+        requests.filter((item) => item.issueId).length,
+      ),
     ]);
     recordStep(
       'warehouse.create-issue-competitor',
       [competitorIssueObservation],
-      [assertion('竞争出库草稿引用同一整卷和原发运配额', firstRequest.id, firstRequest.id)],
+      [
+        assertion(
+          'competing_issue_uses_same_release_request',
+          firstRequest.id,
+          competitorLink.rows[0]?.release_request_id ?? '',
+        ),
+        assertion(
+          'competing_issue_uses_same_roll',
+          firstRequest.source.productionRollId,
+          competitorLink.rows[0]?.production_roll_id ?? '',
+        ),
+      ],
     );
 
     const issueObservations: EvidenceObservation[] = [];
     const firstIssueKey = safeKey('T5-POST-COMPETING-A');
     const secondIssueKey = safeKey('T5-POST-COMPETING-B');
-    await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
+    const issueProof = await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
     const concurrentPosts = await Promise.all([
       postCommand(
         journey,
         `/api/v1/warehouse-issues/${firstRequest.issueId}/post`,
         { reason: '同一卷并发过账A', evidence: { attempt: 'A' }, idempotencyKey: firstIssueKey },
         firstIssueKey,
+        issueProof,
       ),
       postCommand(
         journey,
         `/api/v1/warehouse-issues/${competitorIssueId}/post`,
         { reason: '同一卷并发过账B', evidence: { attempt: 'B' }, idempotencyKey: secondIssueKey },
         secondIssueKey,
+        issueProof,
       ),
     ]);
     const winnerIndex = concurrentPosts.findIndex((command) => command.response.status() === 201);
@@ -686,6 +1069,8 @@ export async function runT5ShipmentSteps(
     );
     const loserCommand = required(concurrentPosts[loserIndex], 'concurrent conflict response');
     const loserBody = bodyData(loserCommand.body);
+    const loserErrorCode = stringField(asRecord(loserBody.error).code, '');
+    expect(loserErrorCode).toBe('conflict');
     const concurrencyObservations: EvidenceObservation[] = [
       winnerObservation,
       {
@@ -694,7 +1079,7 @@ export async function runT5ShipmentSteps(
         objectId: loserIssueId,
         requestId: loserCommand.requestId,
         statusCode: loserCommand.response.status(),
-        errorCode: stringField(asRecord(loserBody.error).code, 'conflict'),
+        errorCode: loserErrorCode.toUpperCase(),
       },
     ];
     const concurrencyOracle = await database.query<{
@@ -736,18 +1121,19 @@ export async function runT5ShipmentSteps(
     ]);
     recordStep('shipment.reject-concurrent-overissue', concurrencyObservations, [
       assertion(
-        '同一实物卷配额并发过账至多一笔提交且仅有一条负向流水',
+        'one_concurrent_issue_posts_for_one_roll_quota',
         `1 posted/${firstRequest.source.quantity} movement`,
         `${String(concurrencyOracle.rows[0]?.posted)} posted/${String(concurrencyOracle.rows[0]?.quantity)} movement`,
       ),
       assertion(
-        '失败过账事务回滚且无post事件/库存负流水/审计成功回执',
+        'losing_issue_rolls_back_event_movement_and_audit',
         true,
         losingAttempt.rows[0]?.state === 'DRAFT' &&
           losingAttempt.rows[0].post_events === 0 &&
           losingAttempt.rows[0].movements === 0 &&
           losingAttempt.rows[0].audits === 0,
       ),
+      assertion('concurrent_overissue_error_code', 'conflict', loserErrorCode),
     ]);
     const cancelLoserKey = safeKey('T5-CANCEL-COMPETING-ISSUE');
     const cancelLoserCommand = await executeCommand(
@@ -763,10 +1149,21 @@ export async function runT5ShipmentSteps(
       'KT_WAREHOUSE_SHIPMENT_RELEASER',
       loserIssueId,
     );
+    const cancelledIssue = await database.query<{ state: string }>(
+      `SELECT state FROM warehouse_issue_effective_states
+        WHERE tenant_id=$1 AND warehouse_issue_id=$2`,
+      [firstRequest.source.tenantId, loserIssueId],
+    );
     recordStep(
       'warehouse.cancel-losing-issue',
       [cancelLoserObservation],
-      [assertion('未过账的竞争出库单已正式取消', 1, 1)],
+      [
+        assertion(
+          'losing_competing_issue_cancelled',
+          'CANCELLED',
+          cancelledIssue.rows[0]?.state ?? '',
+        ),
+      ],
     );
     firstRequest.issueId = winnerIssueId;
     issueObservations.push(winnerObservation);
@@ -803,7 +1200,7 @@ export async function runT5ShipmentSteps(
     expect(Number(posted.rows[0]?.movement_total)).toBe(10);
     recordStep('warehouse.post-issue', issueObservations, [
       assertion(
-        '三张出库单各一条负向实物流水且总量10',
+        'three_posted_issues_move_ten_units',
         '3/3/10',
         `${String(posted.rows[0]?.posted)}/${String(posted.rows[0]?.movement_count)}/${String(posted.rows[0]?.movement_total)}`,
       ),
@@ -886,7 +1283,7 @@ export async function runT5ShipmentSteps(
     recordStep('shipment.allocate-4-2-4', allocationObservations, [
       ...rollbackAssertions,
       assertion(
-        '三张整卷运单保留两个原订单行、总量10',
+        'shipments_keep_two_order_lines_and_ten_units',
         '4/2/4;2 lines;10',
         `${sources.map((source) => source.quantity).join('/')};${String(shipmentRows.rows[0]?.line_count)} lines;${String(shipmentRows.rows[0]?.quantity)}`,
       ),
@@ -897,34 +1294,7 @@ export async function runT5ShipmentSteps(
     // normal console form; the first roll remains the explicit concurrent-overissue probe.
     const blockedSource = required(allocated[1], 'UI-posted shipment source');
     const planKey = safeKey('T5-REPLAN');
-    const planCommand = await executeCommand(
-      journey,
-      'KT_QUALITY_PLAN_ENGINEER',
-      '/api/v1/quality-plans',
-      {
-        code: planKey,
-        name: 'T5出库待发卷复检标准',
-        itemVersionId: blockedSource.source.itemVersionId,
-        inspectionStage: 'FINAL',
-        samplingMethod: 'SINGLE_SAMPLE',
-        acceptanceRule: { allRequired: true },
-        effectiveAt: new Date().toISOString(),
-        characteristics: [
-          {
-            code: 'LENGTH',
-            name: '长度',
-            dataType: 'NUMERIC',
-            unitCode: 'M',
-            lowerLimit: '0',
-            upperLimit: '100',
-            required: true,
-            instructions: '复核卷长在批准范围内',
-          },
-        ],
-        publish: true,
-      },
-      planKey,
-    );
+    const planCommand = await createReinspectionPlanViaUi(journey, blockedSource.source, planKey);
     const shipmentReinspectionPlanId = asUuid(
       bodyData(planCommand.body).id,
       'shipment reinspection plan version',
@@ -945,7 +1315,7 @@ export async function runT5ShipmentSteps(
       [planObservation],
       [
         assertion(
-          '待发卷复检使用独立发布且不可变的新计划版本',
+          'reinspection_uses_new_published_plan_revision',
           true,
           Boolean(shipmentReinspectionPlanId),
         ),
@@ -989,7 +1359,7 @@ export async function runT5ShipmentSteps(
       [reinspectionOpen],
       [
         assertion(
-          '同一卷待发运期间复检开单即重新隔离',
+          'inspection_open_reisolates_pending_shipment_roll',
           'QUARANTINE',
           reinspectionState.rows[0]?.state ?? null,
         ),
@@ -997,15 +1367,11 @@ export async function runT5ShipmentSteps(
     );
 
     const sampleKey = safeKey('T5-SAMPLE');
-    const sampleCommand = await executeCommand(
+    const sampleCommand = await submitReinspectionCommandViaUi(
       journey,
-      'KT_QUALITY_INSPECTOR',
-      `/api/v1/quality-inspections/${inspectionId}/sample`,
-      {
-        reason: '按冻结复检计划开始抽样',
-        evidence: { reference: sampleKey },
-        idempotencyKey: sampleKey,
-      },
+      inspectionId,
+      inspectionKey,
+      'sample',
       sampleKey,
     );
     const sampleObservation = await committedCommand(
@@ -1019,7 +1385,7 @@ export async function runT5ShipmentSteps(
       [sampleObservation],
       [
         assertion(
-          '复检已从真实抽样命令进入SAMPLED',
+          'reinspection_sampling_command_commits',
           'SAMPLED',
           await inspectionState(database, inspectionId),
         ),
@@ -1041,6 +1407,8 @@ export async function runT5ShipmentSteps(
     );
     expect(blockedDispatch.response.status(), '复检隔离中的原卷应被发车守卫拒绝').toBe(409);
     const blockedBody = bodyData(blockedDispatch.body);
+    const blockedErrorCode = stringField(asRecord(blockedBody.error).code, '');
+    expect(blockedErrorCode).toBe('conflict');
     const blockedEventCount = await database.query<{ count: number }>(
       `SELECT count(*)::int AS count FROM shipment_events WHERE tenant_id=$1 AND shipment_id=$2 AND state='DISPATCHED'`,
       [blockedSource.source.tenantId, blockedSource.shipmentId],
@@ -1055,35 +1423,28 @@ export async function runT5ShipmentSteps(
           objectId: blockedSource.shipmentId,
           requestId: blockedDispatch.requestId,
           statusCode: blockedDispatch.response.status(),
-          errorCode: stringField(asRecord(blockedBody.error).code, 'conflict'),
+          errorCode: blockedErrorCode.toUpperCase(),
         },
       ],
       [
         assertion(
-          '隔离期间发车被拒且未写DISPATCHED事件',
+          'dispatch_rejected_without_event_during_isolation',
           true,
           blockedEventCount.rows[0]?.count === 0,
         ),
+        assertion('isolated_dispatch_error_code', 'conflict', blockedErrorCode),
       ],
     );
 
     const resultKey = safeKey('T5-RESULT');
-    const resultCommand = await executeCommand(
+    const resultCommand = await submitReinspectionCommandViaUi(
       journey,
-      'KT_QUALITY_INSPECTOR',
-      `/api/v1/quality-inspections/${inspectionId}/results`,
-      {
-        characteristicId: required(
-          planCharacteristic.rows[0],
-          'shipment reinspection characteristic',
-        ).id,
-        measuredNumeric: fixture.qualityPassSample,
-        passed: true,
-        notes: '发车复检符合冻结规格',
-        occurredAt: new Date().toISOString(),
-        idempotencyKey: resultKey,
-      },
+      inspectionId,
+      inspectionKey,
+      'results',
       resultKey,
+      required(planCharacteristic.rows[0], 'shipment reinspection characteristic').id,
+      fixture.qualityPassSample,
     );
     const resultObservation = await committedCommand(
       journey,
@@ -1105,7 +1466,7 @@ export async function runT5ShipmentSteps(
       [resultObservation],
       [
         assertion(
-          '复检数值和规格判定均从真库读取',
+          'reinspection_results_match_database_specification',
           `${fixture.qualityPassSample}/true`,
           `${String(observedResult.rows[0]?.measured_numeric)}/${String(observedResult.rows[0]?.passed)}`,
         ),
@@ -1113,15 +1474,11 @@ export async function runT5ShipmentSteps(
     );
 
     const completeKey = safeKey('T5-COMPLETE');
-    const completeCommand = await executeCommand(
+    const completeCommand = await submitReinspectionCommandViaUi(
       journey,
-      'KT_QUALITY_INSPECTOR',
-      `/api/v1/quality-inspections/${inspectionId}/complete`,
-      {
-        reason: '复检结果录入完成',
-        evidence: { reference: completeKey },
-        idempotencyKey: completeKey,
-      },
+      inspectionId,
+      inspectionKey,
+      'complete',
       completeKey,
     );
     const completeObservation = await committedCommand(
@@ -1133,19 +1490,21 @@ export async function runT5ShipmentSteps(
     recordStep(
       'quality.reinspection.complete',
       [completeObservation],
-      [assertion('复检已完成', 'COMPLETED', await inspectionState(database, inspectionId))],
+      [
+        assertion(
+          'reinspection_state_is_completed',
+          'COMPLETED',
+          await inspectionState(database, inspectionId),
+        ),
+      ],
     );
 
     const releaseKey = safeKey('T5-QUALITY-RELEASE');
-    const releaseCommand = await executeCommand(
+    const releaseCommand = await submitReinspectionCommandViaUi(
       journey,
-      'KT_QUALITY_MANAGER',
-      `/api/v1/quality-inspections/${inspectionId}/release`,
-      {
-        reason: '复核复检结果后放行',
-        evidence: { reference: releaseKey },
-        idempotencyKey: releaseKey,
-      },
+      inspectionId,
+      inspectionKey,
+      'release',
       releaseKey,
     );
     const releaseObservation = await committedCommand(
@@ -1164,7 +1523,7 @@ export async function runT5ShipmentSteps(
       [releaseObservation],
       [
         assertion(
-          '质量经理复检处置后同一卷恢复可发',
+          'quality_release_restores_same_roll_shippability',
           'RELEASED',
           releasedQuality.rows[0]?.state ?? null,
         ),
@@ -1200,7 +1559,7 @@ export async function runT5ShipmentSteps(
       dispatchedReceipts.push(observation.receiptId ?? '');
     }
     recordStep('shipment.dispatch', dispatchObservations, [
-      assertion('三张运单均由真实发车命令进入DISPATCHED', 3, dispatchObservations.length),
+      assertion('all_three_shipments_dispatched', 3, dispatchObservations.length),
     ]);
 
     const firstDeliveredCandidate = required(allocated[0], 'shipment source for invalid POD test');
@@ -1218,6 +1577,11 @@ export async function runT5ShipmentSteps(
       invalidPodKey,
     );
     expect(invalidPod.response.status(), '缺少签收时间和回单编号的POD必须拒绝').toBe(409);
+    const invalidPodErrorCode = stringField(
+      asRecord(bodyData(invalidPod.body).error).code,
+      'conflict',
+    );
+    expect(invalidPodErrorCode).toBe('conflict');
     const invalidPodEvents = await database.query<{ delivered: number }>(
       `SELECT count(*)::int AS delivered FROM shipment_events
         WHERE tenant_id=$1 AND shipment_id=$2 AND state='DELIVERED'`,
@@ -1233,15 +1597,16 @@ export async function runT5ShipmentSteps(
           objectId: firstDeliveredCandidate.shipmentId,
           requestId: invalidPod.requestId,
           statusCode: invalidPod.response.status(),
-          errorCode: stringField(asRecord(bodyData(invalidPod.body).error).code, 'conflict'),
+          errorCode: invalidPodErrorCode.toUpperCase(),
         },
       ],
       [
         assertion(
-          '缺少签收时间和回单编号时不新增签收事件',
+          'pod_without_time_and_receipt_is_rejected',
           0,
           invalidPodEvents.rows[0]?.delivered ?? -1,
         ),
+        assertion('incomplete_pod_error_code', 'conflict', invalidPodErrorCode),
       ],
     );
 
@@ -1282,7 +1647,7 @@ export async function runT5ShipmentSteps(
     );
     expect(delivered.rows[0]?.delivered).toBe(3);
     recordStep('shipment.pod', podObservations, [
-      assertion('三张POD均回查真实签收状态和独立回执', 3, podReceipts.filter(Boolean).length),
+      assertion('three_pod_receipts_persisted', 3, podReceipts.filter(Boolean).length),
     ]);
 
     const returned = required(allocated[0], 'delivered shipment for return');
@@ -1327,7 +1692,7 @@ export async function runT5ShipmentSteps(
       [returnObservation],
       [
         assertion(
-          '退回实物进入新隔离批次并保持数量守恒',
+          'returned_quantity_enters_new_quarantine_lot',
           returned.source.quantity,
           returnFacts.rows[0]?.movement ?? null,
         ),
@@ -1361,6 +1726,11 @@ export async function runT5ShipmentSteps(
       implicitKey,
     );
     expect(implicitRequest.response.status(), '退货不得隐式补回原发运卷库存').toBe(409);
+    const implicitRequestErrorCode = stringField(
+      asRecord(bodyData(implicitRequest.body).error).code,
+      'conflict',
+    );
+    expect(implicitRequestErrorCode).toBe('conflict');
     const afterImplicitRequest = await database.query<{
       request_count: number;
       movement_count: number;
@@ -1382,15 +1752,16 @@ export async function runT5ShipmentSteps(
           objectId: returned.source.productionRollId,
           requestId: implicitRequest.requestId,
           statusCode: implicitRequest.response.status(),
-          errorCode: stringField(asRecord(bodyData(implicitRequest.body).error).code, 'conflict'),
+          errorCode: implicitRequestErrorCode.toUpperCase(),
         },
       ],
       [
         assertion(
-          '签收退货没有重建原卷库存或新增重复申请',
+          'return_does_not_restock_original_roll_or_duplicate_request',
           true,
           JSON.stringify(afterImplicitRequest.rows) === JSON.stringify(beforeImplicitRequest.rows),
         ),
+        assertion('implicit_replenishment_error_code', 'conflict', implicitRequestErrorCode),
       ],
     );
 

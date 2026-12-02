@@ -19,6 +19,7 @@ type Json = Record<string, unknown>;
 
 const asRecord = (value: unknown): Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : {};
+const stringField = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 const assertion = (
   name: string,
@@ -81,23 +82,26 @@ export async function probeT5LateEventRollback(
     Number(source.quantity),
     'rollback probe must use the exact posted roll quantity',
   ).toBeGreaterThan(0);
-  await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
+  const releaseProof = await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
 
   const before = await fetchRollbackCommand(journey, {
     releaseRequestId,
     warehouseIssueId,
     quantity: source.quantity,
     fixture,
+    releaseProof,
   });
   expect(before.status).toBe(500);
   expect(before.correlationId).toBe(fixture.lateEventRollbackCorrelationId);
-  expect(asRecord(asRecord(before.body).error).code).toBe('internal_error');
+  const rollbackErrorCode = stringField(asRecord(asRecord(before.body).error).code);
+  expect(rollbackErrorCode).toBe('internal_error');
 
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
   if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for T5 rollback oracle');
   const database = await openJourneyOracleDatabase(connection, journey);
+  let after: Awaited<ReturnType<typeof readRollbackOracle>> | undefined;
   try {
-    const after = await readRollbackOracle(
+    after = await readRollbackOracle(
       database,
       source,
       warehouseIssueId,
@@ -124,16 +128,21 @@ export async function probeT5LateEventRollback(
     objectId: releaseRequestId,
     requestId: fixture.lateEventRollbackCorrelationId,
     statusCode: before.status,
-    errorCode: 'INTERNAL_ERROR',
+    errorCode: rollbackErrorCode.toUpperCase(),
   };
   const assertions = [
-    assertion('晚事件冲突后的运单、状态、审计与outbox写集全部回滚', '0/0/0/0', '0/0/0/0'),
-    assertion('失败不撤销此前真实出库过账', source.quantity, source.quantity),
+    assertion('late_event_error_code', 'internal_error', rollbackErrorCode),
     assertion(
-      '注入仅绑定本次随机请求和本隔离数据库',
-      fixture.lateEventRollbackHookName,
-      fixture.lateEventRollbackHookName,
+      'late_event_failure_rolls_back_all_downstream_writes',
+      '0/0/0/0',
+      `${String(after?.shipmentRows)}/${String(after?.eventRows)}/${String(after?.auditRows)}/${String(after?.outboxRows)}`,
     ),
+    assertion(
+      'failed_shipment_keeps_prior_issue_posted',
+      source.quantity,
+      String(after?.issueMovementQuantity),
+    ),
+    assertion('rollback_hook_remains_installed_for_probe', 1, after?.hookRows ?? 0),
   ];
   return { observation, assertions };
 }
@@ -146,13 +155,13 @@ export async function probeT5SevenUnitConfirmationRace(
   warehouseIssueId: string,
 ): Promise<readonly EvidenceObservation[]> {
   expect(Number(source.quantity), 'competition sample must be one real 7-unit roll').toBe(7);
-  await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
+  const releaseProof = await signInAsRole(journey.page, 'KT_WAREHOUSE_SHIPMENT_RELEASER');
   const attempts = [
-    { key: `T5-CNF-7-A-${randomUUID()}`, correlationId: randomUUID() },
-    { key: `T5-CNF-7-B-${randomUUID()}`, correlationId: randomUUID() },
+    { key: `T5-CNF-7-A-${randomUUID().toUpperCase()}`, correlationId: randomUUID() },
+    { key: `T5-CNF-7-B-${randomUUID().toUpperCase()}`, correlationId: randomUUID() },
   ] as const;
   const responses = await journey.page.evaluate(
-    async ({ releaseRequestId, warehouseIssueId, attempts }) =>
+    async ({ releaseRequestId, warehouseIssueId, attempts, releaseProof }) =>
       Promise.all(
         attempts.map(async ({ key, correlationId }) => {
           const response = await fetch(`/api/v1/shipment-releases/${releaseRequestId}/shipments`, {
@@ -160,6 +169,8 @@ export async function probeT5SevenUnitConfirmationRace(
             credentials: 'same-origin',
             headers: {
               'content-type': 'application/json',
+              'x-kingturf-session-generation': releaseProof.generation,
+              'x-kingturf-csrf': releaseProof.csrfToken,
               'x-correlation-id': correlationId,
               'idempotency-key': key,
             },
@@ -180,7 +191,7 @@ export async function probeT5SevenUnitConfirmationRace(
           };
         }),
       ),
-    { releaseRequestId, warehouseIssueId, attempts },
+    { releaseRequestId, warehouseIssueId, attempts, releaseProof },
   );
   const winnerIndex = responses.findIndex((item) => item.status === 201);
   const loserIndex = responses.findIndex((item) => item.status === 409);
@@ -193,7 +204,8 @@ export async function probeT5SevenUnitConfirmationRace(
   const winnerData = asRecord(asRecord(winner.body).data ?? winner.body);
   const shipmentId = typeof winnerData.id === 'string' ? winnerData.id : '';
   expect(shipmentId).toMatch(/^[0-9a-f-]{36}$/iu);
-  expect(asRecord(asRecord(loser.body).error).code).toBe('conflict');
+  const loserErrorCode = stringField(asRecord(asRecord(loser.body).error).code);
+  expect(loserErrorCode).toBe('conflict');
 
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
   if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for T5 race oracle');
@@ -284,17 +296,31 @@ export async function probeT5SevenUnitConfirmationRace(
         objectId: warehouseIssueId,
         requestId: loser.correlationId,
         statusCode: loser.status,
-        errorCode: 'conflict',
+        errorCode: loserErrorCode.toUpperCase(),
       },
     ];
+    const allocation = allocations.rows[0];
+    if (!allocation) throw new Error('Concurrent confirmation allocation oracle is missing');
     journey.recordStep('shipment.confirm-same-7-roll-concurrency', observations, [
+      assertion('losing_confirmation_error_code', 'conflict', loserErrorCode),
       assertion(
-        '同一7单位卷的两条独立确认命令只分配一卷数量',
+        'concurrent_confirmation_consumes_one_seven_unit_roll',
         '1 shipment/7 units',
-        '1 shipment/7 units',
+        `${String(allocation.shipment_count)} shipment/${allocation.allocated_quantity.replaceAll(/\.0+$/gu, '')} units`,
       ),
-      assertion('失败命令没有运单、状态事件、审计或outbox', 0, 0),
-      assertion('订单行来源总量为10且主链外独立来源', '10', '10'),
+      assertion(
+        'losing_confirmation_has_no_downstream_writes',
+        0,
+        allocation.loser_shipments +
+          allocation.loser_events +
+          allocation.loser_audits +
+          allocation.loser_outbox,
+      ),
+      assertion(
+        'order_line_source_quantity_is_ten',
+        '10',
+        allocation.source_roll_total.replaceAll(/\.0+$/gu, ''),
+      ),
     ]);
     return observations;
   } finally {
@@ -309,15 +335,18 @@ async function fetchRollbackCommand(
     warehouseIssueId: string;
     quantity: string;
     fixture: T5LateEventRollbackFixture;
+    releaseProof: Readonly<{ generation: string; csrfToken: string }>;
   }>,
 ): Promise<Readonly<{ status: number; correlationId: string; body: unknown }>> {
   return journey.page.evaluate(
-    async ({ releaseRequestId, warehouseIssueId, quantity, fixture }) => {
+    async ({ releaseRequestId, warehouseIssueId, quantity, fixture, releaseProof }) => {
       const response = await fetch(`/api/v1/shipment-releases/${releaseRequestId}/shipments`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: {
           'content-type': 'application/json',
+          'x-kingturf-session-generation': releaseProof.generation,
+          'x-kingturf-csrf': releaseProof.csrfToken,
           'x-correlation-id': fixture.lateEventRollbackCorrelationId,
           'idempotency-key': fixture.lateEventRollbackKey,
         },

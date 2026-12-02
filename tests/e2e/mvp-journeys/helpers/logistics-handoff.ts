@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, open, readFile, rename, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep } from 'node:path';
-import type { EvidenceObservation, JourneyRunContext } from '../../journey-driver';
+import type { JourneyRunContext } from '../../journey-driver';
 
 export type QualityIsolationHandoff = Readonly<{
   schemaVersion: 1;
@@ -133,15 +133,4 @@ export async function readQualityIsolationHandoff(
       'T3 quality isolation handoff does not match this run, viewport, or rejection contract',
     );
   return handoff as QualityIsolationHandoff;
-}
-
-export function handoffObservation(handoff: QualityIsolationHandoff): EvidenceObservation {
-  return {
-    outcome: 'observed',
-    actorRole: 'KT_SHIPMENT_REQUESTER',
-    objectId: handoff.rollId,
-    requestId: handoff.correlationId,
-    statusCode: handoff.statusCode,
-    errorCode: handoff.errorCode,
-  };
 }

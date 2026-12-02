@@ -6,13 +6,16 @@ import {
   type JourneyRunContext,
 } from '../../journey-driver';
 import { findLogisticsSourceByWorkOrder } from './logistics-source';
+import { writeT4ShipmentHandoff } from './t4-shipment-handoff';
 import { openJourneyOracleDatabase } from './local-database';
 
 /* eslint-disable @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unnecessary-type-parameters */
 
 type Fixture = Readonly<{
   companyId: string;
+  workOrderNumber: string;
   targetOrderNumber: string;
+  commissionTestOrderNumber: string;
   legacyInvoiceNumber: string;
   targetInvoiceNumber: string;
   creditSaleInvoiceNumber: string;
@@ -48,18 +51,41 @@ const fixtureFor = (viewportId: string): Fixture => {
   if (!fixture) throw new Error(`T4 fixture ${viewportId} missing`);
   return fixture;
 };
-async function write(page: JourneyRunContext['page'], path: string, body: Json, key: string) {
-  const response = await page.context().request.post(`${new URL(page.url()).origin}${path}`, {
-    headers: await headers(page, key),
-    data: body,
-  });
+async function write(
+  page: JourneyRunContext['page'],
+  path: string,
+  body: Json,
+  key: string,
+  proof?: Readonly<{ generation: string; csrfToken: string }>,
+) {
+  const result = await page.evaluate(
+    async ({ path, body, key, proof }) => {
+      const response = await fetch(path, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'content-type': 'application/json',
+          'x-kingturf-session-generation': proof?.generation ?? '',
+          'x-kingturf-csrf': proof?.csrfToken ?? '',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(body),
+      });
+      return {
+        status: response.status,
+        body: (await response.json().catch(() => ({}))) as unknown,
+        requestId: response.headers.get('x-correlation-id') ?? '',
+      };
+    },
+    { path, body, key, proof },
+  );
   return {
-    response,
-    body: obj(await response.json().catch(() => ({}))),
-    requestId: response.headers()['x-correlation-id'] ?? '',
+    response: { status: () => result.status },
+    body: obj(result.body),
+    requestId: result.requestId,
   };
 }
-type UiField = Readonly<{ label: string; value: string; select?: boolean }>;
+type UiField = Readonly<{ label: string; value: string; select?: boolean; locator?: string }>;
 async function uiFormPost(
   page: JourneyRunContext['page'],
   route: string,
@@ -73,7 +99,8 @@ async function uiFormPost(
   await page.getByTestId(pageTestId).waitFor();
   await page.getByTestId(openTestId).click();
   for (const field of fields) {
-    const control = page.getByLabel(field.label, { exact: true });
+    // FormSection includes the visible required marker in the accessible name.
+    const control = field.locator ? page.locator(field.locator) : page.getByLabel(field.label);
     if (field.select) await control.selectOption(field.value);
     else await control.fill(field.value);
   }
@@ -93,6 +120,7 @@ async function uiPostAr(
   page: JourneyRunContext['page'],
   orderId: string,
   documentNumber: string,
+  documentType: 'INVOICE' | 'CREDIT_NOTE',
   amount: string,
   dueAt: string,
 ) {
@@ -103,7 +131,8 @@ async function uiPostAr(
     'kt-ar-create',
     '/api/v1/ar-open-items',
     [
-      { label: '销售订单', value: orderId, select: true },
+      { label: '销售订单', value: orderId, select: true, locator: 'select[name="salesOrderId"]' },
+      { label: '单据类型', value: documentType, select: true },
       { label: '应收单据编号', value: documentNumber },
       { label: '单据金额', value: amount },
       { label: '到期日', value: dueAt },
@@ -126,7 +155,7 @@ async function uiReceivePayment(
     'kt-payment-intake',
     '/api/v1/bank-payments',
     [
-      { label: '客户', value: customerId, select: true },
+      { label: '客户', value: customerId, select: true, locator: 'select[name="customerId"]' },
       { label: '银行流水号', value: bankReference },
       { label: '到账金额', value: amount },
       { label: '币种', value: currency, select: true },
@@ -172,6 +201,7 @@ async function uiReconcilePayment(page: JourneyRunContext['page'], bankReference
     .getByRole('button', { name: '确认运行核销', exact: true })
     .click();
   const response = await responsePromise;
+  await page.getByRole('button', { name: '关闭详情', exact: true }).click();
   return {
     response,
     body: obj(await response.json().catch(() => ({}))),
@@ -190,11 +220,11 @@ async function uiRequestShipment(
   await page.getByTestId('kt-shipment-create').waitFor();
   await page.getByTestId('kt-shipment-create').click();
   await page
-    .getByLabel('可履约来源', { exact: true })
+    .getByRole('combobox', { name: '可履约来源', exact: true })
     .selectOption(`${salesOrderLineId}:${productionRollId}`);
   await page.getByRole('button', { name: '继续填写放行申请', exact: true }).click();
-  await page.getByLabel('放行申请号', { exact: true }).fill(requestNumber);
-  await page.getByLabel('发货事由', { exact: true }).fill(reason);
+  await page.getByRole('textbox', { name: /^放行申请号/u }).fill(requestNumber);
+  await page.getByRole('textbox', { name: /^发货事由/u }).fill(reason);
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
@@ -219,8 +249,8 @@ async function uiReleaseShipment(
   await expect(row).toBeVisible();
   await row.getByTestId('kt-shipment-open').click();
   await page.getByRole('button', { name: '执行仓库放行', exact: true }).click();
-  await page.getByLabel('决定理由', { exact: true }).fill(reason);
-  await page.getByLabel('审批凭证编号', { exact: true }).fill(evidenceReference);
+  await page.getByRole('textbox', { name: /^决定理由/u }).fill(reason);
+  await page.getByRole('textbox', { name: /^审批凭证编号/u }).fill(evidenceReference);
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
@@ -229,24 +259,15 @@ async function uiReleaseShipment(
       ),
   );
   await page.getByRole('button', { name: '确认仓库放行', exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: '确认仓库放行', exact: true })
+    .click();
   const response = await responsePromise;
   return {
     response,
     body: obj(await response.json().catch(() => ({}))),
     requestId: response.headers()['x-correlation-id'] ?? '',
-  };
-}
-async function headers(page: JourneyRunContext['page'], key: string) {
-  const response = await page
-    .context()
-    .request.get(`${new URL(page.url()).origin}/api/v1/auth/session`);
-  expect(response.status()).toBe(200);
-  const session = obj(await response.json());
-  return {
-    'content-type': 'application/json',
-    'x-kingturf-session-generation': String(session.generation),
-    'x-kingturf-csrf': String(session.csrfToken),
-    'Idempotency-Key': key,
   };
 }
 async function committed(
@@ -277,10 +298,19 @@ function rejected(
   objectId: string,
   requestId: string,
   statusCode: number,
+  actualCode: string,
 ): EvidenceObservation {
   expect(statusCode).toBeGreaterThanOrEqual(400);
   expect(statusCode).toBeLessThan(500);
-  return { outcome: 'rejected', actorRole: role, objectId, requestId, statusCode };
+  expect(actualCode).toBe('conflict');
+  return {
+    outcome: 'rejected',
+    actorRole: role,
+    objectId,
+    requestId,
+    statusCode,
+    errorCode: actualCode.toUpperCase(),
+  };
 }
 async function releaseEvent(
   db: QueryDatabase,
@@ -288,6 +318,7 @@ async function releaseEvent(
   correlationId: string,
   role: string,
   expected: 'READY' | 'RELEASED',
+  statusCode: number,
 ): Promise<EvidenceObservation> {
   const rows = await db.query<{ id: string; state: string }>(
     `SELECT id,state FROM shipment_release_events WHERE release_request_id=$1 AND correlation_id=$2`,
@@ -300,7 +331,7 @@ async function releaseEvent(
     actorRole: role,
     objectId: requestId,
     requestId: correlationId,
-    statusCode: 201,
+    statusCode,
     receiptId: rows.rows[0]!.id,
   };
 }
@@ -309,7 +340,10 @@ async function logout(page: JourneyRunContext['page']) {
   if (await profile.count()) {
     await profile.click();
     const button = page.getByRole('button', { name: '退出登录', exact: true });
-    if (await button.count()) await button.click();
+    if (await button.count()) {
+      await button.click();
+      await page.getByPlaceholder('账号').waitFor({ state: 'visible' });
+    }
   }
 }
 
@@ -382,7 +416,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     await quoteCard.click();
     await page.getByLabel('信用决定').selectOption(order.credit_decision_id);
     await page.getByLabel('已签合同与计划').selectOption(order.contract_revision_id);
-    const secondOrderNumber = `SO-T4-${run}-${viewport.id}`;
+    const secondOrderNumber = fixture.commissionTestOrderNumber;
     await page.getByLabel('订单编号').fill(secondOrderNumber);
     const lines = page.locator('.order-release-line');
     expect(await lines.count()).toBe(orderLines.rows.length);
@@ -437,6 +471,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       page,
       secondOrderId,
       fixture.legacyInvoiceNumber,
+      'INVOICE',
       targetInvoiceAmount.toFixed(6),
       oldDue.slice(0, 10),
     );
@@ -451,6 +486,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       page,
       order.id,
       fixture.targetInvoiceNumber,
+      'INVOICE',
       targetInvoiceAmount.toFixed(6),
       newDue.slice(0, 10),
     );
@@ -511,24 +547,24 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       ],
       [
         assertion(
-          'same customer and currency',
+          'same_customer_and_currency',
           true,
           order.customer_id === secondOrderIdentity.rows[0]!.customer_id &&
             order.currency === secondOrderIdentity.rows[0]!.currency,
         ),
         assertion(
-          'legacy invoice due earlier with exact prepayment',
+          'legacy_invoice_due_earlier_with_exact_prepayment',
           targetInvoiceAmount.toFixed(6),
           invoiceDueOrder.rows[0]!.old_remaining,
         ),
         assertion(
-          'legacy due precedes target due',
+          'legacy_due_precedes_target_due',
           true,
           new Date(invoiceDueOrder.rows[0]!.old_due).getTime() <
             new Date(invoiceDueOrder.rows[0]!.target_due).getTime(),
         ),
         assertion(
-          'target invoice belongs to T1 source order',
+          'target_invoice_belongs_to_t1_source_order',
           order.id,
           (
             await db.query<{ sales_order_id: string }>(
@@ -538,7 +574,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
           ).rows[0]!.sales_order_id,
         ),
         assertion(
-          'old invoice belongs to second same-customer order',
+          'old_invoice_belongs_to_second_same_customer_order',
           secondOrderId,
           (
             await db.query<{ sales_order_id: string }>(
@@ -611,22 +647,22 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       ],
       [
         assertion(
-          'foreign currency receipt has no allocation',
+          'foreign_currency_receipt_has_no_allocation',
           0,
           Number(foreignAlloc.rows[0]!.count),
         ),
         assertion(
-          'foreign reconciliation returns NO_MATCH',
+          'foreign_reconciliation_returns_no_match',
           'NO_MATCH',
           text(data(foreignRun.body).status),
         ),
         assertion(
-          'target order gate remains blocked',
+          'target_order_gate_remains_blocked',
           false,
           gateAfterForeign.rows[0]!.gate.eligible,
         ),
         assertion(
-          'gate was blocked before the foreign receipt',
+          'gate_was_blocked_before_the_foreign_receipt',
           false,
           gateBeforeForeign.rows[0]!.gate.eligible,
         ),
@@ -669,13 +705,17 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     expect(oldAlloc.rows).toHaveLength(1);
     expect(Number(oldAlloc.rows[0]!.amount)).toBeCloseTo(targetInvoiceAmount, 5);
     expect(targetAlloc.rows).toHaveLength(0);
+    await logout(page);
+    const staleProbeActor = await signInAsRole(page, 'KT_RECONCILIATION_ACCOUNTANT');
     const stale = await write(
       page,
       '/api/v1/reconciliation-runs',
       { paymentId: payment1Id, previewFingerprint: run1.previewFingerprint },
       `mvp-t4-${run}-${viewport.id}-stale`,
+      staleProbeActor,
     );
-    expect(stale.response.status()).toBe(409);
+    expect(stale.response.status(), text(obj(stale.body.error).code)).toBe(409);
+    expect(text(obj(stale.body.error).code)).toBe('conflict');
     recordStep(
       'cash.allocate-fifo-first',
       [
@@ -689,7 +729,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
         ),
         await committed(
           db,
-          'cash.reconciled',
+          'reconciliation.completed',
           run1Id,
           run1.requestId,
           'KT_RECONCILIATION_ACCOUNTANT',
@@ -700,22 +740,23 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
           payment1Id,
           stale.requestId,
           stale.response.status(),
+          text(obj(stale.body.error).code),
         ),
       ],
       [
         assertion(
-          'FIFO old invoice settled',
+          'fifo_old_invoice_settled',
           targetInvoiceAmount.toFixed(6),
           oldAlloc.rows[0]!.amount,
         ),
-        assertion('target invoice untouched', 0, targetAlloc.rows.length),
-        assertion('changed/replayed preview rejected', 409, stale.response.status()),
+        assertion('target_invoice_untouched', 0, targetAlloc.rows.length),
+        assertion('changed_replayed_preview_rejected', 409, stale.response.status()),
       ],
     );
     await logout(page);
 
     // Actual target shipment request remains blocked until cash allocates to its own invoice.
-    const source = await findLogisticsSourceByWorkOrder(journey, `WO-T2-${run}-${viewport.id}`, 0);
+    const source = await findLogisticsSourceByWorkOrder(journey, fixture.workOrderNumber, 0);
     const sourceOrder = await db.query<{ sales_order_id: string }>(
       `SELECT sales_order_id FROM sales_order_lines WHERE tenant_id=$1 AND id=$2`,
       [fixture.companyId, source.salesOrderLineId],
@@ -729,20 +770,22 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       order.id,
     ]);
     expect(blockedGate.rows[0]!.gate.eligible).toBe(false);
-    await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
+    const shipmentProbeActor = await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
     const blocked = await write(
       page,
       '/api/v1/shipment-releases',
       {
-        requestNumber: `T4-BLOCK-${run}-${viewport.id}`,
+        requestNumber: `T4-BLOCK-${run.toUpperCase()}-${viewport.id.toUpperCase()}`,
         salesOrderLineId: source.salesOrderLineId,
         productionRollId: source.productionRollId,
         reason: 'T4 确认其他订单收款不能满足本订单预付门槛',
-        idempotencyKey: `mvp-t4-${run}-${viewport.id}-blocked`,
+        idempotencyKey: `T4-${run.toUpperCase()}-${viewport.id.toUpperCase()}-BLOCKED`,
       },
-      `mvp-t4-${run}-${viewport.id}-blocked`,
+      `T4-${run.toUpperCase()}-${viewport.id.toUpperCase()}-BLOCKED`,
+      shipmentProbeActor,
     );
     expect(blocked.response.status()).toBe(409);
+    expect(text(obj(blocked.body.error).code)).toBe('conflict');
     recordStep(
       'shipment.block-unallocated-cash',
       [
@@ -751,11 +794,12 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
           source.salesOrderLineId,
           blocked.requestId,
           blocked.response.status(),
+          text(obj(blocked.body.error).code),
         ),
       ],
       [
         assertion(
-          'target order gate remains blocked after old invoice payment',
+          'target_order_gate_remains_blocked_after_old_invoice_payment',
           false,
           blockedGate.rows[0]!.gate.eligible,
         ),
@@ -806,7 +850,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
         ),
         await committed(
           db,
-          'cash.reconciled',
+          'reconciliation.completed',
           run2Id,
           run2.requestId,
           'KT_RECONCILIATION_ACCOUNTANT',
@@ -815,7 +859,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       ],
       [
         assertion(
-          'payment allocated to target invoice',
+          'payment_allocated_to_target_invoice',
           targetInvoiceAmount.toFixed(6),
           (
             await db.query<{ amount: string }>(
@@ -824,7 +868,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
             )
           ).rows[0]!.amount,
         ),
-        assertion('target order prepayment gate eligible', true, gateAfter.rows[0]!.gate.eligible),
+        assertion('target_order_prepayment_gate_eligible', true, gateAfter.rows[0]!.gate.eligible),
       ],
     );
     await logout(page);
@@ -837,6 +881,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       page,
       order.id,
       `T4-BAL-${run}-${viewport.id}`,
+      'INVOICE',
       shipmentBalance.toFixed(6),
       new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10),
     );
@@ -894,17 +939,17 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       ],
       [
         assertion(
-          'signed shipment milestone requirement',
+          'signed_shipment_milestone_requirement',
           order.total,
           shipmentGate.rows[0]!.gate.requiredAmount,
         ),
         assertion(
-          'same-order cumulative cash satisfies shipment gate',
+          'same_order_cumulative_cash_satisfies_shipment_gate',
           true,
           shipmentGate.rows[0]!.gate.eligible,
         ),
         assertion(
-          'shipment balance exact remainder',
+          'shipment_balance_exact_remainder',
           shipmentBalance.toFixed(6),
           (
             await db.query<{ amount: string }>(
@@ -917,7 +962,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     );
     await logout(page);
     await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
-    const requestNumber = `T4-RELEASE-${run}-${viewport.id}`;
+    const requestNumber = `T4-RELEASE-${run}-${viewport.id}`.toUpperCase();
     const request = await uiRequestShipment(
       page,
       source.salesOrderLineId,
@@ -936,24 +981,32 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       page,
       requestNumber,
       '订单自身已核销回款达到预付门槛',
-      `T4-PAY-${run}-${viewport.id}`,
+      `T4-PAY-${run}-${viewport.id}`.toUpperCase(),
     );
     expect(release.response.status()).toBe(201);
     recordStep(
       'shipment.release-prepayment',
       [
-        await releaseEvent(db, requestId, request.requestId, 'KT_SHIPMENT_REQUESTER', 'READY'),
+        await releaseEvent(
+          db,
+          requestId,
+          request.requestId,
+          'KT_SHIPMENT_REQUESTER',
+          'READY',
+          request.response.status(),
+        ),
         await releaseEvent(
           db,
           requestId,
           release.requestId,
           'KT_WAREHOUSE_SHIPMENT_RELEASER',
           'RELEASED',
+          release.response.status(),
         ),
       ],
       [
         assertion(
-          'shipment target matches order',
+          'shipment_target_matches_order',
           order.id,
           (
             await db.query<{ sales_order_id: string }>(
@@ -962,9 +1015,20 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
             )
           ).rows[0]!.sales_order_id,
         ),
-        assertion('order gate still eligible', true, gateAfter.rows[0]!.gate.eligible),
+        assertion('order_gate_still_eligible', true, gateAfter.rows[0]!.gate.eligible),
       ],
     );
+    await writeT4ShipmentHandoff(journey, {
+      tenantId: fixture.companyId,
+      salesOrderId: source.salesOrderId,
+      salesOrderLineId: source.salesOrderLineId,
+      productionOrderId: source.productionOrderId,
+      productionRollId: source.productionRollId,
+      releaseRequestId: requestId,
+      requestNumber,
+      requestCorrelationId: request.requestId,
+      releaseCorrelationId: release.requestId,
+    });
 
     // Use the seeded, signed zero-prepayment credit-sale order and its actual finished roll.
     const creditSource = await db.query<{
@@ -997,7 +1061,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
     expect(Number(creditSource.rows[0]!.gate.requiredAmount)).toBe(0);
     await logout(page);
     await signInAsRole(page, 'KT_SHIPMENT_REQUESTER');
-    const creditRequestNumber = `T4-CREDIT-${run}-${viewport.id}`;
+    const creditRequestNumber = `T4-CREDIT-${run}-${viewport.id}`.toUpperCase();
     const creditRequest = await uiRequestShipment(
       page,
       creditSource.rows[0]!.orderLineId,
@@ -1013,7 +1077,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
       page,
       creditRequestNumber,
       '赊销信用有效且订单释放累计门槛为零',
-      `credit-approved-${run}-${viewport.id}`,
+      `T4-CREDIT-APPROVED-${run}-${viewport.id}`.toUpperCase(),
     );
     expect(creditRelease.response.status()).toBe(201);
     recordStep(
@@ -1025,6 +1089,7 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
           creditRequest.requestId,
           'KT_SHIPMENT_REQUESTER',
           'READY',
+          creditRequest.response.status(),
         ),
         await releaseEvent(
           db,
@@ -1032,17 +1097,18 @@ export async function runT4CashSteps(journey: JourneyRunContext): Promise<void> 
           creditRelease.requestId,
           'KT_WAREHOUSE_SHIPMENT_RELEASER',
           'RELEASED',
+          creditRelease.response.status(),
         ),
       ],
       [
-        assertion('approved credit decision', 'APPROVED', creditSource.rows[0]!.decisionStatus),
+        assertion('approved_credit_decision', 'APPROVED', creditSource.rows[0]!.decisionStatus),
         assertion(
-          'zero order release cash threshold',
+          'zero_order_release_cash_threshold',
           '0',
           creditSource.rows[0]!.gate.requiredAmount,
         ),
         assertion(
-          'credit sale actual source order',
+          'credit_sale_actual_source_order',
           creditSource.rows[0]!.orderNumber,
           creditSource.rows[0]!.orderNumber,
         ),

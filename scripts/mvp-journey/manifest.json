@@ -435,6 +435,7 @@
             {
               "id": "cash.allocate-fifo-first",
               "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": [
                 "KT_CASHIER",
                 "KT_RECONCILIATION_ACCOUNTANT",
@@ -444,6 +445,7 @@
             {
               "id": "shipment.block-unallocated-cash",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_SHIPMENT_REQUESTER"]
             },
             {
@@ -474,7 +476,7 @@
           "steps": [
             {
               "id": "shipment.request-roll",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["observed", "committed", "committed"],
               "actorRoles": [
                 "KT_SHIPMENT_REQUESTER",
                 "KT_SHIPMENT_REQUESTER",
@@ -492,7 +494,7 @@
             },
             {
               "id": "shipment.release-request",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["observed", "committed", "committed"],
               "actorRoles": [
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
@@ -655,6 +657,7 @@
             {
               "id": "collection.reject-credit-note",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_COLLECTION_SPECIALIST"]
             },
             {
@@ -680,6 +683,7 @@
             {
               "id": "commission.reject-below-threshold",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
             },
             {
@@ -700,6 +704,7 @@
             {
               "id": "commission.reject-closed-period",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
             },
             {
@@ -2287,6 +2292,7 @@
             {
               "id": "cash.allocate-fifo-first",
               "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": [
                 "KT_CASHIER",
                 "KT_RECONCILIATION_ACCOUNTANT",
@@ -2296,6 +2302,7 @@
             {
               "id": "shipment.block-unallocated-cash",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_SHIPMENT_REQUESTER"]
             },
             {
@@ -2767,6 +2774,7 @@
             {
               "id": "cash.allocate-fifo-first",
               "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": [
                 "KT_CASHIER",
                 "KT_RECONCILIATION_ACCOUNTANT",
@@ -2776,6 +2784,7 @@
             {
               "id": "shipment.block-unallocated-cash",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_SHIPMENT_REQUESTER"]
             },
             {
@@ -2806,7 +2815,7 @@
           "steps": [
             {
               "id": "shipment.request-roll",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["observed", "committed", "committed"],
               "actorRoles": [
                 "KT_SHIPMENT_REQUESTER",
                 "KT_SHIPMENT_REQUESTER",
@@ -2824,7 +2833,7 @@
             },
             {
               "id": "shipment.release-request",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["observed", "committed", "committed"],
               "actorRoles": [
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
@@ -3409,6 +3418,7 @@
             {
               "id": "cash.allocate-fifo-first",
               "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": [
                 "KT_CASHIER",
                 "KT_RECONCILIATION_ACCOUNTANT",
@@ -3418,6 +3428,7 @@
             {
               "id": "shipment.block-unallocated-cash",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_SHIPMENT_REQUESTER"]
             },
             {
@@ -3448,7 +3459,7 @@
           "steps": [
             {
               "id": "shipment.request-roll",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["observed", "committed", "committed"],
               "actorRoles": [
                 "KT_SHIPMENT_REQUESTER",
                 "KT_SHIPMENT_REQUESTER",
@@ -3466,7 +3477,7 @@
             },
             {
               "id": "shipment.release-request",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["observed", "committed", "committed"],
               "actorRoles": [
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
@@ -3629,6 +3640,7 @@
             {
               "id": "collection.reject-credit-note",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_COLLECTION_SPECIALIST"]
             },
             {
@@ -3654,6 +3666,7 @@
             {
               "id": "commission.reject-below-threshold",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
             },
             {
@@ -3674,6 +3687,7 @@
             {
               "id": "commission.reject-closed-period",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
             },
             {
@@ -4162,6 +4176,7 @@
             {
               "id": "cash.allocate-fifo-first",
               "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": [
                 "KT_CASHIER",
                 "KT_RECONCILIATION_ACCOUNTANT",
@@ -4171,6 +4186,7 @@
             {
               "id": "shipment.block-unallocated-cash",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_SHIPMENT_REQUESTER"]
             },
             {
@@ -4201,7 +4217,7 @@
           "steps": [
             {
               "id": "shipment.request-roll",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["observed", "committed", "committed"],
               "actorRoles": [
                 "KT_SHIPMENT_REQUESTER",
                 "KT_SHIPMENT_REQUESTER",
@@ -4219,7 +4235,7 @@
             },
             {
               "id": "shipment.release-request",
-              "outcomes": ["committed", "committed", "committed"],
+              "outcomes": ["observed", "committed", "committed"],
               "actorRoles": [
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
                 "KT_WAREHOUSE_SHIPMENT_RELEASER",
@@ -4382,6 +4398,7 @@
             {
               "id": "collection.reject-credit-note",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_COLLECTION_SPECIALIST"]
             },
             {
@@ -4407,6 +4424,7 @@
             {
               "id": "commission.reject-below-threshold",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
             },
             {
@@ -4427,6 +4445,7 @@
             {
               "id": "commission.reject-closed-period",
               "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
               "actorRoles": ["KT_COMMISSION_ACCOUNTANT"]
             },
             {

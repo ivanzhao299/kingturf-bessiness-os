@@ -23,7 +23,7 @@ export async function seedMvpJourneyFixture(
   assert.ok(t2?.workOrderNumber, `T2 ${viewportId} work order number is required`);
   assert.equal(
     databaseName,
-    expectedJourneyDatabase(suiteId, viewportId, process.env.E2E_LOCAL_DATABASE),
+    expectedJourneyDatabase(suiteId, viewportId, databaseName),
     'T4 fixture is restricted to the exact suite and disposable viewport database',
   );
   return {

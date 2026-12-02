@@ -28,6 +28,10 @@ type QueryDatabase = {
 };
 const obj = (v: unknown): Json =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
+const errorCodeFromBody = (v: Json): string => {
+  const code = obj(v.error).code;
+  return typeof code === 'string' ? code : '';
+};
 const uuid = (v: unknown, label: string) => {
   expect(v, label).toMatch(/^[0-9a-f]{8}-[0-9a-f-]{27}$/iu);
   return String(v);
@@ -46,36 +50,42 @@ const fixtureFor = (viewport: string): Fixture => {
   if (!value) throw new Error(`T6 fixture ${viewport} missing`);
   return value;
 };
-async function headers(page: JourneyRunContext['page'], key: string) {
-  const r = await page.context().request.get(`${new URL(page.url()).origin}/api/v1/auth/session`);
-  expect(r.status()).toBe(200);
-  const s = obj(await r.json());
-  return {
-    'content-type': 'application/json',
-    'x-kingturf-session-generation': String(s.generation),
-    'x-kingturf-csrf': String(s.csrfToken),
-    'Idempotency-Key': key,
-  };
-}
 async function call(
   page: JourneyRunContext['page'],
   method: string,
   path: string,
   body: Json = {},
   key = `mvp-t6-${randomUUID()}`,
+  proof?: Readonly<{ generation: string; csrfToken: string }>,
 ) {
-  const response = await page.context().request.fetch(`${new URL(page.url()).origin}${path}`, {
-    method,
-    headers: await headers(page, key),
-    ...(method === 'GET' ? {} : { data: body }),
-  });
+  const result = await page.evaluate(
+    async ({ method, path, body, key, proof }) => {
+      const response = await fetch(path, {
+        method,
+        credentials: 'include',
+        headers: {
+          'content-type': 'application/json',
+          'x-kingturf-session-generation': proof?.generation ?? '',
+          'x-kingturf-csrf': proof?.csrfToken ?? '',
+          'Idempotency-Key': key,
+        },
+        ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
+      });
+      return {
+        status: response.status,
+        body: (await response.json().catch(() => ({}))) as unknown,
+        requestId: response.headers.get('x-correlation-id') ?? '',
+      };
+    },
+    { method, path, body, key, proof },
+  );
   return {
-    response,
-    body: obj(await response.json().catch(() => ({}))),
-    requestId: response.headers()['x-correlation-id'] ?? '',
+    response: { status: () => result.status },
+    body: obj(result.body),
+    requestId: result.requestId,
   };
 }
-type UiField = Readonly<{ label: string; value: string; select?: boolean }>;
+type UiField = Readonly<{ label: string; value: string; select?: boolean; locator?: string }>;
 async function uiFormPost(
   page: JourneyRunContext['page'],
   route: string,
@@ -84,6 +94,7 @@ async function uiFormPost(
   path: string,
   fields: readonly UiField[],
   submitLabel: string,
+  afterOpen?: () => Promise<void>,
 ) {
   await page.goto(`${new URL(page.url()).origin}/#/${route}`);
   await page.getByTestId(pageTestId).waitFor();
@@ -91,8 +102,11 @@ async function uiFormPost(
   else if (opener.label)
     await page.getByRole('button', { name: opener.label, exact: true }).click();
   else throw new Error('UI form opener is required');
+  if (afterOpen) await afterOpen();
   for (const field of fields) {
-    const control = page.getByLabel(field.label, { exact: true });
+    const control = field.locator
+      ? page.locator(field.locator)
+      : page.getByLabel(field.label, { exact: true });
     if (field.select) await control.selectOption(field.value);
     else await control.fill(field.value);
   }
@@ -123,7 +137,7 @@ async function uiPostAr(
     { testId: 'kt-ar-create' },
     '/api/v1/ar-open-items',
     [
-      { label: '销售订单', value: orderId, select: true },
+      { label: '销售订单', value: orderId, select: true, locator: 'select[name="salesOrderId"]' },
       { label: '单据类型', value: documentType, select: true },
       { label: '应收单据编号', value: documentNumber },
       { label: '单据金额', value: amount },
@@ -147,7 +161,7 @@ async function uiReceivePayment(
     { testId: 'kt-payment-intake' },
     '/api/v1/bank-payments',
     [
-      { label: '客户', value: customerId, select: true },
+      { label: '客户', value: customerId, select: true, locator: 'select[name="customerId"]' },
       { label: '银行流水号', value: bankReference },
       { label: '到账金额', value: amount },
       { label: '币种', value: currency, select: true },
@@ -196,6 +210,7 @@ async function uiReconcilePayment(page: JourneyRunContext['page'], bankReference
     .getByRole('button', { name: '确认运行核销', exact: true })
     .click();
   const response = await responsePromise;
+  await page.getByRole('button', { name: '关闭详情', exact: true }).click();
   return {
     response,
     body: obj(await response.json().catch(() => ({}))),
@@ -259,6 +274,7 @@ async function uiAccrueCommission(
   page: JourneyRunContext['page'],
   salesOrderId: string,
   beneficiaryId: string,
+  beneficiarySearch: string,
   policyId: string,
   period: string,
 ) {
@@ -269,13 +285,42 @@ async function uiAccrueCommission(
     { testId: 'kt-commission-accrue' },
     '/api/v1/commissions/accrue',
     [
-      { label: '销售订单', value: salesOrderId, select: true },
+      {
+        label: '销售订单',
+        value: salesOrderId,
+        select: true,
+        locator: 'select[name="salesOrderId"]',
+      },
       { label: '佣金受益人', value: beneficiaryId, select: true },
       { label: '已发布政策版本', value: policyId, select: true },
       { label: '归属会计期间', value: period, select: true },
     ],
     '执行计提',
+    () => uiChooseCommissionBeneficiary(page, beneficiaryId, beneficiarySearch),
   );
+}
+async function uiChooseCommissionBeneficiary(
+  page: JourneyRunContext['page'],
+  beneficiaryId: string,
+  search: string,
+): Promise<void> {
+  await page.getByTestId('kt-commission-beneficiary-search').fill(search);
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === '/api/v1/commission-beneficiary-options' &&
+      new URL(response.url()).searchParams.get('query') === search,
+  );
+  await page.getByTestId('kt-commission-beneficiary-search-submit').click();
+  const response = await responsePromise;
+  expect(response.status()).toBe(200);
+  const payload = obj(await response.json());
+  const items = Array.isArray(payload.items) ? payload.items.map(obj) : [];
+  expect(
+    items.some((item) => item.id === beneficiaryId),
+    'searched beneficiary options must contain the T1 order owner',
+  ).toBe(true);
+  await page.getByTestId(`kt-commission-beneficiary-select-${beneficiaryId}`).click();
 }
 async function uiCommissionAction(
   page: JourneyRunContext['page'],
@@ -310,6 +355,7 @@ async function uiRequestSupplement(
   page: JourneyRunContext['page'],
   salesOrderId: string,
   beneficiaryId: string,
+  beneficiarySearch: string,
   policyId: string,
   attributionPeriod: string,
   postingPeriod: string,
@@ -322,7 +368,12 @@ async function uiRequestSupplement(
     { testId: 'kt-commission-supplement-request' },
     '/api/v1/commission-supplements',
     [
-      { label: '销售订单', value: salesOrderId, select: true },
+      {
+        label: '销售订单',
+        value: salesOrderId,
+        select: true,
+        locator: 'select[name="salesOrderId"]',
+      },
       { label: '佣金受益人', value: beneficiaryId, select: true },
       { label: '已发布政策版本', value: policyId, select: true },
       { label: '原归属期间', value: attributionPeriod, select: true },
@@ -330,6 +381,7 @@ async function uiRequestSupplement(
       { label: '申请原因', value: reason },
     ],
     '提交补计申请',
+    () => uiChooseCommissionBeneficiary(page, beneficiaryId, beneficiarySearch),
   );
 }
 async function uiApproveSupplement(page: JourneyRunContext['page'], supplementId: string) {
@@ -380,17 +432,29 @@ function reject(
   target: string,
   requestId: string,
   status: number,
+  actualCode: string,
 ): EvidenceObservation {
   expect(status).toBeGreaterThanOrEqual(400);
   expect(status).toBeLessThan(500);
-  return { outcome: 'rejected', actorRole: role, objectId: target, requestId, statusCode: status };
+  expect(actualCode).toBe('conflict');
+  return {
+    outcome: 'rejected',
+    actorRole: role,
+    objectId: target,
+    requestId,
+    statusCode: status,
+    errorCode: actualCode.toUpperCase(),
+  };
 }
 async function logout(page: JourneyRunContext['page']) {
   const profile = page.locator('summary.profile-chip');
   if (await profile.count()) {
     await profile.click();
     const b = page.getByRole('button', { name: '退出登录', exact: true });
-    if (await b.count()) await b.click();
+    if (await b.count()) {
+      await b.click();
+      await page.getByPlaceholder('账号').waitFor({ state: 'visible' });
+    }
   }
 }
 const monthPair = () => {
@@ -429,14 +493,28 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     ).rows[0];
     expect(source, 'T6 requires the T1 order').toBeTruthy();
     const targetOrder = (
-      await db.query<{ id: string; total: string; customer_id: string; currency: string }>(
-        `SELECT id,total::text,customer_id,currency FROM sales_orders WHERE tenant_id=$1 AND order_number=$2`,
+      await db.query<{
+        id: string;
+        total: string;
+        customer_id: string;
+        currency: string;
+        created_month: string;
+      }>(
+        `SELECT id,total::text,customer_id,currency,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM') AS created_month FROM sales_orders WHERE tenant_id=$1 AND order_number=$2`,
         [fixture.companyId, fixture.commissionTestOrderNumber],
       )
     ).rows[0];
     expect(targetOrder, 'T6 requires T4 same-customer order').toBeTruthy();
     const beneficiary = source!.owner_id;
     expect(beneficiary).toBe(fixture.beneficiaryEmployeeId);
+    const beneficiaryDirectory = (
+      await db.query<{ employee_number: string }>(
+        `SELECT employee_number FROM employees WHERE company_id=$1 AND id=$2`,
+        [fixture.companyId, beneficiary],
+      )
+    ).rows[0];
+    expect(beneficiaryDirectory?.employee_number, 'T1 owner employee number').toBeTruthy();
+    const beneficiarySearch = beneficiaryDirectory!.employee_number;
     expect(source!.created_month).toMatch(/^\d{4}-\d{2}$/u);
     await signInAsRole(page, 'KT_COMMISSION_POLICY_ADMIN');
     const policy = await uiCreateCommissionPolicy(
@@ -514,7 +592,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'published policy release threshold bps',
+          'published_policy_release_threshold_bps',
           5000,
           (
             await db.query<{ release_collection_basis_points: number }>(
@@ -524,7 +602,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.release_collection_basis_points,
         ),
         assertion(
-          'attribution month is closed',
+          'attribution_month_is_closed',
           'CLOSED',
           (
             await db.query<{ state: string }>(
@@ -534,7 +612,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.state,
         ),
         assertion(
-          'posting month is open',
+          'supplement_posting_month_is_open',
           'OPEN',
           (
             await db.query<{ state: string }>(
@@ -544,7 +622,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.state,
         ),
         assertion(
-          'order accrual month stays open',
+          'order_accrual_month_stays_open',
           'OPEN',
           (
             await db.query<{ state: string }>(
@@ -554,8 +632,8 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.state,
         ),
         assertion(
-          'source order retains creation month for traceability',
-          source!.created_month,
+          'source_order_retains_creation_month_for_traceability',
+          current,
           (
             await db.query<{ created_month: string }>(
               `SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM') AS created_month FROM sales_orders WHERE tenant_id=$1 AND id=$2`,
@@ -564,12 +642,12 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.created_month,
         ),
         assertion(
-          'accounting attribution is explicitly selected in next calendar year',
+          'attribution_period_next_year',
           `${String(Number(current.slice(0, 4)) + 1)}-01`,
           attribution,
         ),
         assertion(
-          'cross-year posting period follows attribution period',
+          'cross_year_posting_period_follows_attribution_period',
           true,
           posting > attribution,
         ),
@@ -638,7 +716,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'overdue invoice original',
+          'overdue_invoice_original',
           '100.000000',
           (
             await db.query<{ amount: string }>(
@@ -648,7 +726,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.amount,
         ),
         assertion(
-          'overdue invoice remaining after payment',
+          'overdue_invoice_remaining_after_payment',
           '60.000000',
           (
             await db.query<{ amount: string }>(
@@ -658,7 +736,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.amount,
         ),
         assertion(
-          'cash allocated',
+          'cash_allocated',
           '40.000000',
           (
             await db.query<{ amount: string }>(
@@ -696,9 +774,9 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         ),
       ],
       [
-        assertion('credit note amount', '30.000000', String(credit.body.amount)),
+        assertion('credit_note_amount', '30.000000', String(credit.body.amount)),
         assertion(
-          'unapplied credit note remains separate',
+          'unapplied_credit_note_remains_separate',
           0,
           (
             await db.query<{ count: string }>(
@@ -708,7 +786,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.count,
         ),
         assertion(
-          'overdue invoice balance remains 60',
+          'overdue_invoice_balance_remains_60',
           '60.000000',
           (
             await db.query<{ remaining_amount: string }>(
@@ -718,7 +796,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.remaining_amount,
         ),
         assertion(
-          'invoice net of unapplied credit is 30',
+          'invoice_net_of_unapplied_credit_is_30',
           '30.000000',
           (
             await db.query<{ net: string }>(
@@ -730,7 +808,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
     );
     await logout(page);
-    await signInAsRole(page, 'KT_COLLECTION_SPECIALIST');
+    const collectionProbeActor = await signInAsRole(page, 'KT_COLLECTION_SPECIALIST');
     const blockedCollection = await call(
       page,
       'POST',
@@ -744,6 +822,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         idempotencyKey: `mvp-t6-${run}-${viewport.id}-credit-collection`,
       },
       `mvp-t6-${run}-${viewport.id}-credit-collection`,
+      collectionProbeActor,
     );
     expect(blockedCollection.response.status()).toBe(409);
     recordStep(
@@ -754,11 +833,12 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           creditOpen,
           blockedCollection.requestId,
           blockedCollection.response.status(),
+          errorCodeFromBody(blockedCollection.body),
         ),
       ],
       [
         assertion(
-          'credit note has no collection case',
+          'credit_note_has_no_collection_case',
           0,
           (
             await db.query<{ count: string }>(
@@ -785,7 +865,12 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       { testId: 'kt-risk-evaluate' },
       '/api/v1/risk-evaluations',
       [
-        { label: '销售订单', value: source!.id, select: true },
+        {
+          label: '销售订单',
+          value: source!.id,
+          select: true,
+          locator: 'select[name="salesOrderId"]',
+        },
         { label: '已发布政策', value: riskPolicy.id, select: true },
         { label: '责任人', value: fixture.riskAssigneeEmployeeId, select: true },
         {
@@ -811,7 +896,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'risk evaluation binds T1 order',
+          'risk_evaluation_binds_t1_order',
           source!.id,
           (
             await db.query<{ sales_order_id: string }>(
@@ -820,7 +905,16 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
             )
           ).rows[0]!.sales_order_id,
         ),
-        assertion('unapplied credit note retained independently', true, true),
+        assertion(
+          'credit_balance_retained',
+          '30.000000',
+          (
+            await db.query<{ remaining_amount: string }>(
+              `SELECT remaining_amount::text FROM ar_open_item_balances WHERE tenant_id=$1 AND id=$2`,
+              [fixture.companyId, creditOpen],
+            )
+          ).rows[0]!.remaining_amount,
+        ),
       ],
     );
     await logout(page);
@@ -873,7 +967,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'oldest overdue invoice cleared',
+          'oldest_overdue_invoice_cleared',
           '0.000000',
           (
             await db.query<{ remaining_amount: string }>(
@@ -883,7 +977,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.remaining_amount,
         ),
         assertion(
-          'credit note still unapplied',
+          'credit_note_still_unapplied',
           '30.000000',
           (
             await db.query<{ remaining_amount: string }>(
@@ -966,7 +1060,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'collected ratio basis points',
+          'collected_ratio_basis_points',
           4900,
           (
             await db.query<{ bps: number }>(
@@ -976,7 +1070,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.bps,
         ),
         assertion(
-          'invoice 49 exact amount',
+          'invoice_49_exact_amount',
           addTo49.toFixed(6),
           (
             await db.query<{ amount: string }>(
@@ -989,7 +1083,14 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     );
     await logout(page);
     await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
-    const accrue49 = await uiAccrueCommission(page, order.id, beneficiary, policyId, current);
+    const accrue49 = await uiAccrueCommission(
+      page,
+      order.id,
+      beneficiary,
+      beneficiarySearch,
+      policyId,
+      current,
+    );
     expect(accrue49.response.status()).toBe(201);
     const commissionId = uuid(accrue49.body.id, '49 percent commission case');
     recordStep(
@@ -1006,12 +1107,33 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'commission case frozen below threshold',
+          'commission_case_frozen_below_threshold',
           'FROZEN',
           String(accrue49.body.effectiveState),
         ),
+        assertion('commission_order_created_month', current, order.created_month),
         assertion(
-          'collection threshold bps',
+          'commission_accounting_period_matches_current_month',
+          current,
+          (
+            await db.query<{ accounting_period: string }>(
+              `SELECT accounting_period FROM commission_cases WHERE tenant_id=$1 AND id=$2 AND sales_order_id=$3`,
+              [fixture.companyId, commissionId, order.id],
+            )
+          ).rows[0]!.accounting_period,
+        ),
+        assertion(
+          'commission_amount_matches_persisted_detail',
+          String(accrue49.body.commissionAmount),
+          (
+            await db.query<{ commission_amount: string }>(
+              `SELECT commission_amount::text FROM commission_cases WHERE tenant_id=$1 AND id=$2`,
+              [fixture.companyId, commissionId],
+            )
+          ).rows[0]!.commission_amount,
+        ),
+        assertion(
+          'collection_threshold_bps',
           5000,
           (
             await db.query<{ release_collection_basis_points: number }>(
@@ -1022,12 +1144,15 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         ),
       ],
     );
+    await logout(page);
+    const releaseProbeActor = await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
     const blockedRelease = await call(
       page,
       'POST',
       `/api/v1/commissions/${commissionId}/release`,
       { reason: '低于已发布佣金回款门槛' },
       `mvp-t6-${run}-${viewport.id}-release49`,
+      releaseProbeActor,
     );
     expect(blockedRelease.response.status()).toBe(409);
     recordStep(
@@ -1038,11 +1163,12 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           commissionId,
           blockedRelease.requestId,
           blockedRelease.response.status(),
+          errorCodeFromBody(blockedRelease.body),
         ),
       ],
       [
         assertion(
-          'commission remains frozen',
+          'commission_remains_frozen',
           'FROZEN',
           (
             await db.query<{ state: string }>(
@@ -1114,7 +1240,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          '50 percent exact threshold',
+          'threshold_50_percent_exact',
           5000,
           (
             await db.query<{ bps: number }>(
@@ -1124,7 +1250,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.bps,
         ),
         assertion(
-          'commission beneficiary unchanged',
+          'commission_beneficiary_unchanged',
           beneficiary,
           (
             await db.query<{ id: string }>(
@@ -1136,7 +1262,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
     );
     await logout(page);
-    await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
+    const closedAccrualActor = await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
     const released = await uiCommissionAction(
       page,
       fixture.commissionTestOrderNumber,
@@ -1159,7 +1285,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'commission released at exact threshold',
+          'commission_released_at_exact_threshold',
           'RELEASED',
           (
             await db.query<{ state: string }>(
@@ -1181,6 +1307,15 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       `T6-PAY-${run}-${viewport.id}`,
     );
     expect(paid.response.status()).toBe(201);
+    const paidLedger = await db.query<{
+      amount: string;
+      external_reference: string | null;
+      event_month: string;
+    }>(
+      `SELECT amount::text,external_reference,to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM') AS event_month FROM commission_ledger_entries WHERE tenant_id=$1 AND commission_case_id=$2 AND correlation_id=$3 AND state='PAID'`,
+      [fixture.companyId, commissionId, paid.requestId],
+    );
+    expect(paidLedger.rows).toHaveLength(1);
     recordStep(
       'commission.pay',
       [
@@ -1195,12 +1330,12 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'payment has external reference',
+          'payment_has_external_reference',
           `T6-PAY-${run}-${viewport.id}`,
           String(paid.body.externalReference),
         ),
         assertion(
-          'case paid',
+          'case_paid',
           'PAID',
           (
             await db.query<{ state: string }>(
@@ -1209,6 +1344,17 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
             )
           ).rows[0]!.state,
         ),
+        assertion(
+          'payment_ledger_amount_matches_response',
+          String(paid.body.amount),
+          paidLedger.rows[0]!.amount,
+        ),
+        assertion(
+          'payment_ledger_external_reference_matches_response',
+          String(paid.body.externalReference),
+          paidLedger.rows[0]!.external_reference ?? '',
+        ),
+        assertion('payment_event_month_is_actual_month', current, paidLedger.rows[0]!.event_month),
       ],
     );
     await logout(page);
@@ -1224,6 +1370,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         accountingPeriod: attribution,
       },
       `mvp-t6-${run}-${viewport.id}-closed-accrue`,
+      closedAccrualActor,
     );
     expect(closedAccrual.response.status()).toBe(409);
     recordStep(
@@ -1234,11 +1381,12 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           source!.id,
           closedAccrual.requestId,
           closedAccrual.response.status(),
+          errorCodeFromBody(closedAccrual.body),
         ),
       ],
       [
         assertion(
-          'closed attribution period remains closed',
+          'closed_attribution_period_remains_closed',
           'CLOSED',
           (
             await db.query<{ state: string }>(
@@ -1248,7 +1396,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.state,
         ),
         assertion(
-          'rejected closed-period accrual leaves no commission case',
+          'rejected_closed_period_accrual_leaves_no_commission_case',
           0,
           Number(
             (
@@ -1265,6 +1413,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       page,
       source!.id,
       beneficiary,
+      beneficiarySearch,
       policyId,
       attribution,
       posting,
@@ -1272,6 +1421,11 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     );
     expect(supplement.response.status()).toBe(201);
     const supplementId = uuid(supplement.body.id, 'commission supplement');
+    const supplementSource = await db.query<{ sales_order_id: string; order_month: string }>(
+      `SELECT sa.sales_order_id,to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM') AS order_month FROM commission_supplement_adjustments sa JOIN sales_orders o ON o.tenant_id=sa.tenant_id AND o.id=sa.sales_order_id WHERE sa.tenant_id=$1 AND sa.id=$2`,
+      [fixture.companyId, supplementId],
+    );
+    expect(supplementSource.rows).toHaveLength(1);
     recordStep(
       'commission.request-open-period-supplement',
       [
@@ -1286,7 +1440,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'supplement keeps original attribution period',
+          'supplement_keeps_original_attribution_period',
           attribution,
           (
             await db.query<{ attribution_period: string }>(
@@ -1296,7 +1450,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.attribution_period,
         ),
         assertion(
-          'supplement names later posting period',
+          'supplement_names_later_posting_period',
           posting,
           (
             await db.query<{ posting_period: string }>(
@@ -1306,7 +1460,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.posting_period,
         ),
         assertion(
-          'supplement request remains pending before review',
+          'supplement_request_remains_pending_before_review',
           'PENDING',
           (
             await db.query<{ state: string }>(
@@ -1315,6 +1469,16 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
             )
           ).rows[0]!.state,
         ),
+        assertion(
+          'supplement_preserves_source_order_identity',
+          source!.id,
+          supplementSource.rows[0]!.sales_order_id,
+        ),
+        assertion(
+          'supplement_source_order_creation_month',
+          source!.created_month,
+          supplementSource.rows[0]!.order_month,
+        ),
       ],
     );
     await logout(page);
@@ -1322,6 +1486,17 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     const posted = await uiApproveSupplement(page, supplementId);
     expect(posted.response.status()).toBe(201);
     const supplementCase = uuid(posted.body.id, 'supplement accrued commission');
+    const postedSupplement = await db.query<{
+      commission_amount: string;
+      accounting_period: string;
+      posting_period: string;
+      ledger_amount: string;
+      event_month: string;
+    }>(
+      `SELECT c.commission_amount::text,c.accounting_period,c.posting_period,le.amount::text AS ledger_amount,to_char(le.occurred_at AT TIME ZONE 'UTC','YYYY-MM') AS event_month FROM commission_cases c JOIN commission_ledger_entries le ON le.tenant_id=c.tenant_id AND le.commission_case_id=c.id AND le.correlation_id=$3 AND le.state='ACCRUED' WHERE c.tenant_id=$1 AND c.id=$2`,
+      [fixture.companyId, supplementCase, posted.requestId],
+    );
+    expect(postedSupplement.rows).toHaveLength(1);
     recordStep(
       'commission.approve-open-period-repost',
       [
@@ -1344,7 +1519,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'attribution month preserved',
+          'attribution_month_preserved',
           attribution,
           (
             await db.query<{ accounting_period: string }>(
@@ -1354,7 +1529,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.accounting_period,
         ),
         assertion(
-          'posting month is open',
+          'posting_month_is_open',
           posting,
           (
             await db.query<{ posting_period: string }>(
@@ -1364,7 +1539,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.posting_period,
         ),
         assertion(
-          'supplement is posted',
+          'supplement_is_posted',
           'POSTED',
           (
             await db.query<{ state: string }>(
@@ -1374,7 +1549,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           ).rows[0]!.state,
         ),
         assertion(
-          'approver is a different employee from requester',
+          'approver_is_a_different_employee_from_requester',
           true,
           (
             await db.query<{ independent: boolean }>(
@@ -1382,6 +1557,21 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
               [fixture.companyId, supplementId],
             )
           ).rows[0]!.independent,
+        ),
+        assertion(
+          'supplement_case_amount_matches_response',
+          String(posted.body.commissionAmount),
+          postedSupplement.rows[0]!.commission_amount,
+        ),
+        assertion(
+          'supplement_ledger_amount_matches_case_detail',
+          postedSupplement.rows[0]!.commission_amount,
+          postedSupplement.rows[0]!.ledger_amount,
+        ),
+        assertion(
+          'supplement_accrual_event_month_is_actual_month',
+          current,
+          postedSupplement.rows[0]!.event_month,
         ),
       ],
     );
@@ -1396,6 +1586,15 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       `T6-CLAW-${run}-${viewport.id}`,
     );
     expect(claw.response.status()).toBe(201);
+    const clawLedger = await db.query<{
+      amount: string;
+      external_reference: string | null;
+      event_month: string;
+    }>(
+      `SELECT amount::text,external_reference,to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM') AS event_month FROM commission_ledger_entries WHERE tenant_id=$1 AND commission_case_id=$2 AND correlation_id=$3 AND state='CLAWED_BACK'`,
+      [fixture.companyId, commissionId, claw.requestId],
+    );
+    expect(clawLedger.rows).toHaveLength(1);
     recordStep(
       'commission.clawback',
       [
@@ -1410,15 +1609,26 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'clawback external evidence',
+          'clawback_external_evidence',
           `T6-CLAW-${run}-${viewport.id}`,
           String(claw.body.externalReference),
         ),
         assertion(
-          'paid amount reversed by equal amount',
+          'paid_amount_reversed_by_equal_amount',
           String(paid.body.amount),
           String(claw.body.amount),
         ),
+        assertion(
+          'clawback_ledger_amount_matches_response',
+          String(claw.body.amount),
+          clawLedger.rows[0]!.amount,
+        ),
+        assertion(
+          'clawback_ledger_external_reference_matches_response',
+          String(claw.body.externalReference),
+          clawLedger.rows[0]!.external_reference ?? '',
+        ),
+        assertion('clawback_event_month_is_actual_month', current, clawLedger.rows[0]!.event_month),
       ],
     );
     await logout(page);
@@ -1475,17 +1685,17 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'attribution-month accrued metric',
+          'attribution_month_accrued_metric',
           Number(actual.rows[0]!.accrued).toFixed(6),
           Number(accrualMetric.value).toFixed(6),
         ),
         assertion(
-          'event-period paid metric',
+          'event_period_paid_metric',
           Number(actual.rows[0]!.paid).toFixed(6),
           Number(paidMetric.value).toFixed(6),
         ),
         assertion(
-          'event-period clawback metric',
+          'event_period_clawback_metric',
           Number(actual.rows[0]!.clawed).toFixed(6),
           Number(clawMetric.value).toFixed(6),
         ),
