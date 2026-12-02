@@ -4,40 +4,57 @@ import { openForm } from '../shared/forms';
 import type { FulfillmentViewContext } from './fulfillment-view-ports';
 import { createProductionCostPolicyButton } from './production-cost-policy';
 
+const RUNS_PATH = '/api/v1/production-cost-runs';
+const POLICIES_PATH = '/api/v1/production-cost-policies';
+
+export type ProductionCostViewContext = FulfillmentViewContext & {
+  controller: FulfillmentViewContext['controller'] & {
+    refreshViews(paths: readonly string[]): Promise<void>;
+  };
+};
+
 const calculationInput = (
   productionOrderId: string,
   policyId: string,
-  runNumber: string,
-  rejectedRunId: string | null,
-) => ({
-  productionOrderId,
-  policyId,
-  runNumber,
-  idempotencyKey: runNumber,
-  ...(rejectedRunId === null ? {} : { expectedRejectedRunId: rejectedRunId }),
-});
-
-const runCostCalculation = async (
-  context: FulfillmentViewContext,
-  orderId: string,
-  policyId: string,
   revisionNumber: number,
   rejectedRunId: string | null,
-): Promise<void> => {
-  const runNumber = `COST-${orderId.replaceAll('-', '').toUpperCase()}-R${String(revisionNumber)}`;
-  await context.controller.submit(
-    '/api/v1/production-cost-runs',
-    calculationInput(orderId, policyId, runNumber, rejectedRunId),
-  );
-  await context.controller.load();
-  context.status.textContent = context.controller.message;
+) => {
+  const runNumber = `COST-${productionOrderId.replaceAll('-', '').toUpperCase()}-R${String(revisionNumber)}`;
+  return {
+    productionOrderId,
+    policyId,
+    runNumber,
+    idempotencyKey: runNumber,
+    ...(rejectedRunId === null ? {} : { expectedRejectedRunId: rejectedRunId }),
+  };
 };
+
+function bindCostCalculation(
+  context: FulfillmentViewContext,
+  button: HTMLButtonElement,
+  input: ReturnType<typeof calculationInput>,
+  onSaved: () => Promise<void>,
+): void {
+  button.addEventListener('click', () => {
+    button.disabled = true;
+    void context.controller
+      .submit(RUNS_PATH, input)
+      .then(onSaved)
+      .catch((error: unknown) => {
+        context.status.textContent = error instanceof Error ? error.message : '成本核算失败';
+      })
+      .finally(() => {
+        button.disabled = false;
+      });
+  });
+}
 
 function createProductionCostCard(
   context: FulfillmentViewContext,
   run: Record<string, unknown>,
+  onSaved: () => Promise<void>,
 ): HTMLElement {
-  const { workspace, status, controller, permissions } = context;
+  const { workspace, controller, permissions } = context;
   const { recordText, businessStateLabel, operationsNextAction } = context.ports;
   const runId = String(run.id);
   const runState = recordText(run, 'state', 'state');
@@ -74,7 +91,7 @@ function createProductionCostCard(
         '确认批准',
         async (values) => {
           const reference = String(values.evidenceReference);
-          await controller.submit(`/api/v1/production-cost-runs/${runId}/approve`, {
+          await controller.submit(`${RUNS_PATH}/${runId}/approve`, {
             reason: values.reason,
             evidence: { reference },
             idempotencyKey: boundedCommandKey(`APPROVE-${runId}-${reference}`, 'COST-APPROVE', [
@@ -82,8 +99,7 @@ function createProductionCostCard(
               reference,
             ]),
           });
-          await controller.load();
-          status.textContent = controller.message;
+          await onSaved();
         },
       );
     });
@@ -102,7 +118,7 @@ function createProductionCostCard(
         '确认驳回',
         async (values) => {
           const reference = String(values.evidenceReference);
-          await controller.submit(`/api/v1/production-cost-runs/${runId}/reject`, {
+          await controller.submit(`${RUNS_PATH}/${runId}/reject`, {
             reason: values.reason,
             evidence: { reference },
             idempotencyKey: boundedCommandKey(`REJECT-${runId}-${reference}`, 'COST-REJECT', [
@@ -110,8 +126,7 @@ function createProductionCostCard(
               reference,
             ]),
           });
-          await controller.load();
-          status.textContent = controller.message;
+          await onSaved();
         },
       );
     });
@@ -120,14 +135,17 @@ function createProductionCostCard(
   return card;
 }
 
-export function appendProductionCostView(context: FulfillmentViewContext): void {
-  const { workspace, controller, permissions } = context;
+function renderProductionCostPanel(
+  context: FulfillmentViewContext,
+  panel: HTMLElement,
+  refresh: (path: string) => Promise<void>,
+): void {
+  const { controller, permissions } = context;
   const { recordText } = context.ports;
-  const panel = el('section', 'production-workbench');
-  panel.setAttribute('data-testid', 'manufacturing-cost-workbench');
-  const policies = controller.views.get('/api/v1/production-cost-policies') ?? [];
-  const runs = controller.views.get('/api/v1/production-cost-runs') ?? [];
+  const policies = controller.views.get(POLICIES_PATH) ?? [];
+  const runs = controller.views.get(RUNS_PATH) ?? [];
   const orders = controller.views.get('/api/v1/production-orders') ?? [];
+  panel.textContent = '';
   panel.append(
     el('p', 'eyebrow', '制造成本分析'),
     el('h2', '', '实际制造成本与差异'),
@@ -156,7 +174,9 @@ export function appendProductionCostView(context: FulfillmentViewContext): void 
         recordText(item, 'sku', 'sku').startsWith('RM-'),
     );
     if (materialItems.length) {
-      const createPolicy = createProductionCostPolicyButton(context, policies, materialItems);
+      const createPolicy = createProductionCostPolicyButton(context, policies, materialItems, () =>
+        refresh(POLICIES_PATH),
+      );
       panel.append(createPolicy);
     }
   }
@@ -188,15 +208,17 @@ export function appendProductionCostView(context: FulfillmentViewContext): void 
           ? `修订核算 ${orderNumber} · 第 ${String(revisionNumber)} 版`
           : `核算 ${orderNumber}`,
       );
-      button.addEventListener('click', () => {
-        void runCostCalculation(
-          context,
+      bindCostCalculation(
+        context,
+        button,
+        calculationInput(
           String(order.id),
           String(policies[0]?.id),
           revisionNumber,
           previous ? String(previous.id) : null,
-        );
-      });
+        ),
+        () => refresh(RUNS_PATH),
+      );
       panel.append(button);
     }
   }
@@ -207,11 +229,32 @@ export function appendProductionCostView(context: FulfillmentViewContext): void 
       (costPriority[recordText(left, 'state', 'state')] ?? 9) -
       (costPriority[recordText(right, 'state', 'state')] ?? 9),
   )) {
-    const card = createProductionCostCard(context, run);
+    const card = createProductionCostCard(context, run, () => refresh(RUNS_PATH));
     grid.append(card);
   }
   if (!runs.length)
     grid.append(el('p', 'success-note', '暂无已核算工单；生产工单完工后由制造成本核算会计发起。'));
   panel.append(grid);
+}
+
+export function appendProductionCostView(context: ProductionCostViewContext): void {
+  const { workspace, status, controller } = context;
+  const panel = el('section', 'production-workbench');
+  panel.setAttribute('data-testid', 'manufacturing-cost-workbench');
+  const refresh = async (path: string): Promise<void> => {
+    try {
+      await controller.refreshViews([path]);
+    } catch (error) {
+      if (workspace.contains(panel)) {
+        status.textContent =
+          error instanceof Error ? error.message : '成本已保存，请重新打开页面刷新';
+      }
+      return;
+    }
+    if (!workspace.contains(panel)) return;
+    renderProductionCostPanel(context, panel, refresh);
+    status.textContent = controller.message;
+  };
+  renderProductionCostPanel(context, panel, refresh);
   workspace.append(panel);
 }

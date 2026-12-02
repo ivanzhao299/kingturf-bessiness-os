@@ -3,13 +3,16 @@ import type { WorkspaceAssemblyContext } from './workspace-assembly-ports';
 import type { FulfillmentViewContext } from './fulfillment-view-ports';
 import { appendProductionOrderConsole } from './console/production-order-host';
 import type { ProductionOrderHostContext } from './console/production-order-host';
-import { appendProductionCostView } from './production-cost-view';
+import { appendProductionCostView, type ProductionCostViewContext } from './production-cost-view';
 import { appendShipmentConsole } from './console/shipment-host';
 
 // 工单区已迁 Preact 控制台（U3-MFG-4），其宿主需要 controller.api.get 走桥轨分页与详情；
 // 发货控制台共用该读取端口，成本区仍沿用原工作区。
 export function appendWorkspaceFulfillment(
-  context: WorkspaceAssemblyContext<ProductionOrderHostContext['controller']>,
+  context: WorkspaceAssemblyContext<
+    ProductionOrderHostContext['controller'] &
+      Pick<ProductionCostViewContext['controller'], 'refreshViews'>
+  >,
   fulfillmentViewPorts: FulfillmentViewContext['ports'],
 ): void {
   const { workspace, status, controller, permissions } = context;

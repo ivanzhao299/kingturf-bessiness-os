@@ -6,8 +6,9 @@ export function createProductionCostPolicyButton(
   context: FulfillmentViewContext,
   policies: readonly Record<string, unknown>[],
   materialItems: readonly Record<string, unknown>[],
+  onSaved: () => Promise<void>,
 ): HTMLElement {
-  const { workspace, status, controller } = context;
+  const { workspace, controller } = context;
   const { recordText } = context.ports;
   const createPolicy = el('button', 'primary', '＋ 新建成本政策');
   createPolicy.addEventListener('click', () => {
@@ -83,8 +84,7 @@ export function createProductionCostPolicyButton(
             sourceReference: `${String(values.sourceReference)}-${recordText(item, 'sku', 'sku')}`,
           })),
         });
-        await controller.load();
-        status.textContent = controller.message;
+        await onSaved();
       },
     );
   });

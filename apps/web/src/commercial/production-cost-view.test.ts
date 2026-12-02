@@ -15,8 +15,12 @@ beforeEach(() => vi.clearAllMocks());
 function mount(runState?: 'CALCULATED' | 'REJECTED') {
   const { document } = installGlobalTestDom();
   const workspace = document.createElement('div');
+  const status = document.createElement('p');
   const submit = vi
     .fn<FulfillmentViewContext['controller']['submit']>()
+    .mockResolvedValue(undefined);
+  const refreshViews = vi
+    .fn<(paths: readonly string[]) => Promise<void>>()
     .mockResolvedValue(undefined);
   const views = new Map<string, readonly Record<string, unknown>[]>([
     ['/api/v1/production-cost-policies', [{ id: 'policy-1' }]],
@@ -30,16 +34,17 @@ function mount(runState?: 'CALCULATED' | 'REJECTED') {
   ]);
   appendProductionCostView({
     workspace: workspace as unknown as HTMLElement,
-    status: document.createElement('p') as unknown as HTMLElement,
+    status: status as unknown as HTMLElement,
     permissions: new Set(['manufacturing-cost:calculate', 'manufacturing-cost:approve']),
     controller: {
       views,
       submit,
+      refreshViews,
       load: () => Promise.resolve(),
       loadOrder360: () => Promise.resolve({}),
       employees: [],
       opportunities: [],
-      message: '',
+      message: '已保存；已取得回执',
     },
     ports: {
       recordValue: () => ({}),
@@ -63,7 +68,7 @@ function mount(runState?: 'CALCULATED' | 'REJECTED') {
     if (!button) throw new Error(`Missing cost action ${name}`);
     button.click();
   };
-  return { click, submit };
+  return { click, submit, refreshViews, workspace, status, views };
 }
 
 it('submits valid stable numbers for both the initial cost and an allowed revision', () => {
@@ -84,6 +89,39 @@ it('submits valid stable numbers for both the initial cost and an allowed revisi
     idempotencyKey: 'COST-AD00C6EF37414AC48743DD4187401FCD-R2',
     expectedRejectedRunId: runId,
   });
+});
+
+it('shows the saved cost and removes the completed calculation action on the same page', async () => {
+  const view = mount();
+  view.refreshViews.mockImplementation(() => {
+    view.views.set('/api/v1/production-cost-runs', [
+      {
+        id: runId,
+        run_number: 'COST-NEW-R1',
+        revision_number: 1,
+        production_order_id: orderId,
+        state: 'CALCULATED',
+      },
+    ]);
+    return Promise.resolve();
+  });
+  view.click('核算 WO-1');
+  await vi.waitFor(() => {
+    expect(view.workspace.textContent).toContain('COST-NEW-R1 · 第 1 版');
+  });
+  expect(view.workspace.textContent).not.toContain('核算 WO-1');
+  expect(view.status.textContent).toBe('已保存；已取得回执');
+  expect(view.refreshViews).toHaveBeenCalledExactlyOnceWith(['/api/v1/production-cost-runs']);
+});
+
+it('explains a failed refresh after the cost has already been saved', async () => {
+  const view = mount();
+  view.refreshViews.mockRejectedValue(new Error('数据已保存，但刷新失败'));
+  view.click('核算 WO-1');
+  await vi.waitFor(() => {
+    expect(view.status.textContent).toBe('数据已保存，但刷新失败');
+  });
+  expect(view.submit).toHaveBeenCalledTimes(1);
 });
 
 it.each([
