@@ -103,13 +103,31 @@ export function registerBankPaymentRoutes(
     const context = readContext(scope, 'bank-payment:read');
     const query = request.query as Query;
     const filter = paymentQuery(query);
+    if (
+      (filter.minAmount !== undefined ||
+        filter.maxAmount !== undefined ||
+        filter.state !== undefined) &&
+      !canReadFinField(paymentFields, 'remaining_amount', 'remainingAmount')
+    )
+      throw new DomainError('forbidden', 'Field permission denied');
+    if (
+      (filter.from !== undefined || filter.to !== undefined) &&
+      !canReadFinField(paymentFields, 'receivedAt', 'received_at')
+    )
+      throw new DomainError('forbidden', 'Field permission denied');
+    if (
+      filter.query !== undefined &&
+      !canReadFinField(paymentFields, 'bankReference', 'bank_reference') &&
+      !canReadFinField(paymentFields, 'customerName', 'customer_name')
+    )
+      throw new DomainError('forbidden', 'Field permission denied');
     const search = searchOf(query);
     const rawSummary = query.summary;
     if (rawSummary && rawSummary !== '1' && rawSummary !== 'true') {
       throw new DomainError('invalid_request', 'summary is unsupported');
     }
     const repo = repository(scope);
-    if (search === '' && !rawSummary) {
+    if (search === '' && !rawSummary && (!filter.query || paymentFields === null)) {
       const result = await repo.listOperationalPage('payments', filter, context);
       return { items: listDto(result.items, paymentFields), nextCursor: result.nextCursor };
     }

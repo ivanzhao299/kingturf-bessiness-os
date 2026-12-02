@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Database, migrate } from '@kingturf/database';
 import { PostgresQuoteToCashRepository } from '../src/qtc-repositories.js';
 import { PostgresCollectionRepository } from '../src/collection-repositories.js';
+import { applyFinancialCreditGuardMigration } from './fixtures/apply-financial-credit-guards.js';
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString)
@@ -42,6 +43,7 @@ describe('KT-L19 PostgreSQL collections and legal evidence acceptance', () => {
     scoped.searchParams.set('options', `-csearch_path=${schema}`);
     db = new Database(scoped.toString());
     await migrate(db);
+    await applyFinancialCreditGuardMigration(db);
     await db.query(
       "INSERT INTO organizations(id,code,name,organization_type) VALUES($1,'KT','KingTurf','COMPANY')",
       [company],
@@ -218,5 +220,54 @@ describe('KT-L19 PostgreSQL collections and legal evidence acceptance', () => {
     await expect(
       db.query("UPDATE collection_cases SET priority='LOW' WHERE id=$1", [opened.id]),
     ).rejects.toThrow(/immutable/u);
+  });
+
+  it('refuses to open a collection case for an overdue credit note in both repository and database guard', async () => {
+    const correlation = randomUUID();
+    const credit = await qtc.postAr(
+      {
+        customerId: customer,
+        salesOrderId: null,
+        documentNumber: 'CN-L19-OVERDUE',
+        documentType: 'CREDIT_NOTE',
+        currency: 'CNY',
+        amount: '30.000000',
+        dueAt: '2026-01-01T00:00:00.000Z',
+      },
+      'l19-credit-note',
+      collectorContext,
+      correlation,
+    );
+    const itemId = identifier(credit.id);
+    await expect(
+      collections.createCase(
+        {
+          caseNumber: 'COL-L19-CREDIT',
+          arOpenItemId: itemId,
+          assignedTo: collector,
+          priority: 'HIGH',
+          reason: 'A credit note is not an invoice to collect',
+          idempotencyKey: 'l19-credit-case',
+        },
+        collectorContext,
+        correlation,
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    const balance = (
+      await db.query<{ due_at: string; remaining_amount: string }>(
+        'SELECT due_at,remaining_amount FROM ar_open_item_balances WHERE tenant_id=$1 AND id=$2',
+        [company, itemId],
+      )
+    ).rows[0];
+    await expect(
+      db.query(
+        `INSERT INTO collection_cases(tenant_id,case_number,ar_open_item_id,assigned_to,priority,opened_at,opened_balance,due_at,opening_snapshot,opening_hash,created_by,correlation_id,idempotency_key)
+         VALUES($1,'COL-L19-CREDIT-DB',$2,$3,'HIGH',now(),$4::numeric,$5,jsonb_build_object('currency','CNY','remainingAmount',($4::numeric)::text),repeat('0',64),$3,$6,'l19-credit-case-db')`,
+        [company, itemId, collector, balance?.remaining_amount, balance?.due_at, correlation],
+      ),
+    ).rejects.toMatchObject({
+      code: 'P0001',
+      message: 'collection case requires overdue positive invoice balance',
+    });
   });
 });

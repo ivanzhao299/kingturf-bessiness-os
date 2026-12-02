@@ -178,7 +178,11 @@ export class PostgresQuoteToCashRepository extends PostgresPaymentReadRepository
     if (filter.state === 'OPEN') clauses.push(`${amountColumn}>0`);
     if (filter.state === 'CLEARED') clauses.push(`${amountColumn}=0`);
     if (filter.state === 'OVERDUE')
-      clauses.push(view === 'ar' ? 'b.remaining_amount>0 AND b.due_at<now()' : 'FALSE');
+      clauses.push(
+        view === 'ar'
+          ? "d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at<now()"
+          : 'FALSE',
+      );
     if (filter.cursor) {
       const parameter = add(filter.cursor);
       clauses.push(

@@ -27,7 +27,7 @@ export type FinancialReadContext = Readonly<{
 // salesOrderId 三键（同式）+ 加性键（customerName / orderNumber / postedAt / 三个金额文本 /
 // overdueDays / agingState）。加性分页与详情根行共用同一片段（G3 白名单登记）；legacy
 // listOperationalPage 未改动。
-export const AR_ROW_PROJECTION = `to_jsonb(b)||jsonb_build_object('documentNumber',d.document_number,'documentType',d.document_type,'salesOrderId',d.sales_order_id,'customerName',c.name,'orderNumber',o.order_number,'postedAt',d.posted_at,'originalAmount',b.original_amount::text,'appliedAmount',(b.original_amount-b.remaining_amount)::text,'remainingAmount',b.remaining_amount::text,'overdueDays',greatest(0,floor(extract(epoch FROM(now()-b.due_at))/86400))::int,'agingState',CASE WHEN b.remaining_amount=0 THEN 'CLEARED' WHEN b.due_at<now() THEN 'OVERDUE' ELSE 'OPEN' END)`;
+export const AR_ROW_PROJECTION = `to_jsonb(b)||jsonb_build_object('documentNumber',d.document_number,'documentType',d.document_type,'salesOrderId',d.sales_order_id,'customerName',c.name,'orderNumber',o.order_number,'postedAt',d.posted_at,'originalAmount',b.original_amount::text,'appliedAmount',(b.original_amount-b.remaining_amount)::text,'remainingAmount',b.remaining_amount::text,'overdueDays',CASE WHEN d.document_type='INVOICE' THEN greatest(0,floor(extract(epoch FROM(now()-b.due_at))/86400))::int ELSE 0 END,'agingState',CASE WHEN b.remaining_amount=0 THEN 'CLEARED' WHEN d.document_type='CREDIT_NOTE' THEN 'UNAPPLIED_CREDIT' WHEN b.due_at<now() THEN 'OVERDUE' ELSE 'OPEN' END)`;
 
 // 应收分页只读过滤器。state 的 OPEN / CLEARED / OVERDUE 与 legacy 同义；NOT_DUE 为加性取值
 // （未核销余额 > 0 且到期时间不早于当前时刻）。search 为加性关键字（单据号 / 客户名称 /
@@ -107,7 +107,15 @@ export class PostgresQuoteToCashReadRepository {
     }
     if (filter.query) {
       const parameter = add(`%${filter.query}%`);
-      clauses.push(`(d.document_number ILIKE ${parameter} OR c.name ILIKE ${parameter})`);
+      const documentNumberVisible = canReadFinField(
+        read.fields,
+        'documentNumber',
+        'document_number',
+      );
+      const customerNameVisible = canReadFinField(read.fields, 'customerName', 'customer_name');
+      clauses.push(
+        `((${add(documentNumberVisible)}::boolean AND d.document_number ILIKE ${parameter}) OR (${add(customerNameVisible)}::boolean AND c.name ILIKE ${parameter}))`,
+      );
     }
     if (filter.from) clauses.push(`b.due_at>=${add(filter.from)}::timestamptz`);
     if (filter.to) clauses.push(`b.due_at<=${add(filter.to)}::timestamptz`);
@@ -115,8 +123,9 @@ export class PostgresQuoteToCashReadRepository {
     if (filter.maxAmount) clauses.push(`b.remaining_amount<=${add(filter.maxAmount)}::numeric`);
     if (filter.state === 'OPEN' || filter.state === 'NOT_DUE') clauses.push('b.remaining_amount>0');
     if (filter.state === 'CLEARED') clauses.push('b.remaining_amount=0');
-    if (filter.state === 'OVERDUE') clauses.push('b.remaining_amount>0 AND b.due_at<now()');
-    if (filter.state === 'NOT_DUE') clauses.push('b.due_at>=now()');
+    if (filter.state === 'OVERDUE')
+      clauses.push("d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at<now()");
+    if (filter.state === 'NOT_DUE') clauses.push("d.document_type='INVOICE' AND b.due_at>=now()");
     if (filter.cursor) {
       const parameter = add(filter.cursor);
       clauses.push(
@@ -140,14 +149,18 @@ export class PostgresQuoteToCashReadRepository {
     return (
       await this.db.query<ArCurrencySummary>(
         `SELECT b.currency::text currency,
+      count(*) FILTER (WHERE d.document_type='INVOICE' AND b.remaining_amount>0)::int "invoiceOpenCount",
+      coalesce(sum(b.remaining_amount) FILTER (WHERE d.document_type='INVOICE' AND b.remaining_amount>0),0.000000)::text "invoiceOutstandingAmount",
+      coalesce(sum(b.remaining_amount) FILTER (WHERE d.document_type='CREDIT_NOTE' AND b.remaining_amount>0),0.000000)::text "unappliedCreditAmount",
+      coalesce(sum(CASE WHEN d.document_type='INVOICE' THEN b.remaining_amount ELSE -b.remaining_amount END),0.000000)::text "netReceivableAmount",
       count(*) FILTER (WHERE b.remaining_amount>0)::int "openCount",
       coalesce(sum(b.remaining_amount) FILTER (WHERE b.remaining_amount>0),0.000000)::text "outstandingAmount",
-      count(*) FILTER (WHERE b.remaining_amount>0 AND b.due_at<now())::int "overdueCount",
-      coalesce(sum(b.remaining_amount) FILTER (WHERE b.remaining_amount>0 AND b.due_at<now()),0.000000)::text "overdueAmount",
-      count(*) FILTER (WHERE b.remaining_amount>0 AND b.due_at>=now() AND b.due_at<now()+interval '7 days')::int "due7Count",
-      coalesce(sum(b.remaining_amount) FILTER (WHERE b.remaining_amount>0 AND b.due_at>=now() AND b.due_at<now()+interval '7 days'),0.000000)::text "due7Amount",
-      count(*) FILTER (WHERE b.remaining_amount>0 AND b.due_at>=now() AND b.due_at<now()+interval '30 days')::int "due30Count",
-      coalesce(sum(b.remaining_amount) FILTER (WHERE b.remaining_amount>0 AND b.due_at>=now() AND b.due_at<now()+interval '30 days'),0.000000)::text "due30Amount"
+      count(*) FILTER (WHERE d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at<now())::int "overdueCount",
+      coalesce(sum(b.remaining_amount) FILTER (WHERE d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at<now()),0.000000)::text "overdueAmount",
+      count(*) FILTER (WHERE d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at>=now() AND b.due_at<now()+interval '7 days')::int "due7Count",
+      coalesce(sum(b.remaining_amount) FILTER (WHERE d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at>=now() AND b.due_at<now()+interval '7 days'),0.000000)::text "due7Amount",
+      count(*) FILTER (WHERE d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at>=now() AND b.due_at<now()+interval '30 days')::int "due30Count",
+      coalesce(sum(b.remaining_amount) FILTER (WHERE d.document_type='INVOICE' AND b.remaining_amount>0 AND b.due_at>=now() AND b.due_at<now()+interval '30 days'),0.000000)::text "due30Amount"
       FROM ar_open_item_balances b JOIN ar_documents d ON d.id=b.ar_document_id AND d.tenant_id=b.tenant_id JOIN customers c ON c.id=b.customer_id AND c.tenant_id=b.tenant_id
       WHERE b.tenant_id=$1 AND ${secured.sql} GROUP BY b.currency ORDER BY b.currency`,
         [context.actor.companyId, ...secured.values],

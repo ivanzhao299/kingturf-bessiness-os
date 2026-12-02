@@ -20,6 +20,7 @@ describe('production startup migration gate', () => {
   const schema70 = `startupgate70_${suffix}`;
   const schemaFull = `startupgatefull_${suffix}`;
   const migrations = join(import.meta.dirname, '..', 'migrations');
+  let candidateFiles: string[];
   let admin: Database, prefixOnly: Database, fullyMigrated: Database;
 
   beforeAll(async () => {
@@ -34,8 +35,8 @@ describe('production startup migration gate', () => {
     const files = readdirSync(migrations)
       .filter((name) => /^\d+.*\.sql$/u.test(name))
       .sort();
-    if (files.length !== 82)
-      throw new Error(`expected 82 candidate migrations, found ${String(files.length)}`);
+    candidateFiles = files;
+    expect(files[81]).toBe('0082_tenant_setting_publish_receipt.sql');
     const filtered = mkdtempSync(join(tmpdir(), 'kingturf-startup-gate-'));
     for (const name of files.slice(0, 70))
       copyFileSync(join(migrations, name), join(filtered, name));
@@ -56,20 +57,9 @@ describe('production startup migration gate', () => {
   it('reports the 70-of-current prefix as pending, mirroring the verified production registry', async () => {
     const status = await migrationStatus(prefixOnly);
     expect(status.filter((item) => item.state === 'applied')).toHaveLength(70);
-    expect(status.filter((item) => item.state === 'pending').map((item) => item.name)).toEqual([
-      '0071_inventory_stock_resource_guards.sql',
-      '0072_production_return_guards.sql',
-      '0073_credential_must_change.sql',
-      '0074_tenant_settings.sql',
-      '0075_login_lockout.sql',
-      '0076_rfq_close_transition.sql',
-      '0077_po_partial_receipt_transition.sql',
-      '0078_manufacturing_published_child_insert_guard.sql',
-      '0079_bom_requires_published_components.sql',
-      '0080_po_draft_cancel.sql',
-      '0081_po_mrp_proposal_reference.sql',
-      '0082_tenant_setting_publish_receipt.sql',
-    ]);
+    expect(status.filter((item) => item.state === 'pending').map((item) => item.name)).toEqual(
+      candidateFiles.slice(70),
+    );
   });
 
   it('refuses production startup when the registry is a 70-of-current prefix', async () => {

@@ -173,6 +173,21 @@ describe('FIN-2 payment and reconciliation reads on real PostgreSQL', () => {
       auth({ 'bank-payment:read': { scopes: ['COMPANY'], fields: ['bank_reference'] } }),
     );
     expect(masked?.body).not.toHaveProperty('summary');
+    const nameOnly = auth({
+      'bank-payment:read': { scopes: ['COMPANY'], fields: ['customer_name'] },
+    });
+    const visibleQuery = await bridge(
+      get(paymentPath, { query: 'Synthetic authorization customer' }),
+      nameOnly,
+    );
+    expect(rows(object(visibleQuery?.body).items)).toHaveLength(2);
+    const hiddenQuery = await bridge(get(paymentPath, { query: 'SENSITIVE-PAYMENT' }), nameOnly);
+    expect(rows(object(hiddenQuery?.body).items)).toHaveLength(0);
+    const forbiddenQuery = await bridge(
+      get(paymentPath, { query: 'SENSITIVE-PAYMENT' }),
+      auth({ 'bank-payment:read': { scopes: ['COMPANY'], fields: ['amount'] } }),
+    );
+    expect(forbiddenQuery?.statusCode).toBe(403);
     const firstRun = object((await bridge(get(runPath, { limit: '1' })))?.body);
     const nextRun = object(
       (await bridge(get(runPath, { limit: '1', cursor: valueAsText(firstRun.nextCursor) })))?.body,

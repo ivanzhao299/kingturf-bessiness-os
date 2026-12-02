@@ -219,7 +219,8 @@ describe('identity and authorization migration', () => {
   it('adds E11-E17 only after 0025 with immutable exact-pin ledgers', async () => {
     const files = (await import('node:fs/promises')).readdir(join(process.cwd(), 'migrations'));
     const ordered = (await files).filter((name) => name.endsWith('.sql')).sort();
-    expect(ordered.at(-1)).toBe('0082_tenant_setting_publish_receipt.sql');
+    expect(ordered[81]).toBe('0082_tenant_setting_publish_receipt.sql');
+    expect(ordered[82]).toBe('0083_financial_credit_projection_guards.sql');
     const sql = await readFile(
       join(process.cwd(), 'migrations/0026_quote_to_cash_immutable_ledger.sql'),
       'utf8',

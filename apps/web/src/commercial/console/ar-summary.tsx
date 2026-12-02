@@ -18,13 +18,15 @@ export const ArSummaryCards = (
   if (props.summary === null) {
     // 尚未读到或读取失败：口径照写，数字是「—」。
     items = [
-      { id: 'outstanding', label: '未核销余额', value: '—', hint: '按币种汇总暂不可用' },
+      { id: 'outstanding', label: '净应收', value: '—', hint: '按币种汇总暂不可用' },
+      { id: 'invoice', label: '发票未核销', value: '—', hint: '按币种汇总暂不可用' },
+      { id: 'credit', label: '未用贷项', value: '—', hint: '按币种汇总暂不可用' },
       { id: 'overdue', label: '已逾期', value: '—', hint: '按币种汇总暂不可用' },
       { id: 'due7', label: '7 天内到期', value: '—', hint: '按币种汇总暂不可用' },
       { id: 'due30', label: '30 天内到期', value: '—', hint: '按币种汇总暂不可用' },
     ];
   } else if (props.summary.length === 0) {
-    items = [{ id: 'outstanding', label: '未核销余额', value: '—', hint: '暂无应收单据' }];
+    items = [{ id: 'outstanding', label: '净应收', value: '—', hint: '暂无应收单据' }];
   } else {
     items = props.summary.flatMap((row): readonly SummaryCardItem[] => {
       const currency = finText(row, 'currency');
@@ -33,9 +35,21 @@ export const ArSummaryCards = (
       return [
         {
           id: `outstanding-${currency}`,
-          label: '未核销余额',
-          value: finMoneyText(row.currency, row.outstandingAmount),
-          hint: `${currency} · 未结清 ${count(row, 'openCount')}的余额合计`,
+          label: '净应收',
+          value: finMoneyText(row.currency, row.netReceivableAmount),
+          hint: `${currency} · 发票未核销余额减未用贷项`,
+        },
+        {
+          id: `invoice-${currency}`,
+          label: '发票未核销',
+          value: finMoneyText(row.currency, row.invoiceOutstandingAmount),
+          hint: currency,
+        },
+        {
+          id: `credit-${currency}`,
+          label: '未用贷项',
+          value: finMoneyText(row.currency, row.unappliedCreditAmount),
+          hint: currency,
         },
         {
           id: `overdue-${currency}`,
