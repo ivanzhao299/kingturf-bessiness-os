@@ -1282,6 +1282,21 @@
               "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
               "id": "purchase.receive-partial",
               "outcomes": ["committed"],
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
@@ -1552,6 +1567,21 @@
               "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
               "id": "purchase.receive-partial",
               "outcomes": ["committed"],
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
@@ -1724,7 +1754,8 @@
         "KT_QUOTE_ISSUER",
         "KT_SHIPMENT_REQUESTER",
         "KT_SHOPFLOOR_OPERATOR",
-        "KT_SOLUTION_ENGINEER"
+        "KT_SOLUTION_ENGINEER",
+        "KT_MRP_APPROVER"
       ]
     },
     "mvp-t4-batch": {
@@ -1920,6 +1951,21 @@
               "id": "demand.generate",
               "outcomes": ["committed"],
               "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
             },
             {
               "id": "purchase.receive-partial",
@@ -2148,7 +2194,8 @@
         "KT_SHIPMENT_REQUESTER",
         "KT_SHOPFLOOR_OPERATOR",
         "KT_SOLUTION_ENGINEER",
-        "KT_WAREHOUSE_SHIPMENT_RELEASER"
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_MRP_APPROVER"
       ]
     },
     "mvp-t5-batch": {
@@ -2345,6 +2392,21 @@
               "id": "demand.generate",
               "outcomes": ["committed"],
               "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
             },
             {
               "id": "purchase.receive-partial",
@@ -2734,7 +2796,8 @@
         "KT_SHIPMENT_REQUESTER",
         "KT_SHOPFLOOR_OPERATOR",
         "KT_SOLUTION_ENGINEER",
-        "KT_WAREHOUSE_SHIPMENT_RELEASER"
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_MRP_APPROVER"
       ]
     },
     "mvp-t6-batch": {
@@ -2932,6 +2995,21 @@
               "id": "demand.generate",
               "outcomes": ["committed"],
               "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
             },
             {
               "id": "purchase.receive-partial",
@@ -3431,7 +3509,8 @@
         "KT_SHOPFLOOR_OPERATOR",
         "KT_SOLUTION_ENGINEER",
         "KT_SYSTEM_AUDITOR",
-        "KT_WAREHOUSE_SHIPMENT_RELEASER"
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_MRP_APPROVER"
       ]
     },
     "mvp-t7-batch": {
@@ -3630,6 +3709,21 @@
               "id": "demand.generate",
               "outcomes": ["committed"],
               "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
             },
             {
               "id": "purchase.receive-partial",
@@ -4251,7 +4345,8 @@
         "KT_SHOPFLOOR_OPERATOR",
         "KT_SOLUTION_ENGINEER",
         "KT_SYSTEM_AUDITOR",
-        "KT_WAREHOUSE_SHIPMENT_RELEASER"
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_MRP_APPROVER"
       ]
     }
   }
