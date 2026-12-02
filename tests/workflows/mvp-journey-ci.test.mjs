@@ -31,6 +31,21 @@ test('changed code has a nonempty mandatory M0 suite and transparent future jour
   assert.equal(selection.unclassifiedPathCount, 0);
 });
 
+test('enabled T1 PR batch is selected for its changed domain while M4 stays release-only', () => {
+  const selection = buildSelection({
+    baseSha,
+    headSha,
+    paths: ['apps/web/src/crm/controller.ts'],
+    manifest,
+  });
+  assert.deepEqual(selection.selectedSuites, ['m0-governance-smoke', 'mvp-t1-batch']);
+  assert.deepEqual(selection.selectedBatchSuites, ['mvp-t1-batch']);
+  assert.deepEqual(selection.selectedJourneyIds, ['T1']);
+  assert.deepEqual(selection.suiteContractsNotYetEnabled, []);
+  assert.equal(manifest.releaseSuites.includes('mvp-t1-batch'), false);
+  assert.equal(manifest.releaseSuites.includes('mvp-full'), true);
+});
+
 test('complete T1–T7 browser journeys have a bounded long budget while M0 keeps the default', () => {
   const driver = readFileSync(
     fileURLToPath(new URL('../../tests/e2e/journey-driver.ts', import.meta.url)),

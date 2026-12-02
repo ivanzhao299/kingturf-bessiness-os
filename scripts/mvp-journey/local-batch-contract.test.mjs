@@ -107,7 +107,7 @@ test('manifest registers ordered T1..TN local batches without enabling or releas
         ? 'scripts/mvp-journey/run-local-t1-batch.mjs'
         : 'scripts/mvp-journey/run-local-dependency-batch.mjs',
     );
-    assert.equal(manifest.enabledSuites.includes(suiteId), false);
+    assert.equal(manifest.enabledSuites.includes(suiteId), target === 1);
     assert.equal(manifest.releaseSuites.includes(suiteId), false);
     for (const journey of suite.journeys)
       for (const step of journey.steps)
@@ -115,11 +115,15 @@ test('manifest registers ordered T1..TN local batches without enabling or releas
           assert.ok(fullRoles.has(role), `${suiteId} uses a role absent from mvp-full: ${role}`);
           assert.ok(suite.roles.includes(role), `${suiteId} omits actor role ${role}`);
         }
-    assert.throws(
-      () => planLocalDependencyBatch(manifest, suiteId),
-      /not enabled/u,
-      `${suiteId} must remain fail-closed until its batch is actually accepted`,
-    );
+    if (target === 1) {
+      assert.deepEqual(planLocalDependencyBatch(manifest, suiteId).journeyIds, ['T1']);
+    } else {
+      assert.throws(
+        () => planLocalDependencyBatch(manifest, suiteId),
+        /not enabled/u,
+        `${suiteId} must remain fail-closed until its batch is actually accepted`,
+      );
+    }
   }
 
   assert.deepEqual(manifest.releaseSuites, ['m0-governance-smoke', 'mvp-full']);

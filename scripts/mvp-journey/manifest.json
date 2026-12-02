@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "manifestVersion": "mvp-journeys-v1",
-  "enabledSuites": ["m0-governance-smoke"],
+  "enabledSuites": ["m0-governance-smoke", "mvp-t1-batch"],
   "mandatorySuites": ["m0-governance-smoke"],
   "journeyDomains": {
     "governance": ["T7"],

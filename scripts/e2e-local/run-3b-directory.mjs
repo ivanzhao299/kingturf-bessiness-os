@@ -33,8 +33,8 @@ let credentials;
 let started = false;
 
 try {
-  await prepareDatabase(context);
   started = true;
+  await prepareDatabase(context);
   await bringUp(context);
   credentials = readCredentials(context);
   const { Database } = await import('../../packages/database/src/index.ts');

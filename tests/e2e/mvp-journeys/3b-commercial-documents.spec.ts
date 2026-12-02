@@ -84,7 +84,14 @@ for (const entry of viewports) {
       expect(customerPageSizes).toEqual([50, 50, 50, 50, 50]);
       expect(customerRows).toHaveLength(count);
       expect(new Set(customerRows).size).toBe(count);
+      expect(customerRows).toEqual(
+        Array.from(
+          { length: count },
+          (_, index) => `MVP3B-CUST-${String(index + 1).padStart(4, '0')}`,
+        ),
+      );
       expect(customerRows[200]).toBe('MVP3B-CUST-0201');
+      await expect(customers.locator('tbody tr')).toHaveCount(count);
       await expect(customers.locator('tr').filter({ hasText: 'MVP3B-CUST-0201' })).toHaveCount(1);
 
       await page.goto('/#/opportunities');
@@ -121,7 +128,14 @@ for (const entry of viewports) {
       expect(opportunityPageSizes).toEqual([50, 50, 50, 50, 50]);
       expect(opportunityRows).toHaveLength(count);
       expect(new Set(opportunityRows).size).toBe(count);
+      expect(opportunityRows).toEqual(
+        Array.from(
+          { length: count },
+          (_, index) => `MVP3B-OPP-${String(index + 1).padStart(4, '0')}`,
+        ),
+      );
       expect(opportunityRows[200]).toBe('MVP3B-OPP-0201');
+      await expect(opportunities.locator('tbody tr')).toHaveCount(count);
       await expect(opportunities.locator('tr').filter({ hasText: 'MVP3B-OPP-0201' })).toHaveCount(
         1,
       );
@@ -167,6 +181,12 @@ for (const entry of viewports) {
       expect(documentPageSizes).toEqual(Array.from({ length: 26 }, () => 8));
       expect(documentRows).toHaveLength(208);
       expect(new Set(documentRows.map((item) => item.id)).size).toBe(208);
+      expect(documentRows.map((item) => item.title)).toEqual(
+        Array.from(
+          { length: 208 },
+          (_, index) => `MVP3B-DOC-${String(index + 1).padStart(4, '0')}`,
+        ),
+      );
       expect(documentRows[200]?.title).toBe('MVP3B-DOC-0201');
       await expect(documentPanel.getByRole('button', { name: /MVP3B-DOC-0201/ })).toHaveCount(1);
       await expect(

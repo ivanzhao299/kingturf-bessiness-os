@@ -24,11 +24,13 @@ PR browser scope is driven by the checked-in manifest: `mandatorySuites` always 
 `journeyDomains` maps changed domains to required journey IDs, and each enabled suite's
 `prBatch` declares the dependency chain (`journeyIds`, `requires`) and local runner. The
 selector chooses the smallest enabled batch that covers each affected dependency chain;
-uncovered changed journeys block the merged-tree summary. A batch must not be added to
-`enabledSuites` until its real fixtures and browser evidence pass.
+uncovered changed journeys block the merged-tree summary. `mvp-t1-batch` is enabled after its
+real two-viewport fixture and browser evidence passed; `mvp-t2-batch` through `mvp-t7-batch`
+remain disabled until their own real dependency-chain evidence passes. Enabling a PR batch does
+not add it to `releaseSuites`; `mvp-full` remains the release gate for all seven journeys.
 
 For a real local M0 run, set `E2E_LOCAL_ADMIN_DATABASE_URL` in the shell environment and run `pnpm journey:smoke:governance`. This creates only the fixed disposable database `kingturf_test_gov_mvp`; the existing local e2e harness provisions synthetic accounts, loads the guarded governance fixtures, runs two independent Playwright contexts (1440×900 and 390×844), writes the evidence outside the repository, validates it, and tears the harness down. The database connection value is not printed. The report binds local API source and built Web content fingerprints; those fingerprints are not OCI image digests.
 
-The production release verify job runs `pnpm journey:candidate-images` after the API and Web images are pushed, scanned, imported, and smoke-started. It pulls by immutable `sha256` digest, starts the API and Web images on a private Docker network, prepares only the disposable governance database, runs the same M0 browser cases against the actual Web image, and verifies the report against both emitted OCI digests. The job uploads sanitized JSON evidence even when the browser step fails if the reporter produced a report. This is a candidate-image smoke for the currently enabled M0 suite, not M4 T1–T7 acceptance.
+The production release verify job runs `pnpm journey:candidate-images` after the API and Web images are pushed, scanned, imported, and smoke-started. It pulls by immutable `sha256` digest, starts the API and Web images on a private Docker network, prepares only the disposable governance database, runs the M0 browser cases against the actual Web image, and verifies the report against both emitted OCI digests. The job uploads sanitized JSON evidence even when the browser step fails if the reporter produced a report. This remains a candidate-image M0 smoke, not M4 T1–T7 acceptance.
 
 The `mvp-full` suite remains a future acceptance contract. It does not state that T1–T7 are implemented, enabled, or covered by this M0 governance smoke.
