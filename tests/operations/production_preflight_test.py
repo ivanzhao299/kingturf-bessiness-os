@@ -259,8 +259,10 @@ class ProductionPreflightTest(unittest.TestCase):
     def test_manifest_mode_reads_all_current_migration_files_without_production_calls(self):
         result = subprocess.run([sys.executable, str(ROOT / 'scripts/production_preflight.py'), '--manifest', str(ROOT / 'packages/database/migrations')], capture_output=True, text=True, check=True)
         manifest = json.loads(base64.b64decode(result.stdout, validate=False))
-        self.assertEqual(len(manifest), 82)
-        self.assertEqual(sorted(manifest)[-1], '0082_tenant_setting_publish_receipt.sql')
+        files = sorted((ROOT / 'packages/database/migrations').glob('[0-9][0-9][0-9][0-9]*.sql'))
+        self.assertEqual(sorted(manifest), [path.name for path in files])
+        self.assertTrue(all(name.startswith(f'{index:04d}_') and name.endswith('.sql') for index, name in enumerate(sorted(manifest), 1)))
+        self.assertIn('0082_tenant_setting_publish_receipt.sql', manifest)
         self.assertIn('0070_business_document_communications.sql', manifest)
         self.assertTrue(all(len(value) == 64 for value in manifest.values()))
 

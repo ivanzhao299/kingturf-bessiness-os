@@ -24,7 +24,10 @@ ro = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ro)
 MIGRATIONS = ROOT / 'packages/database/migrations'
 REAL_FILES = sorted(MIGRATIONS.glob('[0-9][0-9][0-9][0-9]*.sql'))
-assert len(REAL_FILES) == 82, 'candidate migration set must have exactly 82 files'
+assert len(REAL_FILES) >= 82 and all(
+    re.match(rf'^{index:04d}_[a-z0-9_]+[.]sql$', path.name)
+    for index, path in enumerate(REAL_FILES, 1)
+), 'candidate migration set must be a contiguous numbered sequence'
 
 # Drills without a host psql client reach PostgreSQL through `docker exec`. The
 # container follows DATABASE_URL so the Python side and the Node reference migrator
@@ -180,7 +183,7 @@ class ControlledUpgradeDrill(Drill):
         session = self.make_db('phase12c_drill_upgrade')
         state = self.run_execute(session)
         self.assertEqual(state['verdict'], 'COMPLETED')
-        self.assertEqual(len(self.registry_names(session)), 82)
+        self.assertEqual(len(self.registry_names(session)), len(REAL_FILES))
         admin = admin_session()
         try:
             admin.query('DROP DATABASE IF EXISTS phase12c_drill_reference')
