@@ -7,10 +7,11 @@ import {
   type JourneyRunContext,
 } from '../../journey-driver';
 import { openJourneyOracleDatabase } from './local-database';
+import { prepareT2SampleBomUiSteps, runT2ShopfloorUiSteps } from './t2-shopfloor-ui';
 
 type Json = Record<string, unknown>;
 type QueryRow = Record<string, unknown>;
-type T2Database = Readonly<{
+export type T2Database = Readonly<{
   query<T extends QueryRow>(
     text: string,
     values?: readonly unknown[],
@@ -18,12 +19,13 @@ type T2Database = Readonly<{
   ): Promise<{ rows: T[]; rowCount: number | null }>;
   close(): Promise<void>;
 }>;
-type T2Fixture = Readonly<{
+export type T2Fixture = Readonly<{
   companyId: string;
   salesOrderNumber: string;
   workOrderNumber: string;
   productItemId: string;
   productItemVersionId: string;
+  baseUnitCode: string;
   bomV1Id: string;
   routingVersionId: string;
   materialItemVersionId: string;
@@ -31,23 +33,24 @@ type T2Fixture = Readonly<{
   materialScrapBasisPoints: number;
   supplierId: string;
   purchaseItemVersionId: string;
+  purchaseItemSku: string;
   lotId: string;
   lotNumber: string;
   locationId: string;
   locationCode: string;
 }>;
 type Mutation = Readonly<{ status: number; requestId: string; body: Json }>;
-type OrderLine = {
+export type OrderLine = {
   id: string;
   line_number: number;
   item_version_id: string;
   base_quantity: string;
+  base_unit_code: string;
   required_at: string;
 };
-type Allocation = { sales_order_line_id: string; base_quantity: string };
-type RollRow = { roll_number: string; quantity: string; sales_order_line_id: string };
+export type Allocation = { sales_order_line_id: string; base_quantity: string };
 type MrpProposal = { id: string; proposal_type: string; item_version_id: string; quantity: string };
-type TimedMrpProposal = MrpProposal & { start_at: string; due_at: string };
+type TimedMrpProposal = MrpProposal & { start_at: string; due_at: string; run_number: string };
 const record = (value: unknown): Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : {};
 const required = <T>(value: T | null | undefined, label: string): T => {
@@ -124,58 +127,226 @@ async function mutate(
   return { status: response.status, requestId: response.requestId, body: record(response.body) };
 }
 
-async function receipt(
+async function uiReceipt(
   database: T2Database,
   action: string,
   targetId: string,
-  requestId: string,
+  actorEmployeeId: string,
   actorRole: string,
-  statusCode: number,
+  mutation: UiMutationObservation,
 ): Promise<EvidenceObservation> {
-  const rows = await database.query<{ id: string }>(
-    `SELECT id FROM audit_events
-      WHERE action=$1 AND target_id=$2 AND correlation_id=$3 AND outcome='SUCCESS'`,
-    [action, targetId, requestId],
+  const rows = await database.query<{ id: string; correlation_id: string }>(
+    `SELECT id,correlation_id FROM audit_events
+      WHERE action=$1 AND target_id=$2 AND actor_id=$3 AND outcome='SUCCESS' AND correlation_id=$4
+      ORDER BY occurred_at DESC,id DESC LIMIT 2`,
+    [action, targetId, actorEmployeeId, mutation.requestId],
   );
-  expect(rows.rows, `${action} must have one immutable audit receipt`).toHaveLength(1);
+  expect(rows.rows, `${action} response must link to one UI-command audit receipt`).toHaveLength(1);
+  expect(mutation.statusCode, `${action} UI command must commit`).toBe(201);
   return {
     outcome: 'committed',
     actorRole,
     objectId: targetId,
-    requestId,
-    statusCode,
-    receiptId: uuid(rows.rows[0]?.id, `${action} receipt`),
+    requestId: mutation.requestId,
+    statusCode: mutation.statusCode,
+    receiptId: uuid(required(rows.rows[0], `${action} UI receipt`).id, `${action} receipt`),
   };
 }
 
-async function successfulMutation(
+type UiMutationObservation = Readonly<{ statusCode: number; requestId: string }>;
+
+async function clickUiMutation(
   page: Page,
-  csrfToken: string,
-  database: T2Database,
-  actorRole: string,
-  action: string,
+  label: string,
   method: string,
   path: string,
-  body: Json,
-  idempotencyKey?: string,
-): Promise<{ mutation: Mutation; observation: EvidenceObservation }> {
-  const result = await mutate(page, csrfToken, method, path, body, idempotencyKey);
-  expect(result.status, `${method} ${path} must commit: ${JSON.stringify(result.body)}`).toBe(201);
-  const objectId = uuid(
-    result.body.id ?? result.body.orderId ?? result.body.proposalId,
-    `${action} object`,
+): Promise<UiMutationObservation> {
+  const responsePromise = page.waitForResponse((response) => {
+    const request = response.request();
+    return request.method() === method && new URL(response.url()).pathname === path;
+  });
+  await submitUiForm(page, label);
+  const response = await responsePromise;
+  const requestId =
+    response.headers()['x-correlation-id'] ?? response.request().headers()['x-correlation-id'];
+  expect(requestId, `${method} ${path} must expose its correlation id`).toMatch(
+    /^[0-9a-f-]{36}$/iu,
   );
   return {
-    mutation: result,
-    observation: await receipt(
+    statusCode: response.status(),
+    requestId: required(requestId, `${method} ${path} request id`),
+  };
+}
+
+async function confirmUiMutation(
+  page: Page,
+  label: string,
+  method: string,
+  path: string,
+): Promise<UiMutationObservation> {
+  const responsePromise = page.waitForResponse((response) => {
+    const request = response.request();
+    return request.method() === method && new URL(response.url()).pathname === path;
+  });
+  await confirmUiAction(page, label);
+  const response = await responsePromise;
+  const requestId =
+    response.headers()['x-correlation-id'] ?? response.request().headers()['x-correlation-id'];
+  expect(requestId, `${method} ${path} must expose its correlation id`).toMatch(
+    /^[0-9a-f-]{36}$/iu,
+  );
+  return {
+    statusCode: response.status(),
+    requestId: required(requestId, `${method} ${path} request id`),
+  };
+}
+
+async function fillUiField(
+  page: Page,
+  label: string,
+  value: string,
+  select = false,
+): Promise<void> {
+  // FormSection appends the required marker to the accessible label (for example,
+  // "物料版本必填"), so match the requested field name as a substring.
+  const field = page.getByRole('dialog').getByLabel(label);
+  if (select) await field.selectOption(value);
+  else await field.fill(value);
+}
+
+async function submitUiForm(page: Page, label: string): Promise<void> {
+  await page.getByRole('button', { name: label, exact: true }).click();
+}
+
+async function confirmUiAction(page: Page, label: string): Promise<void> {
+  await page.getByRole('button', { name: label, exact: true }).click();
+}
+
+function proposalRow(page: Page, sku: string, proposal: TimedMrpProposal) {
+  const typeLabel = proposal.proposal_type === 'PRODUCTION' ? '生产建议' : '采购建议';
+  return page
+    .getByTestId('kt-mrp-proposal-sku')
+    .filter({ hasText: sku })
+    .locator('xpath=ancestor::tr')
+    .filter({ hasText: `${typeLabel} ${String(Number(proposal.quantity))}` });
+}
+
+async function searchMrpProposal(
+  page: Page,
+  sku: string,
+  proposal: TimedMrpProposal,
+): Promise<void> {
+  await page.getByTestId('kt-mrp-search').fill(sku);
+  await page.getByTestId('kt-mrp-search-submit').click();
+  await expect(
+    proposalRow(page, sku, proposal),
+    `MRP table must find ${sku} ${proposal.proposal_type} ${proposal.quantity}`,
+  ).toHaveCount(1);
+}
+
+async function createPurchaseOrderFromProposalUi(
+  page: Page,
+  database: T2Database,
+  actor: Awaited<ReturnType<typeof signInAsRole>>,
+  fixture: T2Fixture,
+  proposal: TimedMrpProposal,
+  poNumber: string,
+  quantity: string,
+): Promise<{ id: string; observation: EvidenceObservation }> {
+  // Procurement buyers are intentionally not granted MRP read access. Select a released
+  // purchase proposal from the buyer-safe source picker in the procurement console.
+  await page.goto('/#/procurement/purchase-orders');
+  await expect(page.getByTestId('kt-po-create')).toBeVisible();
+  await page.getByTestId('kt-po-create').click();
+  await page.getByTestId('kt-po-source-search').fill(proposal.run_number);
+  await page.getByTestId('kt-po-source-search-submit').click();
+  const sourceOption = page.getByTestId(`kt-po-source-option-${proposal.id}`);
+  await expect(
+    sourceOption,
+    'the released proposal must be selectable in procurement',
+  ).toBeVisible();
+  await expect(sourceOption).toContainText(fixture.purchaseItemSku);
+  await expect(sourceOption).toContainText(`可转 ${String(Number(quantity))}`);
+  await sourceOption.click();
+  await expect(page.getByTestId('kt-po-source-selected')).toHaveAttribute(
+    'data-proposal-id',
+    proposal.id,
+  );
+  await fillUiField(page, '采购订单号', poNumber);
+  await fillUiField(page, '供应商', fixture.supplierId, true);
+  await fillUiField(page, '含税单价', '12.5');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[name="itemVersionId"]')).toHaveValue(proposal.item_version_id);
+  expect(Number(await dialog.locator('[name="quantity"]').inputValue())).toBe(Number(quantity));
+  await expect(dialog.locator('[name="requiredAt"]')).toHaveValue(proposal.due_at.slice(0, 10));
+  const mutation = await clickUiMutation(page, '签发采购订单', 'POST', '/api/v1/purchase-orders');
+  await expect(page.getByTestId('kt-po-page').getByTestId('console-notice')).toContainText(
+    `已创建并签发采购订单 ${poNumber}`,
+  );
+  const order = await database.query<{ id: string }>(
+    "SELECT id FROM purchase_orders WHERE tenant_id=$1 AND po_number=$2 AND status='ISSUED'",
+    [fixture.companyId, poNumber],
+  );
+  expect(order.rows, 'PO created from the MRP proposal drawer').toHaveLength(1);
+  const id = uuid(required(order.rows[0], 'created purchase order').id, 'purchase order id');
+  return {
+    id,
+    observation: await uiReceipt(
       database,
-      action,
-      objectId,
-      result.requestId,
-      actorRole,
-      result.status,
+      'purchase-order.created',
+      id,
+      actor.employeeId,
+      'KT_PROCUREMENT_BUYER',
+      mutation,
     ),
   };
+}
+
+async function receivePurchaseOrderLineUi(
+  page: Page,
+  database: T2Database,
+  actor: Awaited<ReturnType<typeof signInAsRole>>,
+  fixture: T2Fixture,
+  orderId: string,
+  orderLineId: string,
+  receiptNumber: string,
+  sourceReference: string,
+  lotNumber: string,
+  quantity: string,
+): Promise<EvidenceObservation> {
+  await page.goto('/#/procurement/goods-receipts');
+  await expect(page.getByTestId('kt-gr-create')).toBeVisible();
+  await page.getByTestId('kt-gr-create').click();
+  await fillUiField(page, '采购订单行', `${orderId}|${orderLineId}`, true);
+  await fillUiField(page, '收货单号', receiptNumber);
+  await fillUiField(page, '送货单号', sourceReference);
+  await fillUiField(page, '供应批次号', lotNumber);
+  await fillUiField(page, '入库库位', fixture.locationCode, true);
+  await fillUiField(page, '实收数量', quantity);
+  await fillUiField(page, '生产日期', today());
+  const mutation = await clickUiMutation(page, '过账收货', 'POST', '/api/v1/goods-receipts');
+  await expect(page.getByTestId('kt-gr-page').getByTestId('console-notice')).toContainText(
+    `已过账收货单 ${receiptNumber}`,
+  );
+  await page.getByTestId('kt-gr-search').fill(receiptNumber);
+  await expect(
+    page.getByRole('row').filter({ hasText: receiptNumber }),
+    'posted receipt must be findable from the goods-receipts list',
+  ).toHaveCount(1);
+  const receiptRows = await database.query<{ id: string }>(
+    'SELECT id FROM goods_receipts WHERE tenant_id=$1 AND receipt_number=$2',
+    [fixture.companyId, receiptNumber],
+  );
+  expect(receiptRows.rows).toHaveLength(1);
+  const id = uuid(required(receiptRows.rows[0], 'posted goods receipt').id, 'goods receipt id');
+  return uiReceipt(
+    database,
+    'goods-receipt.posted',
+    id,
+    actor.employeeId,
+    'KT_PROCUREMENT_BUYER',
+    mutation,
+  );
 }
 
 /** T2 uses the signed, released T1 order and keeps all procurement/manufacturing writes on API routes. */
@@ -207,6 +378,7 @@ export async function runT2ProcurementSteps(
     `SELECT o.id,o.correlation_id,o.idempotency_key,
             json_agg(json_build_object('id',l.id,'line_number',l.line_number,
               'item_version_id',l.item_version_id,'base_quantity',l.base_quantity::text,
+              'base_unit_code',l.base_unit_code,
               'required_at',l.required_at::text) ORDER BY l.line_number) AS lines
        FROM sales_orders o JOIN sales_order_lines l ON l.tenant_id=o.tenant_id AND l.sales_order_id=o.id
       WHERE o.tenant_id=$1 AND o.order_number=$2 AND o.status='RELEASED' AND l.line_kind='PRODUCT'
@@ -221,8 +393,13 @@ export async function runT2ProcurementSteps(
   expect(lines, 'T1 order must contain exactly two product lines').toHaveLength(2);
   expect(lines.map((line) => Number(line.base_quantity))).toEqual([4, 6]);
   expect(lines.every((line) => line.item_version_id === fixture.productItemVersionId)).toBe(true);
+  expect(lines.every((line) => line.base_unit_code === fixture.baseUnitCode)).toBe(true);
   expect(lines[0]?.required_at).toBe(lines[1]?.required_at);
-  const releaseAudit = await database.query<{ id: string; actor_id: string }>(
+  const releaseAudit = await database.query<{
+    id: string;
+    actor_id: string;
+    correlation_id: string;
+  }>(
     `SELECT id,actor_id FROM audit_events WHERE action='sales-order.released' AND target_id=$1
       AND correlation_id=$2 AND outcome='SUCCESS'`,
     [order.id, order.correlation_id],
@@ -233,26 +410,57 @@ export async function runT2ProcurementSteps(
   // the cross-journey source observation. The original command remains T1's UI write.
   const orderOperator = await signIn(page, 'KT_ORDER_OPERATOR');
   expect(releaseAudit.rows[0]?.actor_id).toBe(orderOperator.employeeId);
+  const sourceRead = await page.evaluate(async () => {
+    const response = await fetch('/api/v1/sales-orders', { credentials: 'same-origin' });
+    const body: unknown = await response.json();
+    return {
+      statusCode: response.status,
+      correlationId: response.headers.get('x-correlation-id'),
+      body,
+    };
+  });
+  const sourceReadRequestId = required(
+    sourceRead.correlationId,
+    'authorized T1 sales-order read correlation id',
+  );
+  const sourceReadItems = record(sourceRead.body).items;
+  const sourceReadOrders = Array.isArray(sourceReadItems) ? sourceReadItems.map(record) : [];
+  const observedSourceOrder = sourceReadOrders.find((row) => row.id === order.id);
+  expect(sourceRead.statusCode).toBe(200);
+  expect(observedSourceOrder?.status).toBe('RELEASED');
+  const observedSourceStatus =
+    typeof observedSourceOrder?.status === 'string' ? observedSourceOrder.status : '';
   recordStep(
     'order-line.allocate',
     [
       {
-        outcome: 'committed',
+        outcome: 'observed',
         actorRole: 'KT_ORDER_OPERATOR',
         objectId: order.id,
-        requestId: order.correlation_id,
-        statusCode: 201,
-        receiptId: uuid(releaseAudit.rows[0]?.id, 'sales-order release receipt'),
+        requestId: sourceReadRequestId,
+        statusCode: sourceRead.statusCode,
       },
     ],
     [
+      exact('t1_source_order_release_audit_count', 1, releaseAudit.rows.length),
       exact(
-        'T1 order product line base quantities',
+        't1_source_order_release_actor_matches_current_operator',
+        orderOperator.employeeId,
+        releaseAudit.rows[0]?.actor_id ?? '',
+      ),
+      exact('t1_source_order_current_status', 'RELEASED', observedSourceStatus),
+      exact(
+        't1_order_product_line_base_quantities',
         '4,6',
-        lines.map((line) => line.base_quantity).join(','),
+        lines.map((line) => String(Number(line.base_quantity))).join(','),
       ),
       exact(
-        'same published item and required date',
+        't1_order_product_line_base_units',
+        `${fixture.baseUnitCode},${fixture.baseUnitCode}`,
+        lines.map((line) => line.base_unit_code).join(','),
+      ),
+      exact(
+        'same_published_item_and_required_date',
         true,
         lines[0]?.item_version_id === lines[1]?.item_version_id &&
           lines[0]?.required_at === lines[1]?.required_at,
@@ -260,63 +468,165 @@ export async function runT2ProcurementSteps(
     ],
   );
 
+  let scenarioBomVersionId = fixture.bomV1Id;
   try {
+    const asOf = `${today()}T00:00:00.000Z`;
+    const sampleBom = await prepareT2SampleBomUiSteps(journey, {
+      database,
+      fixture,
+      effectiveAt: asOf.slice(0, 10),
+      runToken: `${token}-${viewportCode}`,
+    });
+    scenarioBomVersionId = sampleBom.scenarioBomVersionId;
+
     const mrpLogin = await signIn(page, 'KT_DEMAND_PLANNER');
-    const asOf = new Date().toISOString();
-    const planningPolicies = [];
+    const planningPolicies: EvidenceObservation[] = [];
+    await page.goto('/#/material-planning');
     for (const [itemVersionId, makeOrBuy] of [
       [fixture.productItemVersionId, 'MAKE'],
       [fixture.purchaseItemVersionId, 'BUY'],
     ] as const) {
+      await page.getByTestId('kt-mrp-create-policy').click();
+      await fillUiField(page, '物料版本', itemVersionId, true);
+      await fillUiField(page, '供应方式', makeOrBuy, true);
+      await fillUiField(page, '安全库存', '0');
+      await fillUiField(page, '最小批量', '0');
+      await fillUiField(page, '批量倍数', '1');
+      await fillUiField(page, '提前期（天）', '0');
+      await fillUiField(page, '冻结窗口（天）', '0');
+      await fillUiField(page, '生效日期', asOf.slice(0, 10));
+      const mutation = await clickUiMutation(page, '保存政策', 'POST', '/api/v1/mrp-policies');
+      await expect(page.getByTestId('kt-mrp-page').getByTestId('console-notice')).toContainText(
+        '已新建计划政策',
+      );
+      const policyRow = await database.query<{ id: string }>(
+        `SELECT id FROM mrp_planning_policies
+          WHERE tenant_id=$1 AND item_version_id=$2 AND effective_at=$3::timestamptz
+            AND make_or_buy=$4`,
+        [fixture.companyId, itemVersionId, asOf, makeOrBuy],
+      );
+      expect(policyRow.rows).toHaveLength(1);
       planningPolicies.push(
-        await successfulMutation(
-          page,
-          mrpLogin.csrfToken,
+        await uiReceipt(
           database,
-          'KT_DEMAND_PLANNER',
           'mrp-policy.created',
-          'POST',
-          '/api/v1/mrp-policies',
-          {
-            itemVersionId,
-            safetyStock: '0',
-            minimumOrderQuantity: '0',
-            orderMultiple: '1',
-            leadTimeDays: 0,
-            freezeWindowDays: 0,
-            makeOrBuy,
-            effectiveAt: asOf,
-          },
+          required(policyRow.rows[0], 'created MRP policy').id,
+          mrpLogin.employeeId,
+          'KT_DEMAND_PLANNER',
+          mutation,
         ),
       );
     }
-    recordStep(
-      'demand.configure-test-policy',
-      planningPolicies.map((policy) => policy.observation),
+    recordStep('demand.configure-test-policy', planningPolicies, [
+      exact('test_policy_count', 2, planningPolicies.length),
+      exact(
+        'finished_good_and_backing_material_policies',
+        'BUY:0:1,MAKE:0:1',
+        (
+          await database.query<{
+            make_or_buy: string;
+            minimum_order_quantity: string;
+            order_multiple: string;
+          }>(
+            `SELECT make_or_buy,minimum_order_quantity::text,order_multiple::text
+                 FROM mrp_planning_policies
+                WHERE tenant_id=$1 AND item_version_id=ANY($2::uuid[]) AND effective_at=$3::timestamptz
+                ORDER BY make_or_buy`,
+            [
+              fixture.companyId,
+              [fixture.productItemVersionId, fixture.purchaseItemVersionId],
+              asOf,
+            ],
+          )
+        ).rows
+          .map((row) =>
+            [
+              row.make_or_buy,
+              String(Number(row.minimum_order_quantity)),
+              String(Number(row.order_multiple)),
+            ].join(':'),
+          )
+          .join(','),
+      ),
+    ]);
+    const runNumber = `MRP-T2-${token}-${viewportCode}`;
+    await page.getByTestId('kt-mrp-run').click();
+    await fillUiField(page, '运行编号', runNumber);
+    await fillUiField(page, '计划基准日', asOf.slice(0, 10));
+    await fillUiField(page, '计划截止日', deadline);
+    await submitUiForm(page, '开始计算');
+    const runMutation = await confirmUiMutation(page, '确认运行', 'POST', '/api/v1/mrp-runs');
+    await expect(page.getByTestId('kt-mrp-run-heading')).toContainText(runNumber);
+    const runRow = await database.query<{ id: string }>(
+      "SELECT id FROM mrp_runs WHERE tenant_id=$1 AND run_number=$2 AND status='COMPUTED'",
+      [fixture.companyId, runNumber],
+    );
+    expect(runRow.rows).toHaveLength(1);
+    const runIdValue = uuid(required(runRow.rows[0], 'computed MRP run').id, 'MRP run ID');
+    const runObservation = await uiReceipt(
+      database,
+      'mrp.computed',
+      runIdValue,
+      mrpLogin.employeeId,
+      'KT_DEMAND_PLANNER',
+      runMutation,
+    );
+    const demandSnapshots = await database.query<{
+      signal_count: string;
+      demand_id: string;
+      demand_quantity: string;
+      demand_required_at: string;
+      source_line_quantities: string | null;
+      source_line_units: string | null;
+      snapshot_id: string | null;
+      snapshot_quantity: string | null;
+      snapshot_required_at: string | null;
+      snapshot_line_quantities: string | null;
+      snapshot_line_units: string | null;
+    }>(
+      `SELECT
+         (SELECT count(*)::text FROM mrp_demand_signals x
+           WHERE x.tenant_id=$1 AND x.source_type='SALES_ORDER' AND x.source_id=$2
+             AND x.item_version_id=$3 AND x.required_at=$4::date) AS signal_count,
+         d.id AS demand_id,d.quantity::text AS demand_quantity,d.required_at::text AS demand_required_at,
+         (SELECT string_agg(a.base_quantity::text,',' ORDER BY l.line_number)
+            FROM mrp_demand_line_allocations a JOIN sales_order_lines l
+              ON l.tenant_id=a.tenant_id AND l.id=a.sales_order_line_id
+           WHERE a.tenant_id=d.tenant_id AND a.demand_signal_id=d.id) AS source_line_quantities,
+         (SELECT string_agg(a.base_unit_code,',' ORDER BY l.line_number)
+            FROM mrp_demand_line_allocations a JOIN sales_order_lines l
+              ON l.tenant_id=a.tenant_id AND l.id=a.sales_order_line_id
+           WHERE a.tenant_id=d.tenant_id AND a.demand_signal_id=d.id) AS source_line_units,
+         s.id AS snapshot_id,s.quantity::text AS snapshot_quantity,s.required_at::text AS snapshot_required_at,
+         (SELECT string_agg(a.base_quantity::text,',' ORDER BY l.line_number)
+            FROM mrp_demand_snapshot_line_allocations a JOIN sales_order_lines l
+              ON l.tenant_id=a.tenant_id AND l.id=a.sales_order_line_id
+           WHERE a.tenant_id=s.tenant_id AND a.demand_snapshot_id=s.id) AS snapshot_line_quantities,
+         (SELECT string_agg(a.base_unit_code,',' ORDER BY l.line_number)
+            FROM mrp_demand_snapshot_line_allocations a JOIN sales_order_lines l
+              ON l.tenant_id=a.tenant_id AND l.id=a.sales_order_line_id
+           WHERE a.tenant_id=s.tenant_id AND a.demand_snapshot_id=s.id) AS snapshot_line_units
+       FROM mrp_demand_signals d
+       LEFT JOIN mrp_demand_snapshots s
+         ON s.tenant_id=d.tenant_id AND s.demand_signal_id=d.id AND s.mrp_run_id=$5
+       WHERE d.tenant_id=$1 AND d.source_type='SALES_ORDER' AND d.source_id=$2
+         AND d.item_version_id=$3 AND d.required_at=$4::date`,
       [
-        exact('test policy count', 2, planningPolicies.length),
-        exact('planned quantities use 1-unit multiple', true, true),
+        fixture.companyId,
+        order.id,
+        fixture.productItemVersionId,
+        lines[0]?.required_at,
+        runIdValue,
       ],
     );
-    const runNumber = `MRP-T2-${token}-${viewportCode}`;
-    const run = await successfulMutation(
-      page,
-      mrpLogin.csrfToken,
-      database,
-      'KT_DEMAND_PLANNER',
-      'mrp.computed',
-      'POST',
-      '/api/v1/mrp-runs',
-      {
-        runNumber,
-        asOf,
-        horizonEnd: deadline,
-      },
-    );
-    const runIdValue = uuid(run.mutation.body.id, 'MRP run ID');
+    expect(demandSnapshots.rows).toHaveLength(1);
+    const demandSnapshot = required(demandSnapshots.rows[0], 'source-linked MRP demand snapshot');
+    expect(demandSnapshot.signal_count).toBe('1');
+    expect(demandSnapshot.snapshot_id).toMatch(/^[0-9a-f-]{36}$/iu);
     const proposalRows = await database.query<TimedMrpProposal>(
-      `SELECT DISTINCT p.id,p.proposal_type,p.item_version_id,p.quantity::text,p.start_at::text,p.due_at::text
+      `SELECT DISTINCT p.id,p.proposal_type,p.item_version_id,p.quantity::text,p.start_at::text,p.due_at::text,r.run_number
          FROM mrp_proposals p
+         JOIN mrp_runs r ON r.tenant_id=p.tenant_id AND r.id=p.mrp_run_id
          JOIN mrp_proposal_line_allocations a ON a.tenant_id=p.tenant_id AND a.proposal_id=p.id
         WHERE p.tenant_id=$1 AND p.mrp_run_id=$2 AND a.sales_order_line_id=ANY($3::uuid[])
         ORDER BY p.proposal_type,p.item_version_id`,
@@ -339,6 +649,7 @@ export async function runT2ProcurementSteps(
     const productionProposal = required(makeProposal, 'MRP production proposal');
     const purchaseProposal = required(buyProposal, 'MRP purchase proposal');
     expect(Number(productionProposal.quantity)).toBe(10);
+    expect(Number(purchaseProposal.quantity)).toBe(10);
     const productionAllocations = await database.query<Allocation>(
       `SELECT sales_order_line_id,allocated_quantity::text AS base_quantity
          FROM mrp_proposal_line_allocations WHERE tenant_id=$1 AND proposal_id=$2
@@ -351,10 +662,38 @@ export async function runT2ProcurementSteps(
     ).toEqual([4, 6]);
     recordStep(
       'demand.generate',
-      [run.observation],
+      [runObservation],
       [
+        exact('source_demand_signal_count', 1, Number(demandSnapshot.signal_count)),
+        exact('source_demand_signal_quantity', '10.000000', demandSnapshot.demand_quantity),
         exact(
-          'MRP proposal includes both source order lines',
+          'source_demand_line_allocations',
+          '4.000000,6.000000',
+          demandSnapshot.source_line_quantities ?? '',
+        ),
+        exact(
+          'source_demand_line_units',
+          `${fixture.baseUnitCode},${fixture.baseUnitCode}`,
+          demandSnapshot.source_line_units ?? '',
+        ),
+        exact('run_demand_snapshot_quantity', '10.000000', demandSnapshot.snapshot_quantity ?? ''),
+        exact(
+          'run_demand_snapshot_date',
+          lines[0]?.required_at ?? '',
+          demandSnapshot.snapshot_required_at ?? '',
+        ),
+        exact(
+          'run_demand_snapshot_line_allocations',
+          '4.000000,6.000000',
+          demandSnapshot.snapshot_line_quantities ?? '',
+        ),
+        exact(
+          'run_demand_snapshot_line_units',
+          `${fixture.baseUnitCode},${fixture.baseUnitCode}`,
+          demandSnapshot.snapshot_line_units ?? '',
+        ),
+        exact(
+          'mrp_proposal_includes_both_order_lines',
           2,
           Number(
             (
@@ -370,93 +709,79 @@ export async function runT2ProcurementSteps(
 
     // Approve and release both proposals as the independent MRP approver.
     const approver = await signIn(page, 'KT_MRP_APPROVER');
+    await page.goto('/#/material-planning');
+    await page.getByTestId('kt-mrp-run-select').selectOption(runIdValue);
     const proposalDecisions: EvidenceObservation[] = [];
-    for (const proposal of [purchaseProposal, productionProposal]) {
+    for (const [proposal, sku] of [
+      [purchaseProposal, 'RM-KT-BACKING-PP'],
+      [productionProposal, 'FG-KT-PRO-50'],
+    ] as const) {
+      await searchMrpProposal(page, sku, proposal);
       for (const action of ['approve', 'release']) {
-        const decided = await mutate(
+        const row = proposalRow(page, sku, proposal);
+        await row.getByTestId(`kt-mrp-${action}`).click();
+        await fillUiField(
           page,
-          approver.csrfToken,
+          action === 'approve' ? '决定理由' : '释放理由',
+          `T2 ${action} source-linked MRP proposal`,
+        );
+        await fillUiField(
+          page,
+          action === 'approve' ? '审批证据编号' : '计划凭证编号',
+          `T2-${action.toUpperCase()}-${token}-${viewportCode}-${sku.includes('FG') ? 'FG' : 'RM'}`,
+        );
+        await submitUiForm(page, '下一步');
+        const decisionMutation = await confirmUiMutation(
+          page,
+          action === 'approve' ? '确认批准' : '确认下达',
           'POST',
           `/api/v1/mrp-proposals/${proposal.id}/${action}`,
-          {
-            reason: `T2 ${action} source-linked MRP proposal`,
-            evidence: { runNumber },
-          },
         );
-        expect(decided.status, `MRP proposal ${action}`).toBe(201);
+        await expect(row).toContainText(action === 'approve' ? '已审批' : '已下达');
         proposalDecisions.push(
-          await receipt(
+          await uiReceipt(
             database,
             `mrp-proposal.${action === 'approve' ? 'approved' : 'released'}`,
             proposal.id,
-            decided.requestId,
+            approver.employeeId,
             'KT_MRP_APPROVER',
-            decided.status,
+            decisionMutation,
           ),
         );
       }
     }
     recordStep('demand.approve-release', proposalDecisions, [
-      exact('proposal decision receipts', 4, proposalDecisions.length),
+      exact('proposal_decision_receipts', 4, proposalDecisions.length),
     ]);
 
     const buyer = await signIn(page, 'KT_PROCUREMENT_BUYER');
-    const poA = await successfulMutation(
+    const poA = await createPurchaseOrderFromProposalUi(
       page,
-      buyer.csrfToken,
       database,
-      'KT_PROCUREMENT_BUYER',
-      'purchase-order.created',
-      'POST',
-      '/api/v1/purchase-orders',
-      {
-        poNumber: `PO-T2-A-${token}-${viewportCode}`,
-        supplierId: fixture.supplierId,
-        supplierQuoteId: null,
-        currency: 'CNY',
-        issue: true,
-        mrpProposalId: purchaseProposal.id,
-        lines: [
-          {
-            itemVersionId: fixture.purchaseItemVersionId,
-            quantity: '10',
-            unitPrice: '12.5',
-            requiredAt: purchaseProposal.due_at,
-          },
-        ],
-      },
+      buyer,
+      fixture,
+      purchaseProposal,
+      `PO-T2-A-${token}-${viewportCode}`,
+      '10',
     );
-    const poAId = uuid(poA.mutation.body.id, 'PO-A id');
+    const poAId = poA.id;
     const poALine = await database.query<{ id: string }>(
       'SELECT id FROM purchase_order_lines WHERE tenant_id=$1 AND purchase_order_id=$2',
       [fixture.companyId, poAId],
     );
     expect(poALine.rows).toHaveLength(1);
     const poALineId = required(poALine.rows[0], 'PO-A line').id;
-    const partial = await successfulMutation(
+    const partialObservation = await receivePurchaseOrderLineUi(
       page,
-      buyer.csrfToken,
       database,
-      'KT_PROCUREMENT_BUYER',
-      'goods-receipt.posted',
-      'POST',
-      '/api/v1/goods-receipts',
-      {
-        receiptNumber: `GR-T2-A-4-${token}-${viewportCode}`,
-        purchaseOrderId: poAId,
-        receivedAt: new Date().toISOString(),
-        sourceReference: `DN-T2-A-4-${token}-${viewportCode}`,
-        lines: [
-          {
-            purchaseOrderLineId: poALineId,
-            lotNumber: `LOT-T2-A-4-${token}-${viewportCode}`,
-            locationCode: fixture.locationCode,
-            quantity: '4',
-            manufacturedAt: today(),
-            expiresAt: null,
-          },
-        ],
-      },
+      buyer,
+      fixture,
+      poAId,
+      poALineId,
+      `GR-T2-A-4-${token}-${viewportCode}`,
+      `DN-T2-A-4-${token}-${viewportCode}`,
+      `LOT-T2-A-4-${token}-${viewportCode}`,
+      '4',
     );
     const partialBalance = await database.query<{
       ordered: string;
@@ -473,10 +798,10 @@ export async function runT2ProcurementSteps(
     expect(partialBalance.rows).toHaveLength(1);
     recordStep(
       'purchase.receive-partial',
-      [partial.observation],
+      [poA.observation, partialObservation],
       [
         exact(
-          'PO-A ordered/received/open',
+          'po_a_ordered_received_open',
           '10/4/6',
           [
             partialBalance.rows[0]?.ordered,
@@ -489,24 +814,56 @@ export async function runT2ProcurementSteps(
       ],
     );
 
-    const poClose = await mutate(
-      page,
-      buyer.csrfToken,
-      'POST',
-      `/api/v1/purchase-orders/${poAId}/lines/${poALineId}/short-close`,
-      {
-        reason: '供应商短交，关闭余量并另行补订',
-      },
-      `T2-POA-CLOSE-${token}-${viewportCode}`,
-    );
-    expect(poClose.status).toBe(201);
-    const closeAudit = await receipt(
+    await page.goto('/#/procurement/purchase-orders');
+    await page.getByTestId('kt-po-search').fill(`PO-T2-A-${token}-${viewportCode}`);
+    const poARow = page.getByRole('row').filter({ hasText: `PO-T2-A-${token}-${viewportCode}` });
+    await expect(poARow, 'PO-A must be searchable before short-close').toHaveCount(1);
+    await poARow.getByTestId('kt-po-open').click();
+    await expect(page.getByTestId('kt-po-detail')).toBeVisible();
+    const poALineView = page
+      .getByTestId('kt-po-lines')
+      .getByRole('listitem')
+      .filter({ hasText: 'RM-KT-BACKING-PP' });
+    await poALineView.getByTestId('kt-po-short-close-open').click();
+    await fillUiField(page, '短交原因', '供应商短交，关闭余量并另行补订');
+    const destructiveConfirmation = page.getByRole('checkbox', {
+      name: '我确认要确认关闭未收余量',
+    });
+    await expect(
+      destructiveConfirmation,
+      'short-close requires explicit destructive confirmation',
+    ).toBeVisible();
+    const closePath = `/api/v1/purchase-orders/${poAId}/lines/${poALineId}/short-close`;
+    const unconfirmedWrite = page
+      .waitForRequest(
+        (request) => request.method() === 'POST' && new URL(request.url()).pathname === closePath,
+        { timeout: 500 },
+      )
+      .then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof Error && error.name === 'TimeoutError') return false;
+          throw error;
+        },
+      );
+    await submitUiForm(page, '确认关闭未收余量');
+    await expect(page.locator('.detail-drawer').getByRole('alert')).toContainText('请先勾选确认');
+    const unconfirmedWriteObserved = await unconfirmedWrite;
+    expect(unconfirmedWriteObserved).toBe(false);
+    await destructiveConfirmation.check();
+    const closeMutation = await clickUiMutation(page, '确认关闭未收余量', 'POST', closePath);
+    await expect(
+      page.getByText(`已关闭采购订单 PO-T2-A-${token}-${viewportCode} 的未收余量`, {
+        exact: true,
+      }),
+    ).toBeVisible();
+    const closeObservation = await uiReceipt(
       database,
       'purchase-order-line.short-closed',
       poALineId,
-      poClose.requestId,
+      buyer.employeeId,
       'KT_PROCUREMENT_BUYER',
-      poClose.status,
+      closeMutation,
     );
     const poAState = await database.query<{ short_closed_quantity: string; open_quantity: string }>(
       `SELECT coalesce((SELECT sum(closed_quantity) FROM purchase_order_line_short_closures WHERE tenant_id=$1 AND purchase_order_line_id=$2),0)::text AS short_closed_quantity,
@@ -532,24 +889,55 @@ export async function runT2ProcurementSteps(
     expect(poAHistory.rows).toEqual([
       { allocated: '10.000000', released: '6.000000', active: '4.000000', sources: '2' },
     ]);
+    recordStep(
+      'purchase.close-short',
+      [closeObservation],
+      [
+        exact('unconfirmed_short_close_sends_request', false, unconfirmedWriteObserved),
+        exact('short_closed_quantity', 6, Number(poAState.rows[0]?.short_closed_quantity)),
+        exact('closed_line_open_quantity', 0, Number(poAState.rows[0]?.open_quantity)),
+        exact(
+          'po_a_suggestion_allocation_release_active',
+          '10/6/4',
+          [poAHistory.rows[0]?.allocated, poAHistory.rows[0]?.released, poAHistory.rows[0]?.active]
+            .map((value) => String(Number(value)))
+            .join('/'),
+        ),
+      ],
+    );
+
     const plannerAfterClose = await signIn(page, 'KT_DEMAND_PLANNER');
     const closedRunNumber = `MRP-T2-CLOSED-${token}-${viewportCode}`;
-    const closedRun = await mutate(page, plannerAfterClose.csrfToken, 'POST', '/api/v1/mrp-runs', {
-      runNumber: closedRunNumber,
-      asOf: new Date().toISOString(),
-      horizonEnd: deadline,
-    });
-    expect(closedRun.status).toBe(201);
+    await page.goto('/#/material-planning');
+    await page.getByTestId('kt-mrp-run').click();
+    await fillUiField(page, '运行编号', closedRunNumber);
+    await fillUiField(page, '计划基准日', asOf.slice(0, 10));
+    await fillUiField(page, '计划截止日', deadline);
+    await submitUiForm(page, '开始计算');
+    const closedRunMutation = await confirmUiMutation(page, '确认运行', 'POST', '/api/v1/mrp-runs');
+    await expect(page.getByTestId('kt-mrp-run-heading')).toContainText(closedRunNumber);
+    const closedRunRow = await database.query<{ id: string }>(
+      "SELECT id FROM mrp_runs WHERE tenant_id=$1 AND run_number=$2 AND status='COMPUTED'",
+      [fixture.companyId, closedRunNumber],
+    );
+    expect(closedRunRow.rows).toHaveLength(1);
+    const closedRunId = uuid(
+      required(closedRunRow.rows[0], 'closed MRP run').id,
+      'closed MRP run ID',
+    );
+    const closedRunObservation = await uiReceipt(
+      database,
+      'mrp.computed',
+      closedRunId,
+      plannerAfterClose.employeeId,
+      'KT_DEMAND_PLANNER',
+      closedRunMutation,
+    );
     const closedTransit = await database.query<{ scheduled_receipts: string }>(
       `SELECT scheduled_receipts::text FROM mrp_item_calculations
         WHERE tenant_id=$1 AND mrp_run_id=$2 AND item_version_id=$3
           AND required_at=$4::date`,
-      [
-        fixture.companyId,
-        closedRun.body.id,
-        fixture.purchaseItemVersionId,
-        purchaseProposal.due_at,
-      ],
+      [fixture.companyId, closedRunId, fixture.purchaseItemVersionId, purchaseProposal.due_at],
     );
     expect(
       closedTransit.rows,
@@ -557,42 +945,40 @@ export async function runT2ProcurementSteps(
     ).toHaveLength(1);
     expect(Number(closedTransit.rows[0]?.scheduled_receipts ?? '0')).toBe(0);
     recordStep(
-      'purchase.close-short',
-      [closeAudit],
+      'demand.recompute-after-short-close',
+      [closedRunObservation],
       [
-        exact('short closed quantity', 6, Number(poAState.rows[0]?.short_closed_quantity)),
-        exact('closed line open quantity', 0, Number(poAState.rows[0]?.open_quantity)),
         exact(
-          'PO-A original suggestion allocation/release/active history',
-          '10/6/4',
-          [poAHistory.rows[0]?.allocated, poAHistory.rows[0]?.released, poAHistory.rows[0]?.active]
-            .map((value) => String(Number(value)))
-            .join('/'),
-        ),
-        exact(
-          'closed PO excluded from MRP in-transit',
+          'closed_po_excluded_from_mrp_transit',
           0,
           Number(closedTransit.rows[0]?.scheduled_receipts ?? '0'),
         ),
       ],
     );
 
-    const rejectedReceipt = await mutate(page, buyer.csrfToken, 'POST', '/api/v1/goods-receipts', {
-      receiptNumber: `GR-T2-CLOSED-${token}-${viewportCode}`,
-      purchaseOrderId: poAId,
-      receivedAt: new Date().toISOString(),
-      sourceReference: `DN-T2-CLOSED-${token}-${viewportCode}`,
-      lines: [
-        {
-          purchaseOrderLineId: poALineId,
-          lotNumber: `LOT-T2-CLOSED-${token}-${viewportCode}`,
-          locationCode: fixture.locationCode,
-          quantity: '6',
-          manufacturedAt: today(),
-          expiresAt: null,
-        },
-      ],
-    });
+    const buyerAfterClose = await signIn(page, 'KT_PROCUREMENT_BUYER');
+    const rejectedReceipt = await mutate(
+      page,
+      buyerAfterClose.csrfToken,
+      'POST',
+      '/api/v1/goods-receipts',
+      {
+        receiptNumber: `GR-T2-CLOSED-${token}-${viewportCode}`,
+        purchaseOrderId: poAId,
+        receivedAt: new Date().toISOString(),
+        sourceReference: `DN-T2-CLOSED-${token}-${viewportCode}`,
+        lines: [
+          {
+            purchaseOrderLineId: poALineId,
+            lotNumber: `LOT-T2-CLOSED-${token}-${viewportCode}`,
+            locationCode: fixture.locationCode,
+            quantity: '6',
+            manufacturedAt: today(),
+            expiresAt: null,
+          },
+        ],
+      },
+    );
     expect(rejectedReceipt.status, 'closed PO line must reject a late receipt').toBe(409);
     const rejectError = record(rejectedReceipt.body.error);
     expect(rejectError.code).toBe('conflict');
@@ -610,44 +996,28 @@ export async function runT2ProcurementSteps(
           objectId: poALineId,
           requestId: rejectedReceipt.requestId,
           statusCode: rejectedReceipt.status,
-          errorCode: String(rejectError.code),
+          errorCode: String(rejectError.code).toUpperCase(),
         },
       ],
       [
         exact(
-          'late receipt has no persisted receipt',
+          'late_receipt_not_persisted',
           '0',
           required(noLateReceipt.rows[0], 'late receipt count').count,
         ),
       ],
     );
 
-    const replenish = await successfulMutation(
+    const replenish = await createPurchaseOrderFromProposalUi(
       page,
-      buyer.csrfToken,
       database,
-      'KT_PROCUREMENT_BUYER',
-      'purchase-order.created',
-      'POST',
-      '/api/v1/purchase-orders',
-      {
-        poNumber: `PO-T2-B-${token}-${viewportCode}`,
-        supplierId: fixture.supplierId,
-        supplierQuoteId: null,
-        mrpProposalId: purchaseProposal.id,
-        currency: 'CNY',
-        issue: true,
-        lines: [
-          {
-            itemVersionId: fixture.purchaseItemVersionId,
-            quantity: '6',
-            unitPrice: '12.5',
-            requiredAt: purchaseProposal.due_at,
-          },
-        ],
-      },
+      buyerAfterClose,
+      fixture,
+      purchaseProposal,
+      `PO-T2-B-${token}-${viewportCode}`,
+      '6',
     );
-    const poBId = uuid(replenish.mutation.body.id, 'PO-B id');
+    const poBId = replenish.id;
     const poBLine = await database.query<{ id: string }>(
       'SELECT id FROM purchase_order_lines WHERE tenant_id=$1 AND purchase_order_id=$2',
       [fixture.companyId, poBId],
@@ -667,7 +1037,7 @@ export async function runT2ProcurementSteps(
       [fixture.companyId, poBLineId],
     );
     expect(poBHistory.rows).toEqual([
-      { allocated: '6.000000', released: '0.000000', active: '6.000000', sources: '2' },
+      { allocated: '6.000000', released: '0.000000', active: '6.000000', sources: '1' },
     ]);
     const detail = await page.evaluate(async (id) => {
       const response = await fetch(`/api/v1/purchase-orders/${id}`, { credentials: 'same-origin' });
@@ -695,7 +1065,7 @@ export async function runT2ProcurementSteps(
         WHERE a.tenant_id=$1 AND a.purchase_order_line_id=$2 ORDER BY sl.line_number`,
       [fixture.companyId, poBLineId],
     );
-    expect(sourceLineage.rows.map((source) => source.source_line_number)).toEqual([1, 2]);
+    expect(sourceLineage.rows.map((source) => source.source_line_number)).toEqual([2]);
     expect(
       sourceLineage.rows.every((source) => source.source_order_number === fixture.salesOrderNumber),
     ).toBe(true);
@@ -752,10 +1122,14 @@ export async function runT2ProcurementSteps(
     ).toEqual([6, 0, 0, 6]);
     const plannerPoBAllocations = plannerPoBLine.sourceAllocations as Json[];
     expect(
+      plannerPoBAllocations,
+      'PO-B must allocate only the unfulfilled second source line',
+    ).toHaveLength(1);
+    expect(
       plannerPoBAllocations
         .map((allocation) => Number(allocation.sourceSalesOrderLineNumber))
         .sort(),
-    ).toEqual([1, 2]);
+    ).toEqual([2]);
     expect(
       plannerPoBAllocations.reduce(
         (sum, allocation) => sum + Number(allocation.allocatedQuantity),
@@ -774,36 +1148,32 @@ export async function runT2ProcurementSteps(
     await expect(mrpPurchases).toContainText('采购行 1');
     await expect(mrpPurchases).toContainText('建议 10 · 已收 4 · 短交关闭 6 · 未到 0');
     await expect(mrpPurchases).toContainText('建议 6 · 已收 0 · 短交关闭 0 · 未到 6');
-    await expect(page.getByTestId('kt-mrp-purchase-source-allocation')).toHaveCount(4);
+    await expect(page.getByTestId('kt-mrp-purchase-source-allocation')).toHaveCount(3);
     recordStep(
       'purchase.create-replenishment',
       [replenish.observation],
       [
-        exact('PO-B is distinct from closed PO-A', true, poBId !== poAId),
+        exact('po_b_distinct_from_closed_po_a', true, poBId !== poAId),
         exact(
-          'PO-B allocation remains linked to original suggestion source lines',
+          'po_b_allocation_linked_to_original_suggestion',
           '6/0/6',
           [poBHistory.rows[0]?.allocated, poBHistory.rows[0]?.released, poBHistory.rows[0]?.active]
             .map((value) => String(Number(value)))
             .join('/'),
         ),
         exact(
-          'PO-B source sales-order line numbers',
-          '1,2',
+          'po_b_source_sales_order_line_numbers',
+          '2',
           sourceLineage.rows.map((source) => source.source_line_number).join(','),
         ),
         exact(
-          'PO-B source rows include MRP BOM traces',
-          2,
+          'po_b_source_rows_include_mrp_bom_traces',
+          1,
           sourceLineage.rows.filter((source) => Array.isArray(source.trace.bomPaths)).length,
         ),
+        exact('mrp_run_detail_po_a_po_b_linkage', 2, plannerOrders.length),
         exact(
-          'MRP read-only run detail exposes only PO-A and PO-B linked to this proposal',
-          2,
-          plannerOrders.length,
-        ),
-        exact(
-          'MRP run detail preserves receipt/closure/open amounts',
+          'mrp_run_detail_receipt_closure_open_amounts',
           '10/4/6/0;6/0/0/6',
           [
             [
@@ -825,30 +1195,17 @@ export async function runT2ProcurementSteps(
       ],
     );
     const buyerAfterLineageRead = await signIn(page, 'KT_PROCUREMENT_BUYER');
-    const remainder = await successfulMutation(
+    const remainder = await receivePurchaseOrderLineUi(
       page,
-      buyerAfterLineageRead.csrfToken,
       database,
-      'KT_PROCUREMENT_BUYER',
-      'goods-receipt.posted',
-      'POST',
-      '/api/v1/goods-receipts',
-      {
-        receiptNumber: `GR-T2-B-6-${token}-${viewportCode}`,
-        purchaseOrderId: poBId,
-        receivedAt: new Date().toISOString(),
-        sourceReference: `DN-T2-B-6-${token}-${viewportCode}`,
-        lines: [
-          {
-            purchaseOrderLineId: poBLineId,
-            lotNumber: `LOT-T2-B-6-${token}-${viewportCode}`,
-            locationCode: fixture.locationCode,
-            quantity: '6',
-            manufacturedAt: today(),
-            expiresAt: null,
-          },
-        ],
-      },
+      buyerAfterLineageRead,
+      fixture,
+      poBId,
+      poBLineId,
+      `GR-T2-B-6-${token}-${viewportCode}`,
+      `DN-T2-B-6-${token}-${viewportCode}`,
+      `LOT-T2-B-6-${token}-${viewportCode}`,
+      '6',
     );
     const poBReceived = await database.query<{ received: string }>(
       `SELECT coalesce(sum(r.quantity),0)::text received FROM goods_receipt_lines r
@@ -857,341 +1214,52 @@ export async function runT2ProcurementSteps(
     );
     recordStep(
       'purchase.receive-remainder',
-      [remainder.observation],
+      [remainder],
       [
         exact(
-          'second PO received quantity',
+          'second_po_received_quantity',
           '6',
           String(Number(poBReceived.rows[0]?.received ?? 0)),
         ),
       ],
     );
 
-    const planner = await signIn(page, 'KT_PRODUCTION_PLANNER');
-    const workOrder = await successfulMutation(
-      page,
-      planner.csrfToken,
+    const shopFloor = await runT2ShopfloorUiSteps(journey, {
+      fixture,
       database,
-      'KT_PRODUCTION_PLANNER',
-      'production-order.created',
-      'POST',
-      '/api/v1/production-orders',
-      {
-        orderNumber: fixture.workOrderNumber,
-        itemVersionId: fixture.productItemVersionId,
-        routingVersionId: fixture.routingVersionId,
-        mrpProposalId: productionProposal.id,
-        plannedQuantity: '10',
-        plannedStartAt: productionProposal.start_at,
-        plannedDueAt: productionProposal.due_at,
-        sourceReference: fixture.workOrderNumber,
-      },
+      productionProposalId: productionProposal.id,
+      frozenBomVersionId: scenarioBomVersionId,
+      itemVersionId: fixture.productItemVersionId,
+      routingVersionId: fixture.routingVersionId,
+      workOrderNumber: fixture.workOrderNumber,
+      plannedQuantity: '10',
+      plannedStartAt: productionProposal.start_at,
+      plannedDueAt: productionProposal.due_at,
+      materialItemVersionId: fixture.materialItemVersionId,
+      materialLotId: fixture.lotId,
+      materialLocationId: fixture.locationId,
+      materialIssueQuantity: String(Number(fixture.materialQuantityPerOutput) * 10),
+      orderLines: lines,
+    });
+    const completedOrder = await database.query<{ state: string }>(
+      `SELECT state FROM production_order_effective_states
+        WHERE tenant_id=$1 AND production_order_id=$2`,
+      [fixture.companyId, shopFloor.workOrderId],
     );
-    const workOrderId = uuid(workOrder.mutation.body.id, 'work order id');
-    const allocations = await database.query<Allocation>(
-      `SELECT sales_order_line_id,base_quantity::text FROM production_order_line_allocations
-        WHERE tenant_id=$1 AND production_order_id=$2 ORDER BY sales_order_line_id`,
-      [fixture.companyId, workOrderId],
+    expect(completedOrder.rows[0]?.state).toBe('COMPLETED');
+    const finalRolls = await database.query<{ quantity: string; sales_order_line_id: string }>(
+      `SELECT r.quantity::text,a.sales_order_line_id
+         FROM production_roll_line_allocations a
+         JOIN production_rolls r ON r.tenant_id=a.tenant_id AND r.id=a.production_roll_id
+        WHERE a.tenant_id=$1 AND r.production_order_id=$2 ORDER BY r.roll_number`,
+      [fixture.companyId, shopFloor.workOrderId],
     );
-    const orderedAllocations = allocations.rows.sort(
-      (a, b) => Number(a.base_quantity) - Number(b.base_quantity),
-    );
-    expect(orderedAllocations.map((row) => Number(row.base_quantity))).toEqual([4, 6]);
-    expect(
-      orderedAllocations.every((row) => lines.some((line) => line.id === row.sales_order_line_id)),
-    ).toBe(true);
-    recordStep(
-      'work-order.create',
-      [workOrder.observation],
-      [
-        exact('work order planned quantity', '10', String(workOrder.mutation.body.plannedQuantity)),
-        exact(
-          'source allocation quantities',
-          '4,6',
-          orderedAllocations.map((row) => row.base_quantity).join(','),
-        ),
-      ],
-    );
-    const releaseWorkOrder = await mutate(
-      page,
-      planner.csrfToken,
-      'PUT',
-      `/api/v1/production-orders/${workOrderId}/state`,
-      {
-        action: 'release',
-        reason: 'T2 released MRP-linked production order',
-        evidence: { mrpProposalId: productionProposal.id },
-        idempotencyKey: `T2-WO-RELEASE-${token}-${viewportCode}`,
-      },
-    );
-    expect(releaseWorkOrder.status).toBe(201);
-
-    const master = await signIn(page, 'KT_MFG_MASTER_DATA_ENGINEER');
-    const bomRoot = await database.query<{
-      id: string;
-      lines: {
-        component_item_version_id: string;
-        quantity: string;
-        scrap_basis_points: number;
-      }[];
-    }>(
-      `SELECT b.id,json_agg(json_build_object('component_item_version_id',l.component_item_version_id,'quantity',l.quantity::text,'scrap_basis_points',l.scrap_basis_points) ORDER BY l.line_number) AS lines
-         FROM manufacturing_boms b JOIN manufacturing_bom_versions v ON v.bom_id=b.id AND v.tenant_id=b.tenant_id
-         JOIN manufacturing_bom_lines l ON l.bom_version_id=v.id AND l.tenant_id=v.tenant_id
-        WHERE b.tenant_id=$1 AND v.id=$2 GROUP BY b.id`,
-      [fixture.companyId, fixture.bomV1Id],
-    );
-    expect(bomRoot.rows).toHaveLength(1);
-    const bom = required(bomRoot.rows[0], 'published BOM root');
-    const revisedLines = bom.lines.map((line) => ({
-      componentItemVersionId: line.component_item_version_id,
-      quantity:
-        line.component_item_version_id === fixture.materialItemVersionId
-          ? String(Number(line.quantity) * 2)
-          : line.quantity,
-      scrapBasisPoints: line.scrap_basis_points,
-      substitutes: [],
-    }));
-    const bomV2 = await mutate(
-      page,
-      master.csrfToken,
-      'POST',
-      `/api/v1/manufacturing-boms/${bom.id}/versions`,
-      {
-        copyFromVersionId: fixture.bomV1Id,
-        effectiveAt: '2099-01-01T00:00:00.000Z',
-        lines: revisedLines,
-      },
-      `T2-BOM-V2-${token}-${viewportCode}`,
-    );
-    expect(bomV2.status).toBe(201);
-    const bomV2Id = uuid(bomV2.body.id, 'BOM V2 id');
-    const publish = await mutate(
-      page,
-      master.csrfToken,
-      'PUT',
-      `/api/v1/manufacturing-boms/${bom.id}/publish`,
-      {},
-      `T2-BOM-PUBLISH-${token}-${viewportCode}`,
-    );
-    expect(publish.status).toBe(201);
-    const bomAudit = await receipt(
-      database,
-      'bom.published',
-      bomV2Id,
-      publish.requestId,
-      'KT_MFG_MASTER_DATA_ENGINEER',
-      publish.status,
-    );
-    const pinned = await database.query<{ bom_version_id: string }>(
-      'SELECT bom_version_id FROM production_orders WHERE tenant_id=$1 AND id=$2',
-      [fixture.companyId, workOrderId],
-    );
-    expect(pinned.rows[0]?.bom_version_id).toBe(fixture.bomV1Id);
-    recordStep(
-      'bom.publish-v2',
-      [bomAudit],
-      [
-        exact('new BOM version published', true, bomV2Id !== fixture.bomV1Id),
-        exact(
-          'existing work order remains pinned to v1',
-          fixture.bomV1Id,
-          required(pinned.rows[0], 'pinned BOM version').bom_version_id,
-        ),
-      ],
-    );
-
-    const orderDetail = await database.query<{ id: string; operation_code: string }>(
-      `SELECT id,operation_code FROM production_order_operations WHERE tenant_id=$1 AND production_order_id=$2 ORDER BY sequence`,
-      [fixture.companyId, workOrderId],
-    );
-    expect(orderDetail.rows.length).toBeGreaterThan(0);
-    const shop = await signIn(page, 'KT_SHOPFLOOR_OPERATOR');
-    for (const action of ['start']) {
-      const state = await mutate(
-        page,
-        shop.csrfToken,
-        'PUT',
-        `/api/v1/production-orders/${workOrderId}/state`,
-        {
-          action,
-          reason: `T2 ${action}`,
-          evidence: { journey: token },
-          idempotencyKey: `T2-WO-${action}-${token}-${viewportCode}`,
-        },
-      );
-      expect(state.status).toBe(201);
-    }
-    let reportId = '';
-    for (const operation of orderDetail.rows) {
-      const report = await mutate(
-        page,
-        shop.csrfToken,
-        'POST',
-        `/api/v1/production-orders/${workOrderId}/operation-reports`,
-        {
-          operationId: operation.id,
-          goodQuantity: '10',
-          scrapQuantity: '0',
-          laborMinutes: '1',
-          machineMinutes: '1',
-          startedAt: new Date().toISOString(),
-          completedAt: new Date().toISOString(),
-          notes: 'T2 real-browser synthetic report',
-          idempotencyKey: `T2-RPT-${operation.operation_code}-${token}-${viewportCode}`,
-        },
-      );
-      expect(report.status).toBe(201);
-      reportId = uuid(report.body.id, 'operation report id');
-    }
-    const materialIssue = await mutate(
-      page,
-      shop.csrfToken,
-      'POST',
-      `/api/v1/production-orders/${workOrderId}/materials`,
-      {
-        transactionType: 'ISSUE',
-        itemVersionId: fixture.materialItemVersionId,
-        lotId: fixture.lotId,
-        locationId: fixture.locationId,
-        quantity: String(
-          Number(fixture.materialQuantityPerOutput) *
-            10 *
-            (1 + fixture.materialScrapBasisPoints / 10000),
-        ),
-        reason: 'T2 frozen BOM material issue',
-        occurredAt: new Date().toISOString(),
-        idempotencyKey: `T2-MAT-${token}-${viewportCode}`,
-      },
-    );
-    expect(materialIssue.status).toBe(201);
-    const rollQuantities = ['4', '2', '4'];
-    const firstLine = required(lines[0], 'first sales order line');
-    const secondLine = required(lines[1], 'second sales order line');
-    const rollSalesOrderLineIds = [firstLine.id, secondLine.id, secondLine.id];
-    const rollIds: string[] = [];
-    const outputRequestIds: string[] = [];
-    for (let index = 0; index < rollQuantities.length; index += 1) {
-      const output = await mutate(
-        page,
-        shop.csrfToken,
-        'POST',
-        `/api/v1/production-orders/${workOrderId}/finished-rolls`,
-        {
-          operationReportId: reportId,
-          itemVersionId: fixture.productItemVersionId,
-          rollNumber: `ROLL-T2-${String(index + 1)}-${token}-${viewportCode}`,
-          lotNumber: `FG-LOT-T2-${String(index + 1)}-${token}-${viewportCode}`,
-          salesOrderLineId: rollSalesOrderLineIds[index],
-          locationId: fixture.locationId,
-          quantity: rollQuantities[index],
-          manufacturedAt: today(),
-        },
-      );
-      expect(output.status).toBe(201);
-      rollIds.push(uuid(output.body.rollId ?? output.body.id, 'finished roll id'));
-      outputRequestIds.push(output.requestId);
-    }
-    const rollSourceRows = await database.query<RollRow>(
-      `SELECT r.roll_number,r.quantity::text,a.sales_order_line_id
-         FROM production_rolls r
-         JOIN production_roll_line_allocations a
-           ON a.tenant_id=r.tenant_id AND a.production_roll_id=r.id
-        WHERE r.tenant_id=$1 AND r.production_order_id=$2 ORDER BY r.roll_number`,
-      [fixture.companyId, workOrderId],
-    );
-    const createdRolls = rollSourceRows.rows;
-    expect(createdRolls.map((row) => Number(row.quantity)).sort((a, b) => a - b)).toEqual([
-      2, 4, 4,
+    expect(finalRolls.rows.map((roll) => Number(roll.quantity))).toEqual([4, 2, 4]);
+    expect(finalRolls.rows.map((roll) => roll.sales_order_line_id)).toEqual([
+      lines[0]?.id,
+      lines[1]?.id,
+      lines[1]?.id,
     ]);
-    expect(createdRolls.map((row) => row.sales_order_line_id)).toEqual(rollSalesOrderLineIds);
-    recordStep(
-      'work-order.consume-frozen-bom',
-      [
-        {
-          outcome: 'observed',
-          actorRole: 'KT_SHOPFLOOR_OPERATOR',
-          objectId: workOrderId,
-          requestId: materialIssue.requestId,
-          statusCode: materialIssue.status,
-        },
-      ],
-      [
-        exact(
-          'issued material belongs to frozen BOM v1',
-          fixture.bomV1Id,
-          required(pinned.rows[0], 'frozen BOM version').bom_version_id,
-        ),
-      ],
-    );
-    const outputAudit = await receipt(
-      database,
-      'production-order.output-received',
-      workOrderId,
-      required(outputRequestIds[0], 'finished roll request id'),
-      'KT_SHOPFLOOR_OPERATOR',
-      201,
-    );
-    recordStep(
-      'roll.create',
-      [outputAudit],
-      [
-        exact(
-          'three output rolls total ten with 4/2/4 split',
-          '4,2,4',
-          createdRolls.map((row) => row.quantity).join(','),
-        ),
-        exact(
-          '4/2/4 rolls bind to product lines 0/1/1',
-          rollSalesOrderLineIds.join(','),
-          createdRolls.map((row) => row.sales_order_line_id).join(','),
-        ),
-        exact(
-          'roll quantities total order line allocation',
-          10,
-          createdRolls.reduce((sum, row) => sum + Number(row.quantity), 0),
-        ),
-      ],
-    );
-
-    const supervisor = await signIn(page, 'KT_PRODUCTION_SUPERVISOR');
-    const completion = await mutate(
-      page,
-      supervisor.csrfToken,
-      'PUT',
-      `/api/v1/production-orders/${workOrderId}/state`,
-      {
-        action: 'complete',
-        reason: 'T2 completed all planned output',
-        evidence: { finishedRollIds: rollIds },
-        idempotencyKey: `T2-WO-COMPLETE-${token}-${viewportCode}`,
-      },
-    );
-    expect(completion.status).toBe(201);
-    const completedState = await database.query<{ state: string }>(
-      'SELECT state FROM production_order_effective_states WHERE tenant_id=$1 AND production_order_id=$2',
-      [fixture.companyId, workOrderId],
-    );
-    expect(completedState.rows[0]?.state).toBe('COMPLETED');
-    const completionAudit = await receipt(
-      database,
-      'production-order.completed',
-      workOrderId,
-      completion.requestId,
-      'KT_PRODUCTION_SUPERVISOR',
-      completion.status,
-    );
-    recordStep(
-      'work-order.complete',
-      [completionAudit],
-      [
-        exact(
-          'T3 source work order is completed',
-          'COMPLETED',
-          required(completedState.rows[0], 'completed work order').state,
-        ),
-      ],
-    );
   } finally {
     await database.close();
   }

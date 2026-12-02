@@ -110,8 +110,10 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
   // T2 must be independently repeatable. Create a controlled opening balance in the exact
   // disposable viewport database instead of depending on stock left by a previous P1 journey.
   const stockActor = buyer.employeeId;
-  const stockLocationCode = `E2E-T2-${viewportId}-${safeRunId(runId)}`.slice(0, 48);
-  const stockLotNumber = `E2E-T2-${viewportId}-${safeRunId(runId)}`.slice(0, 64);
+  const stockLocationCode = `E2E-T2-${viewportId}-${safeRunId(runId)}-LOC`
+    .toUpperCase()
+    .slice(0, 48);
+  const stockLotNumber = `E2E-T2-${viewportId}-${safeRunId(runId)}-LOT`.toUpperCase().slice(0, 64);
   const location = await database.query(
     `INSERT INTO inventory_locations(tenant_id,code,name,location_type)
      VALUES($1,$2,'T2 controlled opening stock','PRODUCTION') RETURNING id,code`,
@@ -176,6 +178,7 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
       materialScrapBasisPoints: material.scrapBasisPoints,
       supplierId: supplier.rows[0].supplierId,
       purchaseItemVersionId: purchaseMaterial.itemVersionId,
+      purchaseItemSku: purchaseMaterial.sku,
       purchaseMaterialQuantityPerOutput: purchaseMaterial.quantityPerOutput,
       lotId: stock.rows[0].lotId,
       lotNumber: stock.rows[0].lotNumber,

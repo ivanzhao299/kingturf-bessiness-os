@@ -210,18 +210,23 @@
           "steps": [
             {
               "id": "order-line.allocate",
-              "outcomes": ["committed"],
+              "outcomes": ["observed"],
               "actorRoles": ["KT_ORDER_OPERATOR"]
             },
             {
-              "id": "demand.generate",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_DEMAND_PLANNER"]
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
               "id": "demand.configure-test-policy",
               "outcomes": ["committed", "committed"],
               "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
               "id": "demand.approve-release",
@@ -235,8 +240,8 @@
             },
             {
               "id": "purchase.receive-partial",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
             },
             {
               "id": "purchase.close-short",
@@ -244,9 +249,15 @@
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
             },
             {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
               "id": "purchase.receive-closed-line",
               "outcomes": ["rejected"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
             },
             {
               "id": "purchase.create-replenishment",
@@ -264,24 +275,52 @@
               "actorRoles": ["KT_PRODUCTION_PLANNER"]
             },
             {
-              "id": "bom.publish-v2",
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
               "outcomes": ["committed"],
               "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
               "id": "work-order.consume-frozen-bom",
-              "outcomes": ["observed"],
+              "outcomes": ["committed"],
               "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
             },
             {
               "id": "roll.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
             },
             {
               "id": "work-order.complete",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
             }
           ],
           "distinctActorSteps": []
@@ -1273,18 +1312,23 @@
           "steps": [
             {
               "id": "order-line.allocate",
-              "outcomes": ["committed"],
+              "outcomes": ["observed"],
               "actorRoles": ["KT_ORDER_OPERATOR"]
             },
             {
-              "id": "demand.generate",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_DEMAND_PLANNER"]
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
               "id": "demand.configure-test-policy",
               "outcomes": ["committed", "committed"],
               "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
               "id": "demand.approve-release",
@@ -1298,8 +1342,8 @@
             },
             {
               "id": "purchase.receive-partial",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
             },
             {
               "id": "purchase.close-short",
@@ -1307,9 +1351,15 @@
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
             },
             {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
               "id": "purchase.receive-closed-line",
               "outcomes": ["rejected"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
             },
             {
               "id": "purchase.create-replenishment",
@@ -1327,24 +1377,52 @@
               "actorRoles": ["KT_PRODUCTION_PLANNER"]
             },
             {
-              "id": "bom.publish-v2",
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
               "outcomes": ["committed"],
               "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
               "id": "work-order.consume-frozen-bom",
-              "outcomes": ["observed"],
+              "outcomes": ["committed"],
               "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
             },
             {
               "id": "roll.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
             },
             {
               "id": "work-order.complete",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
             }
           ],
           "distinctActorSteps": []
@@ -1370,7 +1448,8 @@
         "KT_QUOTE_EDITOR",
         "KT_QUOTE_ISSUER",
         "KT_SHOPFLOOR_OPERATOR",
-        "KT_SOLUTION_ENGINEER"
+        "KT_SOLUTION_ENGINEER",
+        "KT_PRODUCTION_SUPERVISOR"
       ]
     },
     "mvp-t3-batch": {
@@ -1558,18 +1637,23 @@
           "steps": [
             {
               "id": "order-line.allocate",
-              "outcomes": ["committed"],
+              "outcomes": ["observed"],
               "actorRoles": ["KT_ORDER_OPERATOR"]
             },
             {
-              "id": "demand.generate",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_DEMAND_PLANNER"]
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
               "id": "demand.configure-test-policy",
               "outcomes": ["committed", "committed"],
               "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
               "id": "demand.approve-release",
@@ -1583,8 +1667,8 @@
             },
             {
               "id": "purchase.receive-partial",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
             },
             {
               "id": "purchase.close-short",
@@ -1592,9 +1676,15 @@
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
             },
             {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
               "id": "purchase.receive-closed-line",
               "outcomes": ["rejected"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
             },
             {
               "id": "purchase.create-replenishment",
@@ -1612,24 +1702,52 @@
               "actorRoles": ["KT_PRODUCTION_PLANNER"]
             },
             {
-              "id": "bom.publish-v2",
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
               "outcomes": ["committed"],
               "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
               "id": "work-order.consume-frozen-bom",
-              "outcomes": ["observed"],
+              "outcomes": ["committed"],
               "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
             },
             {
               "id": "roll.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
             },
             {
               "id": "work-order.complete",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
             }
           ],
           "distinctActorSteps": []
@@ -1944,18 +2062,23 @@
           "steps": [
             {
               "id": "order-line.allocate",
-              "outcomes": ["committed"],
+              "outcomes": ["observed"],
               "actorRoles": ["KT_ORDER_OPERATOR"]
             },
             {
-              "id": "demand.generate",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_DEMAND_PLANNER"]
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
               "id": "demand.configure-test-policy",
               "outcomes": ["committed", "committed"],
               "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
               "id": "demand.approve-release",
@@ -1969,8 +2092,8 @@
             },
             {
               "id": "purchase.receive-partial",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
             },
             {
               "id": "purchase.close-short",
@@ -1978,9 +2101,15 @@
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
             },
             {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
               "id": "purchase.receive-closed-line",
               "outcomes": ["rejected"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
             },
             {
               "id": "purchase.create-replenishment",
@@ -1998,24 +2127,52 @@
               "actorRoles": ["KT_PRODUCTION_PLANNER"]
             },
             {
-              "id": "bom.publish-v2",
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
               "outcomes": ["committed"],
               "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
               "id": "work-order.consume-frozen-bom",
-              "outcomes": ["observed"],
+              "outcomes": ["committed"],
               "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
             },
             {
               "id": "roll.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
             },
             {
               "id": "work-order.complete",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
             }
           ],
           "distinctActorSteps": []
@@ -2385,18 +2542,23 @@
           "steps": [
             {
               "id": "order-line.allocate",
-              "outcomes": ["committed"],
+              "outcomes": ["observed"],
               "actorRoles": ["KT_ORDER_OPERATOR"]
             },
             {
-              "id": "demand.generate",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_DEMAND_PLANNER"]
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
               "id": "demand.configure-test-policy",
               "outcomes": ["committed", "committed"],
               "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
               "id": "demand.approve-release",
@@ -2410,8 +2572,8 @@
             },
             {
               "id": "purchase.receive-partial",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
             },
             {
               "id": "purchase.close-short",
@@ -2419,9 +2581,15 @@
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
             },
             {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
               "id": "purchase.receive-closed-line",
               "outcomes": ["rejected"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
             },
             {
               "id": "purchase.create-replenishment",
@@ -2439,24 +2607,52 @@
               "actorRoles": ["KT_PRODUCTION_PLANNER"]
             },
             {
-              "id": "bom.publish-v2",
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
               "outcomes": ["committed"],
               "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
               "id": "work-order.consume-frozen-bom",
-              "outcomes": ["observed"],
+              "outcomes": ["committed"],
               "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
             },
             {
               "id": "roll.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
             },
             {
               "id": "work-order.complete",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
             }
           ],
           "distinctActorSteps": []
@@ -2988,18 +3184,23 @@
           "steps": [
             {
               "id": "order-line.allocate",
-              "outcomes": ["committed"],
+              "outcomes": ["observed"],
               "actorRoles": ["KT_ORDER_OPERATOR"]
             },
             {
-              "id": "demand.generate",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_DEMAND_PLANNER"]
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
               "id": "demand.configure-test-policy",
               "outcomes": ["committed", "committed"],
               "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
               "id": "demand.approve-release",
@@ -3013,8 +3214,8 @@
             },
             {
               "id": "purchase.receive-partial",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
             },
             {
               "id": "purchase.close-short",
@@ -3022,9 +3223,15 @@
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
             },
             {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
               "id": "purchase.receive-closed-line",
               "outcomes": ["rejected"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
             },
             {
               "id": "purchase.create-replenishment",
@@ -3042,24 +3249,52 @@
               "actorRoles": ["KT_PRODUCTION_PLANNER"]
             },
             {
-              "id": "bom.publish-v2",
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
               "outcomes": ["committed"],
               "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
               "id": "work-order.consume-frozen-bom",
-              "outcomes": ["observed"],
+              "outcomes": ["committed"],
               "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
             },
             {
               "id": "roll.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
             },
             {
               "id": "work-order.complete",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
             }
           ],
           "distinctActorSteps": []
@@ -3702,18 +3937,23 @@
           "steps": [
             {
               "id": "order-line.allocate",
-              "outcomes": ["committed"],
+              "outcomes": ["observed"],
               "actorRoles": ["KT_ORDER_OPERATOR"]
             },
             {
-              "id": "demand.generate",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_DEMAND_PLANNER"]
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
               "id": "demand.configure-test-policy",
               "outcomes": ["committed", "committed"],
               "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
             },
             {
               "id": "demand.approve-release",
@@ -3727,8 +3967,8 @@
             },
             {
               "id": "purchase.receive-partial",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
             },
             {
               "id": "purchase.close-short",
@@ -3736,9 +3976,15 @@
               "actorRoles": ["KT_PROCUREMENT_BUYER"]
             },
             {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
               "id": "purchase.receive-closed-line",
               "outcomes": ["rejected"],
-              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
             },
             {
               "id": "purchase.create-replenishment",
@@ -3756,24 +4002,52 @@
               "actorRoles": ["KT_PRODUCTION_PLANNER"]
             },
             {
-              "id": "bom.publish-v2",
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
               "outcomes": ["committed"],
               "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
             },
             {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
               "id": "work-order.consume-frozen-bom",
-              "outcomes": ["observed"],
+              "outcomes": ["committed"],
               "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
             },
             {
               "id": "roll.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
             },
             {
               "id": "work-order.complete",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
             }
           ],
           "distinctActorSteps": []

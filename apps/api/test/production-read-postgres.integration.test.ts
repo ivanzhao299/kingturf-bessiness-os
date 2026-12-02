@@ -777,7 +777,7 @@ describe('U3-MFG-4 production order page and detail real PostgreSQL contracts', 
     });
     expect(created?.statusCode).toBe(201);
     expect(body(created).state).toBe('DRAFT');
-    const released = await send({
+    const releaseRequest: ApiRequest = {
       method: 'PUT',
       pathname: `/api/v1/production-orders/${text(body(created), 'id')}/state`,
       body: {
@@ -786,10 +786,14 @@ describe('U3-MFG-4 production order page and detail real PostgreSQL contracts', 
         evidence: {},
         idempotencyKey: 'WO-BRIDGED-1-RELEASE',
       },
-    });
+    };
+    const released = await send(releaseRequest);
     expect(released?.statusCode).toBe(201);
     expect(body(released)).toMatchObject({ state: 'RELEASED', sequence: 2 });
-    // DB 触发器仍是状态机权威：已放行的工单再次下达被拒（500 不外泄内部细节）。
+    const replayed = await send(releaseRequest);
+    expect(replayed?.statusCode).toBe(201);
+    expect(body(replayed)).toEqual(body(released));
+    // 状态守卫继续制止新意图的重复下达，调用方收到可处理的业务冲突。
     const repeated = await send({
       method: 'PUT',
       pathname: `/api/v1/production-orders/${text(body(created), 'id')}/state`,
@@ -800,8 +804,16 @@ describe('U3-MFG-4 production order page and detail real PostgreSQL contracts', 
         idempotencyKey: 'WO-BRIDGED-1-RELEASE-2',
       },
     });
-    expect(repeated?.statusCode).toBe(500);
-    expect((body(repeated).error as JsonObject).code).toBe('internal_error');
-    expect(text(await reload(text(body(created), 'id')), 'state')).toBe('RELEASED');
+    expect(repeated?.statusCode).toBe(409);
+    expect((body(repeated).error as JsonObject).code).toBe('conflict');
+    const createdId = text(body(created), 'id');
+    expect(text(await reload(createdId), 'state')).toBe('RELEASED');
+    const writes = await state().db.query<{ events: number; audit: number; outbox: number }>(
+      `SELECT (SELECT count(*)::int FROM production_order_events WHERE production_order_id=$1 AND state='RELEASED') events,
+              (SELECT count(*)::int FROM audit_events WHERE target_id=$1 AND action='production-order.released') audit,
+              (SELECT count(*)::int FROM domain_event_outbox WHERE aggregate_id=$1 AND event_type='production-order.released') outbox`,
+      [createdId],
+    );
+    expect(writes.rows).toEqual([{ events: 1, audit: 1, outbox: 1 }]);
   });
 });
