@@ -116,6 +116,28 @@ class ReleasePipelineContract(unittest.TestCase):
         on_release = release[True]  # YAML 1.1 parses the bare `on:` key as boolean True
         self.assertEqual(list(on_release['workflow_dispatch']['inputs'].keys()), ['commit_sha'])
 
+    def test_release_uses_only_trusted_control_checkouts_and_verified_candidate_materialization(self):
+        import yaml
+
+        release = yaml.safe_load(RELEASE.read_text())
+        checkouts = [
+            step
+            for job in release['jobs'].values()
+            for step in job.get('steps', [])
+            if step.get('uses', '').startswith('actions/checkout@')
+        ]
+        self.assertTrue(checkouts)
+        for checkout in checkouts:
+            ref = checkout.get('with', {}).get('ref')
+            self.assertEqual(ref, '${{ github.workflow_sha }}')
+            self.assertNotIn('inputs.commit_sha', ref)
+            self.assertNotIn('needs.validate.outputs.commit_sha', ref)
+        self.assertIn('scripts/materialize_release_candidate.py', RELEASE.read_text())
+        self.assertIn('trusted main history', RELEASE.read_text())
+        materializer = (ROOT / 'scripts/materialize_release_candidate.py').read_text()
+        self.assertIn('"worktree", "add", "--detach"', materializer)
+        self.assertIn('merge-base", "--is-ancestor"', materializer)
+
         rollback = yaml.safe_load(ROLLBACK.read_text())
         self.assertEqual(list(rollback['jobs'].keys()), ['validate', 'restore', 'deploy'])
         self.assertEqual(rollback['jobs']['restore']['needs'], 'validate')
