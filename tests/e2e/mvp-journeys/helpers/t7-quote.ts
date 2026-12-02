@@ -43,7 +43,9 @@ async function observeQuoteSource(
     await editorPage.goto('/#/quotes');
     const quoteRow = editorPage.getByRole('row').filter({ hasText: pending.quoteNumber });
     await quoteRow.getByTestId('kt-quote-open').click();
-    await expect(editorPage.getByTestId('kt-quote-detail')).toContainText(pending.quoteNumber);
+    await expect(
+      editorPage.getByRole('dialog', { name: `报价详情 · ${pending.quoteNumber} · 第 1 版` }),
+    ).toBeVisible();
     const path = `/api/v1/quotes/${pending.revisionId}`;
     const read = editorPage.waitForResponse(
       (response) =>
@@ -189,9 +191,9 @@ export async function runT7QuoteApproval(context: JourneyRunContext): Promise<Pe
 
     const taskCard = page.getByTestId('kt-quote-approval-task').filter({ hasText: quoteNumber });
     await taskCard.getByTestId('kt-quote-approval-open').click();
-    await expect(page.getByTestId('kt-quote-detail')).toContainText(quoteNumber);
-    await expect(page.getByTestId('kt-quote-approve')).toBeVisible();
-    await page.getByTestId('kt-quote-approve').click();
+    const approval = page.getByRole('dialog', { name: `报价详情 · ${quoteNumber} · 第 1 版` });
+    await expect(approval).toBeVisible();
+    await approval.getByTestId('kt-quote-approve').click();
     await page.getByLabel('审批意见').fill('T7 独立岗位复核 T1 审批来源');
     const approveResponsePromise = page.waitForResponse(
       (response) =>
