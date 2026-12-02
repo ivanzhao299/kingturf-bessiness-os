@@ -321,6 +321,7 @@ export function visibleCommercialSections(permissions: ReadonlySet<CommercialPer
       permissions.has('inventory:move'),
     mrp: permissions.has('mrp:read') || permissions.has('mrp-policy:read'),
     production: permissions.has('production:read'),
+    shipment: permissions.has('shipment:read') || permissions.has('shipment:request'),
   } as const;
 }
 

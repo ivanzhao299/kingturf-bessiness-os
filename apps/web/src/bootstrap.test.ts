@@ -1836,6 +1836,12 @@ describe('web bootstrap', () => {
     expect(visibleCommercialSections(new Set(['inventory:move'])).procurement).toBe(true);
   });
 
+  it('exposes the shipment workspace to shipment requesters and readers', () => {
+    expect(visibleCommercialSections(new Set(['shipment:request'])).shipment).toBe(true);
+    expect(visibleCommercialSections(new Set(['shipment:read'])).shipment).toBe(true);
+    expect(visibleCommercialSections(new Set(['shipment:approve-exception'])).shipment).toBe(false);
+  });
+
   it('loads and renders preset cost matrices for a matrix-read-only role', async () => {
     const api = {
       listOpportunities: vi.fn().mockResolvedValue([]),
@@ -2043,6 +2049,7 @@ describe('web bootstrap', () => {
       procurement: false,
       mrp: false,
       production: false,
+      shipment: false,
     });
     const workspace = commercialWorkspaceStructure('mobile', true) as unknown as RenderedElement;
     expect(workspace.className).toContain('mobile');

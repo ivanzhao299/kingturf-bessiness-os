@@ -33,6 +33,7 @@ const labelOf = (row: FinRow) => states[stateOf(row)] ?? '—';
 
 function createShipmentModel(context: ProductionOrderHostContext) {
   const { controller } = context;
+  const canReadShipments = context.permissions.has('shipment:read');
   const read = controller.api.get;
   const list = createOpsList((query) => finReadPage(read, shipmentPath, query), {
     summary: 'true',
@@ -97,6 +98,7 @@ function createShipmentModel(context: ProductionOrderHostContext) {
   const writer = createOpsWriter(
     (path, body) => controller.submit(path, body),
     async () => {
+      if (!canReadShipments) return;
       const [, related] = await Promise.allSettled([
         list.reload(),
         controller.load(),
@@ -344,6 +346,7 @@ function ShipmentDrawer({
 
 export function mountShipmentConsole(host: HTMLElement, context: ProductionOrderHostContext) {
   const model = createShipmentModel(context);
+  const canReadShipments = context.permissions.has('shipment:read');
   const columns = shipmentColumns(model.open);
   const Page = () => (
     <div class="commercial-console-page fin-page">
@@ -432,19 +435,21 @@ export function mountShipmentConsole(host: HTMLElement, context: ProductionOrder
       {model.selected.value || model.writer.form.value ? null : (
         <ConsoleNotice message={model.writer.notice.value} />
       )}
-      <ShipmentSummary model={model} />
-      <OpsLedger
-        prefix="kt-shipment"
-        label="发货放行"
-        states={states}
-        columns={columns}
-        model={model.list}
-      />
-      <ShipmentDrawer model={model} context={context} />
+      {canReadShipments ? <ShipmentSummary model={model} /> : null}
+      {canReadShipments ? (
+        <OpsLedger
+          prefix="kt-shipment"
+          label="发货放行"
+          states={states}
+          columns={columns}
+          model={model.list}
+        />
+      ) : null}
+      {canReadShipments ? <ShipmentDrawer model={model} context={context} /> : null}
       <ConsoleConfirmDialog pending={model.writer.confirmation} />
     </div>
   );
   render(<Page />, host);
-  void model.list.reload();
+  if (canReadShipments) void model.list.reload();
   void model.loadReturnLocations();
 }

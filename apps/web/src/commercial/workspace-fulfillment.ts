@@ -48,7 +48,7 @@ export function appendWorkspaceFulfillment(
       },
     });
   }
-  if (controller && permissions.has('shipment:read')) {
+  if (controller && (permissions.has('shipment:read') || permissions.has('shipment:request'))) {
     appendShipmentConsole({
       workspace,
       status,
