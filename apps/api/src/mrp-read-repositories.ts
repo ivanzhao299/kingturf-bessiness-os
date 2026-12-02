@@ -12,6 +12,10 @@ import type { DataScope, JsonObject } from '@kingturf/types';
 import { readPurchaseOrderExecutionSummary } from './mrp-purchase-order-summary.ts';
 
 type Db = SqlClient & Pick<Database, 'transaction'>;
+type RunBomEvidence = {
+  bomEdges: JsonObject[];
+  bomEvidence: 'FROZEN' | 'LEGACY_RECONSTRUCTED';
+};
 type Context = Readonly<{
   actor: Actor;
   scopes: readonly DataScope[];
@@ -268,7 +272,7 @@ export class PostgresMrpReadRepository {
       : proposalPage.items;
     const snapshots = await this.demandSnapshotsOf(scope, parts.orderSources);
     const [bom, inventory, receipts, executions, purchaseOrders] = await Promise.all([
-      parts.bom ? this.bomEdgesOf(scope, asOf) : Promise.resolve(null),
+      parts.bom ? this.bomEvidenceOf(scope, asOf) : Promise.resolve(null),
       parts.inventory ? this.inventoryOffsetsOf(scope) : Promise.resolve(null),
       parts.receipts ? this.scheduledReceiptsOf(scope) : Promise.resolve(null),
       parts.executions ? this.executionsOf(scope) : Promise.resolve(null),
@@ -279,7 +283,7 @@ export class PostgresMrpReadRepository {
       calculations,
       proposals,
       demandSnapshots: snapshots,
-      ...(bom === null ? {} : { bomEdges: bom }),
+      ...bom,
       ...(inventory === null ? {} : { inventoryOffsets: inventory }),
       ...(receipts === null ? {} : { scheduledReceipts: receipts }),
       ...(executions === null ? {} : { executions }),
@@ -379,7 +383,7 @@ export class PostgresMrpReadRepository {
   }
 
   // BOM 展开行：新批次使用计算时保存的不可变目录；迁移前批次继续按 asOf 还原。
-  private async bomEdgesOf(scope: readonly unknown[], asOf: string): Promise<JsonObject[]> {
+  private async bomEvidenceOf(scope: readonly unknown[], asOf: string): Promise<RunBomEvidence> {
     const snapshot = (
       await this.db.query<{
         snapshot_hash: string;
@@ -393,8 +397,15 @@ export class PostgresMrpReadRepository {
     if (snapshot) {
       if (snapshot.snapshot_hash !== snapshot.computed_hash)
         throw new Error('MRP BOM snapshot hash mismatch');
-      return this.frozenBomEdgesOf(scope);
+      return { bomEdges: await this.frozenBomEdgesOf(scope), bomEvidence: 'FROZEN' };
     }
+    return {
+      bomEdges: await this.legacyBomEdgesOf(scope, asOf),
+      bomEvidence: 'LEGACY_RECONSTRUCTED',
+    };
+  }
+
+  private async legacyBomEdgesOf(scope: readonly unknown[], asOf: string): Promise<JsonObject[]> {
     return (
       await this.db.query<{ item: JsonObject }>(
         `WITH RECURSIVE exploded(item_version_id,path,depth) AS (

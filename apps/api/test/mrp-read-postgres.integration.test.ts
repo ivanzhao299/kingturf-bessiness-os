@@ -440,6 +440,7 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
         ...Object.keys(run),
         'demandSnapshots',
         'bomEdges',
+        'bomEvidence',
         'inventoryOffsets',
         'scheduledReceipts',
         'executions',
@@ -465,6 +466,7 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
     expect(source.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
 
     // BOM 展开行：与本批次计算同一规则选出的已发布 BOM 行（两层）。
+    expect(detail?.bomEvidence).toBe('FROZEN');
     const edges = rows(detail?.bomEdges);
     expect(
       edges.map((edge) => [
@@ -539,6 +541,7 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
       ].sort(),
     );
     expect(statements).not.toMatch(/manufacturing_bom_lines/u);
+    expect(statements).not.toMatch(/mrp_run_bom_snapshots/u);
     expect(statements).not.toMatch(/inventory_movements|inventory_balances/u);
     expect(statements).not.toMatch(/purchase_order_lines/u);
     expect(statements).not.toMatch(/production_orders/u);
@@ -742,6 +745,7 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
       expect(response.body).toMatchObject({ id: identifier(run), run_number: run.run_number });
       // 账号没有解释行项的读权限：详情里只有 MRP 自己的行项。
       expect(Object.keys(response.body ?? {})).not.toContain('bomEdges');
+      expect(Object.keys(response.body ?? {})).not.toContain('bomEvidence');
       expect(Object.keys(response.body ?? {})).toContain('demandSnapshots');
       const proposals = await send(bridged, {
         method: 'GET',
@@ -776,12 +780,14 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
           ...Object.keys(run),
           'demandSnapshots',
           'bomEdges',
+          'bomEvidence',
           'inventoryOffsets',
           'scheduledReceipts',
           'executions',
           'purchaseOrders',
         ].sort(),
       );
+      expect(response.body).toMatchObject({ bomEvidence: 'FROZEN' });
       expect(rows((response.body as { bomEdges?: unknown }).bomEdges)).toHaveLength(3);
       expect(rows((response.body as { inventoryOffsets?: unknown }).inventoryOffsets)).toHaveLength(
         2,
@@ -1259,7 +1265,7 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
     ).toBe(true);
   });
 
-  it('空 BOM 目录也持久化显式空快照，后续回溯发布不改变历史详情', async () => {
+  it('区分空冻结 BOM 目录与会受回溯发布影响的历史重构', async () => {
     const emptyFixture = await ownedPostgres('mrp_bom_empty');
     try {
       const emptyManufacturing = new PostgresManufacturingRepository(emptyFixture.db);
@@ -1299,13 +1305,33 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
         randomUUID(),
       );
       const runId = identifier(result);
+      const legacyId = randomUUID();
+      const tenantId = emptyFixture.context.actor.companyId;
+      // 旧计算批次在 0100 前只有运行和需求快照，BOM 目录未落库。
+      await emptyFixture.db.query(
+        `INSERT INTO mrp_runs(id,tenant_id,run_number,status,as_of,horizon_end,freeze_until,input_hash,computed_at,created_by)
+           SELECT $3,tenant_id,'MRP-BOM-LEGACY',status,as_of,horizon_end,freeze_until,input_hash,computed_at,created_by
+           FROM mrp_runs WHERE tenant_id=$1 AND id=$2`,
+        [tenantId, runId, legacyId],
+      );
+      await emptyFixture.db.query(
+        `INSERT INTO mrp_demand_snapshots(tenant_id,mrp_run_id,demand_signal_id,item_version_id,required_at,quantity,source_type,source_id,canonical_hash)
+           SELECT tenant_id,$3,demand_signal_id,item_version_id,required_at,quantity,source_type,source_id,canonical_hash
+           FROM mrp_demand_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2`,
+        [tenantId, runId, legacyId],
+      );
+      const parts = { ...NO_PARTS, bom: true };
+      expect(await emptyMrp.findRun(legacyId, emptyFixture.context, parts)).toMatchObject({
+        bomEvidence: 'LEGACY_RECONSTRUCTED',
+        bomEdges: [],
+      });
       expect(
         await emptyFixture.db.query<{ count: number }>(
           'SELECT jsonb_array_length(bom_versions)::integer count FROM mrp_run_bom_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2',
           [emptyFixture.context.actor.companyId, runId],
         ),
       ).toMatchObject({ rows: [{ count: 0 }] });
-      await emptyManufacturing.createBom(
+      const laterBom = await emptyManufacturing.createBom(
         {
           code: 'BOM-MRP-EMPTY-BACKDATED',
           name: 'Later BOM',
@@ -1326,11 +1352,14 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
         emptyFixture.context,
         randomUUID(),
       );
-      const detail = await emptyMrp.findRun(runId, emptyFixture.context, {
-        ...NO_PARTS,
-        bom: true,
+      expect(await emptyMrp.findRun(runId, emptyFixture.context, parts)).toMatchObject({
+        bomEvidence: 'FROZEN',
+        bomEdges: [],
       });
-      expect(detail?.bomEdges).toEqual([]);
+      expect(await emptyMrp.findRun(legacyId, emptyFixture.context, parts)).toMatchObject({
+        bomEvidence: 'LEGACY_RECONSTRUCTED',
+        bomEdges: [{ bomVersionId: identifier(laterBom) }],
+      });
     } finally {
       await emptyFixture.close();
     }

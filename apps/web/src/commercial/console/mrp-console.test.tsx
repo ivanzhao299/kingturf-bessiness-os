@@ -860,6 +860,26 @@ describe('MRP console', () => {
   });
 });
 
+it.each([
+  [{ bomEdges: [], bomEvidence: 'FROZEN' }, 'BOM 路径来自本批次计算时冻结的版本。'],
+  [{ bomEdges: [] }, '当前详情未提供 BOM 版本来源。'],
+  [
+    { bomEdges: [], bomEvidence: 'LEGACY_RECONSTRUCTED' },
+    '历史 BOM 按基准日从当前目录重构，仅供参考。',
+  ],
+  [{}, null],
+] as const)('shows BOM evidence only for a readable explanation: %j', async (detail, caption) => {
+  const loadRunDetail = vi
+    .fn<MrpConsolePorts['loadRunDetail']>()
+    .mockResolvedValue({ ...detail, proposals: [row()] });
+  const { host } = setup({ loadRunDetail });
+  await flush();
+  await open(host, 'open');
+  const label = host.querySelector('[data-testid="kt-mrp-bom-evidence"]');
+  expect(label?.textContent ?? null).toBe(caption);
+  render(null, host);
+});
+
 it('retains only relevant demand paths, with per-level rounding and distinct snapshot keys', () => {
   const edge = (parent: string, component: string, outputQuantity: number) => ({
     parentItemVersionId: parent,

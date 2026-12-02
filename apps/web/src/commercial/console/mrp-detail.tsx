@@ -161,13 +161,22 @@ const TreeSection = ({
 }: Readonly<{ current: MrpRow; detail: MrpRow | null; label: Labeler }>) => {
   const tree = detail ? explanationOf(detail, current) : [];
   const edgesReadable = detail?.bomEdges !== undefined;
+  let bomCaption = '当前详情未提供 BOM 版本来源。';
+  if (detail?.bomEvidence === 'FROZEN') bomCaption = 'BOM 路径来自本批次计算时冻结的版本。';
+  if (detail?.bomEvidence === 'LEGACY_RECONSTRUCTED')
+    bomCaption = '历史 BOM 按基准日从当前目录重构，仅供参考。';
   return (
     <Section title="需求从哪来（解释树）" testId="kt-mrp-tree-section">
+      {edgesReadable ? (
+        <p class="mrp-muted" data-testid="kt-mrp-bom-evidence">
+          {bomCaption}
+        </p>
+      ) : null}
       {tree.length === 0 ? (
         <p class="mrp-muted">
           {detail
             ? edgesReadable
-              ? '在当前可还原的 BOM 中未找到对应日期的需求路径。'
+              ? '本批次未找到对应日期的需求路径。'
               : '当前权限范围未提供 bom:read 明细，未找到这条建议对应的直接需求信号。'
             : '需求来源与 BOM 层级随计算批次详情加载。'}
         </p>
@@ -176,9 +185,7 @@ const TreeSection = ({
           <p class="mrp-muted">
             根是需求信号（来自销售订单或其它业务单据），下面每一层是经 BOM
             展开出来的组件；标出的是这条建议对应的物料与需求日期。
-            {edgesReadable
-              ? ' 路径按基准日生效、当前可查的已发布 BOM 还原。'
-              : ' 当前权限范围未提供 bom:read 明细，只列出直接需求信号。'}
+            {edgesReadable ? null : ' 当前权限范围未提供 bom:read 明细，只列出直接需求信号。'}
           </p>
           <ul class="mrp-tree" data-testid="kt-mrp-tree">
             {tree.map((node) => (

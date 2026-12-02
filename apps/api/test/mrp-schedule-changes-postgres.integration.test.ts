@@ -213,7 +213,7 @@ describe('J04 schedule-change commands against real PostgreSQL', () => {
     const requestInput = {
       salesOrderLineId: secondLine.id,
       requestedRequiredAt: '2026-12-01',
-      reason: 'Customer confirmed an earlier internal plan date',
+      reason: 'Move internal production earlier to match available machine capacity',
       idempotencyKey: 'schedule-request-001',
     };
     const requestReceipt = await repository.requestScheduleChange(
