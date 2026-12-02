@@ -167,6 +167,11 @@ JOIN LATERAL(
 INSERT INTO permissions(capability,description)
 VALUES ('commission:period-manage','Open and close commission periods and approve supplemental accruals')
 ON CONFLICT(capability) DO NOTHING;
+INSERT INTO atomic_role_template_permissions(role_code,permission_id)
+SELECT 'KT_COMMISSION_PAYROLL_APPROVER',id
+FROM permissions
+WHERE capability='commission:period-manage'
+ON CONFLICT(role_code,permission_id) DO NOTHING;
 INSERT INTO role_permission_grants(role_id,permission_id,field_allowlist,data_scopes)
 SELECT r.id,p.id,NULL,ARRAY['COMPANY']::data_scope[]
 FROM roles r CROSS JOIN permissions p
