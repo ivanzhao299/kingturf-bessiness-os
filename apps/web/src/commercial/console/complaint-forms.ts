@@ -8,8 +8,12 @@ type ComplaintContext = Pick<OperationsViewContext, 'controller' | 'ports' | 'pe
 export const complaintCommandKey = (requestId: () => string): string =>
   `CMP-${requestId().toUpperCase()}`;
 
-export function complaintCreate(context: ComplaintContext, slaPolicies: readonly FinRow[]) {
-  const { controller } = context;
+export function complaintCreate(
+  context: ComplaintContext,
+  slaPolicies: readonly FinRow[],
+  customerOptions: readonly FinRow[],
+  sourceShipments: readonly FinRow[],
+) {
   const { recordText, COMPLAINT_SEVERITY_LABELS, requestId } = context.ports;
   return opsForm(
     '登记客户投诉',
@@ -21,10 +25,22 @@ export function complaintCreate(context: ComplaintContext, slaPolicies: readonly
         label: '客户',
         type: 'select',
         required: true,
-        options: controller.customers.map((customer) => ({
-          value: customer.id,
-          label: customer.name ?? customer.customerNumber ?? '未命名客户',
+        options: customerOptions.map((customer) => ({
+          value: recordText(customer, 'id', 'id'),
+          label: `${recordText(customer, 'name', 'name', '未命名客户')} · ${recordText(customer, 'customerNumber', 'customer_number')}`,
         })),
+      },
+      {
+        name: 'shipmentId',
+        label: '关联已交付出库单',
+        type: 'select',
+        options: [
+          { value: '', label: '不关联出库单' },
+          ...sourceShipments.map((shipment) => ({
+            value: recordText(shipment, 'shipmentId', 'shipment_id'),
+            label: `${recordText(shipment, 'shipmentNumber', 'shipment_number')} · ${recordText(shipment, 'salesOrderNumber', 'sales_order_number')} · ${recordText(shipment, 'customerName', 'customer_name')} · ${recordText(shipment, 'lotNumber', 'lot_number')}`,
+          })),
+        ],
       },
       {
         name: 'slaPolicyVersionId',
@@ -75,6 +91,7 @@ export function complaintCreate(context: ComplaintContext, slaPolicies: readonly
         {
           complaintNumber: values.complaintNumber,
           customerId: values.customerId,
+          ...(values.shipmentId ? { shipmentId: values.shipmentId } : {}),
           slaPolicyVersionId: values.slaPolicyVersionId,
           channel: values.channel,
           defectCategory: values.defectCategory,

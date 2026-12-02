@@ -58,6 +58,65 @@ const commandLock = (tx: SqlClient, context: Context, namespace: string, key: st
 export class PostgresComplaintRepository {
   public constructor(private readonly db: Db) {}
 
+  /** Minimal selectable delivered shipment sources for complaint intake, gated by complaint scope. */
+  public async listSourceOptions(context: Context): Promise<readonly JsonObject[]> {
+    const secured = recordScopeSql(
+      context.scopes,
+      context.anchors,
+      context.actor,
+      'cu',
+      2,
+      COMPLAINT_SCOPE,
+    );
+    return (
+      await this.db.query<{ item: JsonObject }>(
+        `SELECT jsonb_build_object(
+           'shipmentId',sh.id,'shipmentNumber',sh.shipment_number,
+           'salesOrderId',so.id,'salesOrderNumber',so.order_number,
+           'customerId',cu.id,'customerName',cu.name,
+           'inventoryLotId',lot.id,'lotNumber',lot.lot_number,
+           'rollNumber',r.roll_number,'deliveredAt',ss.occurred_at
+         ) AS item
+         FROM shipments sh
+         JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id
+         JOIN shipment_release_requests sr ON sr.tenant_id=sh.tenant_id AND sr.id=sh.release_request_id
+         JOIN shipment_release_effective_states srs ON srs.tenant_id=sr.tenant_id AND srs.release_request_id=sr.id
+         JOIN sales_orders so ON so.tenant_id=sr.tenant_id AND so.id=sr.sales_order_id
+         JOIN customers cu ON cu.tenant_id=so.tenant_id AND cu.id=so.customer_id
+         JOIN inventory_lots lot ON lot.tenant_id=sr.tenant_id AND lot.id=sr.finished_lot_id
+         JOIN production_rolls r ON r.tenant_id=sr.tenant_id AND r.production_order_id=sr.production_order_id AND r.lot_id=sr.finished_lot_id
+         JOIN production_roll_line_allocations ra ON ra.tenant_id=r.tenant_id AND ra.production_roll_id=r.id
+           AND ra.sales_order_line_id=sr.sales_order_line_id
+         WHERE sh.tenant_id=$1 AND ss.state='DELIVERED' AND srs.state='RELEASED'
+           AND ss.evidence ? 'proofReference' AND ss.evidence ? 'receiverName' AND ss.evidence ? 'receivedAt'
+           AND ${secured.sql}
+         ORDER BY ss.occurred_at DESC,sh.id LIMIT 100`,
+        [context.actor.companyId, ...secured.values],
+      )
+    ).rows.map((row) => row.item);
+  }
+
+  /** Complaint registrars need a small customer picker without broad customer-detail read access. */
+  public async listCustomerOptions(context: Context): Promise<readonly JsonObject[]> {
+    const secured = recordScopeSql(
+      context.scopes,
+      context.anchors,
+      context.actor,
+      'cu',
+      2,
+      COMPLAINT_SCOPE,
+    );
+    return (
+      await this.db.query<{ item: JsonObject }>(
+        `SELECT jsonb_build_object('id',cu.id,'customerNumber',cu.customer_number,'name',cu.name) item
+           FROM customers cu
+          WHERE cu.tenant_id=$1 AND cu.deleted_at IS NULL AND cu.status IN ('PROSPECT','ACTIVE') AND ${secured.sql}
+          ORDER BY cu.name,cu.customer_number,cu.id LIMIT 1000`,
+        [context.actor.companyId, ...secured.values],
+      )
+    ).rows.map((row) => row.item);
+  }
+
   public async listSlaPolicies(context: Context): Promise<readonly JsonObject[]> {
     return (
       await this.db.query<{ item: JsonObject }>(
@@ -300,6 +359,63 @@ export class PostgresComplaintRepository {
         )
       ).rows[0];
       if (!basis) throw new DomainError('not_found', 'Customer or complaint SLA policy not found');
+      const hasOptionalSource = Boolean(
+        input.salesOrderId ?? input.inventoryLotId ?? input.qualityInspectionId,
+      );
+      if (!input.shipmentId && hasOptionalSource)
+        throw new DomainError('invalid_request', 'Source details require a linked shipment');
+      let linkedSource:
+        | Readonly<{ salesOrderId: string; inventoryLotId: string; productionRollId: string }>
+        | undefined;
+      if (input.shipmentId) {
+        const source = (
+          await tx.query<{
+            sales_order_id: string;
+            customer_id: string;
+            inventory_lot_id: string;
+            production_roll_id: string;
+          }>(
+            `SELECT sr.sales_order_id,so.customer_id,sr.finished_lot_id AS inventory_lot_id,sr.production_roll_id
+               FROM shipments sh
+               JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id
+               JOIN shipment_release_requests sr ON sr.tenant_id=sh.tenant_id AND sr.id=sh.release_request_id
+               JOIN shipment_release_effective_states srs ON srs.tenant_id=sr.tenant_id AND srs.release_request_id=sr.id
+               JOIN sales_orders so ON so.tenant_id=sr.tenant_id AND so.id=sr.sales_order_id
+               JOIN customers cu ON cu.tenant_id=so.tenant_id AND cu.id=so.customer_id
+               JOIN production_rolls r ON r.tenant_id=sr.tenant_id AND r.id=sr.production_roll_id
+                 AND r.production_order_id=sr.production_order_id AND r.lot_id=sr.finished_lot_id
+               JOIN production_roll_line_allocations ra ON ra.tenant_id=r.tenant_id AND ra.production_roll_id=r.id
+                 AND ra.sales_order_line_id=sr.sales_order_line_id
+              WHERE sh.tenant_id=$1 AND sh.id=$2 AND ss.state='DELIVERED' AND srs.state='RELEASED'
+                AND ss.evidence ? 'proofReference' AND ss.evidence ? 'receiverName' AND ss.evidence ? 'receivedAt'
+                AND cu.id=$3 AND ${secured.sql}
+              FOR UPDATE OF sh`,
+            [context.actor.companyId, input.shipmentId, input.customerId, ...secured.values],
+          )
+        ).rows[0];
+        if (!source) throw new DomainError('not_found', 'Delivered complaint source not found');
+        if (
+          (input.salesOrderId && input.salesOrderId !== source.sales_order_id) ||
+          (input.inventoryLotId && input.inventoryLotId !== source.inventory_lot_id)
+        )
+          throw new DomainError(
+            'conflict',
+            'Complaint source does not match the delivered shipment',
+          );
+        if (input.qualityInspectionId) {
+          const inspection = await tx.query<{ id: string }>(
+            `SELECT id FROM quality_inspections WHERE tenant_id=$1 AND id=$2 AND lot_id=$3`,
+            [context.actor.companyId, input.qualityInspectionId, source.inventory_lot_id],
+          );
+          if (inspection.rows.length !== 1)
+            throw new DomainError('not_found', 'Complaint quality source not found');
+        }
+        linkedSource = {
+          salesOrderId: source.sales_order_id,
+          inventoryLotId: source.inventory_lot_id,
+          productionRollId: source.production_roll_id,
+        };
+      }
       const row = (
         await tx.query<{ id: string }>(
           `INSERT INTO customer_complaints(tenant_id,complaint_number,customer_id,sales_order_id,shipment_id,inventory_lot_id,quality_inspection_id,sla_policy_version_id,channel,defect_category,severity,occurred_at,reported_at,description,customer_request,initial_snapshot,assigned_to,response_due_at,containment_due_at,root_cause_due_at,closure_due_at,reported_by,correlation_id,idempotency_key,canonical_hash)
@@ -308,9 +424,9 @@ export class PostgresComplaintRepository {
             context.actor.companyId,
             input.complaintNumber,
             input.customerId,
-            input.salesOrderId ?? null,
+            linkedSource?.salesOrderId ?? input.salesOrderId ?? null,
             input.shipmentId ?? null,
-            input.inventoryLotId ?? null,
+            linkedSource?.inventoryLotId ?? input.inventoryLotId ?? null,
             input.qualityInspectionId ?? null,
             input.slaPolicyVersionId,
             input.channel,

@@ -126,6 +126,66 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
     );
   }
 
+  it('only offers delivered, owned shipment sources and rejects arbitrary complaint source IDs', async () => {
+    const context = {
+      actor: { companyId: company, employeeId: reporter },
+      scopes: ['COMPANY'] as const,
+      anchors: [],
+    };
+    expect(await repository.listSourceOptions(context)).toEqual([]);
+    const before = await db.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM customer_complaints WHERE tenant_id=$1',
+      [company],
+    );
+    await expect(
+      repository.createComplaint(
+        {
+          complaintNumber: 'CMP-UNKNOWN-SHIPMENT',
+          customerId: customer,
+          shipmentId: randomUUID(),
+          slaPolicyVersionId: policy,
+          channel: 'CUSTOMER_SERVICE',
+          defectCategory: 'OTHER',
+          severity: 'MAJOR',
+          occurredAt: '2026-08-20T08:00:00.000Z',
+          reportedAt: '2026-08-21T08:00:00.000Z',
+          description: 'Unknown shipment must never become a complaint source',
+          customerRequest: 'Check source access',
+          initialSnapshot: { customerReference: 'CMP-UNKNOWN-SHIPMENT' },
+          idempotencyKey: 'complaint-unknown-shipment',
+        },
+        context,
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      repository.createComplaint(
+        {
+          complaintNumber: 'CMP-UNLINKED-LOT',
+          customerId: customer,
+          inventoryLotId: randomUUID(),
+          slaPolicyVersionId: policy,
+          channel: 'CUSTOMER_SERVICE',
+          defectCategory: 'OTHER',
+          severity: 'MAJOR',
+          occurredAt: '2026-08-20T08:00:00.000Z',
+          reportedAt: '2026-08-21T08:00:00.000Z',
+          description: 'Lot IDs require a linked delivered shipment source',
+          customerRequest: 'Check source access',
+          initialSnapshot: { customerReference: 'CMP-UNLINKED-LOT' },
+          idempotencyKey: 'complaint-unlinked-lot',
+        },
+        context,
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
+    const after = await db.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM customer_complaints WHERE tenant_id=$1',
+      [company],
+    );
+    expect(after.rows).toEqual(before.rows);
+  });
+
   it('preserves existing complaint paging and SLA access on the production bridge', async () => {
     const complaint = await createComplaint('CMP-BRIDGE', 'bridge-complaint');
     await addComplaintEvent(complaint, 1, 'REPORTED', reporter, 'bridge-reported');

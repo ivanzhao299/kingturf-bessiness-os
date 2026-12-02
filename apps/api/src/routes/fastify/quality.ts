@@ -59,6 +59,8 @@ const qualityGuardHints = {
   'dispositioned lot quality is immutable': '该批次已完成质量处置。',
   'lot disposition requires its completed inspection': '请先完成该批次的检验。',
   'failed inspection cannot release lot': '检验不合格的批次无法放行。',
+  'released lot reinspection requires a posted issue and confirmed undeparted shipment':
+    '只有已过账且运单待发车的原卷可以办理发运复检。',
 };
 
 function qualityRepository(scope: FastifyRouteScope) {
@@ -73,13 +75,18 @@ function readContext(scope: FastifyRouteScope, capability: PermissionKey) {
   return { actor: authorization.actor, scopes: grant.scopes, anchors: grant.anchors };
 }
 
+function inspectionReadCapability(scope: FastifyRouteScope): PermissionKey {
+  return scope.authorization.permissions.has('quality:read') ? 'quality:read' : 'quality:inspect';
+}
+
 function registerQualityReads(
   app: FastifyRouteGroupApp,
   scope: FastifyRouteScope,
   view: QualityView,
 ) {
   const { capability, path, states, stateField, searchFields } = views[view];
-  const fields = scope.authorization.permissions.get(capability)?.fields ?? null;
+  const effectiveCapability = view === 'inspections' ? inspectionReadCapability(scope) : capability;
+  const fields = scope.authorization.permissions.get(effectiveCapability)?.fields ?? null;
   const canRead = (field: string) => fields === null || fields.includes(field);
   app.get(path, async (request) => {
     const { state, query, cursor, limit, summary } = request.query as Readonly<
@@ -88,7 +95,10 @@ function registerQualityReads(
     const repo = qualityRepository(scope);
     if (!(state || query || cursor || limit || summary))
       return (await runLegacyAttempts(scope, legacyRequest(request), qualityAttempts)).body;
-    const context = readContext(scope, capability);
+    const context = readContext(
+      scope,
+      view === 'inspections' ? inspectionReadCapability(scope) : capability,
+    );
     if (state && !(states as readonly string[]).includes(state))
       throw new DomainError('invalid_request', 'state is unsupported');
     if ((state && !canRead(stateField)) || (query && !searchFields.every(canRead)))
@@ -114,7 +124,10 @@ function registerQualityReads(
     };
   });
   app.get(`${path}/:id`, async (request) => {
-    const context = readContext(scope, capability);
+    const context = readContext(
+      scope,
+      view === 'inspections' ? inspectionReadCapability(scope) : capability,
+    );
     const id = uuid((request.params as { id: string }).id, 'id');
     const item = await qualityRepository(scope).findQualityRow(view, id, context);
     if (!item) throw new DomainError('not_found', 'Quality record not found');
@@ -123,6 +136,32 @@ function registerQualityReads(
 }
 
 export function registerQualityRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
+  app.get('/api/v1/quality-inspection-sources', async (request) => {
+    const { authorization } = scope;
+    const grant = authorizeQuery(authorization, 'quality:inspect');
+    const { kind, query, cursor, limit, itemVersionId } = request.query as Readonly<
+      Record<string, string | undefined>
+    >;
+    if (kind !== 'plans' && kind !== 'rolls' && kind !== 'reinspection-rolls' && kind !== 'returns')
+      throw new DomainError(
+        'invalid_request',
+        'kind must be plans, rolls, reinspection-rolls, or returns',
+      );
+    if (query && query.length > 100)
+      throw new DomainError('invalid_request', 'query exceeds 100 characters');
+    if ((kind === 'rolls' || kind === 'reinspection-rolls') && itemVersionId)
+      throw new DomainError('invalid_request', 'itemVersionId is only valid for plans or returns');
+    return qualityRepository(scope).listInspectionSources(
+      kind,
+      {
+        limit: limit ? integer(Number(limit), 'limit', 1, 100) : 25,
+        ...(query?.trim() ? { query: query.trim() } : {}),
+        ...(cursor ? { cursor: uuid(cursor, 'cursor') } : {}),
+        ...(itemVersionId ? { itemVersionId: uuid(itemVersionId, 'itemVersionId') } : {}),
+      },
+      { actor: authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+    );
+  });
   for (const view of ['plans', 'inspections', 'lots'] as const)
     registerQualityReads(app, scope, view);
   for (const path of [

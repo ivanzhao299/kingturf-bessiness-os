@@ -87,10 +87,18 @@ export const publishQualityPlan = (id: string) =>
     '发布后计划版本不可修改。',
   );
 
-export const newQualityInspection = (plans: readonly Choice[], lots: readonly Choice[]) =>
+export type QualityRollChoice = Choice & Readonly<{ lotId: string; sourceType?: string }>;
+
+export const newQualityInspection = (
+  plans: readonly Choice[],
+  rolls: readonly QualityRollChoice[],
+  purpose: 'INITIAL' | 'REINSPECTION' = 'INITIAL',
+) =>
   opsForm(
-    '开立批次检验',
-    '批次质量状态将记录在库存台账。',
+    purpose === 'REINSPECTION' ? '开立发运复检' : '开立批次检验',
+    purpose === 'REINSPECTION'
+      ? '复检会先将已过账、待发车卷重新隔离；完成合格检验和处置后才能发车。'
+      : '批次质量状态将记录在库存台账。',
     [
       {
         name: 'planVersionId',
@@ -99,23 +107,32 @@ export const newQualityInspection = (plans: readonly Choice[], lots: readonly Ch
         required: true,
         options: plans,
       },
-      { name: 'lotId', label: '待检批次', type: 'select', required: true, options: lots },
+      {
+        name: 'sourceId',
+        label: '成品卷号 · 批次',
+        type: 'select',
+        required: true,
+        options: rolls.map(({ value, label }) => ({ value, label })),
+      },
       { name: 'inspectionNumber', label: '检验单号', required: true },
-      { name: 'sourceId', label: '来源业务编号', required: true },
       { name: 'sampleSize', label: '抽样数量', type: 'number', required: true, value: '1' },
     ],
     '开立检验',
-    (values) => [
-      qualityPaths.inspections,
-      {
-        inspectionNumber: values.inspectionNumber,
-        planVersionId: values.planVersionId,
-        lotId: values.lotId,
-        sourceType: 'PRODUCTION_ROLL',
-        sourceId: values.sourceId,
-        sampleSize: values.sampleSize,
-      },
-    ],
+    (values) => {
+      const roll = rolls.find(({ value }) => value === values.sourceId);
+      return [
+        qualityPaths.inspections,
+        {
+          inspectionNumber: values.inspectionNumber,
+          planVersionId: values.planVersionId,
+          lotId: roll?.lotId ?? '',
+          sourceType: roll?.sourceType ?? 'PRODUCTION_ROLL',
+          sourceId: values.sourceId,
+          sampleSize: values.sampleSize,
+          ...(purpose === 'REINSPECTION' ? { purpose } : {}),
+        },
+      ];
+    },
   );
 
 const inspectionTitles = {

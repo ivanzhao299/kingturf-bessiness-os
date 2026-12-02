@@ -165,6 +165,27 @@ describe('quality repository and immutable ledgers on real PostgreSQL', () => {
   const bridge = (request: ApiRequest, scope = routeScope()) =>
     dispatchFastifyRouteGroup(request, scope);
 
+  it('requires a real production roll for roll-based inspections', async () => {
+    const { context } = owned();
+    const plan = await quality.createPlan(planInput(), context, randomUUID());
+    await quality.publishPlan(id(plan), context, randomUUID());
+    const before = await counts();
+
+    await expect(
+      quality.openInspection(
+        {
+          ...openInput(id(plan)),
+          sourceType: 'PRODUCTION_ROLL',
+          sourceId: lotId,
+        },
+        context,
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+
+    expect(await counts()).toEqual(before);
+  });
+
   it('preserves each default quality list and adds scoped detail, filters and keyset pages', async () => {
     await open();
     await quality.createPlan({ ...planInput(), code: 'QUALITY-2' }, owned().context, randomUUID());
@@ -214,6 +235,71 @@ describe('quality repository and immutable ledgers on real PostgreSQL', () => {
         routeScope(owned().context.actor, []),
       ),
     ).toMatchObject({ statusCode: 403 });
+  });
+
+  it('serves only valid, searchable inspection sources to the default inspector permission', async () => {
+    const { context } = owned();
+    for (const code of ['PICKER-A', 'PICKER-B']) {
+      const plan = await quality.createPlan({ ...planInput(), code }, context, randomUUID());
+      await quality.publishPlan(id(plan), context, randomUUID());
+    }
+    const inspectorScope = {
+      ...routeScope(),
+      authorization: {
+        actor: context.actor,
+        permissions: new Map<PermissionKey, { scopes: readonly ['COMPANY']; fields: null }>([
+          ['quality:inspect', { scopes: ['COMPANY'] as const, fields: null }],
+        ]),
+      },
+    };
+    const first = await bridge(
+      {
+        method: 'GET',
+        pathname: '/api/v1/quality-inspection-sources',
+        query: { kind: 'plans', query: 'PICKER', itemVersionId: itemId, limit: '1' },
+      },
+      inspectorScope,
+    );
+    expect(first).toMatchObject({ statusCode: 200, body: { items: [{ itemVersionId: itemId }] } });
+    const cursor = (first?.body as { nextCursor?: string }).nextCursor;
+    expect(cursor).toBeTruthy();
+    const second = await bridge(
+      {
+        method: 'GET',
+        pathname: '/api/v1/quality-inspection-sources',
+        query: { kind: 'plans', query: 'PICKER', itemVersionId: itemId, limit: '1', cursor },
+      },
+      inspectorScope,
+    );
+    expect(second).toMatchObject({
+      statusCode: 200,
+      body: { items: [{ itemVersionId: itemId }], nextCursor: null },
+    });
+    expect(
+      await bridge(
+        {
+          method: 'GET',
+          pathname: '/api/v1/quality-inspection-sources',
+          query: { kind: 'rolls', query: 'NO-SOURCE' },
+        },
+        inspectorScope,
+      ),
+    ).toMatchObject({ statusCode: 200, body: { items: [], nextCursor: null } });
+    const http = await ownedHttpApi(owned());
+    try {
+      const inspector = await http.user(owned().employee, owned().company);
+      await inspector.grant(['quality:inspect'], ['COMPANY']);
+      const response = await inspector.request(
+        `/api/v1/quality-inspection-sources?kind=plans&query=PICKER&itemVersionId=${itemId}&limit=1`,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ items: [{ itemVersionId: itemId }] });
+      const ledger = await inspector.request('/api/v1/quality-inspections?limit=1');
+      expect(ledger.status).toBe(200);
+      expect(((await ledger.json()) as { items: unknown }).items).toBeInstanceOf(Array);
+    } finally {
+      await http.close();
+    }
   });
 
   it('delegates quality writes and maps only allowlisted guard failures while recomputing totals', async () => {

@@ -146,6 +146,22 @@ export function ShipmentDetail({
               stateLabel={label}
               empty="暂无物流事件"
             />
+            {finRows(shipment.returns).length > 0 ? (
+              <FinSection title="退货收货与质检入库" testId="kt-shipment-returns">
+                <FinTable
+                  testId="kt-shipment-return-table"
+                  head={['退货单号', '退货批次', '数量', '质检状态', '处置状态']}
+                  empty="暂无退货收货"
+                  rows={finRows(shipment.returns).map((receipt) => [
+                    finText(receipt, 'returnNumber', 'return_number') || '—',
+                    finText(receipt, 'returnLotNumber') || '—',
+                    finText(receipt, 'quantity') || '—',
+                    finText(receipt, 'returnLotQuality') || '—',
+                    finText(receipt, 'state') || '—',
+                  ])}
+                />
+              </FinSection>
+            ) : null}
           </section>
         ))}
       </FinSection>

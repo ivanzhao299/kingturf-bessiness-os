@@ -18,6 +18,7 @@ import { capaCreateRoutes } from '../capa-create.ts';
 import { capaLifecycleRoutes } from '../capa-lifecycle.ts';
 import { complaintBatchTriageRoutes } from '../complaint-batch-triage.ts';
 import { complaintCreateRoutes } from '../complaint-create.ts';
+import { complaintSourceOptionRoutes } from '../complaint-source-options.ts';
 import { complaintReadRoutes } from '../complaint-reads.ts';
 import { complaintSlaRoutes } from '../complaint-sla.ts';
 import { complaintTransitionRoutes } from '../complaint-transitions.ts';
@@ -55,6 +56,23 @@ function* complaintsPart1(scope: DependencyScope<'complaints'>): RouteAttempts {
     ),
     'truthy',
   );
+  if (
+    request.method === 'GET' &&
+    (request.pathname === '/api/v1/complaint-customer-options' ||
+      request.pathname === '/api/v1/complaint-source-options')
+  ) {
+    yield routeReply(
+      dispatchRoutes(
+        complaintSourceOptionRoutes({
+          repository: dependencies.complaints,
+          authorization: context,
+          authorize: (capability) => authorizeQuery(context, capability),
+        }),
+        request,
+      ),
+      'truthy',
+    );
+  }
   yield routeReply(
     dispatchRoutes(
       complaintReadRoutes({
