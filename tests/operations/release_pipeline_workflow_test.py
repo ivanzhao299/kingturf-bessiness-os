@@ -13,6 +13,26 @@ LEGACY_CHANNELS = (
 
 
 class ReleasePipelineContract(unittest.TestCase):
+    def test_public_web_bytes_are_bound_to_the_current_approved_image_and_receipt(self):
+        text = RELEASE.read_text()
+        self.assertLess(
+            text.index('oci_image_transport.py import'),
+            text.index('verify_release_web_static.py collect'),
+        )
+        self.assertLess(
+            text.index('Transfer and recover application only'),
+            text.index('verify_release_web_static.py verify'),
+        )
+        for binding in (
+            'steps.web_static_manifest.outputs.sha256',
+            'needs.verify.outputs.web_static_manifest_sha256',
+            'steps.public_web_bytes.outputs.sha256',
+            'needs.deploy.outputs.web_static_evidence_sha256',
+            'web_evidence.get(\'manifestSha256\')==web_manifest_sha256',
+            "'publicWebStaticSha256':web_evidence_sha256",
+        ):
+            self.assertIn(binding, text)
+
     def test_release_yml_single_input_job_chain_and_internal_digest_passing(self):
         text = RELEASE.read_text()
         for contract in (
