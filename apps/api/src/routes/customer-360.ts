@@ -41,7 +41,7 @@ export function readCustomer360SectionGrant(
 }
 
 export function projectCustomer360Item<T extends Record<string, unknown>>(
-  context: Customer360Context,
+  context: Pick<Customer360Context, 'authorization' | 'permittedDto'>,
   fields: ViewFields,
   prefix: string,
   item: T,

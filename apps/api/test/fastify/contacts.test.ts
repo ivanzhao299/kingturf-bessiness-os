@@ -102,8 +102,7 @@ describe('contacts fastify bridge track', () => {
     ).fields = ['customer.name'];
     const response = await dispatchFastifyRouteGroup(requestFor(), scope);
     const items = (response?.body as { items: Record<string, unknown>[] }).items;
-    expect(items[0]).not.toHaveProperty('email');
-    expect(items[0]).not.toHaveProperty('phone');
+    expect(items[0]).toEqual({ id: contact.id });
   });
 
   it('GET 详情命中返回行；未命中映射 not_found 信封', async () => {
@@ -116,6 +115,12 @@ describe('contacts fastify bridge track', () => {
     );
     expect(found?.statusCode).toBe(200);
     expect(found?.body).toEqual(contact);
+    expect(repositoryCalls[0]?.args.slice(0, 4)).toEqual([
+      contact.id,
+      contact.customerId,
+      scopeFor().authorization.actor,
+      ['TENANT'],
+    ]);
     const missing = await dispatchFastifyRouteGroup(
       requestFor({
         pathname:

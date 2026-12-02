@@ -6,6 +6,7 @@
 // 属新业务能力，待独立人裁。
 import { normalizeContactEmail, normalizeContactPhone } from '@kingturf/domain';
 import { z } from 'zod';
+import { projectCustomer360Item } from '../customer-360.ts';
 import { authorizeQuery } from '../../policy.ts';
 import { allow, objectBody, permittedDto, string, uuid } from '../../app-values.ts';
 import type { FastifyRouteGroupApp, FastifyRouteScope } from './registry.ts';
@@ -24,11 +25,11 @@ const CONTACT_ROW_SCHEMA = z
     customerId: z.string(),
     name: z.string(),
     title: z.string().nullable(),
-    email: z.string().optional(),
-    phone: z.string().optional(),
+    email: z.string().nullable().optional(),
+    phone: z.string().nullable().optional(),
     primary: z.boolean(),
     version: z.number(),
-    createdAt: z.string(),
+    createdAt: z.union([z.string(), z.date().transform((date) => date.toISOString())]),
   })
   .partial();
 const notFoundSchema = z.object({
@@ -58,6 +59,14 @@ export function registerContactRoutes(app: FastifyRouteGroupApp, scope: FastifyR
     };
   };
 
+  const project = (row: Record<string, unknown>) =>
+    projectCustomer360Item(
+      { authorization: scope.authorization, permittedDto },
+      scope.authorization.permissions.get('customer-360:read')?.fields,
+      'contacts',
+      row,
+    );
+
   // GET 列表：additive 只读（须先过 customer 客体作用域门——legacy CRM matcher 503
   // 先于权限校验的顺序保持：仓储门在授权前执行）。
   // 响应仓储直通（无 zod 响应 schema）——sensitive 门行键变化由仓储折叠，与 legacy JSON 一致。
@@ -72,7 +81,7 @@ export function registerContactRoutes(app: FastifyRouteGroupApp, scope: FastifyR
       grant.anchors,
       sensitive(),
     );
-    return { items };
+    return { items: items.map(project) };
   });
 
   // GET 详情：additive 只读（findContact 按联接客户作用域过滤）。
@@ -81,12 +90,16 @@ export function registerContactRoutes(app: FastifyRouteGroupApp, scope: FastifyR
     { schema: { response: { 200: CONTACT_ROW_SCHEMA, 404: notFoundSchema } } },
     async (request, reply) => {
       const repo = requireRepository();
-      const contactId = uuid((request.params as { contactId: string }).contactId, 'contactId');
+      const params = request.params as { customerId: string; contactId: string };
+      const grant = authorizeQuery(scope.authorization, 'customer-360:read');
+      const contactId = uuid(params.contactId, 'contactId');
+      const customerId = uuid(params.customerId, 'customerId');
       const found = await repo.findContact(
         contactId,
+        customerId,
         scope.authorization.actor,
-        [],
-        [],
+        grant.scopes,
+        grant.anchors,
         sensitive(),
       );
       if (!found) {
@@ -99,7 +112,7 @@ export function registerContactRoutes(app: FastifyRouteGroupApp, scope: FastifyR
         });
         return;
       }
-      return permittedDto(found as unknown as Record<string, unknown>, null);
+      return project(found);
     },
   );
 
