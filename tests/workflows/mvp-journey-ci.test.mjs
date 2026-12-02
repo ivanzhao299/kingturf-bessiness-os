@@ -326,10 +326,20 @@ test('workflow wires unconditional report upload and an always-run aggregate che
   assert.match(viewportJob, /mvp-m4-\$\{\{ matrix\.viewport \}\}-/u);
   const reportJob = release.slice(release.indexOf('  m4-report:'), release.indexOf('  deploy:'));
   assert.match(reportJob, /needs: \[validate, build, verify, m4-viewport\]/u);
-  assert.match(reportJob, /aggregate-viewports\.mjs/u);
-  assert.match(reportJob, /verify-m4-release-report\.mjs/u);
+  assert.match(
+    reportJob,
+    /node \.release-control\/scripts\/mvp-journey\/aggregate-viewports\.mjs/u,
+  );
+  assert.match(
+    reportJob,
+    /node \.release-control\/scripts\/mvp-journey\/verify-m4-release-report\.mjs/u,
+  );
   assert.match(reportJob, /path: \.release-control/u);
-  assert.match(reportJob, /--manifest "\$GITHUB_WORKSPACE\/scripts\/mvp-journey\/manifest\.json"/u);
+  assert.match(reportJob, /--output \.candidate/u);
+  assert.match(
+    reportJob,
+    /--manifest "\$GITHUB_WORKSPACE\/\.candidate\/scripts\/mvp-journey\/manifest\.json"/u,
+  );
   assert.match(reportJob, /journey\/viewport cases/iu);
   assert.match(reportJob, /report_sha256: \$\{\{ steps\.bind\.outputs\.report_sha256 \}\}/u);
   const deployJob = release.slice(release.indexOf('  deploy:'), release.indexOf('  post:'));

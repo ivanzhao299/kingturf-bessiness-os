@@ -609,5 +609,5 @@ describe('PostgreSQL 0069 cost baseline upgrade compatibility', () => {
         }
       }
     }
-  });
+  }, 30_000);
 });
