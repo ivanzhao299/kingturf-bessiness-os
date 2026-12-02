@@ -56,8 +56,12 @@ export function assertE2ELocalDatabaseTarget(
 
 export class Database {
   readonly #pool: Pool;
-  public constructor(connectionString: string) {
+  public constructor(connectionString: string, onIdleClientError?: (error: Error) => void) {
     this.#pool = new Pool({ connectionString, max: 10 });
+    // pg.Pool emits `error` for idle clients whose connection fails. Without a
+    // listener Node treats it as an unhandled EventEmitter error and exits the
+    // process. Active query failures still reject their query promises below.
+    this.#pool.on('error', (error: Error) => onIdleClientError?.(error));
   }
   public query<T extends QueryResultRow = QueryResultRow>(
     text: string,
