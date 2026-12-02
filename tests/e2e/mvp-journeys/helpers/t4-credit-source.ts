@@ -40,7 +40,7 @@ const safeToken = (value: string): string =>
     .slice(-22)
     .toUpperCase();
 
-const roleForCommercialPath = (path: string, suppliedToken: string): string => {
+export const roleForCommercialPath = (path: string, suppliedToken: string): string => {
   if (/^\/credit-decisions\/[0-9a-f-]+\/approve$/u.test(path)) return 'KT_CREDIT_APPROVER';
   if (/^\/quote-revisions\/[0-9a-f-]+\/approve$/u.test(path)) return 'KT_QUOTE_APPROVER';
   if (/^\/quote-revisions\/[0-9a-f-]+\/issue$/u.test(path)) return 'KT_QUOTE_ISSUER';

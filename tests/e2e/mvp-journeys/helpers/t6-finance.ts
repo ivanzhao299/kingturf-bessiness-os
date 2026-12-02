@@ -7,6 +7,7 @@ import {
   type JourneyRunContext,
 } from '../../journey-driver';
 import { openJourneyOracleDatabase } from './local-database';
+import { createT6ControlOrders } from './t6-orders';
 
 /* eslint-disable @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unnecessary-type-parameters */
 
@@ -15,7 +16,7 @@ type Fixture = Readonly<{
   riskAssigneeEmployeeId: string;
   collectionAssigneeEmployeeId: string;
   targetOrderNumber: string;
-  commissionTestOrderNumber: string;
+  t4FifoOrderNumber: string;
 }>;
 type Json = Record<string, unknown>;
 type QueryDatabase = {
@@ -529,25 +530,20 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         currency: string;
         owner_id: string;
         created_month: string;
+        credit_limit_id: string;
+        credit_valid_until: string;
       }>(
-        `SELECT o.id,o.total::text,o.customer_id,o.currency,op.owner_id,to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM') AS created_month FROM sales_orders o JOIN opportunities op ON op.tenant_id=o.tenant_id AND op.id=o.opportunity_id WHERE o.tenant_id=$1 AND o.order_number=$2`,
+        `SELECT o.id,o.total::text,o.customer_id,o.currency,op.owner_id,
+                to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM') AS created_month,
+                credit.credit_limit_id,credit.valid_until::text AS credit_valid_until
+           FROM sales_orders o
+           JOIN opportunities op ON op.tenant_id=o.tenant_id AND op.id=o.opportunity_id
+           JOIN credit_decisions credit ON credit.tenant_id=o.tenant_id AND credit.id=o.credit_decision_id
+          WHERE o.tenant_id=$1 AND o.order_number=$2`,
         [fixture.companyId, fixture.targetOrderNumber],
       )
     ).rows[0];
     expect(source, 'T6 requires the T1 order').toBeTruthy();
-    const targetOrder = (
-      await db.query<{
-        id: string;
-        total: string;
-        customer_id: string;
-        currency: string;
-        created_month: string;
-      }>(
-        `SELECT id,total::text,customer_id,currency,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM') AS created_month FROM sales_orders WHERE tenant_id=$1 AND order_number=$2`,
-        [fixture.companyId, fixture.commissionTestOrderNumber],
-      )
-    ).rows[0];
-    expect(targetOrder, 'T6 requires T4 same-customer order').toBeTruthy();
     const beneficiary = source!.owner_id;
     const beneficiaryDirectory = (
       await db.query<{ employee_number: string }>(
@@ -698,11 +694,93 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     );
     await logout(page);
 
+    const priorUnpaid = await db.query<{ amount: string; t4_order_exists: boolean }>(
+      `SELECT coalesce(sum(b.remaining_amount),0)::text AS amount,
+              EXISTS(
+                SELECT 1 FROM sales_orders o WHERE o.tenant_id=$1 AND o.customer_id=$2
+                     AND o.currency=$3 AND o.order_number=$4
+              ) AS t4_order_exists
+         FROM ar_open_item_balances b
+         JOIN ar_documents d ON d.id=b.ar_document_id AND d.tenant_id=b.tenant_id
+        WHERE b.tenant_id=$1 AND b.customer_id=$2 AND b.currency=$3 AND d.document_type='INVOICE'`,
+      [fixture.companyId, source!.customer_id, source!.currency, fixture.t4FifoOrderNumber],
+    );
+    expect(Number(priorUnpaid.rows[0]!.amount), 'T4 must settle the prior FIFO candidates').toBe(0);
+    expect(source!.currency).toBe('CNY');
+    const controls = await createT6ControlOrders(
+      journey,
+      {
+        companyId: fixture.companyId,
+        customerId: source!.customer_id,
+        creditLimitId: source!.credit_limit_id,
+        creditValidUntil: new Date(source!.credit_valid_until).toISOString(),
+      },
+      suffix,
+    );
+    const arOrder = controls.receivable;
+    const financeOrders = await db.query<{
+      id: string;
+      total: string;
+      customer_id: string;
+      currency: string;
+      created_month: string;
+      invoice_count: number;
+    }>(
+      `SELECT o.id,o.total::text,o.customer_id,o.currency,
+              to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM') AS created_month,
+              (SELECT count(*)::int FROM ar_documents d WHERE d.tenant_id=o.tenant_id AND d.sales_order_id=o.id) AS invoice_count
+         FROM sales_orders o WHERE o.tenant_id=$1 AND o.id=ANY($2::uuid[])`,
+      [fixture.companyId, [arOrder.id, controls.commission.id]],
+    );
+    expect(financeOrders.rows).toHaveLength(2);
+    const order = financeOrders.rows.find((row) => row.id === controls.commission.id);
+    if (!order) throw new Error('T6 commission control order is missing');
+    recordStep(
+      'ar.prepare-control-orders',
+      await Promise.all(
+        [arOrder, controls.commission].map((control) =>
+          commit(
+            db,
+            'sales-order.released',
+            control.id,
+            control.requestId,
+            'KT_ORDER_OPERATOR',
+            control.status,
+          ),
+        ),
+      ),
+      [
+        assertion('prior_invoices_settled_before_controls', 0, Number(priorUnpaid.rows[0]!.amount)),
+        assertion(
+          't4_fifo_control_has_same_customer_currency',
+          true,
+          priorUnpaid.rows[0]!.t4_order_exists,
+        ),
+        assertion(
+          'control_orders_share_t1_customer_currency',
+          true,
+          financeOrders.rows.every(
+            (row) => row.customer_id === source!.customer_id && row.currency === source!.currency,
+          ),
+        ),
+        assertion(
+          'control_orders_are_distinct_from_t1',
+          true,
+          financeOrders.rows.every((row) => row.id !== source!.id),
+        ),
+        assertion(
+          'two_unbilled_orders_of_100',
+          true,
+          financeOrders.rows.every((row) => Number(row.total) === 100 && row.invoice_count === 0),
+        ),
+      ],
+    );
+
     // A real overdue invoice 100 and payment 40 form the control balance for AR/risk assertions.
     await signInAsRole(page, 'KT_AR_ACCOUNTANT');
     const overdueInvoice = await uiPostAr(
       page,
-      source!.id,
+      arOrder.id,
       `T6-AR100-${suffix}`,
       'INVOICE',
       '100',
@@ -795,7 +873,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     await signInAsRole(page, 'KT_AR_ACCOUNTANT');
     const credit = await uiPostAr(
       page,
-      source!.id,
+      arOrder.id,
       `T6-CN-${suffix}`,
       'CREDIT_NOTE',
       '30',
@@ -844,7 +922,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
           (
             await db.query<{ net: string }>(
               `SELECT (sum(CASE WHEN d.document_type='INVOICE' THEN b.remaining_amount ELSE -b.remaining_amount END))::text AS net FROM ar_open_item_balances b JOIN ar_documents d ON d.tenant_id=b.tenant_id AND d.id=b.ar_document_id WHERE b.tenant_id=$1 AND b.customer_id=$2 AND d.sales_order_id=$3`,
-              [fixture.companyId, source!.customer_id, source!.id],
+              [fixture.companyId, source!.customer_id, arOrder.id],
             )
           ).rows[0]!.net,
         ),
@@ -912,7 +990,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       [
         {
           label: '销售订单',
-          value: source!.id,
+          value: arOrder.id,
           select: true,
           locator: 'select[name="salesOrderId"]',
         },
@@ -934,21 +1012,21 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       '计算风险',
       async () => {
         const lookup = page.locator('dialog[open]');
-        await lookup.locator('input[name="query"]').fill(fixture.targetOrderNumber);
+        await lookup.locator('input[name="query"]').fill(arOrder.orderNumber);
         const query = page.waitForResponse((response) => {
           const url = new URL(response.url());
           return (
             response.request().method() === 'GET' &&
             url.pathname === '/api/v1/risk-evaluation-order-options' &&
-            url.searchParams.get('query') === fixture.targetOrderNumber
+            url.searchParams.get('query') === arOrder.orderNumber
           );
         });
         await lookup.getByRole('button', { name: '查找订单', exact: true }).click();
         const response = await query;
         expect(response.status()).toBe(200);
         expect(obj(await response.json()).items).toContainEqual({
-          id: source!.id,
-          orderNumber: fixture.targetOrderNumber,
+          id: arOrder.id,
+          orderNumber: arOrder.orderNumber,
         });
         await page.getByRole('heading', { name: '运行订单风险评价', exact: true }).waitFor();
       },
@@ -968,8 +1046,8 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       ],
       [
         assertion(
-          'risk_evaluation_binds_t1_order',
-          source!.id,
+          'risk_evaluation_binds_overdue_control_order',
+          arOrder.id,
           (
             await db.query<{ sales_order_id: string }>(
               `SELECT sales_order_id FROM risk_evaluations WHERE id=$1`,
@@ -1062,7 +1140,6 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     );
     await logout(page);
 
-    const order = targetOrder!;
     const base = Number(order.total);
     const collectedBefore = (
       await db.query<{ amount: string }>(
@@ -1347,7 +1424,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
     const released = await uiCommissionAction(
       page,
-      fixture.commissionTestOrderNumber,
+      controls.commission.orderNumber,
       commissionId,
       'release',
       '订单累计回款达到50%门槛',
@@ -1382,7 +1459,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     await signInAsRole(page, 'KT_COMMISSION_PAYROLL_APPROVER');
     const paid = await uiCommissionAction(
       page,
-      fixture.commissionTestOrderNumber,
+      controls.commission.orderNumber,
       commissionId,
       'pay',
       '合成工资支付凭证',
@@ -1659,7 +1736,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     await signInAsRole(page, 'KT_COMMISSION_ACCOUNTANT');
     const claw = await uiCommissionAction(
       page,
-      fixture.commissionTestOrderNumber,
+      controls.commission.orderNumber,
       commissionId,
       'clawback',
       '本期按原支付分录全额追回',

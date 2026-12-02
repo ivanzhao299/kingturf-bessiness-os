@@ -29,7 +29,7 @@ export async function seedMvpJourneyFixture(
     riskAssigneeEmployeeId: roleEmployee('KT_RISK_MANAGER'),
     collectionAssigneeEmployeeId: roleEmployee('KT_COLLECTION_SPECIALIST'),
     targetOrderNumber: t2.salesOrderNumber,
-    commissionTestOrderNumber: t4.commissionTestOrderNumber,
+    t4FifoOrderNumber: t4.commissionTestOrderNumber,
   };
   assert.ok(fixture.riskAssigneeEmployeeId, 'T6 risk assignee is required');
   assert.ok(fixture.collectionAssigneeEmployeeId, 'T6 collection assignee is required');

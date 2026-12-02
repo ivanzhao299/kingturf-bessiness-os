@@ -682,6 +682,18 @@
               ]
             },
             {
+              "id": "ar.prepare-control-orders",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "prior_invoices_settled_before_controls",
+                "t4_fifo_control_has_same_customer_currency",
+                "control_orders_share_t1_customer_currency",
+                "control_orders_are_distinct_from_t1",
+                "two_unbilled_orders_of_100"
+              ]
+            },
+            {
               "id": "ar.create-overdue-fixture",
               "outcomes": ["committed", "committed", "committed"],
               "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
@@ -3834,6 +3846,18 @@
               ]
             },
             {
+              "id": "ar.prepare-control-orders",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "prior_invoices_settled_before_controls",
+                "t4_fifo_control_has_same_customer_currency",
+                "control_orders_share_t1_customer_currency",
+                "control_orders_are_distinct_from_t1",
+                "two_unbilled_orders_of_100"
+              ]
+            },
+            {
               "id": "ar.create-overdue-fixture",
               "outcomes": ["committed", "committed", "committed"],
               "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
@@ -4670,6 +4694,18 @@
                 "KT_COMMISSION_PAYROLL_APPROVER",
                 "KT_COMMISSION_PAYROLL_APPROVER",
                 "KT_COMMISSION_PAYROLL_APPROVER"
+              ]
+            },
+            {
+              "id": "ar.prepare-control-orders",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "prior_invoices_settled_before_controls",
+                "t4_fifo_control_has_same_customer_currency",
+                "control_orders_share_t1_customer_currency",
+                "control_orders_are_distinct_from_t1",
+                "two_unbilled_orders_of_100"
               ]
             },
             {
