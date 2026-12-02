@@ -940,6 +940,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
     );
     await logout(page);
     const collectionProbeActor = await signInAsRole(page, 'KT_COLLECTION_SPECIALIST');
+    const collectionKey = `MVP-T6-${suffix}-CREDIT-COLLECTION`;
     const blockedCollection = await call(
       page,
       'POST',
@@ -950,9 +951,9 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         assignedTo: fixture.collectionAssigneeEmployeeId,
         priority: 'MEDIUM',
         reason: '验证贷项不得发起催收',
-        idempotencyKey: `MVP-T6-${suffix}-credit-collection`,
+        idempotencyKey: collectionKey,
       },
-      `MVP-T6-${suffix}-credit-collection`,
+      collectionKey,
       collectionProbeActor,
     );
     expect(blockedCollection.response.status()).toBe(409);
@@ -1310,7 +1311,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
       'POST',
       `/api/v1/commissions/${commissionId}/release`,
       { reason: '低于已发布佣金回款门槛' },
-      `MVP-T6-${suffix}-release49`,
+      `MVP-T6-${suffix}-RELEASE49`,
       releaseProbeActor,
     );
     expect(blockedRelease.response.status()).toBe(409);
@@ -1538,7 +1539,7 @@ export async function runT6FinanceSteps(journey: JourneyRunContext): Promise<voi
         policyVersionId: policyId,
         accountingPeriod: attribution,
       },
-      `MVP-T6-${suffix}-closed-accrue`,
+      `MVP-T6-${suffix}-CLOSED-ACCRUE`,
       closedAccrualActor,
     );
     expect(closedAccrual.response.status()).toBe(409);
