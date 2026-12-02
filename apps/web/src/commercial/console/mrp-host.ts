@@ -14,6 +14,7 @@ import type {
   MrpConsolePorts,
   MrpPage,
   MrpProposalQuery,
+  MrpReplanEntry,
   MrpSnapshot,
 } from './mrp-ports';
 
@@ -101,7 +102,26 @@ export function appendMrpConsole(
       if (!read) return null;
       return await read(`${RUNS_PATH}/${encodeURIComponent(runId)}`);
     },
-    submit: async (path, payload, method) => {
+    loadReplans: async (runId) => {
+      if (!read) return [];
+      const result = await read(`${RUNS_PATH}/${encodeURIComponent(runId)}/replans`);
+      return Array.isArray(result.items) ? (result.items as readonly MrpReplanEntry[]) : [];
+    },
+    submit: async (path, payload, method, idempotencyKey) => {
+      if (idempotencyKey) {
+        const submitReturningRecord = controller.submitReturningRecord?.bind(
+          controller,
+        ) as unknown as
+          | ((
+              requestPath: string,
+              requestPayload: Record<string, unknown>,
+              requestMethod: 'POST' | 'PATCH' | 'PUT' | undefined,
+              requestIdempotencyKey: string,
+            ) => Promise<Record<string, unknown>>)
+          | undefined;
+        if (!submitReturningRecord) throw new Error('当前客户端不支持幂等请求头');
+        return await submitReturningRecord(path, payload, method, idempotencyKey);
+      }
       await controller.submit(path, payload, method);
       return null;
     },

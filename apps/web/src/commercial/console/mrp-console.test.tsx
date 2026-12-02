@@ -79,6 +79,7 @@ const setup = (overrides: Partial<MrpConsolePorts> = {}, proposal = row()) => {
   const loadRunDetail = vi
     .fn<MrpConsolePorts['loadRunDetail']>()
     .mockResolvedValue({ proposals: [proposal] });
+  const loadReplans = vi.fn<MrpConsolePorts['loadReplans']>().mockResolvedValue([]);
   const host = installGlobalTestDom().document.createElement('div');
   render(
     h(
@@ -87,6 +88,7 @@ const setup = (overrides: Partial<MrpConsolePorts> = {}, proposal = row()) => {
           'mrp:read',
           'mrp-policy:read',
           'mrp:run',
+          'mrp:replan',
           'mrp-policy:manage',
           'mrp:approve',
           'mrp:release',
@@ -96,6 +98,7 @@ const setup = (overrides: Partial<MrpConsolePorts> = {}, proposal = row()) => {
         refresh,
         fetchProposals,
         loadRunDetail,
+        loadReplans,
         loadPurchaseProposalSource: () => Promise.resolve(null),
         itemVersionChoices: [{ value: 'component', label: 'COMPONENT · 原料' }],
         recordText: (record, camel, snake, fallback = '') =>
@@ -109,8 +112,117 @@ const setup = (overrides: Partial<MrpConsolePorts> = {}, proposal = row()) => {
     ),
     host,
   );
-  return { host, submit, refresh, fetchProposals, loadRunDetail };
+  return { host, submit, refresh, fetchProposals, loadRunDetail, loadReplans };
 };
+
+it('offers replan only to replan runners and submits a reason with idempotency after explicit confirmation', async () => {
+  const submit = vi
+    .fn<MrpConsolePorts['submit']>()
+    .mockResolvedValue({ run: { id: 'successor', runNumber: 'RUN-3' } });
+  const { host, refresh } = setup({ submit });
+  await flush();
+  await open(host, 'open');
+  await vi.waitFor(() => {
+    expect(host.querySelector('[data-testid="kt-mrp-replan-run"]')).not.toBeNull();
+  });
+  await open(host, 'replan-run');
+  expect(host.textContent).toContain('取消旧批次尚未审批的建议并保留历史');
+  expect(host.textContent).toContain('新批次须重新审批');
+  await formValues(host, { reason: '库存和在途采购已更新' });
+  await submitForm(host);
+  expect(host.textContent).toContain('旧批次 latest');
+  await confirm(host, '确认重新计算');
+  await vi.waitFor(() => {
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+  const [path, body, method, key] = submit.mock.calls[0] ?? [];
+  expect(path).toBe('/api/v1/mrp-runs/latest/replans');
+  expect(body).toEqual({ reason: '库存和在途采购已更新' });
+  expect(method).toBeUndefined();
+  expect(key).toMatch(/^MRP-REPLAN-[a-z0-9]+-[a-z0-9]+$/u);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain('已重新计算，生成新批次 RUN-3');
+  render(null, host);
+});
+
+it('does not offer replan without both capabilities or when any loaded proposal was processed', async () => {
+  const noCapability = setup({ permissions: new Set(['mrp:read', 'mrp:run']) });
+  await flush();
+  await open(noCapability.host, 'open');
+  expect(noCapability.host.querySelector('[data-testid="kt-mrp-replan-run"]')).toBeNull();
+  render(null, noCapability.host);
+
+  const mixed = setup({
+    loadRunDetail: () =>
+      Promise.resolve({ proposals: [row('PROPOSED'), { ...row('APPROVED'), id: 'proposal-2' }] }),
+  });
+  await flush();
+  await open(mixed.host, 'open');
+  expect(mixed.host.querySelector('[data-testid="kt-mrp-replan-run"]')).toBeNull();
+  render(null, mixed.host);
+});
+
+it('reuses the idempotency key for an unchanged retry and rotates it when the reason changes', async () => {
+  const submit = vi
+    .fn<MrpConsolePorts['submit']>()
+    .mockRejectedValueOnce(new Error('conflict'))
+    .mockRejectedValueOnce(new Error('conflict'))
+    .mockResolvedValue(null);
+  const { host } = setup({ submit });
+  await flush();
+  await open(host, 'open');
+  await open(host, 'replan-run');
+  await formValues(host, { reason: '库存快照变化' });
+  await submitForm(host);
+  await confirm(host, '确认重新计算');
+  await vi.waitFor(() => {
+    expect(host.querySelector('.form-section [role="alert"]')).not.toBeNull();
+  });
+  const firstKey = submit.mock.calls[0]?.[3];
+
+  await submitForm(host);
+  await confirm(host, '确认重新计算');
+  await vi.waitFor(() => {
+    expect(submit).toHaveBeenCalledTimes(2);
+  });
+  expect(submit.mock.calls[1]?.[3]).toBe(firstKey);
+
+  await formValues(host, { reason: '原因已经改变' });
+  await submitForm(host);
+  await confirm(host, '确认重新计算');
+  await vi.waitFor(() => {
+    expect(submit).toHaveBeenCalledTimes(3);
+  });
+  expect(submit.mock.calls[2]?.[3]).not.toBe(firstKey);
+  render(null, host);
+});
+
+it('loads replan lineage only on demand and can navigate to both batches', async () => {
+  const loadReplans = vi.fn<MrpConsolePorts['loadReplans']>().mockResolvedValue([
+    {
+      id: 'replan-1',
+      predecessorRunId: 'latest',
+      successorRunId: 'successor',
+      reason: '库存已变化',
+      createdAt: '2026-12-03T10:00:00.000Z',
+      correlationId: 'corr-1',
+      canonicalHash: 'hash-1',
+    },
+  ]);
+  const { host, fetchProposals } = setup({ loadReplans });
+  expect(loadReplans).not.toHaveBeenCalled();
+  await flush();
+  await open(host, 'open');
+  await open(host, 'replans-load');
+  await vi.waitFor(() => {
+    expect(host.querySelector('[data-testid="kt-mrp-replan-entry"]')).not.toBeNull();
+  });
+  expect(loadReplans).toHaveBeenCalledExactlyOnceWith('latest');
+  element(host, '[data-testid="kt-mrp-replan-successor"]').click();
+  await flush();
+  expect(fetchProposals).toHaveBeenLastCalledWith({ runId: 'successor', limit: 50 });
+  render(null, host);
+});
 
 it('opens the shared purchase form with the released proposal and its current transferable quantity', async () => {
   const loadPurchaseProposalSource = vi

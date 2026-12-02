@@ -43,6 +43,7 @@ import { registerManufacturingVersionRoutes } from './manufacturing-versions.ts'
 import { registerProductionOrderRoutes } from './production-orders.ts';
 import { registerProductionOrderExecutionRoutes } from './production-order-execution.ts';
 import { registerMrpReadRoutes, registerMrpWriteRoutes } from './mrp.ts';
+import { registerMrpReplanRoutes } from './mrp-replans.ts';
 import { registerArOpenItemRoutes } from './ar-open-items.ts';
 import { registerBankPaymentRoutes } from './bank-payments.ts';
 import { registerCollectionCaseRoutes } from './collection-cases.ts';
@@ -162,6 +163,8 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['POST', /^\/api\/v1\/mrp-demands$/u],
   ['POST', /^\/api\/v1\/mrp-runs$/u],
   ['POST', /^\/api\/v1\/mrp-proposals\/[0-9a-f-]+\/(approve|reject|release|cancel)$/u],
+  ['POST', /^\/api\/v1\/mrp-runs\/[0-9a-f-]+\/replans$/u],
+  ['GET', /^\/api\/v1\/mrp-runs\/[0-9a-f-]+\/replans$/u],
   ['GET', /^\/api\/v1\/ar-open-items$/u],
   ['GET', /^\/api\/v1\/ar-open-items\/[0-9a-f-]+$/u],
   ['POST', /^\/api\/v1\/ar-open-items$/u],
@@ -316,6 +319,7 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
       registerProductionOrderExecutionRoutes(app, scope);
       registerMrpReadRoutes(app, scope);
       registerMrpWriteRoutes(app, scope);
+      registerMrpReplanRoutes(app, scope);
       registerArOpenItemRoutes(app, scope);
       registerBankPaymentRoutes(app, scope);
       registerCollectionCaseRoutes(app, scope);

@@ -22,6 +22,15 @@ export type MrpSnapshot = Readonly<{
 }>;
 export type MrpChoice = Readonly<{ value: string; label: string }>;
 export type MrpRoutingChoice = MrpChoice & Readonly<{ itemVersionId: string }>;
+export type MrpReplanEntry = Readonly<{
+  id: string;
+  predecessorRunId: string;
+  successorRunId: string;
+  reason: string;
+  createdAt: string;
+  correlationId: string;
+  canonicalHash: string;
+}>;
 
 export type MrpConsolePorts = Readonly<{
   permissions: ReadonlySet<string>;
@@ -40,10 +49,12 @@ export type MrpConsolePorts = Readonly<{
   fetchProposals: (query: MrpProposalQuery) => Promise<MrpPage>;
   // 批次详情（additive GET /api/v1/mrp-runs/:id：两个聚合 + 解释行项）；读不到返回 null。
   loadRunDetail: (runId: string) => Promise<MrpRow | null>;
+  loadReplans: (runId: string) => Promise<readonly MrpReplanEntry[]>;
   submit: (
     path: string,
     payload: Record<string, unknown>,
     method?: 'POST' | 'PATCH' | 'PUT',
+    idempotencyKey?: string,
   ) => Promise<Readonly<Record<string, unknown>> | null>;
   // 刷新 MRP 相关数据源后取三个列表的最新快照。有来源失败时抛出，建议与详情仍可独立刷新。
   refresh: () => Promise<MrpSnapshot>;

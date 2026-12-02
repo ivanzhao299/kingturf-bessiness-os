@@ -41,7 +41,7 @@ import { PostgresRiskRepository } from './risk-repositories.ts';
 import { PostgresDashboardRepository } from './dashboard-repositories.ts';
 import { PostgresManufacturingRepository } from './manufacturing-repositories.ts';
 import { PostgresProcurementRepository } from './procurement-repositories.ts';
-import { PostgresMrpRepository } from './mrp-repositories.ts';
+import { PostgresMrpReplanRepository } from './mrp-replan-repositories.ts';
 import { PostgresProductionRepository } from './production-repositories.ts';
 import { PostgresProductionCostRepository } from './production-cost-repositories.ts';
 import { PostgresProductionCostPolicyMaterialRepository } from './production-cost-policy-material-repository.ts';
@@ -118,7 +118,7 @@ const application = buildApp(
     dashboard: new PostgresDashboardRepository(database),
     manufacturing: new PostgresManufacturingRepository(database),
     procurement: new PostgresProcurementRepository(database),
-    mrp: new PostgresMrpRepository(database),
+    mrp: new PostgresMrpReplanRepository(database),
     production: new PostgresProductionRepository(database),
     productionCosts: new PostgresProductionCostRepository(database),
     productionCostPolicyMaterials: new PostgresProductionCostPolicyMaterialRepository(database),

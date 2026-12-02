@@ -209,6 +209,10 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
     correlationId: string,
   ): Promise<JsonObject> {
     company(context);
+    // Keep ordinary materialization outside the successor's overlap check and insert.
+    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+      `mrp-replan:${context.actor.companyId}`,
+    ]);
     const inputs = (
       await tx.query<{ snapshot: JsonObject }>(
         `SELECT jsonb_build_object(
