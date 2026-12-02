@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalize, DomainError, type Actor, type ScopeAnchor } from '@kingturf/domain';
 import type { Database, SqlClient, Transaction } from '@kingturf/database';
 import type { DataScope, JsonObject } from '@kingturf/types';
-import { writeProductionCostPolicyAudit } from './audit-outbox.ts';
+import { writeAuditOutbox, writeProductionCostPolicyAudit } from './audit-outbox.ts';
 import {
   manufacturingCostProduct,
   manufacturingCostProductPerHour,
@@ -12,6 +12,7 @@ import {
 type Db = SqlClient & Pick<Database, 'transaction'>;
 type CostRunReplay = {
   id: string;
+  created_by: string;
   receipt_id: string;
   revision_number: number;
   supersedes_cost_run_id: string | null;
@@ -59,6 +60,11 @@ type CostCalculationSnapshot = Readonly<{
   values: readonly string[];
   trace: JsonObject;
 }>;
+type CostRevisionContext = Readonly<{
+  revisionNumber: number;
+  supersedesCostRunId: string | null;
+  bomVersionId: string | null;
+}>;
 
 const findCostRunReplay = async (
   tx: Transaction,
@@ -68,22 +74,23 @@ const findCostRunReplay = async (
   (
     await tx.query<CostRunReplay>(
       `SELECT r.id,(SELECT e.id FROM production_cost_run_events e WHERE e.tenant_id=r.tenant_id AND e.cost_run_id=r.id AND e.sequence=1) receipt_id,
-       r.revision_number,r.supersedes_cost_run_id,r.bom_version_id,r.production_order_id,r.policy_id,r.run_number,
-       s.state,r.planned_total::text,r.actual_total::text,r.variance_total::text,
+       r.created_by,r.revision_number,r.supersedes_cost_run_id,r.bom_version_id,r.production_order_id,r.policy_id,r.run_number,
+       e.state,r.planned_total::text,r.actual_total::text,r.variance_total::text,
        r.material_snapshot,r.labor_snapshot,r.calculation_trace
      FROM production_cost_runs r
-     JOIN production_cost_run_effective_states s ON s.tenant_id=r.tenant_id AND s.cost_run_id=r.id
+     JOIN production_cost_run_events e ON e.tenant_id=r.tenant_id AND e.cost_run_id=r.id AND e.sequence=1
      WHERE r.tenant_id=$1 AND r.idempotency_key=$2`,
       [tenantId, idempotencyKey],
     )
   ).rows[0];
 
-const replayCostRun = (replay: CostRunReplay, input: CalculateCostInput) => {
+const replayCostRun = (replay: CostRunReplay, input: CalculateCostInput, actorId: string) => {
   const matches =
     replay.production_order_id === input.productionOrderId &&
     replay.policy_id === input.policyId &&
     replay.run_number === input.runNumber &&
-    replay.supersedes_cost_run_id === (input.expectedRejectedRunId ?? null);
+    replay.supersedes_cost_run_id === (input.expectedRejectedRunId ?? null) &&
+    replay.created_by === actorId;
   if (!matches)
     throw new DomainError('conflict', 'Idempotency key is already used for another cost run');
   return {
@@ -103,6 +110,55 @@ const replayCostRun = (replay: CostRunReplay, input: CalculateCostInput) => {
     materialSnapshot: replay.material_snapshot,
     laborSnapshot: replay.labor_snapshot,
     calculationTrace: replay.calculation_trace,
+  };
+};
+
+const resolveCostRevision = async (
+  tx: Transaction,
+  tenantId: string,
+  productionOrderId: string,
+  expectedRejectedRunId?: string,
+): Promise<CostRevisionContext> => {
+  const current = (
+    await tx.query<{
+      order_state: string;
+      order_bom_version_id: string | null;
+      run_id: string | null;
+      run_state: string | null;
+      revision_number: number | null;
+    }>(
+      `SELECT os.state order_state,o.bom_version_id order_bom_version_id,r.id run_id,rs.state run_state,r.revision_number
+       FROM production_orders o
+       JOIN production_order_effective_states os ON os.tenant_id=o.tenant_id AND os.production_order_id=o.id
+       LEFT JOIN LATERAL (
+         SELECT x.id,x.revision_number FROM production_cost_runs x
+         WHERE x.tenant_id=o.tenant_id AND x.production_order_id=o.id
+         ORDER BY x.revision_number DESC LIMIT 1
+       ) r ON true
+       LEFT JOIN production_cost_run_effective_states rs ON rs.tenant_id=o.tenant_id AND rs.cost_run_id=r.id
+       WHERE o.tenant_id=$1 AND o.id=$2`,
+      [tenantId, productionOrderId],
+    )
+  ).rows[0];
+  if (!current) throw new DomainError('not_found', 'Production order not found');
+  if (current.order_state !== 'COMPLETED')
+    throw new DomainError('conflict', 'Manufacturing cost calculation requires a completed order');
+
+  if (current.run_id) {
+    if (current.run_state !== 'REJECTED' || expectedRejectedRunId !== current.run_id)
+      throw new DomainError('conflict', 'Only the rejected current cost run may be revised');
+    return {
+      revisionNumber: Number(current.revision_number) + 1,
+      supersedesCostRunId: current.run_id,
+      bomVersionId: current.order_bom_version_id,
+    };
+  }
+  if (expectedRejectedRunId)
+    throw new DomainError('conflict', 'The expected rejected cost run no longer exists');
+  return {
+    revisionNumber: 1,
+    supersedesCostRunId: null,
+    bomVersionId: current.order_bom_version_id,
   };
 };
 type Context = Readonly<{
@@ -315,59 +371,25 @@ export class PostgresProductionCostRepository {
   public calculate(input: CalculateCostInput, context: Context, correlationId: string) {
     return this.db.transaction(async (tx) => {
       company(context);
+      // Keep the key lock in a separate namespace from the tenant+order lock below.
+      await tx.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended($1::text||':production-cost-calculation:'||$2::text,0))`,
+        [context.actor.companyId, input.idempotencyKey],
+      );
       const replay = await findCostRunReplay(tx, context.actor.companyId, input.idempotencyKey);
-      if (replay) return replayCostRun(replay, input);
+      if (replay) return replayCostRun(replay, input, context.actor.employeeId);
 
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text||$2::text,0))', [
         context.actor.companyId,
         input.productionOrderId,
       ]);
-      // A retry may have passed the first lookup before a concurrent identical
-      // request committed. Recheck after the per-order lock before interpreting
-      // the now-calculated current run as a competing revision.
-      const concurrentReplay = await findCostRunReplay(
+      const revision = await resolveCostRevision(
         tx,
         context.actor.companyId,
-        input.idempotencyKey,
+        input.productionOrderId,
+        input.expectedRejectedRunId,
       );
-      if (concurrentReplay) return replayCostRun(concurrentReplay, input);
-      const current = (
-        await tx.query<{
-          order_state: string;
-          order_bom_version_id: string | null;
-          run_id: string | null;
-          run_state: string | null;
-          revision_number: number | null;
-        }>(
-          `SELECT os.state order_state,o.bom_version_id order_bom_version_id,r.id run_id,rs.state run_state,r.revision_number
-           FROM production_orders o
-           JOIN production_order_effective_states os ON os.tenant_id=o.tenant_id AND os.production_order_id=o.id
-           LEFT JOIN LATERAL (
-             SELECT x.id,x.revision_number FROM production_cost_runs x
-             WHERE x.tenant_id=o.tenant_id AND x.production_order_id=o.id
-             ORDER BY x.revision_number DESC LIMIT 1
-           ) r ON true
-           LEFT JOIN production_cost_run_effective_states rs ON rs.tenant_id=o.tenant_id AND rs.cost_run_id=r.id
-           WHERE o.tenant_id=$1 AND o.id=$2`,
-          [context.actor.companyId, input.productionOrderId],
-        )
-      ).rows[0];
-      if (!current) throw new DomainError('not_found', 'Production order not found');
-      if (current.order_state !== 'COMPLETED')
-        throw new DomainError(
-          'conflict',
-          'Manufacturing cost calculation requires a completed order',
-        );
-      let revisionNumber = 1;
-      let supersedesCostRunId: string | null = null;
-      if (current.run_id) {
-        if (current.run_state !== 'REJECTED' || input.expectedRejectedRunId !== current.run_id)
-          throw new DomainError('conflict', 'Only the rejected current cost run may be revised');
-        revisionNumber = Number(current.revision_number) + 1;
-        supersedesCostRunId = current.run_id;
-      } else if (input.expectedRejectedRunId) {
-        throw new DomainError('conflict', 'The expected rejected cost run no longer exists');
-      }
+      const { revisionNumber, supersedesCostRunId, bomVersionId } = revision;
       const material = (
         await tx.query<{
           item_version_id: string;
@@ -433,6 +455,11 @@ export class PostgresProductionCostRepository {
       if (!policy) throw new DomainError('not_found', 'Manufacturing cost policy not found');
       const snapshot = calculateSnapshot(material, labor, policy);
       const { detailedMaterialSnapshot, laborSnapshot, trace, values } = snapshot;
+      const plannedTotal = values[8];
+      const actualTotal = values[9];
+      const varianceTotal = values[10];
+      if (plannedTotal === undefined || actualTotal === undefined || varianceTotal === undefined)
+        throw new Error('Manufacturing cost totals are incomplete');
       const row = (
         await tx.query<{ id: string }>(
           `INSERT INTO production_cost_runs(tenant_id,production_order_id,policy_id,run_number,revision_number,supersedes_cost_run_id,bom_version_id,planned_material,actual_material,planned_labor,actual_labor,planned_machine,actual_machine,planned_overhead,actual_overhead,planned_total,actual_total,variance_total,material_snapshot,labor_snapshot,calculation_trace,created_by,correlation_id,idempotency_key,canonical_hash)
@@ -444,7 +471,7 @@ export class PostgresProductionCostRepository {
             input.runNumber,
             revisionNumber,
             supersedesCostRunId,
-            current.order_bom_version_id,
+            bomVersionId,
             ...values,
             JSON.stringify(detailedMaterialSnapshot),
             JSON.stringify(laborSnapshot),
@@ -456,7 +483,7 @@ export class PostgresProductionCostRepository {
               input,
               revisionNumber,
               supersedesCostRunId,
-              bomVersionId: current.order_bom_version_id,
+              bomVersionId,
               detailedMaterialSnapshot,
               laborSnapshot,
               trace,
@@ -481,7 +508,7 @@ export class PostgresProductionCostRepository {
         )
       ).rows[0];
       if (!calculationEvent) throw new Error('Cost calculation event insert failed');
-      return {
+      const result = {
         id: row.id,
         receiptId: calculationEvent.id,
         state: 'CALCULATED',
@@ -491,14 +518,32 @@ export class PostgresProductionCostRepository {
         idempotencyKey: input.idempotencyKey,
         revisionNumber,
         supersedesCostRunId,
-        bomVersionId: current.order_bom_version_id,
-        plannedTotal: values[8],
-        actualTotal: values[9],
-        varianceTotal: values[10],
+        bomVersionId,
+        plannedTotal,
+        actualTotal,
+        varianceTotal,
         materialSnapshot: detailedMaterialSnapshot,
         laborSnapshot,
         calculationTrace: trace,
       };
+      const activity = {
+        receiptId: calculationEvent.id,
+        costRunId: row.id,
+        productionOrderId: input.productionOrderId,
+        revisionNumber,
+        state: 'CALCULATED',
+      };
+      await writeAuditOutbox(
+        tx,
+        'manufacturing-cost.calculated',
+        'production-cost-run',
+        row.id,
+        1,
+        context.actor,
+        correlationId,
+        activity,
+      );
+      return result;
     });
   }
 
@@ -511,13 +556,67 @@ export class PostgresProductionCostRepository {
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
+      await tx.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended($1::text||':production-cost-decision:'||$2::text,0))`,
+        [context.actor.companyId, input.idempotencyKey],
+      );
+      const replay = (
+        await tx.query<{
+          id: string;
+          cost_run_id: string;
+          state: string;
+          reason: string;
+          evidence: JsonObject;
+          actor_id: string;
+        }>(
+          `SELECT id,cost_run_id,state,reason,evidence,actor_id
+           FROM production_cost_run_events
+           WHERE tenant_id=$1 AND idempotency_key=$2`,
+          [context.actor.companyId, input.idempotencyKey],
+        )
+      ).rows[0];
+      if (replay) {
+        const matches =
+          replay.cost_run_id === id &&
+          replay.state === state &&
+          replay.reason === input.reason &&
+          canonicalize(replay.evidence) === canonicalize(input.evidence) &&
+          replay.actor_id === context.actor.employeeId;
+        if (!matches)
+          throw new DomainError(
+            'conflict',
+            'Idempotency key is already used for another cost decision',
+          );
+        return {
+          id,
+          state,
+          reason: input.reason,
+          evidence: input.evidence,
+          idempotencyKey: input.idempotencyKey,
+          receiptId: replay.id,
+        };
+      }
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text||$2::text,0))', [
+        context.actor.companyId,
+        id,
+      ]);
       const current = (
-        await tx.query<{ sequence: number }>(
-          `SELECT sequence FROM production_cost_run_effective_states WHERE tenant_id=$1 AND cost_run_id=$2`,
+        await tx.query<{
+          sequence: number;
+          state: string;
+          production_order_id: string;
+          revision_number: number;
+        }>(
+          `SELECT s.sequence,s.state,r.production_order_id,r.revision_number
+           FROM production_cost_run_effective_states s
+           JOIN production_cost_runs r ON r.tenant_id=s.tenant_id AND r.id=s.cost_run_id
+           WHERE s.tenant_id=$1 AND s.cost_run_id=$2`,
           [context.actor.companyId, id],
         )
       ).rows[0];
       if (!current) throw new DomainError('not_found', 'Cost run not found');
+      if (current.state !== 'CALCULATED')
+        throw new DomainError('conflict', 'Only a calculated cost run may be approved or rejected');
       const payload = { id, state, ...input };
       const event = (
         await tx.query<{ id: string }>(
@@ -537,7 +636,25 @@ export class PostgresProductionCostRepository {
         )
       ).rows[0];
       if (!event) throw new Error('Cost decision event insert failed');
-      return { ...payload, receiptId: event.id };
+      const result = { ...payload, receiptId: event.id };
+      const activity = {
+        receiptId: event.id,
+        costRunId: id,
+        productionOrderId: current.production_order_id,
+        revisionNumber: current.revision_number,
+        state,
+      };
+      await writeAuditOutbox(
+        tx,
+        `manufacturing-cost.${state.toLowerCase()}`,
+        'production-cost-run',
+        id,
+        current.sequence + 1,
+        context.actor,
+        correlationId,
+        activity,
+      );
+      return result;
     });
   }
 }

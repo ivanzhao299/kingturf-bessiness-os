@@ -453,7 +453,7 @@ for (const { action, state } of actions)
         ),
       ).toEqual(invalid('idempotencyKey is required'));
     });
-    it('same key same/changed body and action each forward, no HTTP replay', async () => {
+    it('delegates same-key requests to the repository for replay or conflict', async () => {
       const f = fixture(action);
       expect((await f.dispatch()).statusCode).toBe(201);
       expect((await f.dispatch()).statusCode).toBe(201);
