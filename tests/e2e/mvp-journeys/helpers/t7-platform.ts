@@ -9,8 +9,10 @@ import { openJourneyOracleDatabase } from './local-database';
 
 type QueuedDocument = Readonly<{
   quoteId: string;
+  quoteRevisionId: string;
   customerId: string;
   documentId: string;
+  title: string;
   receiptId: string;
 }>;
 type T7Fixture = Readonly<{
@@ -44,6 +46,7 @@ function observed(
   requestId: string,
   statusCode: number,
   receiptId?: string,
+  errorCode?: string,
 ): EvidenceObservation {
   return {
     outcome,
@@ -52,6 +55,7 @@ function observed(
     requestId,
     statusCode,
     ...(receiptId === undefined ? {} : { receiptId }),
+    ...(errorCode === undefined ? {} : { errorCode }),
   };
 }
 
@@ -96,6 +100,8 @@ async function auditReceipt(
 async function switchRole(context: JourneyRunContext, role: string): Promise<void> {
   const { page } = context;
   if (await page.locator('summary.profile-chip').count()) {
+    const detailClose = page.locator('button[aria-label="关闭详情"]:visible').first();
+    if (await detailClose.count()) await detailClose.click();
     await page.locator('summary.profile-chip').click();
     await page.getByRole('button', { name: '退出登录', exact: true }).click();
     await expect(page.getByPlaceholder('账号')).toBeVisible();
@@ -106,9 +112,10 @@ async function switchRole(context: JourneyRunContext, role: string): Promise<voi
 /** Creates a quotation document from the T1 quote, obtains independent approval, and enters it into the local queue. */
 export async function runT7QueueDocument(
   context: JourneyRunContext,
-  source: Readonly<{ quoteId: string; customerId: string }>,
+  source: Readonly<{ quoteId: string; revisionId: string; customerId: string }>,
 ): Promise<QueuedDocument> {
   expect(source.quoteId).toMatch(uuidPattern);
+  expect(source.revisionId).toMatch(uuidPattern);
   expect(source.customerId).toMatch(uuidPattern);
   const { page, recordStep } = context;
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
@@ -133,10 +140,12 @@ export async function runT7QueueDocument(
     ]);
     await switchRole(context, 'KT_ORDER_OPERATOR');
     await page.goto('/#/quotes');
-    const subjectSelect = page.getByLabel('关联业务单据', { exact: true });
-    await expect(subjectSelect.locator(`option[value="${source.quoteId}"]`)).toHaveCount(1);
-    await subjectSelect.selectOption(source.quoteId);
-    const customerSelect = page.getByLabel('客户', { exact: true });
+    const subjectSelect = page.locator('select.business-document-subject-select:visible').first();
+    await expect(subjectSelect).toBeVisible();
+    await expect(subjectSelect.locator(`option[value="${source.revisionId}"]`)).toHaveCount(1);
+    await subjectSelect.selectOption(source.revisionId);
+    const customerSelect = page.locator('select[aria-label="客户"]:visible').first();
+    await expect(customerSelect).toBeVisible();
     await expect(customerSelect.locator(`option[value="${source.customerId}"]`)).toHaveCount(1);
     await customerSelect.selectOption(source.customerId);
     const card = page.locator('.contextual-document-card').filter({
@@ -160,14 +169,26 @@ export async function runT7QueueDocument(
       currentVersion?: unknown;
     };
     expect(created).toMatchObject({
-      state: 'DRAFT',
       customerId: source.customerId,
-      subjectId: source.quoteId,
-      subjectType: 'quote',
       currentVersion: 1,
     });
     expect(created.id).toMatch(uuidPattern);
     const documentId = String(created.id);
+    const persistedDocument = await database.query(
+      `SELECT state,subject_id AS "subjectId",subject_type AS "subjectType",
+              customer_id AS "customerId",current_version::text AS "currentVersion"
+         FROM business_documents WHERE tenant_id=$1 AND id=$2`,
+      [fixture.companyId, documentId],
+    );
+    expect(persistedDocument.rows).toEqual([
+      {
+        state: 'DRAFT',
+        subjectId: source.revisionId,
+        subjectType: 'quote',
+        customerId: source.customerId,
+        currentVersion: '1',
+      },
+    ]);
     const title = typeof created.title === 'string' ? created.title : '';
     expect(title.length).toBeGreaterThan(0);
     const createRequestId = correlation(createResponse);
@@ -190,8 +211,12 @@ export async function runT7QueueDocument(
         ),
       ],
       [
-        assertion('document_uses_T1_quote_customer', source.customerId, String(created.customerId)),
-        assertion('document_uses_T1_quote_subject', source.quoteId, String(created.subjectId)),
+        assertion('document_uses_t1_quote_customer', source.customerId, String(created.customerId)),
+        assertion(
+          'document_uses_t1_quote_revision_subject',
+          source.revisionId,
+          String(created.subjectId),
+        ),
       ],
     );
 
@@ -283,15 +308,11 @@ export async function runT7QueueDocument(
     );
     await page.getByRole('button', { name: '发送给客户', exact: true }).click();
     await connectorResponse;
-    await page.getByLabel('发送渠道', { exact: true }).selectOption('EMAIL');
-    await page.getByLabel('收件人姓名', { exact: true }).fill('T7 测试收件人');
-    await page
-      .getByLabel('邮箱或平台客户标识', { exact: true })
-      .fill('no-delivery@kingturf.invalid');
-    await page.getByLabel('主题', { exact: true }).fill(title);
-    await page
-      .getByLabel('给客户的说明', { exact: true })
-      .fill('仅进入隔离测试队列，不触发实际外发。');
+    await page.getByLabel('发送渠道').selectOption('EMAIL');
+    await page.getByLabel('收件人姓名').fill('T7 测试收件人');
+    await page.getByLabel('邮箱或平台客户标识').fill('no-delivery@kingturf.invalid');
+    await page.getByLabel('主题').fill(title);
+    await page.getByLabel('给客户的说明').fill('仅进入隔离测试队列，不触发实际外发。');
     const sendResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
@@ -357,8 +378,10 @@ export async function runT7QueueDocument(
     await page.getByLabel('关闭在线文档').click();
     return {
       quoteId: source.quoteId,
+      quoteRevisionId: source.revisionId,
       customerId: source.customerId,
       documentId,
+      title,
       receiptId: String(queued.id),
     };
   } finally {
@@ -372,32 +395,12 @@ export async function runT7ReadQueuedReceipt(
   source: QueuedDocument,
 ): Promise<QueuedDocument> {
   expect(source.quoteId).toMatch(uuidPattern);
+  expect(source.quoteRevisionId).toMatch(uuidPattern);
   expect(source.customerId).toMatch(uuidPattern);
   expect(source.documentId).toMatch(uuidPattern);
   const { page, recordStep } = context;
   await page.goto('/#/quotes');
-  const origin = new URL(page.url()).origin;
-  const summaryResponse = await page
-    .context()
-    .request.get(`${origin}/api/v1/business-documents/${source.documentId}`);
-  expect(summaryResponse.status()).toBe(200);
-  const summary = (await summaryResponse.json()) as {
-    id?: unknown;
-    title?: unknown;
-    subjectId?: unknown;
-    subjectType?: unknown;
-    state?: unknown;
-  };
-  expect(summary).toMatchObject({
-    id: source.documentId,
-    subjectId: source.quoteId,
-    subjectType: 'quote',
-    state: 'QUEUED',
-  });
-  await expect(page.getByText(String(summary.title), { exact: false })).toBeVisible();
-  const openButton = page
-    .locator('.business-document-open')
-    .filter({ hasText: String(summary.title) });
+  const openButton = page.locator('.business-document-open').filter({ hasText: source.title });
   await expect(openButton).toHaveCount(1);
   const detailRead = page.waitForResponse(
     (candidate) =>
@@ -410,6 +413,8 @@ export async function runT7ReadQueuedReceipt(
   const detail = (await response.json()) as {
     id?: unknown;
     state?: unknown;
+    subjectId?: unknown;
+    subjectType?: unknown;
     deliveryReceipts?: readonly Readonly<{
       receiptId: string;
       documentVersion: number;
@@ -420,8 +425,12 @@ export async function runT7ReadQueuedReceipt(
     }>[];
     dispatches?: readonly unknown[];
   };
-  expect(detail.id).toBe(source.documentId);
-  expect(detail.state).toBe('QUEUED');
+  expect(detail).toMatchObject({
+    id: source.documentId,
+    subjectId: source.quoteRevisionId,
+    subjectType: 'quote',
+    state: 'APPROVED',
+  });
   expect(detail.deliveryReceipts).toHaveLength(1);
   const receipt = detail.deliveryReceipts?.[0];
   expect(receipt?.receiptId).toMatch(uuidPattern);
@@ -448,7 +457,11 @@ export async function runT7ReadQueuedReceipt(
       ),
     ],
     [
-      assertion('receipt_belongs_to_T1_quote', source.quoteId, String(summary.subjectId)),
+      assertion(
+        'receipt_belongs_to_t1_quote_revision',
+        source.quoteRevisionId,
+        String(detail.subjectId),
+      ),
       assertion('receipt_status', 'QUEUED', receipt?.status ?? ''),
       assertion('audit_only_dispatch_projection_absent', 0, detail.dispatches?.length ?? 0),
     ],
@@ -500,24 +513,36 @@ export async function runT7ArchiveDocument(
     expect(events.rows, 'archive must commit one immutable audit receipt').toHaveLength(1);
     const receiptId = events.rows[0]?.id;
     expect(receiptId).toMatch(uuidPattern);
-    await expect(page.getByTestId('kt-business-document-archived-toggle')).toBeVisible();
+    const closeDocument = page.getByRole('button', { name: '关闭在线文档' });
+    if (await closeDocument.isVisible()) await closeDocument.click();
+    const quoteDocuments = page.locator('[data-route-view="quotes"]');
+    const archivedToggle = quoteDocuments.getByTestId('kt-business-document-archived-toggle');
+    await expect(archivedToggle).toBeVisible();
     const archivedPage = page.waitForResponse(
       (candidate) =>
         candidate.request().method() === 'GET' &&
-        new URL(candidate.url()).pathname === '/api/v1/business-documents/archived',
+        new URL(candidate.url()).pathname === '/api/v1/business-documents/archived' &&
+        new URL(candidate.url()).searchParams.get('route') === 'quotes',
     );
-    await page.getByTestId('kt-business-document-archived-toggle').click();
+    await archivedToggle.click();
     const archivedResponse = await archivedPage;
     expect(archivedResponse.status()).toBe(200);
     const history = (await archivedResponse.json()) as {
       items?: readonly Readonly<{ id: string; title: string }>[];
+      total?: number;
     };
     expect(history.items?.some((item) => item.id === documentId)).toBe(true);
     const historyTitle = history.items?.find((item) => item.id === documentId)?.title;
     expect(historyTitle).toBeTruthy();
+    await expect(archivedToggle).toContainText(`已归档文档（${String(history.total)}）`);
     await expect(
-      page.locator('.business-document-open').filter({ hasText: String(historyTitle) }),
+      quoteDocuments.locator('.business-document-open').filter({ hasText: String(historyTitle) }),
     ).toHaveCount(1);
+    const archiveTarget = await database.query(
+      'SELECT target_id AS "targetId" FROM audit_events WHERE id=$1',
+      [receiptId],
+    );
+    expect(archiveTarget.rows).toHaveLength(1);
     recordStep(
       'documents.archive',
       [
@@ -532,7 +557,11 @@ export async function runT7ArchiveDocument(
       ],
       [
         assertion('archive_state', 'ARCHIVED', String(result.state)),
-        assertion('audit_receipt_targets_document', documentId, documentId),
+        assertion(
+          'audit_receipt_targets_document',
+          documentId,
+          archiveTarget.rows[0]?.targetId ?? '',
+        ),
       ],
     );
     return { documentId, receiptId: receiptId ?? '' };
@@ -548,19 +577,29 @@ export async function runT7DirectorySearchPage(context: JourneyRunContext): Prom
   const { revokeeEmployeeId } = fixture;
   const revokeeLogin = roleCredentials('KT_SYSTEM_AUDITOR').login;
   await switchRole(context, 'KT_IAM_ADMIN');
+  const roleCatalogResponsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v1/roles',
+  );
   await page.goto('/#/governance/identity');
+  const roleCatalogResponse = await roleCatalogResponsePromise;
+  expect(roleCatalogResponse.status(), 'IAM administrator must read the role catalog').toBe(200);
   const directorySearch = page.getByRole('searchbox', { name: '账号查询' });
   await directorySearch.fill(revokeeLogin);
   const pageResponsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'GET' &&
-      new URL(response.url()).pathname === '/api/v1/user-access-profiles',
+      new URL(response.url()).pathname === '/api/v1/user-access-profiles' &&
+      new URL(response.url()).searchParams.get('q') === revokeeLogin,
   );
   await page.getByRole('button', { name: '查询', exact: true }).click();
   const pageResponse = await pageResponsePromise;
   expect(pageResponse.status()).toBe(200);
   const targetRow = page.locator('tr').filter({ hasText: revokeeLogin });
   await expect(targetRow).toHaveCount(1);
+  const visibleLogin = page.getByText(revokeeLogin, { exact: true });
+  await expect(visibleLogin).toHaveCount(1);
+  const searchedLogin = await visibleLogin.innerText();
   await targetRow.getByTestId('kt-identity-open').click();
   await expect(page.getByTestId('kt-identity-matrix')).toBeVisible();
   recordStep(
@@ -574,7 +613,7 @@ export async function runT7DirectorySearchPage(context: JourneyRunContext): Prom
         pageResponse.status(),
       ),
     ],
-    [assertion('searched_login_is_exact_synthetic_auditor', revokeeLogin, revokeeLogin)],
+    [assertion('searched_login_is_exact_synthetic_auditor', revokeeLogin, searchedLogin)],
   );
   return revokeeEmployeeId;
 }
@@ -640,8 +679,10 @@ export async function runT7AuthorizationRevoke(
         response.request().method() === 'DELETE' &&
         new URL(response.url()).pathname === '/api/v1/assignments',
     );
-    await roleCell.uncheck();
-    await page.getByRole('button', { name: '确认撤销', exact: true }).click();
+    await roleCell.click();
+    const confirmRevoke = page.getByRole('button', { name: '确认撤销', exact: true });
+    await expect(confirmRevoke).toBeVisible();
+    await confirmRevoke.click();
     const revokeResponse = await revokeResponsePromise;
     expect(revokeResponse.status()).toBe(204);
     const requestId = correlation(revokeResponse);
@@ -651,18 +692,28 @@ export async function runT7AuthorizationRevoke(
     );
     expect(revokedGrant.rows[0]?.count).toBe('0');
 
-    const origin = new URL(page.url()).origin;
+    const readDocumentOnPage = async () =>
+      page.evaluate(async (id) => {
+        const response = await fetch(`/api/v1/business-documents/${encodeURIComponent(id)}`, {
+          credentials: 'include',
+        });
+        const payload = (await response.json()) as { error?: { code?: unknown } };
+        return {
+          status: response.status,
+          errorCode: typeof payload.error?.code === 'string' ? payload.error.code : '',
+          requestId: response.headers.get('x-correlation-id') ?? '',
+        };
+      }, documentId);
     await page.getByRole('button', { name: '关闭详情', exact: true }).click();
     await switchRole(context, 'KT_SYSTEM_AUDITOR');
-    const denied = await page
-      .context()
-      .request.get(`${origin}/api/v1/business-documents/${documentId}`);
-    expect(denied.status()).toBe(403);
+    const denied = await readDocumentOnPage();
+    expect(denied.status).toBe(403);
+    expect(denied.requestId).toMatch(uuidPattern);
+    const deniedErrorCode = denied.errorCode;
+    expect(deniedErrorCode).toBe('forbidden');
     await switchRole(context, 'KT_EXECUTIVE_VIEWER');
-    const unaffected = await page
-      .context()
-      .request.get(`${origin}/api/v1/business-documents/${documentId}`);
-    expect(unaffected.status()).toBe(200);
+    const unaffected = await readDocumentOnPage();
+    expect(unaffected.status).toBe(200);
     const audit = await database.query(
       `SELECT id FROM audit_events WHERE action='authorization.unassign' AND target_id=$1
         AND correlation_id=$2 AND outcome='SUCCESS'`,
@@ -686,13 +737,16 @@ export async function runT7AuthorizationRevoke(
           'rejected',
           'KT_SYSTEM_AUDITOR',
           revokeeEmployeeId,
-          correlation(denied),
-          denied.status(),
+          denied.requestId,
+          denied.status,
+          undefined,
+          deniedErrorCode.toUpperCase(),
         ),
       ],
       [
         assertion('revoked_role_assignment_count', 0, Number(revokedGrant.rows[0]?.count ?? '-1')),
-        assertion('unaffected_employee_still_reads', 200, unaffected.status()),
+        assertion('unaffected_employee_still_reads', 200, unaffected.status),
+        assertion('revoked_reader_error_code', 'forbidden', deniedErrorCode),
         assertion('revoked_subject_is_distinct', true, revokeeEmployeeId !== unaffectedEmployeeId),
       ],
     );
@@ -707,9 +761,10 @@ export async function runT7Logout(context: JourneyRunContext): Promise<void> {
   const fixture = fixtureFor(viewport.id);
   const employeeId = fixture.unaffectedEmployeeId;
   expect(employeeId).toMatch(uuidPattern);
-  await switchRole(context, 'KT_EXECUTIVE_VIEWER');
+  const profileChip = page.locator('summary.profile-chip');
+  await expect(profileChip).toContainText('KT_EXECUTIVE_VIEWER');
   const origin = new URL(page.url()).origin;
-  await page.locator('summary.profile-chip').click();
+  await profileChip.click();
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&

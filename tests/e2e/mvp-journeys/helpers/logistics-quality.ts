@@ -337,7 +337,7 @@ const attemptFailedInspectionRelease = async (
   expect(lotState?.release_receipts).toBe(0);
   expect(lotState?.quality_status).toBe('QUARANTINE');
   const body = asRecord(await response.json());
-  const actualErrorCode = stringField(asRecord(body.error).code, 'conflict');
+  const actualErrorCode = stringField(asRecord(body.error).code, '');
   expect(actualErrorCode).toBe('conflict');
   return {
     observation: {
@@ -397,7 +397,7 @@ const attemptShipmentRequestForIsolatedRoll = async (
   expect(after?.count).toBe(0);
   expect(after?.quality_ok).toBe(false);
   const requestId = response.requestId;
-  const actualErrorCode = stringField(asRecord(response.body.error).code, 'conflict');
+  const actualErrorCode = stringField(asRecord(response.body.error).code, '');
   expect(actualErrorCode).toBe('not_found');
   return {
     outcome: 'rejected',

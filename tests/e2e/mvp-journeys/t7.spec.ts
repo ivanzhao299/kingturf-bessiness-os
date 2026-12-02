@@ -15,6 +15,7 @@ async function executeT7(journey: JourneyRunContext): Promise<void> {
   const quote = await runT7QuoteApproval(journey);
   const queued = await runT7QueueDocument(journey, {
     quoteId: quote.quoteId,
+    revisionId: quote.revisionId,
     customerId: quote.customerId,
   });
   await runT7ReadQueuedReceipt(journey, queued);
@@ -25,4 +26,4 @@ async function executeT7(journey: JourneyRunContext): Promise<void> {
   await runT7Logout(journey);
 }
 
-testJourneyAcrossViewports('mvp-full', 'T7', executeT7);
+testJourneyAcrossViewports(process.env.MVP_JOURNEY_SUITE_ID ?? 'mvp-full', 'T7', executeT7);
