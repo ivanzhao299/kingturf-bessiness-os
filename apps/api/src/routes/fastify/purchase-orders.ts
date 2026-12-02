@@ -286,32 +286,56 @@ export function registerPurchaseOrderRoutes(
     return mutation(result, scope.authorization, 'procurement:read');
   });
 
+  registerShortClose(app, scope, requireRepository);
+}
+
+function registerShortClose(
+  app: FastifyRouteGroupApp,
+  scope: FastifyRouteScope,
+  requireRepository: () => PurchaseOrderRepository,
+): void {
   // Close precisely the unreceived remainder of one issued PO line. The database rechecks
   // the same quantity under the PO→line lock order used by goods receipt.
-  app.post('/api/v1/purchase-orders/:orderId/lines/:lineId/short-close', async (request, reply) => {
-    const repo = requireRepository();
-    const orderId = uuid((request.params as { orderId: string }).orderId, 'orderId');
-    const lineId = uuid((request.params as { lineId: string }).lineId, 'lineId');
-    const body = objectBody(request.body);
-    allow(body, ['reason']);
-    const grant = authorizeQuery(scope.authorization, 'procurement:manage', Object.keys(body));
-    const key = (request.headers as Record<string, string | undefined>)['idempotency-key'];
-    if (!key || key.length > 128)
-      throw new DomainError(
-        'invalid_request',
-        'Idempotency-Key is required and must be at most 128 characters',
-      );
-    const result = await repo.closeShortPurchaseOrderLine(
-      {
-        purchaseOrderId: orderId,
-        purchaseOrderLineId: lineId,
-        reason: string(body.reason, 'reason'),
-        idempotencyKey: key,
+  app.post(
+    '/api/v1/purchase-orders/:orderId/lines/:lineId/short-close',
+    {
+      config: {
+        rateLimit: {
+          groupId: ':procurement-short-close',
+          max: 30,
+          timeWindow: 60_000,
+          errorResponseBuilder: (_request, context) => ({
+            statusCode: context.statusCode,
+            message: 'Too many purchase order close requests',
+          }),
+        },
       },
-      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-      scope.correlationId,
-    );
-    void reply.code(201);
-    return mutation(result, scope.authorization, 'procurement:read');
-  });
+    },
+    async (request, reply) => {
+      const repo = requireRepository();
+      const orderId = uuid((request.params as { orderId: string }).orderId, 'orderId');
+      const lineId = uuid((request.params as { lineId: string }).lineId, 'lineId');
+      const body = objectBody(request.body);
+      allow(body, ['reason']);
+      const grant = authorizeQuery(scope.authorization, 'procurement:manage', Object.keys(body));
+      const key = (request.headers as Record<string, string | undefined>)['idempotency-key'];
+      if (!key || key.length > 128)
+        throw new DomainError(
+          'invalid_request',
+          'Idempotency-Key is required and must be at most 128 characters',
+        );
+      const result = await repo.closeShortPurchaseOrderLine(
+        {
+          purchaseOrderId: orderId,
+          purchaseOrderLineId: lineId,
+          reason: string(body.reason, 'reason'),
+          idempotencyKey: key,
+        },
+        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+        scope.correlationId,
+      );
+      void reply.code(201);
+      return mutation(result, scope.authorization, 'procurement:read');
+    },
+  );
 }
