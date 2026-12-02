@@ -335,6 +335,9 @@ it('uses fixed document schemas without transforming values or unknown JSON path
   expect(parseKnownDocumentResponse('/api/v1/business-documents/doc', document)).toBe(document);
   const page = { items: [document] };
   expect(parseKnownDocumentResponse('/api/v1/business-documents?route=quotes', page)).toBe(page);
+  expect(parseKnownDocumentResponse('/api/v1/business-documents/archived?route=quotes', page)).toBe(
+    page,
+  );
   for (const value of [null, 'text', 1, [], {}])
     expect(parseKnownDocumentResponse('/unknown-document-path', value)).toBe(value);
   for (const value of [[], {}, { items: [{}] }])
@@ -343,6 +346,7 @@ it('uses fixed document schemas without transforming values or unknown JSON path
 
 it.each([
   ['/api/v1/business-documents/doc', {}],
+  ['/api/v1/business-documents/archived?route=quotes', { items: [{}] }],
   ['/api/v1/business-documents', { items: [null] }],
   ['/api/v1/business-documents/reference-data', { customers: [], orders: null, employees: [] }],
   ['/api/v1/business-documents/doc/versions', { currentVersion: 0 }],
