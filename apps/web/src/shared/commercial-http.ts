@@ -2,7 +2,12 @@ import type { SessionContext } from '../session';
 import { json, requestId } from '../http';
 import type { CommercialApi, Opportunity, CostMatrixPage } from '../commercial/types';
 import { parseResponseRecord } from './response-parser';
-import { parseResponseItems, parseCursorPage, parseCostMatrixPage } from './api-response-parser';
+import {
+  parseResponseItems,
+  parseCursorPage,
+  parseCostMatrixPage,
+  parseOpportunityPage,
+} from './api-response-parser';
 
 export const createFetchCommercialApi = (context: SessionContext): CommercialApi => ({
   async listOpportunities() {
@@ -10,6 +15,17 @@ export const createFetchCommercialApi = (context: SessionContext): CommercialApi
       items: readonly Opportunity[];
     }>('/api/v1/opportunities', context, undefined, parseResponseItems);
     return response.items;
+  },
+  async listOpportunityPage(queryText, cursor, limit = 50) {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (queryText.trim()) query.set('q', queryText.trim());
+    if (cursor) query.set('cursor', cursor);
+    return json(
+      '/api/v1/opportunities?' + query.toString(),
+      context,
+      undefined,
+      parseOpportunityPage,
+    );
   },
   async list(path) {
     if (
@@ -60,7 +76,7 @@ export const createFetchCommercialApi = (context: SessionContext): CommercialApi
     );
   },
   get: (path) => json<Record<string, unknown>>(path, context, undefined, parseResponseRecord),
-  submit: (path, payload, method = 'POST') =>
+  submit: (path, payload, method = 'POST', idempotencyKey = requestId()) =>
     json<Record<string, unknown>>(
       path,
       context,
@@ -68,7 +84,7 @@ export const createFetchCommercialApi = (context: SessionContext): CommercialApi
         method,
         // TD-WF-002：每一次写请求（POST / PUT / PATCH）都带 idempotency-key。此前只有 POST 带，
         // 而信用审批等走 PUT 且服务端强制要求该请求头，批准 / 拒绝因此被 400 挡住。
-        headers: { 'idempotency-key': requestId() },
+        headers: { 'idempotency-key': idempotencyKey },
         body: JSON.stringify(payload),
       },
       parseResponseRecord,

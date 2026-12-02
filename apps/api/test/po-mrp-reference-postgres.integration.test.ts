@@ -167,8 +167,14 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
     expect(unchanged).toEqual(base);
     const mrp = await read(`/api/v1/mrp-runs/${run}`);
     expect(mrp.statusCode).toBe(200);
-    expect(mrp.body.purchaseOrders).toEqual([
-      { proposalId: proposal, orderId: id, poNumber: 'PO-REF', status: 'DRAFT' },
+    expect(mrp.body.purchaseOrders).toMatchObject([
+      {
+        proposalId: proposal,
+        orderId: id,
+        poNumber: 'PO-REF',
+        status: 'DRAFT',
+        lines: [{ orderedQuantity: 10, openQuantity: 10, sourceAllocations: [] }],
+      },
     ]);
     expect(
       (
@@ -323,6 +329,11 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
     const created = await post('PO-READ', proposal);
     expect(created.statusCode).toBe(201);
     const id = idOf(created.body);
+    const procurementOnlyEmployee = await fixture.addEmployee();
+    const procurementOnly = await fixture.session(procurementOnlyEmployee, ['procurement:read']);
+    const procurementOnlyDetail = await read(`/api/v1/purchase-orders/${id}`, procurementOnly);
+    expect(procurementOnlyDetail.statusCode).toBe(200);
+    expect(rowsOf(procurementOnlyDetail.body.lines)[0]).not.toHaveProperty('mrpAllocations');
     const employee = await fixture.addEmployee();
     const limited = await fixture.session(employee, ['procurement:read', 'mrp:read']);
     for (const [fields, scopes] of [
@@ -338,10 +349,16 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
           expect(row.mrp_proposal_id).toBe(proposal);
           expect(row).not.toHaveProperty('mrp_run_id');
           expect(row).not.toHaveProperty('mrpProposalNumber');
+          const lines = rowsOf(row.lines);
+          expect(lines.every((line) => !Object.hasOwn(line, 'mrpAllocations'))).toBe(true);
         }
       }
     }
     await grant(employee, 'mrp:read', null);
+    const fullOrigin = await read(`/api/v1/purchase-orders/${id}`, limited);
+    expect(rowsOf(fullOrigin.body.lines)[0]?.mrpAllocations).toMatchObject([
+      { sales_order_line_id: null, active_quantity: 10 },
+    ]);
     await grant(employee, 'procurement:read', ['po_number']);
     expect((await read(`/api/v1/purchase-orders/${id}`, limited)).body).toEqual({
       id,
@@ -349,7 +366,10 @@ describe('TD-MFG-013 purchase order proposal references on real PostgreSQL', () 
     });
     const result = await read(`/api/v1/mrp-runs/${run}`, limited);
     expect(result.statusCode).toBe(200);
-    expect(result.body).not.toHaveProperty('purchaseOrders');
+    expect(result.body.purchaseOrders).toMatchObject([
+      { poNumber: 'PO-READ', lines: [{ orderedQuantity: 10, sourceAllocations: [] }] },
+    ]);
+    expect(result.body.purchaseOrders).not.toHaveProperty('supplierName');
   });
 
   it('0081 provides a nullable tenant-safe foreign key, non-unique index and immutable stored reference', async () => {

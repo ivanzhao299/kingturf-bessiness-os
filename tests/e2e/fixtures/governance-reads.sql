@@ -1,6 +1,6 @@
 BEGIN;
 DO $$ BEGIN
-  IF current_database() <> 'kingturf_test_gov_mvp' AND current_database() !~ '^kingturf_test_m0_[a-f0-9]{8}$' THEN RAISE EXCEPTION 'dedicated governance fixture required'; END IF;
+  IF current_database() <> 'kingturf_test_gov_mvp' AND current_database() !~ '^kingturf_test_gov_mvp_(desktop|mobile)$' AND current_database() !~ '^kingturf_test_m0_[a-f0-9]{8}$' THEN RAISE EXCEPTION 'dedicated governance fixture required'; END IF;
 END $$;
 WITH actor AS (SELECT e.* FROM employees e JOIN identities i ON i.employee_id=e.id WHERE i.login_name='admin')
 INSERT INTO audit_events(id,action,outcome,actor_id,organization_id,correlation_id,occurred_at,metadata)

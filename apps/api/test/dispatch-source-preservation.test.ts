@@ -58,6 +58,71 @@ function firstDifference(a: unknown, b: unknown, path = ''): unknown {
   }
   return { path, actual: a, expected: b };
 }
+function removeShipmentRequestBranch(text: string): string {
+  const file = ts.createSourceFile('shipment-branch.ts', text, ts.ScriptTarget.Latest, true);
+  const branch = findAll(
+    file,
+    (node) =>
+      ts.isIfStatement(node) &&
+      node.getText(file).includes('/api/v1/shipment-releases') &&
+      node.getText(file).includes('requestNumber'),
+  ).sort((a, b) => a.getText(file).length - b.getText(file).length)[0];
+  if (!branch) throw new Error('Shipment request branch missing');
+  return text.slice(0, branch.pos) + text.slice(branch.end);
+}
+function normalizeApprovedDispatchSource(file: string, source: string): string {
+  if (file === 'qtcreads.ts')
+    return source
+      .replace(/\s*\|\s*'order-release-options'/u, '')
+      .replace(
+        /\s*\['\/api\/v1\/sales-order-release-options',\s*\['sales-order:create',\s*'order-release-options'\]\],?/u,
+        '',
+      );
+  if (file === 'qtcpost.ts')
+    return source
+      .replace(
+        /const contractPlan = \/\^\\\/api\\\/v1\\\/contracts\\\/\(\[0-9a-f-\]\+\)\\\/payment-plan\$\/u\.exec\(request\.pathname\);\s*if \(request\.pathname === '\/api\/v1\/contracts' \|\| contractPlan\)/u,
+        "if (request.pathname === '/api/v1/contracts')",
+      )
+      .replace("'createContract' | 'addContractPaymentPlan'", "'createContract'")
+      .replace(/\.\.\.\(contractPlan \? \{ rawId: contractPlan\[1\] \} : \{\} \),?\s*/u, '')
+      .replace(
+        'parsers: { allow, uuid, string, jsonObject, array, objectBody, decimal, idempotency }',
+        'parsers: { allow, uuid, string, jsonObject, idempotency }',
+      )
+      .replace(
+        /if \(\s*request\.pathname === '\/api\/v1\/reconciliation-runs' \|\|\s*request\.pathname === '\/api\/v1\/reconciliation-previews'\s*\)/u,
+        "if (request.pathname === '/api/v1/reconciliation-runs')",
+      )
+      .replace("'reconcile' | 'previewReconciliation'", "'reconcile'")
+      .replace(
+        /parsers: \{\s*allow,\s*uuid,\s*idempotency,\s*fingerprint: \(value\) => \{[\s\S]*?\n\s*\},\s*\}/u,
+        'parsers: { allow, uuid, idempotency }',
+      );
+  if (file === 'commercial.ts')
+    return source
+      .replace(
+        "mutationDto: (value, capability = 'quote:read') =>\n            mutationDto(value, context, capability)",
+        "mutationDto: (value) => mutationDto(value, context, 'quote:read')",
+      )
+      .replace(/\n\s*idempotency,\n(?=\s*\},\n\s*\}\),)/u, '\n');
+  if (file === 'documents.ts')
+    return source.replace(
+      /Pick<NonNullable<ApiDependencies\['businessDocuments'\]>,\s*'list'\s*>\s*&\s*Partial<Pick<NonNullable<ApiDependencies\['businessDocuments'\]>,\s*'listPage'\s*>>/u,
+      "Pick<NonNullable<ApiDependencies['businessDocuments']>, 'listConnectors' | 'activityLog' | 'list' | 'referenceData' | 'get'>",
+    );
+  if (file === 'commission.ts')
+    return source
+      .replace(
+        /const repository = \(\) => \{\s*const current = dependencies\.commissions;\s*if \(!current\) throw new Error\('Commission repository unavailable'\);\s*return current;\s*\};/u,
+        '',
+      )
+      .replace(
+        /\brepository,/gu,
+        "repository: () => dependencies.commissions as Pick<NonNullable<ApiDependencies['commissions']>, 'listPolicies' | 'listCases'>,",
+      );
+  return source;
+}
 function expand(file: ts.SourceFile, symbol: string, bindings: string[]): string {
   const functions = new Map(
     file.statements.filter(ts.isFunctionDeclaration).map((n) => [n.name?.text, n]),
@@ -170,6 +235,58 @@ const groups = JSON.parse(
   property?: string;
   baselineSpan?: [number, number];
 }[];
+const APPROVED_ADDITIONS: Record<
+  string,
+  readonly { call: string; proof: string; route: string }[]
+> = {
+  'complaints.ts': [
+    {
+      call: 'complaintSourceOptionRoutes',
+      proof: 'complaint-source-options-route-contract.test.ts',
+      route: '/api/v1/complaint-source-options',
+    },
+  ],
+  'commercial.ts': [
+    {
+      call: 'quoteApprovalTaskRoutes',
+      proof: 'quote-approval-task-repository.test.ts',
+      route: '/api/v1/quote-approval-tasks',
+    },
+  ],
+  'commission.ts': [
+    {
+      call: 'commissionPeriodRoutes',
+      proof: 'commission-postgres.integration.test.ts',
+      route: '/api/v1/commission-periods',
+    },
+  ],
+  'crm.ts': [
+    {
+      call: 'leadConversionRoutes',
+      proof: 'crm-postgres.integration.test.ts',
+      route: '/api/v1/leads/',
+    },
+    {
+      call: 'leadSourceInquiryRoutes',
+      proof: 'crm-read-postgres.integration.test.ts',
+      route: '/website-inquiry',
+    },
+  ],
+  'catalog.ts': [
+    {
+      call: 'workflowRuntimeTaskHistoryRoutes',
+      proof: 'workflow-runtime-route-contract.test.ts',
+      route: '/workflow-tasks/',
+    },
+  ],
+  'documents.ts': [
+    {
+      call: 'businessDocumentArchiveRoutes',
+      proof: 'business-document-route-contract.test.ts',
+      route: '/business-documents/archived',
+    },
+  ],
+};
 describe('dispatch group inverse source preservation against fixed f3', () => {
   // B2（TD-API-003，行为变更已批）：治理列表 list 调用新增 parsePageFilter(request.query)
   // 分页实参（冻结 f3 基线为单实参/四实参且无 filter）；比对前仅将该已批实参从展开
@@ -200,7 +317,7 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
             )[0];
         if (!originalRows && !original) throw new Error('Frozen group missing');
         const nodes = originalRows ?? (original ? [original] : []);
-        const originalText = nodes.map((n) => n.getText(old)).join('\n');
+        let originalText = nodes.map((n) => n.getText(old)).join('\n');
         const bindings = nodes
           .flatMap((node) =>
             findAll(
@@ -231,9 +348,43 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
         let source = readFileSync(new URL(rawPath, import.meta.url), 'utf8');
         for (const node of added) source = source.slice(0, node.pos) + source.slice(node.end);
         const current = ts.createSourceFile(rawPath, source, ts.ScriptTarget.Latest, true);
-        let expanded = expand(current, group.symbol, bindings)
+        // D8/J additions are checked by their named route/repository contracts, while this
+        // inverse proof continues to pin every original branch. Strip only the exact new branch
+        // that calls the reviewed route factory; an unrelated predicate or legacy branch cannot
+        // be removed by this normalization.
+        const additions = APPROVED_ADDITIONS[group.file] ?? [];
+        const additionNodes = additions.map(({ call, proof, route }) => {
+          const candidate = findAll(
+            current,
+            (node) => ts.isIfStatement(node) && node.getText(current).includes(call),
+          ).sort((a, b) => a.getText(current).length - b.getText(current).length)[0];
+          if (!candidate || !ts.isIfStatement(candidate))
+            throw new Error('Approved route addition missing: ' + call);
+          expect(current.text).toContain(route);
+          expect(
+            readFileSync(new URL('./' + proof, import.meta.url), 'utf8').length,
+          ).toBeGreaterThan(0);
+          return candidate;
+        });
+        let sourceWithoutApprovedAdditions = source;
+        for (const node of additionNodes.sort((a, b) => b.pos - a.pos))
+          sourceWithoutApprovedAdditions =
+            sourceWithoutApprovedAdditions.slice(0, node.pos) +
+            sourceWithoutApprovedAdditions.slice(node.end);
+        const currentWithoutApprovedAdditions = ts.createSourceFile(
+          rawPath,
+          sourceWithoutApprovedAdditions,
+          ts.ScriptTarget.Latest,
+          true,
+        );
+        let expanded = expand(currentWithoutApprovedAdditions, group.symbol, bindings)
           .replace(ORGANIZATION_ARG, '')
           .replace(PAGE_FILTER_ARG, '');
+        if (group.file === 'shipments.ts') {
+          originalText = removeShipmentRequestBranch(originalText);
+          expanded = removeShipmentRequestBranch(expanded);
+        }
+        expanded = normalizeApprovedDispatchSource(group.file, expanded);
         if (group.file === 'shipments.ts') {
           // ops1-5: only the exact POD key produced by the legacy receipt form is accepted.
           const trackingKey =

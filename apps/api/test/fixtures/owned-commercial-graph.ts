@@ -19,8 +19,20 @@ import { ownedPostgres } from './owned-postgres.js';
 import { releasedOrderFixture } from './released-order-http.js';
 
 /** Real application dispatch + real PG; no HTTP server/browser or exported authentication material. */
-export async function ownedCommercialGraph() {
-  const owned = await ownedPostgres('commercial_graph_pg');
+export async function ownedCommercialGraph(
+  options:
+    | string
+    | Readonly<{
+        migrationDirectory?: string;
+        stopAfterSignature?: boolean;
+        quoteLineQuantity?: string;
+      }> = {},
+  stopAfterSignature = false,
+) {
+  const migrationDirectory = typeof options === 'string' ? options : options.migrationDirectory;
+  const stopAfter = typeof options === 'string' ? stopAfterSignature : options.stopAfterSignature;
+  const quoteLineQuantity = typeof options === 'string' ? '1' : options.quoteLineQuantity;
+  const owned = await ownedPostgres('commercial_graph_pg', migrationDirectory);
   let db: Database | undefined;
   const close = async () => {
     const failures: unknown[] = [];
@@ -47,6 +59,12 @@ export async function ownedCommercialGraph() {
     const database = db;
     const active = await database.query<{ schema: string }>('SELECT current_schema() schema');
     if (active.rows[0]?.schema !== owned.schema) throw new Error('Commercial schema mismatch');
+    // The synthetic graph below seeds one commission accrual through the real API.
+    // Give that isolated fixture its explicit accounting period before any business rows exist.
+    await database.query(
+      "INSERT INTO commission_accounting_periods(tenant_id,period,opened_by) VALUES($1,'2026-08',$2)",
+      [owned.company, owned.employee],
+    );
     const sessionSecret = randomBytes(32).toString('hex');
     const reviewer = randomUUID();
     await database.query(
@@ -134,13 +152,19 @@ export async function ownedCommercialGraph() {
       });
       if (result.statusCode < 200 || result.statusCode >= 300)
         throw new Error(
-          `Commercial fixture application request failed: ${String(result.statusCode)} ${path}`,
+          `Commercial fixture application request failed: ${String(result.statusCode)} ${path} ${JSON.stringify(result.body)}`,
         );
       if (typeof result.body !== 'object' || result.body === null || Array.isArray(result.body))
         throw new Error('Commercial fixture application response must be an object');
       return result.body as Record<string, unknown>;
     };
-    const graph = await releasedOrderFixture(request, builder, approver);
+    const graph = await releasedOrderFixture(
+      request,
+      builder,
+      approver,
+      stopAfter ?? false,
+      quoteLineQuantity ?? '1',
+    );
     const customer = (
       await database.query<{ version: number }>(
         'SELECT version FROM customers WHERE id=$1 AND tenant_id=$2',

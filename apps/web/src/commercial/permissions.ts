@@ -56,6 +56,7 @@ export type CommercialPermission =
   | 'commission:accrue'
   | 'commission:manage'
   | 'commission:pay'
+  | 'commission:period-manage'
   | 'risk-policy:read'
   | 'risk-policy:manage'
   | 'risk:read'
@@ -95,6 +96,8 @@ export type CommercialPermission =
   | 'shipment:release'
   | 'shipment:dispatch'
   | 'shipment:track'
+  | 'shipment:return'
+  | 'warehouse:issue'
   | 'collection:read'
   | 'collection:manage'
   | 'collection:escalate'
@@ -165,6 +168,7 @@ export function isCommercialPermission(item: string): item is CommercialPermissi
     'ncr:',
     'capa:',
     'shipment:',
+    'warehouse:',
     'collection:',
     'legal-case:',
     'debt-evidence:',

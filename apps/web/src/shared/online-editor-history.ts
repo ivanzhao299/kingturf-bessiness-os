@@ -9,6 +9,16 @@ export function appendOnlineEditorHistory(
   >,
 ) {
   const { documentData, history, sanitizeBusinessDocumentHtml, versions } = context;
+  if ((documentData.dispatches?.length ?? 0) === 0)
+    for (const item of documentData.deliveryReceipts ?? []) {
+      const receipt = el(
+        'p',
+        'business-document-review-event',
+        `发送回执 ${item.receiptId} · ${documentDispatchStatus(item.status)} · ${item.channel}`,
+      );
+      receipt.dataset.testid = 'kt-document-delivery-receipt';
+      history.append(receipt);
+    }
   for (const item of documentData.dispatches ?? [])
     history.append(
       el(

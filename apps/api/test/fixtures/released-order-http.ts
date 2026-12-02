@@ -24,9 +24,10 @@ export async function releasedOrderFixture(
 }> {
   if (!/^\d+$/u.test(quoteLineQuantity) || BigInt(quoteLineQuantity) <= 0n)
     throw new Error('Fixture quote quantity must be a positive integer');
-  const quoteGross = (BigInt(quoteLineQuantity) * 1_000_000n).toString();
-  const quoteDiscount = ((BigInt(quoteGross) * 5n) / 100n).toString();
-  const quoteNet = (BigInt(quoteGross) - BigInt(quoteDiscount)).toString();
+  const quoteGross = '1000000';
+  const quoteDiscount = '50000';
+  const quoteNet = '950000';
+  const quoteUnitPrice = (BigInt(quoteGross) / BigInt(quoteLineQuantity)).toString();
   const id = (item: Record<string, unknown>, key = 'id'): string => {
     const value = item[key];
     if (typeof value !== 'string') throw new Error(`Fixture missing ${key}`);
@@ -120,7 +121,7 @@ export async function releasedOrderFixture(
         description: 'Turf',
         quantity: quoteLineQuantity,
         unitCode: 'EA',
-        unitPrice: '1000000',
+        unitPrice: quoteUnitPrice,
         total: quoteGross,
       },
     ],
@@ -138,7 +139,7 @@ export async function releasedOrderFixture(
   const limit = await request('/credit-limits', builder, {
     customerId: id(customer),
     currency: 'CNY',
-    amount: BigInt(quoteNet) > 5_000_000n ? quoteNet : '5000000',
+    amount: '5000000',
     effectiveAt: '2026-01-01T00:00:00Z',
     expiresAt: '2099-12-31T23:59:59Z',
   });
@@ -213,7 +214,7 @@ export async function releasedOrderFixture(
       {
         description: 'Synthetic order',
         quantity: quoteLineQuantity,
-        unitPrice: '1000000',
+        unitPrice: quoteUnitPrice,
         total: quoteNet,
         quoteLineId: (issued.lines as Record<string, unknown>[])[0]?.id as string,
         lineKind: 'SERVICE',

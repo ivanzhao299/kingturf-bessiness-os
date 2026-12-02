@@ -186,7 +186,12 @@ describe('U3-COM-4 成本矩阵控制台', () => {
     await flush();
     expect(ports.submit).toHaveBeenCalledExactlyOnceWith(
       '/api/v1/cost-matrices/matrix-1/factors',
-      expect.objectContaining({ factorCode: 'BACKING', factorName: '底布' }),
+      expect.objectContaining({
+        factorCode: 'BACKING',
+        factorName: '底布',
+        sortOrder: 0,
+        adjustable: true,
+      }),
     );
   });
 

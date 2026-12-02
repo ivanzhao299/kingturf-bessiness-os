@@ -52,6 +52,14 @@ type OnlineBusinessDocument = Readonly<{
     content?: Readonly<{ body?: string; html?: string }>;
     createdAt?: string;
   }>[];
+  deliveryReceipts?: readonly Readonly<{
+    receiptId: string;
+    documentVersion: number;
+    channel: DocumentConnectorKey;
+    status: 'QUEUED' | 'DELIVERED' | 'RETRY' | 'FAILED';
+    requestedAt?: string;
+    deliveredAt?: string;
+  }>[];
   dispatches?: readonly Readonly<{
     id: string;
     documentVersion: number;

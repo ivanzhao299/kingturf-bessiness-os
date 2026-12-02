@@ -48,6 +48,7 @@ describe('bounded JSON exchange', () => {
       status: 403,
       message: 'denied',
       correlationId: 'ref-1',
+      body: { error: { message: 'denied', correlationId: 'ref-1' } },
     });
   });
 

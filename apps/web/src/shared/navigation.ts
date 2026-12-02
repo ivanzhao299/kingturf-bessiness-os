@@ -155,17 +155,15 @@ const APP_ROUTES = new Set<AppRoute>(Object.keys(APP_ROUTE_LABELS) as AppRoute[]
 
 export function appRouteFromHash(hash: string): AppRoute {
   const fragment = hash.replace(/^#\/?/u, '');
-  const candidate = (
-    [
-      'procurement/rfqs?',
-      'procurement/inventory?',
-      'material-planning?',
-      'governance/notifications?',
-    ].some((prefix) => fragment.startsWith(prefix))
-      ? fragment.split('?')[0]
-      : fragment
-  ) as AppRoute;
-  return APP_ROUTES.has(candidate) ? candidate : 'overview';
+  const [path, query] = fragment.split('?');
+  const candidate = path as AppRoute;
+  if (!APP_ROUTES.has(candidate)) return 'overview';
+  if (
+    query !== undefined &&
+    !['material-planning', 'procurement/rfqs', 'procurement/inventory'].includes(candidate)
+  )
+    return 'overview';
+  return candidate;
 }
 
 function applyRouteVisibility(

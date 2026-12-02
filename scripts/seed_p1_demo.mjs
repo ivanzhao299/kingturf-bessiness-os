@@ -4,9 +4,12 @@ const configuredBaseUrl = process.env.KINGTURF_BASE_URL;
 if (!configuredBaseUrl) throw new Error('KINGTURF_BASE_URL is required');
 const baseUrl = configuredBaseUrl.replace(/\/$/u, '');
 const adminPassword = process.env.KINGTURF_ADMIN_PASSWORD;
-const approverPassword = process.env.KINGTURF_CREDIT_APPROVER_PASSWORD;
-if (!adminPassword || !approverPassword)
-  throw new Error('KINGTURF_ADMIN_PASSWORD and KINGTURF_CREDIT_APPROVER_PASSWORD are required');
+const creditApproverPassword = process.env.KINGTURF_CREDIT_APPROVER_PASSWORD;
+const manufacturingCostApproverPassword = process.env.KINGTURF_MANUFACTURING_COST_APPROVER_PASSWORD;
+if (!adminPassword || !creditApproverPassword || !manufacturingCostApproverPassword)
+  throw new Error(
+    'KINGTURF_ADMIN_PASSWORD, KINGTURF_CREDIT_APPROVER_PASSWORD, and KINGTURF_MANUFACTURING_COST_APPROVER_PASSWORD are required',
+  );
 
 async function login(loginName, password) {
   const response = await fetch(`${baseUrl}/api/v1/auth/token-login`, {
@@ -21,7 +24,11 @@ async function login(loginName, password) {
 const admin = await login(process.env.KINGTURF_ADMIN_LOGIN ?? 'admin', adminPassword);
 const approver = await login(
   process.env.KINGTURF_CREDIT_APPROVER_LOGIN ?? 'credit.approver',
-  approverPassword,
+  creditApproverPassword,
+);
+const manufacturingCostApprover = await login(
+  process.env.KINGTURF_MANUFACTURING_COST_APPROVER_LOGIN ?? 'mvp.kt_manufacturing_cost_approver',
+  manufacturingCostApproverPassword,
 );
 async function request(path, { token = admin, method = 'GET', body, key } = {}) {
   const response = await fetch(`${baseUrl}${path}`, {
@@ -41,6 +48,57 @@ async function request(path, { token = admin, method = 'GET', body, key } = {}) 
   return payload;
 }
 const list = async (path) => (await request(path)).items;
+const decimalUnits = (value, scaleDigits) => {
+  const text = String(value);
+  const [whole, fraction = ''] = text.split('.');
+  const scale = 10n ** BigInt(scaleDigits);
+  return BigInt(whole) * scale + BigInt(fraction.padEnd(scaleDigits, '0').slice(0, scaleDigits));
+};
+const formatUnits = (value, scaleDigits) => {
+  const scale = 10n ** BigInt(scaleDigits);
+  return `${String(value / scale)}.${String(value % scale).padStart(scaleDigits, '0')}`;
+};
+const allocateQuoteDiscount = (lines, discount) => {
+  const gross = lines.map((line) => ({
+    line,
+    amount: decimalUnits(line.total, 6),
+    number: Number(line.line_number ?? line.lineNumber),
+  }));
+  const grossTotal = gross.reduce((sum, line) => sum + line.amount, 0n);
+  const discountUnits = decimalUnits(discount, 6);
+  assert(gross.length > 0 && grossTotal > 0n && discountUnits <= grossTotal);
+  let assigned = 0n;
+  const shares = gross.map((line) => {
+    const product = line.amount * discountUnits;
+    const floor = product / grossTotal;
+    assigned += floor;
+    return { ...line, discount: floor, remainder: product % grossTotal };
+  });
+  const remainder = discountUnits - assigned;
+  const order = shares
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => line.amount > 0n)
+    .sort((left, right) =>
+      left.line.remainder === right.line.remainder
+        ? left.line.number - right.line.number
+        : left.line.remainder > right.line.remainder
+          ? -1
+          : 1,
+    );
+  assert(remainder <= BigInt(order.length));
+  for (let index = 0; index < Number(remainder); index += 1) order[index].line.discount += 1n;
+  return new Map(
+    shares.map(({ line, amount, discount: allocated }) => [
+      line.id,
+      {
+        allocatedDiscount: formatUnits(allocated, 6),
+        netTotal: formatUnits(amount - allocated, 6),
+      },
+    ]),
+  );
+};
+const multiplyQ6ByQ12 = (quantity, factor) =>
+  formatUnits((decimalUnits(quantity, 6) * decimalUnits(factor, 12)) / 1_000_000_000_000n, 6);
 const statusOf = (item) =>
   item.effective_status ??
   item.effectiveStatus ??
@@ -358,35 +416,122 @@ const approved = await ensureCredit(
   'kt-p1-seed-credit-approved-v1',
 );
 
+// The order release requires a published finished-good version for the physical quote line.
+let releaseOptions = (await request('/api/v1/sales-order-release-options')).items?.[0] ?? {};
+let releaseFinishedGood = (releaseOptions.itemVersions ?? []).find(
+  (item) => item.sku === 'FG-KT-PRO-50',
+);
+if (!releaseFinishedGood) {
+  const existing = (await list('/api/v1/manufacturing-items')).find(
+    (item) => item.sku === 'FG-KT-PRO-50' && item.status === 'PUBLISHED',
+  );
+  releaseFinishedGood =
+    existing ??
+    (await request('/api/v1/manufacturing-items', {
+      method: 'POST',
+      body: {
+        sku: 'FG-KT-PRO-50',
+        name: '金特夫 50mm 景观草',
+        itemType: 'FINISHED_GOOD',
+        baseUnitCode: 'M2',
+        specification: { pileHeightMm: 50, gauge: '3/8' },
+        effectiveAt: '2026-01-01T00:00:00.000Z',
+        publish: true,
+      },
+    }));
+  releaseOptions = (await request('/api/v1/sales-order-release-options')).items?.[0] ?? {};
+  releaseFinishedGood = (releaseOptions.itemVersions ?? []).find(
+    (item) => item.sku === 'FG-KT-PRO-50',
+  );
+}
+assert(releaseFinishedGood?.id, 'published finished-good version is required for P1 order release');
+
 const contractNumber = 'CT-KT-P1-DEMO';
-let contract = (await list('/api/v1/contracts')).find(
-  (item) => item.contractNumber === contractNumber && statusOf(item) === 'SIGNED',
+let contractList = await list('/api/v1/contracts');
+let contract = contractList.find(
+  (item) =>
+    item.contractNumber === contractNumber &&
+    statusOf(item) === 'SIGNED' &&
+    Boolean(item.paymentPlanVersionId ?? item.payment_plan_version_id),
 );
 if (!contract) {
-  contract = (await list('/api/v1/contracts')).find(
-    (item) => item.contractNumber === contractNumber,
+  const existingDraft = contractList.find(
+    (item) => item.contractNumber === contractNumber && statusOf(item) === 'DRAFT',
   );
-  contract ??= await request('/api/v1/contracts', {
-    method: 'POST',
-    key: 'kt-p1-seed-contract-v1',
-    body: {
-      customerId: customer.id,
-      opportunityId: opportunity.id,
-      contractNumber,
-      quoteRevisionId: quote.id,
-      quoteSnapshotId: quote.issuedSnapshotId,
-      content: {
-        paymentTerms: '合同签署后 7 日内支付首款，验收后付清',
-        deliveryTerms: '合同生效后 45 日内交付',
-        warranty: '8 年有限质保',
-        acceptance: '按双方确认技术规格验收',
+  const legacySigned = contractList.some(
+    (item) => item.contractNumber === contractNumber && statusOf(item) === 'SIGNED',
+  );
+  let activeContractNumber = legacySigned ? `${contractNumber}-PLAN-V2` : contractNumber;
+  if (existingDraft) {
+    activeContractNumber = existingDraft.contractNumber;
+    contract = existingDraft;
+    if (!(contract.paymentPlanVersionId ?? contract.payment_plan_version_id))
+      await request(`/api/v1/contracts/${contract.id}/payment-plan`, {
+        method: 'POST',
+        key: 'kt-p1-seed-contract-plan-supplement-v1',
+        body: {
+          paymentPlanStages: [
+            {
+              stageCode: 'PREPAYMENT',
+              dueEvent: 'ORDER_RELEASE',
+              dueAt: null,
+              cumulativeKind: 'RATIO',
+              cumulativeRatio: '0',
+              cumulativeFixedAmount: null,
+            },
+            {
+              stageCode: 'FINAL',
+              dueEvent: 'SHIPMENT',
+              dueAt: null,
+              cumulativeKind: 'RATIO',
+              cumulativeRatio: '1',
+              cumulativeFixedAmount: null,
+            },
+          ],
+        },
+      });
+  } else {
+    contract = contractList.find((item) => item.contractNumber === activeContractNumber);
+    contract ??= await request('/api/v1/contracts', {
+      method: 'POST',
+      key: legacySigned ? 'kt-p1-seed-contract-plan-v2' : 'kt-p1-seed-contract-v1',
+      body: {
+        customerId: customer.id,
+        opportunityId: opportunity.id,
+        contractNumber: activeContractNumber,
+        quoteRevisionId: quote.id,
+        quoteSnapshotId: quote.issuedSnapshotId,
+        content: {
+          paymentTerms: '合同签署后 7 日内支付首款，验收后付清',
+          deliveryTerms: '合同生效后 45 日内交付',
+          warranty: '8 年有限质保',
+          acceptance: '按双方确认技术规格验收',
+        },
+        paymentPlanStages: [
+          {
+            stageCode: 'PREPAYMENT',
+            dueEvent: 'ORDER_RELEASE',
+            dueAt: null,
+            cumulativeKind: 'RATIO',
+            cumulativeRatio: '0',
+            cumulativeFixedAmount: null,
+          },
+          {
+            stageCode: 'FINAL',
+            dueEvent: 'SHIPMENT',
+            dueAt: null,
+            cumulativeKind: 'RATIO',
+            cumulativeRatio: '1',
+            cumulativeFixedAmount: null,
+          },
+        ],
       },
-    },
-  });
+    });
+  }
   if (statusOf(contract) !== 'SIGNED')
     await request(`/api/v1/contracts/${contract.id}/sign`, {
       method: 'POST',
-      key: 'kt-p1-seed-contract-sign-v1',
+      key: `kt-p1-seed-contract-sign-${legacySigned ? 'v2' : 'v1'}`,
       body: {
         provider: 'DEMO_E_SIGNATURE',
         providerReceiptId: 'SIG-KT-P1-DEMO',
@@ -394,18 +539,77 @@ if (!contract) {
         signedAt: '2026-08-16T12:00:00.000Z',
       },
     });
-  contract = (await list('/api/v1/contracts')).find(
-    (item) => item.contractNumber === contractNumber && statusOf(item) === 'SIGNED',
+  contractList = await list('/api/v1/contracts');
+  contract = contractList.find(
+    (item) =>
+      item.contractNumber === activeContractNumber &&
+      statusOf(item) === 'SIGNED' &&
+      Boolean(item.paymentPlanVersionId ?? item.payment_plan_version_id),
   );
 }
-
-const orderNumber = 'SO-KT-P1-DEMO';
-let order = (await list('/api/v1/sales-orders')).find(
-  (item) => (item.order_number ?? item.orderNumber) === orderNumber,
+assert(
+  contract?.paymentPlanVersionId ?? contract?.payment_plan_version_id,
+  'signed contract payment plan is required',
 );
+
+const baseOrderNumber = 'SO-KT-P1-DEMO';
+const existingOrders = await list('/api/v1/sales-orders');
+const legacyOrder = existingOrders.find(
+  (item) =>
+    (item.order_number ?? item.orderNumber) === baseOrderNumber &&
+    !(item.payment_plan_version_id ?? item.paymentPlanVersionId),
+);
+const orderNumber = legacyOrder ? `${baseOrderNumber}-PLAN-V2` : baseOrderNumber;
+let order = existingOrders.find(
+  (item) =>
+    (item.order_number ?? item.orderNumber) === orderNumber &&
+    Boolean(item.payment_plan_version_id ?? item.paymentPlanVersionId),
+);
+const quoteLines = [...(quote.lines ?? [])].sort(
+  (left, right) =>
+    Number(left.line_number ?? left.lineNumber) - Number(right.line_number ?? right.lineNumber),
+);
+const lineNet = allocateQuoteDiscount(quoteLines, quote.discount ?? quote.discount_amount ?? '0');
+const itemVersions = releaseOptions.itemVersions ?? [];
+const unitConversions = releaseOptions.unitConversions ?? [];
+const orderLines = quoteLines.map((line) => {
+  const id = line.id;
+  const unitCode = line.unit_code ?? line.unitCode;
+  const itemBaseUnit =
+    releaseFinishedGood.base_unit_code ?? releaseFinishedGood.baseUnitCode ?? 'M2';
+  const conversion = unitConversions.find(
+    (item) =>
+      (item.sales_unit_code ?? item.salesUnitCode) === unitCode &&
+      (item.base_unit_code ?? item.baseUnitCode) === itemBaseUnit,
+  );
+  const product =
+    unitCode === 'M2' &&
+    conversion &&
+    itemVersions.some((item) => item.id === releaseFinishedGood.id);
+  const quantity = String(line.quantity);
+  const factor = String(conversion?.conversion_factor ?? conversion?.conversionFactor ?? '1');
+  return {
+    description: line.description,
+    quantity,
+    unitPrice: String(line.unit_price ?? line.unitPrice),
+    total: lineNet.get(id).netTotal,
+    quoteLineId: id,
+    lineKind: product ? 'PRODUCT' : 'SERVICE',
+    salesUnitCode: unitCode,
+    ...(product
+      ? {
+          itemVersionId: releaseFinishedGood.id,
+          baseUnitCode: itemBaseUnit,
+          conversionFactor: factor,
+          baseQuantity: multiplyQ6ByQ12(quantity, factor),
+          requiredAt: '2099-06-30',
+        }
+      : {}),
+  };
+});
 order ??= await request('/api/v1/sales-orders', {
   method: 'POST',
-  key: 'kt-p1-seed-order-v1',
+  key: orderNumber.endsWith('-PLAN-V2') ? 'kt-p1-seed-order-plan-v2' : 'kt-p1-seed-order-v1',
   body: {
     customerId: customer.id,
     opportunityId: opportunity.id,
@@ -416,10 +620,8 @@ order ??= await request('/api/v1/sales-orders', {
     contractRevisionId: contract.id,
     signatureEvidenceId: contract.signatureEvidenceId,
     currency: 'CNY',
-    total: '950000',
-    lines: [
-      { description: 'P1 演示人造草坪项目', quantity: '1', unitPrice: '950000', total: '950000' },
-    ],
+    total: String(quote.total),
+    lines: orderLines,
   },
 });
 
@@ -458,11 +660,19 @@ payment ??= await request('/api/v1/bank-payments', {
   },
 });
 if (Number(payment.remaining_amount ?? payment.remainingAmount ?? payment.amount) > 0)
+  await reconcilePayment(payment.id, 'kt-p1-seed-reconciliation-v2');
+
+async function reconcilePayment(paymentId, key) {
+  const preview = await request('/api/v1/reconciliation-previews', {
+    method: 'POST',
+    body: { paymentId },
+  });
   await request('/api/v1/reconciliation-runs', {
     method: 'POST',
-    key: 'kt-p1-seed-reconciliation-v1',
-    body: { paymentId: payment.id },
+    key,
+    body: { paymentId, previewFingerprint: preview.previewFingerprint },
   });
+}
 
 const commissionPolicyCode = 'COM-KT-P1-2026';
 let commissionPolicy = (await list('/api/v1/commission-policies')).find(
@@ -490,6 +700,17 @@ let commission = (await list('/api/v1/commissions')).find(
     (item.beneficiary_employee_id ?? item.beneficiaryEmployeeId) === adminEmployeeId &&
     Number(item.policyVersion ?? item.policy_version ?? 1) === 1,
 );
+const commissionPeriods = await list('/api/v1/commission-periods');
+const commissionPeriod = commissionPeriods.find((item) => item.period === '2026-08');
+if (!commissionPeriod && !commission) {
+  await request('/api/v1/commission-periods/2026-08/open', {
+    method: 'POST',
+    key: 'kt-p1-seed-commission-period-open-v1',
+    body: {},
+  });
+} else if (commissionPeriod && commissionPeriod.state !== 'OPEN' && !commission) {
+  throw new Error('P1 commission accounting period 2026-08 is closed');
+}
 commission ??= await request('/api/v1/commissions/accrue', {
   method: 'POST',
   key: 'kt-p1-seed-commission-accrue-v1',
@@ -522,11 +743,7 @@ if (!finalPayment && Number(receivable.remaining_amount ?? receivable.remainingA
     },
   });
 if (finalPayment && Number(finalPayment.remaining_amount ?? finalPayment.remainingAmount) > 0)
-  await request('/api/v1/reconciliation-runs', {
-    method: 'POST',
-    key: 'kt-p1-seed-reconciliation-final-v1',
-    body: { paymentId: finalPayment.id },
-  });
+  await reconcilePayment(finalPayment.id, 'kt-p1-seed-reconciliation-final-v2');
 
 commission = (await list('/api/v1/commissions')).find((item) => item.id === commission.id);
 let commissionState = statusOf(commission);
@@ -1003,7 +1220,14 @@ async function ensureDemand(sourceType, sourceId, requiredAt, quantity, priority
   });
 }
 await ensureDemand('FROZEN-DEMO', customer.id, '2026-08-20', '100', 1);
-await ensureDemand('SALES_ORDER', order.id, '2026-11-15', '8000', 10);
+assert(
+  mrpDemands.some(
+    (item) =>
+      ['SALES_ORDER', 'SALES-ORDER'].includes(item.source_type ?? item.sourceType) &&
+      (item.source_id ?? item.sourceId) === order.id,
+  ),
+  'released P1 order must create its own line-allocated MRP demand',
+);
 let mrpRun = (await list('/api/v1/mrp-runs')).find(
   (item) => (item.run_number ?? item.runNumber) === 'MRP-KT-2026-001',
 );
@@ -1272,7 +1496,7 @@ async function ensureP1ActualCost(order) {
   );
   if (run.state === 'CALCULATED') {
     await request(`/api/v1/production-cost-runs/${run.id}/approve`, {
-      token: approver,
+      token: manufacturingCostApprover,
       method: 'POST',
       body: {
         reason: 'P1本地演示实际成本独立审核',

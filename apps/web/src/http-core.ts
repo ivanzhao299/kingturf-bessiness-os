@@ -10,6 +10,7 @@ export class RequestError extends Error {
     message: string,
     public readonly status: number,
     public readonly correlationId?: string,
+    public readonly body?: unknown,
   ) {
     super(message);
     this.name = 'RequestError';
@@ -59,6 +60,7 @@ export async function exchange<T>(
         responseErrorMessage(body, () => `请求失败（${String(response.status)}）`),
         response.status,
         responseErrorCorrelation(body),
+        body,
       );
     }
     if (response.status === 204) return undefined as T;

@@ -27,7 +27,6 @@ export const SIZE_WHITELIST = new Map([
   ['apps/api/src/complaint-repositories.ts', { reason: '单域仓储超限', due: '批次 2' }],
   ['apps/api/src/platform-repositories.ts', { reason: '单域仓储超限', due: '批次 2' }],
   ['packages/domain/src/index.ts', { reason: '共享域包单文件', due: '批次 4 后评估拆分' }],
-  ['apps/api/src/qtc-repositories.ts', { reason: '单域仓储超限', due: '批次 2' }],
   ['apps/api/src/repositories.ts', { reason: '组织员工主数据仓储', due: '批次 2' }],
   ['apps/api/src/crm-repositories.ts', { reason: '单域仓储超限', due: '批次 2' }],
 ]);
@@ -190,7 +189,13 @@ const SQL_FRAGMENT_RE = /^[\w$]+\.(sql|predicate)(?:\.[\w]+\('[^']*'(?:,\s*'[^']
 // ③ 片段调用式：仅登记的安全函数与参数形态 scope(context, '<字面量>', <数字>).sql（首参钉死 context）
 const SQL_CALL_FRAGMENT_RE = /^scope\(context, '[^']*', \d+\)\.(sql|predicate)$/;
 // ④ 子句拼接：根 ∈ 已登记变量（clauses/where）
-const TRUSTED_JOIN_ROOTS = new Set(['clauses', 'where']);
+const TRUSTED_JOIN_ROOTS = new Set([
+  'clauses',
+  'where',
+  // Count queries reuse code-owned filters; values remain bound as $N parameters.
+  'customerPageCountPredicates',
+  'opportunityPageCountPredicates',
+]);
 const CLAUSE_JOIN_RE = /^[\w$]+\.join\(' AND '\)$/;
 // ⑤ 双字面量分支三元：条件任意（可含 ?. 与函数调用）但整条表达式禁止反引号（防嵌套模板），
 //    两个分支必须是纯字符串字面量——SQL 文本只能取两个固定常量之一
@@ -201,6 +206,15 @@ const GATED_LIST_RE = /^(timelineAllowed|allowed)\.\w+$/;
 const TRUSTED_ENUM_INDEXES = new Set(['definitions[view]']);
 // ⑧ 代码内枚举/别名/表名/占位符串：精确字符串 Set
 const SQL_ENUM_NAMES = new Set([
+  // Executive dashboard source predicates are generated only by recordScopeSql
+  // from the authenticated actor, grants and typed anchors; all values remain $N params.
+  'ordersScope',
+  'quotesScope',
+  'commissionsScope',
+  'opportunitiesScope',
+  'arScope',
+  'allocationsScope',
+  'risksScope',
   // Directory filters bind each input. Ordering selects one of three fixed employee columns.
   'peopleFilterSql',
   'peopleSortSql',

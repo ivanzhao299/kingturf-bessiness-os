@@ -134,17 +134,22 @@ it.each(
 });
 
 it.each(
-  [{}, { items: [] }, { items: [], nextCursor: 2 }, { items: [], nextCursor: false }].map(
+  [{}, { items: null }, { items: [], nextCursor: 2 }, { items: [], nextCursor: false }].map(
     (value) => [value] as const,
   ),
 )('rejects missing or malformed cursor metadata %#', (value) => {
   expect(() => parseCursorPage(value)).toThrow();
 });
 
+it('normalizes an omitted cursor to the end-of-list value', () => {
+  const page = { items: [{}] };
+  expect(parseCursorPage(page)).toEqual({ items: [{}], nextCursor: null });
+});
+
 it('preserves null and empty-string cursors without normalization', () => {
   for (const nextCursor of [null, '', 'next']) {
     const page = { items: [{}], nextCursor };
-    expect(parseCursorPage(page)).toBe(page);
+    expect(parseCursorPage(page)).toEqual(page);
   }
 });
 

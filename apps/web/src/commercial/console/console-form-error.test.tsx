@@ -527,6 +527,10 @@ describe('详情抽屉：行内表单的失败给表单，不经表单的动作�
 
   it('报价的批准（行内表单）失败：原因只显示在该表单的提示区', async () => {
     const ports = quotePorts(['quote:approve'], 'DRAFT', {
+      initialSnapshot: {
+        ...snapshot(),
+        quotes: [quoteRow({ status: 'DRAFT', approvalRequired: true })],
+      },
       command: vi.fn().mockRejectedValue(new Error('Quote version conflict')),
     });
     const host = mount(QuoteConsolePage, ports);
@@ -681,7 +685,7 @@ describe('提交失败不再写进加载错误面', () => {
 // 因子、政策版本）的行为由真浏览器走查与写流程冒烟目检。
 describe('抽屉顶部的错误位：八处都带着「行内表单打开时让位」的条件（源码守卫）', () => {
   const SLOTS: readonly (readonly [string, string])[] = [
-    ['lead-console.tsx', 'kt-lead-submit-error'],
+    ['lead-console-drawers.tsx', 'kt-lead-submit-error'],
     ['customer-console.tsx', 'kt-customer-submit-error'],
     ['quote-console.tsx', 'kt-quote-submit-error'],
     ['supplier-console.tsx', 'kt-supplier-submit-error'],

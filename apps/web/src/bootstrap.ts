@@ -659,6 +659,8 @@ export async function mountWorkspace(
     'customer-360:read',
     'lead:read',
     'lead:create',
+    'lead:convert',
+    'lead-website-inquiry:read',
     'lead-pool:read',
     'lead-pool:claim',
     'lead-pool:release',

@@ -217,6 +217,32 @@ describe('Batch4 app extraction against fixed f3 complete request traces', () =>
           trace?: unknown[];
           [key: string]: unknown;
         };
+        // D7/J08 replacement proof: legacy shipment.request accepted a caller-supplied order,
+        // production, lot, quantity and payment amount without a persisted roll allocation.
+        // New requests must use the exact sales-order line + production roll contract instead.
+        // Keep the old frozen outcomes visible, and pin the new rejection plus zero writes here;
+        // shipment-request-route-contract.test.ts proves the replacement request shape.
+        if (row.name.startsWith('legacy shipments.request ')) {
+          const expectedLegacyStatus = ['sync-throw', 'reject'].some((value) =>
+            row.name.endsWith(value),
+          )
+            ? 500
+            : 201;
+          expect((pinnedBaseline.response as { statusCode: number }).statusCode).toBe(
+            expectedLegacyStatus,
+          );
+          expect(
+            pinnedBaseline.trace?.filter(
+              (candidate) => Array.isArray(candidate) && candidate[0] === 'call',
+            ),
+          ).toHaveLength(1);
+          expect(pinnedCurrent.response).toMatchObject({
+            statusCode: 400,
+            body: { error: { code: 'invalid_request' } },
+          });
+          expect(terminalCalls(pinnedCurrent)).toEqual([]);
+          return;
+        }
         // U3-CRM-1：f3 冻结的 GET /leads 与 /leads/pool 500 为遗留缺陷——桥轨按
         // 已批迁移语义返回 200 空列表（e2e P1 佐证）；re-pin 钉定新响应形态与
         // 桥轨仓储调用（listLeadPage：actor/COMPANY/空锚/limit=100 默认过滤）。

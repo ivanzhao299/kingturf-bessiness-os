@@ -377,6 +377,25 @@ button {
   border-radius: 10px;
   background: #f7faf8;
 }
+.business-document-register > strong,
+.business-document-register-results {
+  flex-basis: 100%;
+}
+.business-document-search {
+  display: flex;
+  flex: 1 1 280px;
+  gap: 8px;
+  min-width: 0;
+}
+.business-document-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.business-document-register-results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .business-document-subject-select {
   width: min(520px, 100%);
   margin-bottom: 14px;

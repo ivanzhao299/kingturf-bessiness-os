@@ -11,6 +11,7 @@ import {
 } from './cost-matrix-console-compare';
 import type { MatrixFormKind } from './cost-matrix-console';
 import { failureMessage } from '../../shared/api-error-message';
+import { factorPayload } from '../cost-factor-form';
 
 // G5 拆分：动作工厂独立于状态工厂（每函数 ≤200 行）。
 export type MatrixSignalBundle = Readonly<{
@@ -110,9 +111,10 @@ export const costMatrixActions = (
     bundle.loading.value = true;
     bundle.submitError.value = '';
     try {
-      await ports.submit(`/api/v1/cost-matrices/${ports.textValue(matrix.id, '')}/factors`, {
-        ...values,
-      });
+      await ports.submit(
+        `/api/v1/cost-matrices/${ports.textValue(matrix.id, '')}/factors`,
+        factorPayload(values, true),
+      );
       const fresh = await ports.loadMatrix(ports.textValue(matrix.id, ''));
       if (fresh) bundle.selected.value = fresh;
       bundle.submitError.value = '';
@@ -134,7 +136,7 @@ export const costMatrixActions = (
     try {
       await ports.submit(
         `/api/v1/cost-matrices/${ports.textValue(matrix.id, '')}/factors/${ports.textValue(factor.id, '')}`,
-        { ...values },
+        factorPayload(values, false),
         'PUT',
       );
       const fresh = await ports.loadMatrix(ports.textValue(matrix.id, ''));

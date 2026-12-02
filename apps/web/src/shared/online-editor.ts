@@ -10,6 +10,7 @@ import { appendOnlineEditorHistory } from './online-editor-history';
 import { createOnlineEditorVersionHistory } from './online-editor-version-history';
 import { bindOnlineEditorTranslation } from './online-editor-translation';
 import { bindOnlineEditorSend } from './online-editor-send';
+import { bindOnlineEditorArchive } from './online-editor-archive';
 import { bindOnlineEditorExport } from './online-editor-export';
 export function createOnlineDocumentEditor(ports: OnlineEditorPorts) {
   const openOnlineDocumentEditor = (
@@ -21,7 +22,7 @@ export function createOnlineDocumentEditor(ports: OnlineEditorPorts) {
       translate: boolean;
       configure: boolean;
     }>,
-    onSaved?: (currentVersion: number) => void,
+    onSaved?: (currentVersion: number, state?: OnlineBusinessDocument['state']) => void,
   ): void => {
     let activeVersion = documentData.currentVersion;
     let documentState = documentData.state;
@@ -126,6 +127,7 @@ export function createOnlineDocumentEditor(ports: OnlineEditorPorts) {
     });
     bindOnlineEditorTranslation(historyContext);
     bindOnlineEditorSend({ ...historyContext, reviewReason });
+    bindOnlineEditorArchive(historyContext);
     bindOnlineEditorExport(historyContext);
     layout.append(editor, history);
     workspace.append(commandBar, layout, comparison);

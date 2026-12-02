@@ -1423,6 +1423,13 @@ class RenderedElement {
       ].join(' ');
     },
     contains: (token: string): boolean => this.className.split(/\s+/u).includes(token),
+    toggle: (token: string, force?: boolean): boolean => {
+      const present = this.className.split(/\s+/u).includes(token);
+      const next = force ?? !present;
+      if (next && !present) this.classList.add(token);
+      if (!next && present) this.classList.remove(token);
+      return next;
+    },
     remove: (...tokens: string[]): void => {
       this.className = this.className
         .split(/\s+/u)
@@ -2977,6 +2984,7 @@ describe('web bootstrap', () => {
         '/api/v1/inventory-locations',
         { code: 'RAW-A01', name: '原料一区', locationType: 'STORAGE' },
         'POST',
+        undefined,
       ],
     ]);
     expect(api.list.mock.calls).toEqual([['/api/v1/inventory-locations']]);
