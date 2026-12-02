@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AuthorizationContext } from '@kingturf/domain';
 import type { PermissionKey } from '@kingturf/types';
@@ -8,6 +8,7 @@ import { buildApp, type ApiDependencies } from '../src/app.ts';
 import type { Database, SqlClient } from '@kingturf/database';
 import { PostgresManufacturingRepository } from '../src/manufacturing-repositories.js';
 import { PostgresMrpRepository } from '../src/mrp-repositories.js';
+import { PostgresProcurementRepository } from '../src/procurement-repositories.js';
 import { PostgresProductionRepository } from '../src/production-repositories.js';
 import type { MrpRunDetailParts } from '../src/mrp-read-repositories.js';
 import { ownedPostgres } from './fixtures/owned-postgres.js';
@@ -919,5 +920,152 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
       }
       expect(await mrp.list('policies', state().context)).toEqual(before);
     });
+  });
+
+  it('MRP 输入冻结后即使同期部分收货、短交关闭与库存变更，计算和 inputHash 仍使用同一读取时点', async () => {
+    const { db, context } = state();
+    let snapshotReached!: () => void;
+    let continueRun!: () => void;
+    const snapshotRead = new Promise<void>((resolve) => (snapshotReached = resolve));
+    const resume = new Promise<void>((resolve) => (continueRun = resolve));
+    let snapshot: JsonObject | undefined;
+    let paused = false;
+    const wrapped = new PostgresMrpRepository({
+      query: db.query.bind(db),
+      transaction: (work: (tx: SqlClient) => Promise<unknown>) =>
+        db.transaction((tx) =>
+          work({
+            query: async (sql: string, values?: readonly unknown[]) => {
+              const result = await tx.query(sql, values);
+              if (!paused && sql.includes("'purchaseOrders'")) {
+                paused = true;
+                snapshot = (result.rows[0] as { snapshot: JsonObject }).snapshot;
+                snapshotReached();
+                await resume;
+              }
+              return result;
+            },
+          } as SqlClient),
+        ),
+    } as unknown as RepositoryDb);
+
+    const firstRun = wrapped.run(runInput('MRP-SNAPSHOT-RACE-A'), context, randomUUID());
+    await snapshotRead;
+    const line = (
+      await db.query<{ id: string; purchase_order_id: string; item_version_id: string }>(
+        `SELECT l.id,l.purchase_order_id,l.item_version_id FROM purchase_order_lines l
+         JOIN purchase_orders p ON p.id=l.purchase_order_id AND p.tenant_id=l.tenant_id
+         WHERE p.po_number='PO-MRP-1' AND l.tenant_id=$1`,
+        [context.actor.companyId],
+      )
+    ).rows[0];
+    const stock = (
+      await db.query<{ lot_id: string; location_id: string }>(
+        `SELECT b.lot_id,b.location_id FROM inventory_balances b
+         JOIN inventory_lot_effective_quality q ON q.tenant_id=b.tenant_id AND q.lot_id=b.lot_id
+         WHERE b.tenant_id=$1 AND b.item_version_id=$2 AND q.quality_status='RELEASED' ORDER BY b.lot_id LIMIT 1`,
+        [context.actor.companyId, identifier(yarn)],
+      )
+    ).rows[0];
+    if (!line || !stock || !snapshot) throw new Error('MRP race fixture missing');
+    const capturedPo = rows(snapshot.purchaseOrders).find((row) => row.id === line.id);
+    const capturedInventory = rows(snapshot.inventory).filter(
+      (row) => row.item_version_id === line.item_version_id,
+    );
+    const procurement = new PostgresProcurementRepository(db);
+    await procurement.receive(
+      {
+        receiptNumber: 'GR-MRP-SNAPSHOT-RACE',
+        purchaseOrderId: line.purchase_order_id,
+        receivedAt: '2026-02-01T00:00:00Z',
+        sourceReference: 'MRP-SNAPSHOT-RACE-RECEIPT',
+        lines: [
+          {
+            purchaseOrderLineId: line.id,
+            lotNumber: 'LOT-MRP-SNAPSHOT-RACE',
+            locationCode: 'STORE-1',
+            quantity: '10',
+            manufacturedAt: null,
+            expiresAt: null,
+          },
+        ],
+      },
+      context,
+      randomUUID(),
+    );
+    await db.query(
+      `INSERT INTO purchase_order_line_short_closures(tenant_id,purchase_order_id,purchase_order_line_id,closed_quantity,reason,actor_id,correlation_id,idempotency_key,canonical_hash)
+       VALUES($1,$2,$3,20,'MRP snapshot race',$4,$5,'MRP-SNAPSHOT-RACE-CLOSE',repeat('a',64))`,
+      [
+        context.actor.companyId,
+        line.purchase_order_id,
+        line.id,
+        context.actor.employeeId,
+        randomUUID(),
+      ],
+    );
+    await db.query(
+      `INSERT INTO inventory_movements(tenant_id,movement_type,item_version_id,lot_id,location_id,quantity_delta,occurred_at,source_type,source_id,canonical_hash,actor_id,correlation_id)
+       VALUES($1,'ADJUSTMENT_OUT',$2,$3,$4,-10,now(),'TEST',$5,repeat('b',64),$6,$7)`,
+      [
+        context.actor.companyId,
+        line.item_version_id,
+        stock.lot_id,
+        stock.location_id,
+        randomUUID(),
+        context.actor.employeeId,
+        randomUUID(),
+      ],
+    );
+    continueRun();
+    const first = await firstRun;
+    const firstSaved = (
+      await db.query<{ input_hash: string; id: string }>(
+        'SELECT id,input_hash FROM mrp_runs WHERE tenant_id=$1 AND run_number=$2',
+        [context.actor.companyId, 'MRP-SNAPSHOT-RACE-A'],
+      )
+    ).rows[0];
+    if (!firstSaved) throw new Error('Persisted MRP race run missing');
+    expect(firstSaved.input_hash).toBe(
+      createHash('sha256').update(JSON.stringify(snapshot)).digest('hex'),
+    );
+    expect(first.inputHash).toBe(firstSaved.input_hash);
+    const firstCalculation = (
+      await db.query<{ on_hand: string; scheduled_receipts: string }>(
+        'SELECT on_hand::text,scheduled_receipts::text FROM mrp_item_calculations WHERE mrp_run_id=$1 AND item_version_id=$2 ORDER BY required_at DESC LIMIT 1',
+        [firstSaved.id, identifier(yarn)],
+      )
+    ).rows[0];
+    expect(firstCalculation).toMatchObject({
+      on_hand: '50.000000',
+      scheduled_receipts: '30.000000',
+    });
+    expect(Number(capturedPo?.quantity)).toBe(30);
+    expect(capturedPo?.status).toBe('ISSUED');
+    expect(capturedPo?.required_at).toMatch(/^2026-02-10(?:$|T)/u);
+    expect(Number(capturedPo?.received_quantity)).toBe(0);
+    expect(Number(capturedPo?.short_closed_quantity)).toBe(0);
+    expect(Number(capturedPo?.open_quantity)).toBe(30);
+    expect(capturedInventory.reduce((total, row) => total + Number(row.quantity), 0)).toBe(50);
+
+    await mrp.run(runInput('MRP-SNAPSHOT-RACE-B'), context, randomUUID());
+    const second = (
+      await db.query<{ input_hash: string; id: string }>(
+        'SELECT id,input_hash FROM mrp_runs WHERE tenant_id=$1 AND run_number=$2',
+        [context.actor.companyId, 'MRP-SNAPSHOT-RACE-B'],
+      )
+    ).rows[0];
+    if (!second) throw new Error('MRP second race run missing');
+    const secondCalculation = (
+      await db.query<{ on_hand: string; scheduled_receipts: string }>(
+        'SELECT on_hand::text,scheduled_receipts::text FROM mrp_item_calculations WHERE mrp_run_id=$1 AND item_version_id=$2 ORDER BY required_at DESC LIMIT 1',
+        [second.id, identifier(yarn)],
+      )
+    ).rows[0];
+    expect(secondCalculation).toMatchObject({
+      on_hand: '40.000000',
+      scheduled_receipts: '0.000000',
+    });
+    expect(second.input_hash).not.toBe(firstSaved.input_hash);
   });
 });
