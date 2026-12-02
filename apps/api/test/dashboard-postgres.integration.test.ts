@@ -376,6 +376,117 @@ describe('dashboard repository real PostgreSQL contracts', () => {
     expect(record(record(events.metrics).commissionPaid)).toMatchObject({ value: 28500 });
     expect(record(record(events.metrics).commissionClawedBack)).toMatchObject({ value: 28500 });
   });
+
+  it('keeps a January supplement attributed to January, a February payment and a March clawback on separate reports', async () => {
+    const { context, db, graph, reviewerEmployee } = state();
+    const reviewer = { ...context, actor: { ...context.actor, employeeId: reviewerEmployee } };
+    const commissions = new PostgresCommissionRepository(db);
+    await commissions.openPeriod('2027-01', reviewer, randomUUID());
+    await commissions.closePeriod('2027-01', reviewer, randomUUID());
+    await commissions.openPeriod('2027-02', reviewer, randomUUID());
+    const policy = await commissions.createPolicy(
+      {
+        code: 'DASH-COMMISSION-CROSS-YEAR',
+        name: 'Cross-year supplement',
+        applicability: { currency: 'CNY', channel: 'DIRECT' },
+        baseRateBasisPoints: 300,
+        minimumMarginBasisPoints: 2000,
+        releaseCollectionBasisPoints: 0,
+        effectiveAt: '2026-01-01T00:00:00Z',
+        rules: [],
+        publish: true,
+      },
+      context,
+      randomUUID(),
+    );
+    const source = {
+      salesOrderId: graph.orderId,
+      beneficiaryEmployeeId: context.actor.employeeId,
+      policyVersionId: requiredId(policy),
+    };
+    const accrual = { ...source, accountingPeriod: '2027-01' };
+    await expect(
+      commissions.accrue(accrual, randomUUID(), context, randomUUID()),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    const supplement = await commissions.requestSupplement(
+      {
+        ...source,
+        attributionPeriod: '2027-01',
+        postingPeriod: '2027-02',
+        reason: '发现上月漏计',
+      },
+      randomUUID(),
+      context,
+      randomUUID(),
+    );
+    const supplementId = requiredId(supplement);
+    await commissions.approveSupplement(supplementId, reviewer, randomUUID());
+    const accrued = await commissions.accrue(
+      { ...accrual, supplementAdjustmentId: supplementId },
+      randomUUID(),
+      reviewer,
+      randomUUID(),
+    );
+    const caseId = requiredId(accrued);
+    expect(accrued).toMatchObject({ accountingPeriod: '2027-01', postingPeriod: '2027-02' });
+
+    // Set the event clock only in the disposable schema. The real repository writes each
+    // immutable ledger event using the table default, with no backdating input on the command.
+    await db.query(
+      "ALTER TABLE commission_ledger_entries ALTER COLUMN occurred_at SET DEFAULT TIMESTAMPTZ '2027-02-28 23:59:59+00'",
+    );
+    await commissions.transition(
+      caseId,
+      { state: 'PAID', reason: 'February synthetic payment', externalReference: 'FEB-PAYMENT' },
+      randomUUID(),
+      reviewer,
+      randomUUID(),
+    );
+    await db.query(
+      "ALTER TABLE commission_ledger_entries ALTER COLUMN occurred_at SET DEFAULT TIMESTAMPTZ '2027-03-01 00:00:00+00'",
+    );
+    await commissions.transition(
+      caseId,
+      {
+        state: 'CLAWED_BACK',
+        reason: 'March synthetic recovery',
+        externalReference: 'MAR-CLAWBACK',
+      },
+      randomUUID(),
+      reviewer,
+      randomUUID(),
+    );
+    const month = async (from: string, to: string) =>
+      values(await repository.get({ from, to, currency: 'CNY' }, context));
+    expect(await month('2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z')).toMatchObject({
+      commissionAccrued: 28500,
+      commissionPaid: 0,
+      commissionClawedBack: 0,
+    });
+    expect(await month('2027-02-01T00:00:00Z', '2027-03-01T00:00:00Z')).toMatchObject({
+      commissionAccrued: 0,
+      commissionPaid: 28500,
+      commissionClawedBack: 0,
+    });
+    expect(await month('2027-03-01T00:00:00Z', '2027-04-01T00:00:00Z')).toMatchObject({
+      commissionAccrued: 0,
+      commissionPaid: 0,
+      commissionClawedBack: 28500,
+    });
+    expect(
+      await db.query(
+        `SELECT state,external_reference FROM commission_ledger_entries
+         WHERE tenant_id=$1 AND commission_case_id=$2 AND state IN('PAID','CLAWED_BACK') ORDER BY sequence`,
+        [context.actor.companyId, caseId],
+      ),
+    ).toMatchObject({
+      rows: [
+        { state: 'PAID', external_reference: 'FEB-PAYMENT' },
+        { state: 'CLAWED_BACK', external_reference: 'MAR-CLAWBACK' },
+      ],
+    });
+  });
+
   it('SEC008: filters every aggregate and drilldown through valid explicit organization anchors', async () => {
     const { context, otherContext, db, teamId } = state();
     const anchored = {
