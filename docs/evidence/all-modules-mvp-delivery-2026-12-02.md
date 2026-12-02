@@ -103,6 +103,8 @@ P1 在 `9bdf9e01` 的生产 Web 构建首跑为 9/11。驾驶舱修订按当前�
 
 本地 `19007465` 候选的 API 镜像完成从 0082 向 0101 的隔离前滚，101 条正式迁移均完全匹配。原件 `/tmp/kingturf-m4-migration-19007465`。
 
+后继干净候选 `75fb0c97` 用对应本地 API OCI 的迁移 CLI 从同一 0082 前缀前滚至 `0102_shipment_confirmed_payment_stage.sql`，102 条迁移完全匹配，镜像和 Git 候选的 SQL 清单一致。原件 `/tmp/kingturf-m4-migration-75fb0c97`。上次正式发布保存的迁移回执也记录了 82 条完全匹配，正式候选仍需在生产锁内重新只读核对实际注册表。
+
 第二次本地切换演练使用两个不同的源码构建镜像 `569206ac` → `1031511d`，迁移集均为 100 条。在同一隔离库实测 B 注入后退出 1、R 写闸返回 503、解闸后授权读取 200，写入及重放 201，发布及重放 200，回执相同且迁移登记前后一致。机器回执为 `tmp/mvp-work/recovery-b2r-prep/run-569206ac-1031511d/isolated-b-to-r-rehearsal.json`，`formal_recovery_proof` 为 `false`。同一后继镜像的数据库故障、队列积压、延时及恢复探测也通过，记录在 `/tmp/kingturf-m4-runtime-1031511d`。
 
 本批在 `scripts/recovery_material_transport.py prepare` 增加可选 `--require-compatible-recovery`。生产发布 verify 使用该参数，因此没有 C 固定控制所选、与当前 B 精确绑定且通过 `check-compatible-recovery` 的 R 材料时，verify 会失败；工具原有兼容旧发布的 `legacy` 行为仅在未启用此选项时保留。M4 T1–T7 的同候选镜像步骤先于材料准备，deploy 仍依赖 verify，不能越过该失败。
