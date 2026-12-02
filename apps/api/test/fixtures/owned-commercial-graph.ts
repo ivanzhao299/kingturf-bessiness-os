@@ -34,6 +34,7 @@ export async function ownedCommercialGraph(
         migrationDirectory?: string;
         stopAfterSignature?: boolean;
         quoteLineQuantity?: string;
+        productLineQuantities?: readonly string[];
         shipmentProduct?: Readonly<{
           sku: string;
           name: string;
@@ -219,7 +220,9 @@ export async function ownedCommercialGraph(
               return lineId;
             },
           }
-        : {},
+        : typeof options !== 'string' && options.productLineQuantities
+          ? { productLineQuantities: options.productLineQuantities }
+          : {},
     );
     const orderLineId = graphBase.orderId
       ? ((

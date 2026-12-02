@@ -25,6 +25,76 @@ const company = (context: Context) => {
     throw new DomainError('forbidden', 'MRP planning requires company scope');
 };
 
+const captureMrpInputs = async (
+  tx: Transaction,
+  tenantId: string,
+  asOf: string,
+  horizonEnd: string,
+): Promise<JsonObject | undefined> =>
+  (
+    await tx.query<{ snapshot: JsonObject }>(
+      `SELECT jsonb_build_object(
+        'demands',coalesce((
+          SELECT jsonb_agg(bucket ORDER BY (bucket->>'required_at')::date,(bucket->>'priority')::integer,bucket->>'demand_signal_id')
+          FROM (
+            SELECT to_jsonb(d)||jsonb_build_object(
+              'demand_signal_id',d.id,
+              'required_at',coalesce(schedule.requested_required_at,line.required_at),
+              'quantity',sum(allocation.base_quantity)::text,
+              'canonical_hash',encode(sha256(convert_to(concat_ws('|',d.canonical_hash,coalesce(schedule.requested_required_at,line.required_at)::text,sum(allocation.base_quantity)::text),'UTF8')),'hex'),
+              'line_allocations',jsonb_agg(jsonb_build_object(
+                'sales_order_line_id',line.id,
+                'base_quantity',allocation.base_quantity::text,
+                'base_unit_code',allocation.base_unit_code,
+                'schedule_approval_id',schedule.approval_id
+              ) ORDER BY line.line_number,line.id)
+            ) bucket
+            FROM mrp_demand_signals d
+            JOIN mrp_demand_line_allocations allocation
+              ON allocation.tenant_id=d.tenant_id AND allocation.demand_signal_id=d.id
+            JOIN sales_order_lines line
+              ON line.tenant_id=allocation.tenant_id AND line.id=allocation.sales_order_line_id
+            LEFT JOIN LATERAL (
+              SELECT request.requested_required_at,approval.id approval_id
+              FROM sales_order_line_schedule_requests request
+              JOIN sales_order_line_schedule_approvals approval
+                ON approval.tenant_id=request.tenant_id AND approval.request_id=request.id
+              WHERE request.tenant_id=line.tenant_id AND request.sales_order_line_id=line.id
+              ORDER BY approval.revision DESC LIMIT 1
+            ) schedule ON true
+            WHERE d.tenant_id=$1 AND d.source_type IN('SALES_ORDER','SALES-ORDER')
+              AND coalesce(schedule.requested_required_at,line.required_at) BETWEEN $2::date AND $3::date
+            GROUP BY d.id,d.tenant_id,d.item_version_id,d.source_type,d.source_id,d.required_at,d.quantity,d.priority,d.created_by,d.created_at,d.canonical_hash,coalesce(schedule.requested_required_at,line.required_at)
+            UNION ALL
+            SELECT to_jsonb(d)||jsonb_build_object(
+              'demand_signal_id',d.id,
+              'line_allocations','[]'::jsonb
+            ) bucket
+            FROM mrp_demand_signals d
+            WHERE d.tenant_id=$1 AND d.required_at BETWEEN $2::date AND $3::date
+              AND (d.source_type NOT IN('SALES_ORDER','SALES-ORDER') OR NOT EXISTS(
+                SELECT 1 FROM mrp_demand_line_allocations allocation
+                WHERE allocation.tenant_id=d.tenant_id AND allocation.demand_signal_id=d.id
+              ))
+          ) frozen_demands
+        ),'[]'::jsonb),
+        'policies',coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.item_version_id,p.effective_at,p.id) FROM mrp_planning_policies p WHERE p.tenant_id=$1 AND p.effective_at<=$2),'[]'::jsonb),
+        'boms',coalesce((SELECT jsonb_agg(to_jsonb(v)||jsonb_build_object('lines',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.line_number) FROM manufacturing_bom_lines l WHERE l.bom_version_id=v.id AND l.tenant_id=v.tenant_id)) ORDER BY v.bom_id,v.version) FROM manufacturing_bom_versions v WHERE v.tenant_id=$1 AND v.status='PUBLISHED' AND v.effective_at<=$2),'[]'::jsonb),
+        'inventory',coalesce((SELECT jsonb_agg(to_jsonb(b)||jsonb_build_object('quantity',b.quantity::text) ORDER BY b.item_version_id,b.lot_id,b.location_id) FROM inventory_balances b JOIN inventory_lot_effective_quality l ON l.lot_id=b.lot_id AND l.tenant_id=b.tenant_id WHERE b.tenant_id=$1 AND l.quality_status='RELEASED'),'[]'::jsonb),
+        'purchaseOrders',coalesce((SELECT jsonb_agg(to_jsonb(l)||jsonb_build_object(
+          'quantity',l.quantity::text,
+          'status',p.status,
+          'received_quantity',received.quantity::text,
+          'short_closed_quantity',closed.quantity::text,
+          'open_quantity',greatest(0,l.quantity-received.quantity-closed.quantity)::text) ORDER BY p.po_number,l.line_number)
+          FROM purchase_order_lines l JOIN purchase_orders p ON p.id=l.purchase_order_id AND p.tenant_id=l.tenant_id
+          LEFT JOIN LATERAL(SELECT coalesce(sum(grl.quantity),0) quantity FROM goods_receipt_lines grl WHERE grl.purchase_order_line_id=l.id AND grl.tenant_id=l.tenant_id) received ON true
+          LEFT JOIN LATERAL(SELECT coalesce(sum(c.closed_quantity),0) quantity FROM purchase_order_line_short_closures c WHERE c.purchase_order_line_id=l.id AND c.tenant_id=l.tenant_id) closed ON true
+          WHERE l.tenant_id=$1 AND p.status IN('ISSUED','PARTIALLY_RECEIVED')),'[]'::jsonb)) snapshot`,
+      [tenantId, asOf, horizonEnd],
+    )
+  ).rows[0]?.snapshot;
+
 // MFG-6：additive 只读方法（列表分页 / 批次详情）在 PostgresMrpReadRepository，本类只保留
 // legacy list 与写路径；仓储实例仍是 server.ts 里那一个。
 export class PostgresMrpRepository extends PostgresMrpReadRepository {
@@ -213,28 +283,12 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
     await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
       `mrp-replan:${context.actor.companyId}`,
     ]);
-    const inputs = (
-      await tx.query<{ snapshot: JsonObject }>(
-        `SELECT jsonb_build_object(
-          'demands',coalesce((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.required_at,d.priority,d.id) FROM mrp_demand_signals d WHERE d.tenant_id=$1 AND d.required_at BETWEEN $2::date AND $3::date),'[]'::jsonb),
-          'policies',coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.item_version_id,p.effective_at,p.id) FROM mrp_planning_policies p WHERE p.tenant_id=$1 AND p.effective_at<=$2),'[]'::jsonb),
-          'boms',coalesce((SELECT jsonb_agg(to_jsonb(v)||jsonb_build_object('lines',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.line_number) FROM manufacturing_bom_lines l WHERE l.bom_version_id=v.id AND l.tenant_id=v.tenant_id)) ORDER BY v.bom_id,v.version) FROM manufacturing_bom_versions v WHERE v.tenant_id=$1 AND v.status='PUBLISHED' AND v.effective_at<=$2),'[]'::jsonb),
-          'inventory',coalesce((SELECT jsonb_agg(to_jsonb(b)||jsonb_build_object('quantity',b.quantity::text) ORDER BY b.item_version_id,b.lot_id,b.location_id) FROM inventory_balances b JOIN inventory_lot_effective_quality l ON l.lot_id=b.lot_id AND l.tenant_id=b.tenant_id WHERE b.tenant_id=$1 AND l.quality_status='RELEASED'),'[]'::jsonb),
-          'purchaseOrders',coalesce((SELECT jsonb_agg(to_jsonb(l)||jsonb_build_object(
-            'quantity',l.quantity::text,
-            'status',p.status,
-            'received_quantity',received.quantity::text,
-            'short_closed_quantity',closed.quantity::text,
-            'open_quantity',greatest(0,l.quantity
-              -received.quantity-closed.quantity
-            )::text) ORDER BY p.po_number,l.line_number)
-            FROM purchase_order_lines l JOIN purchase_orders p ON p.id=l.purchase_order_id AND p.tenant_id=l.tenant_id
-            LEFT JOIN LATERAL(SELECT coalesce(sum(grl.quantity),0) quantity FROM goods_receipt_lines grl WHERE grl.purchase_order_line_id=l.id AND grl.tenant_id=l.tenant_id) received ON true
-            LEFT JOIN LATERAL(SELECT coalesce(sum(c.closed_quantity),0) quantity FROM purchase_order_line_short_closures c WHERE c.purchase_order_line_id=l.id AND c.tenant_id=l.tenant_id) closed ON true
-            WHERE l.tenant_id=$1 AND p.status IN('ISSUED','PARTIALLY_RECEIVED')),'[]'::jsonb)) snapshot`,
-        [context.actor.companyId, input.asOf, input.horizonEnd],
-      )
-    ).rows[0]?.snapshot;
+    const inputs = await captureMrpInputs(
+      tx,
+      context.actor.companyId,
+      input.asOf,
+      input.horizonEnd,
+    );
     if (!inputs) throw new Error('MRP input snapshot failed');
     const freezeDays = await tx.query<{ days: number }>(
       'SELECT coalesce(max(freeze_window_days),0)::integer days FROM mrp_planning_policies WHERE tenant_id=$1 AND effective_at<=$2',
@@ -258,17 +312,28 @@ export class PostgresMrpRepository extends PostgresMrpReadRepository {
     if (!run) throw new Error('MRP run insert failed');
     await tx.query(
       `INSERT INTO mrp_demand_snapshots(tenant_id,mrp_run_id,demand_signal_id,item_version_id,required_at,quantity,source_type,source_id,canonical_hash)
-       SELECT $1,$2,d.id,d.item_version_id,d.required_at,d.quantity,d.source_type,d.source_id,d.canonical_hash
-       FROM mrp_demand_signals d WHERE d.tenant_id=$1 AND d.required_at BETWEEN $3::date AND $4::date`,
-      [context.actor.companyId, run.id, input.asOf, input.horizonEnd],
+       SELECT $1,$2,d.demand_signal_id,d.item_version_id,d.required_at,d.quantity,d.source_type,d.source_id,
+         encode(sha256(convert_to(concat_ws('|',d.canonical_hash,d.demand_signal_id::text,d.required_at::text,d.quantity::text),'UTF8')),'hex')
+       FROM jsonb_to_recordset($3::jsonb) AS d(
+         demand_signal_id uuid,item_version_id uuid,required_at date,quantity numeric,
+         source_type text,source_id uuid,canonical_hash text
+       )`,
+      [context.actor.companyId, run.id, JSON.stringify(inputs.demands ?? [])],
     );
     await tx.query(
-      `INSERT INTO mrp_demand_snapshot_line_allocations(tenant_id,mrp_run_id,demand_snapshot_id,sales_order_line_id,base_quantity,base_unit_code,canonical_hash)
-       SELECT $1,$2::uuid,d.id,a.sales_order_line_id,a.base_quantity,a.base_unit_code,
-         encode(sha256(convert_to(concat_ws('|',$2::uuid::text,d.id::text,a.sales_order_line_id::text,a.base_quantity::text,a.base_unit_code),'UTF8')),'hex')
-       FROM mrp_demand_snapshots d JOIN mrp_demand_line_allocations a ON a.tenant_id=d.tenant_id AND a.demand_signal_id=d.demand_signal_id
-       WHERE d.tenant_id=$1 AND d.mrp_run_id=$2 ORDER BY d.id,a.sales_order_line_id`,
-      [context.actor.companyId, run.id],
+      `INSERT INTO mrp_demand_snapshot_line_allocations(tenant_id,mrp_run_id,demand_snapshot_id,sales_order_line_id,base_quantity,base_unit_code,schedule_approval_id,canonical_hash)
+       SELECT $1,$2::uuid,s.id,(allocation->>'sales_order_line_id')::uuid,
+         (allocation->>'base_quantity')::numeric,allocation->>'base_unit_code',
+         nullif(allocation->>'schedule_approval_id','')::uuid,
+         encode(sha256(convert_to(concat_ws('|',$2::uuid::text,s.id::text,allocation->>'sales_order_line_id',allocation->>'base_quantity',allocation->>'base_unit_code',allocation->>'schedule_approval_id'),'UTF8')),'hex')
+       FROM mrp_demand_snapshots s
+       JOIN jsonb_to_recordset($3::jsonb) AS d(
+         demand_signal_id uuid,required_at date,line_allocations jsonb
+       ) ON d.demand_signal_id=s.demand_signal_id AND d.required_at=s.required_at
+       CROSS JOIN LATERAL jsonb_array_elements(d.line_allocations) allocation
+       WHERE s.tenant_id=$1 AND s.mrp_run_id=$2
+       ORDER BY s.id,(allocation->>'sales_order_line_id')::uuid`,
+      [context.actor.companyId, run.id, JSON.stringify(inputs.demands ?? [])],
     );
     const invalidBom = await tx.query(
       `WITH RECURSIVE graph(item_version_id,path,depth,cycle) AS (

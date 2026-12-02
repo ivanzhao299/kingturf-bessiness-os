@@ -5,6 +5,7 @@ import { PostgresMrpRepository } from '../src/mrp-repositories.js';
 import { PostgresProductionRepository } from '../src/production-repositories.js';
 import { PostgresProcurementRepository } from '../src/procurement-repositories.js';
 import { PostgresQuoteToCashRepository } from '../src/qtc-repositories.js';
+import { allocateSignedDiscount } from '../src/order-discount-allocation.js';
 import { ownedCommercialGraph } from './fixtures/owned-commercial-graph.js';
 
 const uuid = (value: unknown, label: string): string => {
@@ -684,6 +685,476 @@ describe('2A sales-order line demand and MRP-to-production allocations (real Pos
     );
     expect(cancelledHistory.rows).toEqual([{ released: '2.000000', active: '1.000000' }]);
   });
+
+  it('uses only independently approved planning dates and preserves source order facts and old run snapshots', async () => {
+    await fixture?.close();
+    fixture = await ownedCommercialGraph({
+      migrationDirectory,
+      stopAfterSignature: true,
+      quoteLineQuantity: '10',
+      productLineQuantities: ['4', '6'],
+    });
+    const { db, context, graph, reviewerEmployee } = state();
+    const manufacturing = new PostgresManufacturingRepository(db);
+    const item = await manufacturing.createItem(
+      {
+        sku: '2A-SCHEDULE-FG',
+        name: '2A 排程测试成品',
+        itemType: 'FINISHED_GOOD',
+        baseUnitCode: 'EA',
+        specification: {},
+        effectiveAt: '2026-01-01T00:00:00Z',
+        publish: true,
+      },
+      context,
+      randomUUID(),
+    );
+    const quoteLines = await db.query<{
+      id: string;
+      quantity: string;
+      unit_code: string;
+      unit_price: string;
+      total: string;
+      line_number: number;
+    }>(
+      'SELECT id,quantity::text,unit_code,unit_price::text,total::text,line_number FROM quote_lines WHERE tenant_id=$1 AND quote_revision_id=$2 ORDER BY line_number',
+      [context.actor.companyId, graph.quoteRevisionId],
+    );
+    expect(quoteLines.rows.map((row) => row.quantity)).toEqual(['4.000000', '6.000000']);
+    const quote = (
+      await db.query<{ discount: string }>(
+        'SELECT discount::text FROM quote_revisions WHERE tenant_id=$1 AND id=$2',
+        [context.actor.companyId, graph.quoteRevisionId],
+      )
+    ).rows[0];
+    if (!quote) throw new Error('Signed quote revision missing');
+    const netLines = allocateSignedDiscount(
+      quoteLines.rows.map((line) => ({
+        quoteLineId: line.id,
+        lineNumber: line.line_number,
+        grossTotal: line.total,
+      })),
+      quote.discount,
+    );
+    const order = await new PostgresQuoteToCashRepository(db).createOrder(
+      {
+        customerId: graph.customerId,
+        opportunityId: graph.opportunityId,
+        orderNumber: '2A-SCHEDULE-SO',
+        quoteRevisionId: graph.quoteRevisionId,
+        quoteSnapshotId: graph.quoteSnapshotId,
+        creditDecisionId: graph.creditDecisionId,
+        contractRevisionId: graph.contractRevisionId,
+        signatureEvidenceId: graph.signatureEvidenceId,
+        currency: 'CNY',
+        total: '950000',
+        lines: quoteLines.rows.map((quoteLine, index) => {
+          const netLine = netLines[index];
+          if (!netLine) throw new Error('Signed quote discount allocation missing');
+          return {
+            description: `2A fixed commercial line ${String(index + 1)}`,
+            quantity: quoteLine.quantity,
+            unitPrice: quoteLine.unit_price,
+            total: netLine.netTotal,
+            quoteLineId: quoteLine.id,
+            lineKind: 'PRODUCT',
+            itemVersionId: uuid(item.id, 'schedule item version'),
+            salesUnitCode: quoteLine.unit_code,
+            baseUnitCode: 'EA',
+            conversionFactor: '1',
+            baseQuantity: quoteLine.quantity,
+            requiredAt: '2026-12-10',
+          };
+        }),
+      },
+      '2A-SCHEDULE-COMMAND',
+      context,
+      randomUUID(),
+    );
+    const lines = await db.query<{
+      id: string;
+      base_quantity: string;
+      base_unit_code: string;
+      required_at: string;
+      total: string;
+    }>(
+      'SELECT id,base_quantity::text,base_unit_code,required_at::text,total::text FROM sales_order_lines WHERE tenant_id=$1 AND sales_order_id=$2 ORDER BY line_number',
+      [context.actor.companyId, order.id],
+    );
+    expect(lines.rows.map((line) => line.base_quantity)).toEqual(['4.000000', '6.000000']);
+    const originalLine = lines.rows[0];
+    const revisedLine = lines.rows[1];
+    if (!originalLine || !revisedLine) throw new Error('Released sales order lines missing');
+    const mrp = new PostgresMrpRepository(db);
+    await mrp.createPolicy(
+      {
+        itemVersionId: uuid(item.id, 'schedule item version'),
+        safetyStock: '0',
+        minimumOrderQuantity: '0',
+        orderMultiple: '1',
+        leadTimeDays: 0,
+        freezeWindowDays: 0,
+        makeOrBuy: 'MAKE',
+        effectiveAt: '2026-01-01T00:00:00Z',
+      },
+      context,
+      randomUUID(),
+    );
+    const predecessor = await mrp.run(
+      { runNumber: '2A-SCHEDULE-OLD', asOf: '2026-11-01T00:00:00Z', horizonEnd: '2026-12-31' },
+      context,
+      randomUUID(),
+    );
+    const predecessorRunId = uuid(predecessor.id, 'predecessor MRP run');
+    const originalSignal = await db.query<{ id: string; required_at: string; quantity: string }>(
+      'SELECT id,required_at::text,quantity::text FROM mrp_demand_signals WHERE tenant_id=$1 AND source_id=$2',
+      [context.actor.companyId, order.id],
+    );
+    expect(originalSignal.rows).toHaveLength(1);
+    expect(originalSignal.rows[0]).toMatchObject({
+      required_at: '2026-12-10',
+      quantity: '10.000000',
+    });
+    const oldSnapshot = await db.query<{ snapshot: unknown }>(
+      'SELECT to_jsonb(s) snapshot FROM mrp_demand_snapshots s WHERE tenant_id=$1 AND mrp_run_id=$2',
+      [context.actor.companyId, predecessorRunId],
+    );
+    expect(oldSnapshot.rows).toHaveLength(1);
+    const oldAllocationSnapshot = await db.query<{ allocation: unknown }>(
+      'SELECT to_jsonb(a) allocation FROM mrp_demand_snapshot_line_allocations a WHERE tenant_id=$1 AND mrp_run_id=$2 ORDER BY sales_order_line_id',
+      [context.actor.companyId, predecessorRunId],
+    );
+    const requestId = randomUUID();
+    const staleOriginalRequestId = randomUUID();
+    const requestHash = 'a'.repeat(64);
+    await db.query(
+      `INSERT INTO sales_order_line_schedule_requests(
+         id,tenant_id,sales_order_id,sales_order_line_id,predecessor_run_id,
+         from_required_at,requested_required_at,base_quantity,base_unit_code,reason,requester_id,
+         correlation_id,idempotency_key,request_hash,canonical_hash)
+       VALUES($1,$2,$3,$4,$5,'2026-12-10','2026-12-01',$6,$7,'Customer confirmed an earlier planning date',$8,$9,'SCHEDULE-REQUEST-1',$10,$11)`,
+      [
+        requestId,
+        context.actor.companyId,
+        order.id,
+        revisedLine.id,
+        predecessorRunId,
+        revisedLine.base_quantity,
+        revisedLine.base_unit_code,
+        context.actor.employeeId,
+        randomUUID(),
+        requestHash,
+        'b'.repeat(64),
+      ],
+    );
+    await db.query(
+      `INSERT INTO sales_order_line_schedule_requests(
+         id,tenant_id,sales_order_id,sales_order_line_id,predecessor_run_id,
+         from_required_at,requested_required_at,base_quantity,base_unit_code,reason,requester_id,
+         correlation_id,idempotency_key,request_hash,canonical_hash)
+       VALUES($1,$2,$3,$4,$5,'2026-12-10','2026-12-05',$6,$7,'Competing original-date request',$8,$9,'SCHEDULE-ABA-OLD',$10,$11)`,
+      [
+        staleOriginalRequestId,
+        context.actor.companyId,
+        order.id,
+        revisedLine.id,
+        predecessorRunId,
+        revisedLine.base_quantity,
+        revisedLine.base_unit_code,
+        context.actor.employeeId,
+        randomUUID(),
+        '9'.repeat(64),
+        '8'.repeat(64),
+      ],
+    );
+    const pending = await mrp.run(
+      { runNumber: '2A-SCHEDULE-PENDING', asOf: '2026-11-01T00:00:00Z', horizonEnd: '2026-12-31' },
+      context,
+      randomUUID(),
+    );
+    const pendingRows = await db.query<{
+      required_at: string;
+      quantity: string;
+      allocations: string;
+      line_ids: string[];
+    }>(
+      `SELECT s.required_at::text,s.quantity::text,sum(a.base_quantity)::text allocations,
+              array_agg(a.sales_order_line_id::text ORDER BY a.sales_order_line_id) line_ids
+         FROM mrp_demand_snapshots s
+         JOIN mrp_demand_snapshot_line_allocations a ON a.tenant_id=s.tenant_id AND a.demand_snapshot_id=s.id
+        WHERE s.tenant_id=$1 AND s.mrp_run_id=$2 GROUP BY s.id`,
+      [context.actor.companyId, uuid(pending.id, 'pending MRP run')],
+    );
+    expect(pendingRows.rows).toEqual([
+      {
+        required_at: '2026-12-10',
+        quantity: '10.000000',
+        allocations: '10.000000',
+        line_ids: [originalLine.id, revisedLine.id].sort(),
+      },
+    ]);
+    expect(pending.inputHash).toBe(predecessor.inputHash);
+    const selfApproval = db.query(
+      `INSERT INTO sales_order_line_schedule_approvals(
+         tenant_id,request_id,request_hash,approver_id,correlation_id,idempotency_key,canonical_hash)
+       VALUES($1,$2,$3,$4,$5,'SCHEDULE-SELF-1',$6)`,
+      [
+        context.actor.companyId,
+        requestId,
+        requestHash,
+        context.actor.employeeId,
+        randomUUID(),
+        'c'.repeat(64),
+      ],
+    );
+    await expect(selfApproval).rejects.toThrow(/independent approver/iu);
+    const proposal = await db.query<{ id: string }>(
+      'SELECT id FROM mrp_proposals WHERE tenant_id=$1 AND mrp_run_id=$2 ORDER BY id LIMIT 1',
+      [context.actor.companyId, predecessorRunId],
+    );
+    const predecessorProposalId = proposal.rows[0]?.id;
+    if (!predecessorProposalId)
+      throw new Error('Expected the MRP predecessor proposal for lock ordering');
+    let releaseProposalLock!: () => void;
+    let proposalLockedResolve!: () => void;
+    const proposalLockReady = new Promise<void>((resolve) => {
+      proposalLockedResolve = resolve;
+    });
+    const holdProposalLock = new Promise<void>((resolve) => {
+      releaseProposalLock = resolve;
+    });
+    const proposalHolder = db.transaction(async (tx) => {
+      await tx.query('SELECT id FROM mrp_proposals WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [
+        context.actor.companyId,
+        predecessorProposalId,
+      ]);
+      proposalLockedResolve();
+      await holdProposalLock;
+    });
+    await proposalLockReady;
+    const concurrentApproval = db.transaction((tx) =>
+      tx.query(
+        `INSERT /* J04_SCHEDULE_LOCK_RACE */ INTO sales_order_line_schedule_approvals(
+           tenant_id,request_id,request_hash,approver_id,correlation_id,idempotency_key,canonical_hash)
+         VALUES($1,$2,$3,$4,$5,'SCHEDULE-LOCK-RACE',$6)`,
+        [
+          context.actor.companyId,
+          requestId,
+          requestHash,
+          reviewerEmployee,
+          randomUUID(),
+          '2'.repeat(64),
+        ],
+      ),
+    );
+    const lockDeadline = Date.now() + 5000;
+    let blockedOnProposal = false;
+    while (Date.now() < lockDeadline) {
+      const activity = await db.query<{ waiting: boolean }>(
+        `SELECT EXISTS(
+           SELECT 1 FROM pg_stat_activity
+            WHERE query LIKE '%J04_SCHEDULE_LOCK_RACE%' AND wait_event_type='Lock'
+         ) waiting`,
+      );
+      if (activity.rows[0]?.waiting) {
+        blockedOnProposal = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    releaseProposalLock();
+    await proposalHolder;
+    if (!blockedOnProposal)
+      throw new Error('Schedule approval did not wait for the existing proposal row lock');
+    await concurrentApproval;
+    const firstApproval = await db.query<{ id: string; revision: string }>(
+      'SELECT id,revision::text FROM sales_order_line_schedule_approvals WHERE tenant_id=$1 AND request_id=$2',
+      [context.actor.companyId, requestId],
+    );
+    const firstApprovalId = firstApproval.rows[0]?.id;
+    if (!firstApprovalId) throw new Error('Initial schedule approval missing');
+    const successor = await mrp.run(
+      { runNumber: '2A-SCHEDULE-APPROVED', asOf: '2026-11-01T00:00:00Z', horizonEnd: '2026-12-31' },
+      context,
+      randomUUID(),
+    );
+    const revisedRows = await db.query<{
+      demand_signal_id: string;
+      required_at: string;
+      quantity: string;
+      sales_order_line_id: string;
+      base_quantity: string;
+      base_unit_code: string;
+      schedule_approval_id: string | null;
+    }>(
+      `SELECT s.demand_signal_id,s.required_at::text,s.quantity::text,
+              a.sales_order_line_id,a.base_quantity::text,a.base_unit_code,a.schedule_approval_id
+         FROM mrp_demand_snapshots s
+         JOIN mrp_demand_snapshot_line_allocations a ON a.tenant_id=s.tenant_id AND a.demand_snapshot_id=s.id
+        WHERE s.tenant_id=$1 AND s.mrp_run_id=$2 ORDER BY s.required_at,a.sales_order_line_id`,
+      [context.actor.companyId, uuid(successor.id, 'approved MRP run')],
+    );
+    expect(revisedRows.rows).toEqual([
+      {
+        demand_signal_id: originalSignal.rows[0]?.id,
+        required_at: '2026-12-01',
+        quantity: '6.000000',
+        sales_order_line_id: revisedLine.id,
+        base_quantity: '6.000000',
+        base_unit_code: revisedLine.base_unit_code,
+        schedule_approval_id: firstApprovalId,
+      },
+      {
+        demand_signal_id: originalSignal.rows[0]?.id,
+        required_at: '2026-12-10',
+        quantity: '4.000000',
+        sales_order_line_id: originalLine.id,
+        base_quantity: '4.000000',
+        base_unit_code: originalLine.base_unit_code,
+        schedule_approval_id: null,
+      },
+    ]);
+    const orderAfter = await db.query<{
+      id: string;
+      required_at: string;
+      base_quantity: string;
+      base_unit_code: string;
+      total: string;
+    }>(
+      'SELECT id,required_at::text,base_quantity::text,base_unit_code,total::text FROM sales_order_lines WHERE tenant_id=$1 AND sales_order_id=$2 ORDER BY line_number',
+      [context.actor.companyId, order.id],
+    );
+    expect(orderAfter.rows).toEqual(
+      lines.rows.map((line) => ({
+        id: line.id,
+        required_at: line.required_at,
+        base_quantity: line.base_quantity,
+        base_unit_code: line.base_unit_code,
+        total: line.total,
+      })),
+    );
+    const oldSnapshotAfter = await db.query<{ snapshot: unknown }>(
+      'SELECT to_jsonb(s) snapshot FROM mrp_demand_snapshots s WHERE tenant_id=$1 AND mrp_run_id=$2',
+      [context.actor.companyId, predecessorRunId],
+    );
+    expect(oldSnapshotAfter.rows).toEqual(oldSnapshot.rows);
+    const oldAllocationSnapshotAfter = await db.query<{ allocation: unknown }>(
+      'SELECT to_jsonb(a) allocation FROM mrp_demand_snapshot_line_allocations a WHERE tenant_id=$1 AND mrp_run_id=$2 ORDER BY sales_order_line_id',
+      [context.actor.companyId, predecessorRunId],
+    );
+    expect(oldAllocationSnapshotAfter.rows).toEqual(oldAllocationSnapshot.rows);
+    const restoreRequestId = randomUUID();
+    const restoreRequestHash = '7'.repeat(64);
+    await db.query(
+      `INSERT INTO sales_order_line_schedule_requests(
+         id,tenant_id,sales_order_id,sales_order_line_id,predecessor_run_id,from_approval_id,
+         from_required_at,requested_required_at,base_quantity,base_unit_code,reason,requester_id,
+         correlation_id,idempotency_key,request_hash,canonical_hash)
+       VALUES($1,$2,$3,$4,$5,$6,'2026-12-01','2026-12-10',$7,$8,'Restore signed planning date',$9,$10,'SCHEDULE-RESTORE-1',$11,$12)`,
+      [
+        restoreRequestId,
+        context.actor.companyId,
+        order.id,
+        revisedLine.id,
+        uuid(successor.id, 'successor MRP run'),
+        firstApprovalId,
+        revisedLine.base_quantity,
+        revisedLine.base_unit_code,
+        context.actor.employeeId,
+        randomUUID(),
+        restoreRequestHash,
+        '6'.repeat(64),
+      ],
+    );
+    const restoredApproval = await db.query<{ id: string; revision: string }>(
+      `INSERT INTO sales_order_line_schedule_approvals(
+         tenant_id,request_id,request_hash,approver_id,correlation_id,idempotency_key,canonical_hash)
+       VALUES($1,$2,$3,$4,$5,'SCHEDULE-RESTORE-APPROVAL',$6) RETURNING id,revision::text`,
+      [
+        context.actor.companyId,
+        restoreRequestId,
+        restoreRequestHash,
+        reviewerEmployee,
+        randomUUID(),
+        '5'.repeat(64),
+      ],
+    );
+    const restoredApprovalId = restoredApproval.rows[0]?.id;
+    if (!restoredApprovalId) throw new Error('Schedule restoration approval missing');
+    await mrp.run(
+      { runNumber: '2A-SCHEDULE-RESTORED', asOf: '2026-11-01T00:00:00Z', horizonEnd: '2026-12-31' },
+      context,
+      randomUUID(),
+    );
+    const restoredBucket = await db.query<{
+      required_at: string;
+      quantity: string;
+      line_id: string;
+      schedule_approval_id: string | null;
+    }>(
+      `SELECT s.required_at::text,s.quantity::text,a.sales_order_line_id line_id,a.schedule_approval_id
+         FROM mrp_demand_snapshots s
+         JOIN mrp_demand_snapshot_line_allocations a ON a.tenant_id=s.tenant_id AND a.demand_snapshot_id=s.id
+        WHERE s.tenant_id=$1 AND s.mrp_run_id=(SELECT id FROM mrp_runs WHERE tenant_id=$1 AND run_number='2A-SCHEDULE-RESTORED')
+        ORDER BY a.sales_order_line_id`,
+      [context.actor.companyId],
+    );
+    expect(restoredBucket.rows).toEqual(
+      [
+        {
+          required_at: '2026-12-10',
+          quantity: '10.000000',
+          line_id: originalLine.id,
+          schedule_approval_id: null,
+        },
+        {
+          required_at: '2026-12-10',
+          quantity: '10.000000',
+          line_id: revisedLine.id,
+          schedule_approval_id: restoredApprovalId,
+        },
+      ].sort((left, right) => left.line_id.localeCompare(right.line_id)),
+    );
+    await expect(
+      db.query(
+        `INSERT INTO sales_order_line_schedule_approvals(
+           tenant_id,request_id,request_hash,approver_id,correlation_id,idempotency_key,canonical_hash)
+         VALUES($1,$2,$3,$4,$5,'SCHEDULE-ABA-STALE-APPROVAL',$6)`,
+        [
+          context.actor.companyId,
+          staleOriginalRequestId,
+          '9'.repeat(64),
+          reviewerEmployee,
+          randomUUID(),
+          '4'.repeat(64),
+        ],
+      ),
+    ).rejects.toThrow(/stale relative/iu);
+    await expect(
+      db.query(
+        `INSERT INTO sales_order_line_schedule_requests(
+           tenant_id,sales_order_id,sales_order_line_id,predecessor_run_id,
+           from_required_at,requested_required_at,base_quantity,base_unit_code,reason,requester_id,
+           correlation_id,idempotency_key,request_hash,canonical_hash)
+         VALUES($1,$2,$3,$4,'2026-12-10','2026-11-20',$5,$6,'Stale date',$7,$8,'SCHEDULE-STALE-1',$9,$10)`,
+        [
+          context.actor.companyId,
+          order.id,
+          revisedLine.id,
+          predecessorRunId,
+          revisedLine.base_quantity,
+          revisedLine.base_unit_code,
+          context.actor.employeeId,
+          randomUUID(),
+          'e'.repeat(64),
+          'f'.repeat(64),
+        ],
+      ),
+    ).rejects.toThrow(/stale relative/iu);
+    expect(originalSignal.rows).toEqual([
+      { id: originalSignal.rows[0]?.id, required_at: '2026-12-10', quantity: '10.000000' },
+    ]);
+  }, 60000);
 });
 
 describe('2A signed sales-line quantity cap (real PostgreSQL)', () => {

@@ -23,6 +23,7 @@ export async function releasedOrderFixture(
       conversionFactor?: string;
       baseQuantity: string;
     }>;
+    productLineQuantities?: readonly string[];
     lookupOrderLineId?: (orderId: string) => Promise<string>;
   }> = {},
 ): Promise<{
@@ -53,6 +54,14 @@ export async function releasedOrderFixture(
   const quoteDiscount = '50000';
   const quoteNet = '950000';
   const quoteUnitPrice = (BigInt(quoteGross) / BigInt(resolvedQuantity)).toString();
+  const lineQuantities = options.productLineQuantities ?? [resolvedQuantity];
+  if (
+    lineQuantities.length === 0 ||
+    lineQuantities.some((quantity) => !/^\d+$/u.test(quantity) || BigInt(quantity) <= 0n) ||
+    lineQuantities.reduce((sum, quantity) => sum + BigInt(quantity), 0n) !==
+      BigInt(resolvedQuantity)
+  )
+    throw new Error('Fixture product line quantities must sum to the signed product quantity');
   const id = (item: Record<string, unknown>, key = 'id'): string => {
     const value = item[key];
     if (typeof value !== 'string') throw new Error(`Fixture missing ${key}`);
@@ -141,15 +150,16 @@ export async function releasedOrderFixture(
     margin: '250000',
     marginBasisPoints: 2631,
     validUntil: '2099-06-30T23:59:59Z',
-    lines: [
-      {
+    lines: lineQuantities.map((quantity) => {
+      const lineGross = (BigInt(quantity) * BigInt(quoteUnitPrice)).toString();
+      return {
         description: 'Turf',
-        quantity: resolvedQuantity,
+        quantity,
         unitCode: options.productLine?.salesUnitCode ?? 'EA',
         unitPrice: quoteUnitPrice,
-        total: quoteGross,
-      },
-    ],
+        total: lineGross,
+      };
+    }),
   });
   await request(`/quote-revisions/${id(quote)}/approve`, builder, {
     decision: 'APPROVED',
