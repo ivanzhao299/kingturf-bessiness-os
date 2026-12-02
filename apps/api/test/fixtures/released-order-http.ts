@@ -8,13 +8,25 @@ export async function releasedOrderFixture(
   ) => Promise<Record<string, unknown>>,
   builder: string,
   approver: string,
+  stopAfterSignature = false,
+  quoteLineQuantity = '1',
 ): Promise<{
   orderId: string;
   customerId: string;
   opportunityId: string;
   collectionId: string;
   handoffId: string;
+  quoteRevisionId: string;
+  quoteSnapshotId: string;
+  creditDecisionId: string;
+  contractRevisionId: string;
+  signatureEvidenceId: string;
 }> {
+  if (!/^\d+$/u.test(quoteLineQuantity) || BigInt(quoteLineQuantity) <= 0n)
+    throw new Error('Fixture quote quantity must be a positive integer');
+  const quoteGross = (BigInt(quoteLineQuantity) * 1_000_000n).toString();
+  const quoteDiscount = ((BigInt(quoteGross) * 5n) / 100n).toString();
+  const quoteNet = (BigInt(quoteGross) - BigInt(quoteDiscount)).toString();
   const id = (item: Record<string, unknown>, key = 'id'): string => {
     const value = item[key];
     if (typeof value !== 'string') throw new Error(`Fixture missing ${key}`);
@@ -29,7 +41,7 @@ export async function releasedOrderFixture(
     customerId: id(customer),
     leadId: null,
     name: 'SENSITIVE-OPPORTUNITY',
-    value: '950000',
+    value: quoteNet,
     currency: 'CNY',
     probabilityBasisPoints: 6000,
     expectedCloseDate: '2099-06-30',
@@ -96,9 +108,9 @@ export async function releasedOrderFixture(
     policyVersionId: id(policy),
     policyEvaluationId: id(evaluation),
     currency: 'CNY',
-    subtotal: '1000000',
-    discount: '50000',
-    total: '950000',
+    subtotal: quoteGross,
+    discount: quoteDiscount,
+    total: quoteNet,
     costTotal: '700000',
     margin: '250000',
     marginBasisPoints: 2631,
@@ -106,10 +118,10 @@ export async function releasedOrderFixture(
     lines: [
       {
         description: 'Turf',
-        quantity: '1',
+        quantity: quoteLineQuantity,
         unitCode: 'EA',
         unitPrice: '1000000',
-        total: '1000000',
+        total: quoteGross,
       },
     ],
   });
@@ -126,7 +138,7 @@ export async function releasedOrderFixture(
   const limit = await request('/credit-limits', builder, {
     customerId: id(customer),
     currency: 'CNY',
-    amount: '5000000',
+    amount: BigInt(quoteNet) > 5_000_000n ? quoteNet : '5000000',
     effectiveAt: '2026-01-01T00:00:00Z',
     expiresAt: '2099-12-31T23:59:59Z',
   });
@@ -148,6 +160,24 @@ export async function releasedOrderFixture(
     quoteRevisionId: id(quote),
     quoteSnapshotId: id(issued, 'issuedSnapshotId'),
     content: { paymentTerms: 'Synthetic payment terms' },
+    paymentPlanStages: [
+      {
+        stageCode: 'PREPAYMENT',
+        dueEvent: 'ORDER_RELEASE',
+        dueAt: null,
+        cumulativeKind: 'RATIO',
+        cumulativeRatio: '0',
+        cumulativeFixedAmount: null,
+      },
+      {
+        stageCode: 'FINAL',
+        dueEvent: 'SHIPMENT',
+        dueAt: null,
+        cumulativeKind: 'RATIO',
+        cumulativeRatio: '1',
+        cumulativeFixedAmount: null,
+      },
+    ],
   });
   const signed = await request(`/contracts/${id(contract)}/sign`, builder, {
     provider: 'LOCAL_TEST_EVIDENCE',
@@ -155,6 +185,19 @@ export async function releasedOrderFixture(
     payload: { acknowledged: true },
     signedAt: '2026-08-16T12:00:00Z',
   });
+  if (stopAfterSignature)
+    return {
+      orderId: '',
+      customerId: id(customer),
+      opportunityId: id(opportunity),
+      collectionId: '',
+      handoffId: '',
+      quoteRevisionId: id(quote),
+      quoteSnapshotId: id(issued, 'issuedSnapshotId'),
+      creditDecisionId: id(credit),
+      contractRevisionId: id(contract),
+      signatureEvidenceId: id(signed),
+    };
   const order = await request('/sales-orders', builder, {
     customerId: id(customer),
     opportunityId: id(opportunity),
@@ -165,9 +208,17 @@ export async function releasedOrderFixture(
     contractRevisionId: id(contract),
     signatureEvidenceId: id(signed),
     currency: 'CNY',
-    total: '950000',
+    total: quoteNet,
     lines: [
-      { description: 'Synthetic order', quantity: '1', unitPrice: '950000', total: '950000' },
+      {
+        description: 'Synthetic order',
+        quantity: quoteLineQuantity,
+        unitPrice: '1000000',
+        total: quoteNet,
+        quoteLineId: (issued.lines as Record<string, unknown>[])[0]?.id as string,
+        lineKind: 'SERVICE',
+        salesUnitCode: 'EA',
+      },
     ],
   });
   const receivable = await request('/ar-open-items', builder, {
@@ -176,7 +227,7 @@ export async function releasedOrderFixture(
     documentNumber: 'SENSITIVE-AR',
     documentType: 'INVOICE',
     currency: 'CNY',
-    amount: '950000',
+    amount: quoteNet,
     dueAt: '2026-01-01T00:00:00Z',
   });
   const session = await request('/auth/session', builder);
@@ -188,7 +239,13 @@ export async function releasedOrderFixture(
     bankReference: 'SENSITIVE-PAYMENT',
     rawPayload: { source: 'LOCAL_TEST' },
   });
-  await request('/reconciliation-runs', builder, { paymentId: id(payment) });
+  const reconciliationPreview = await request('/reconciliation-previews', builder, {
+    paymentId: id(payment),
+  });
+  await request('/reconciliation-runs', builder, {
+    paymentId: id(payment),
+    previewFingerprint: id(reconciliationPreview, 'previewFingerprint'),
+  });
   const commissionPolicy = await request('/commission-policies', builder, {
     code: 'AUTH-COM',
     name: 'Synthetic commission',
@@ -200,6 +257,7 @@ export async function releasedOrderFixture(
     rules: [],
     publish: true,
   });
+  await request('/commission-periods/2026-08/open', builder, {});
   await request('/commissions/accrue', builder, {
     salesOrderId: id(order),
     beneficiaryEmployeeId: id(session, 'employeeId'),
@@ -259,5 +317,10 @@ export async function releasedOrderFixture(
     opportunityId: id(opportunity),
     collectionId: id(collection),
     handoffId: id(handoff),
+    quoteRevisionId: id(quote),
+    quoteSnapshotId: id(issued, 'issuedSnapshotId'),
+    creditDecisionId: id(credit),
+    contractRevisionId: id(contract),
+    signatureEvidenceId: id(signed),
   };
 }

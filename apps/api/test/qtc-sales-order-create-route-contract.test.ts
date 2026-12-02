@@ -293,6 +293,21 @@ describe('old one QTC sales-order create POST', () => {
       expect(f.createOrder.mock.calls[0]?.[0].orderNumber).toBe(orderNumber.trim());
     },
   );
+  it.each(['1000000000000', '1.1234567890123', 'not-a-factor'])(
+    'conversion factor outside numeric(24,12) %s',
+    async (conversionFactor) => {
+      const f = fixture();
+      expect(
+        await f.dispatch({
+          body: {
+            ...f.body,
+            lines: [{ ...rawLine, lineKind: 'PRODUCT', conversionFactor }],
+          },
+        }),
+      ).toEqual(invalid('Conversion factor must fit numeric(24,12)'));
+      expect(f.createOrder).not.toHaveBeenCalled();
+    },
+  );
   it.each([
     { value: 'USD', expected: 'USD' },
     { value: ' ZZZ ', expected: 'ZZZ' },
@@ -661,7 +676,15 @@ describe('old one QTC sales-order create POST', () => {
       'topkeys',
       'lines',
       'rowkeys',
+      'row:lineKind',
+      'row:requiredAt',
+      'row:conversionFactor',
       ...lineKeys.map((k) => 'row:' + k),
+      'row:quoteLineId',
+      'row:itemVersionId',
+      'row:salesUnitCode',
+      'row:baseUnitCode',
+      'row:baseQuantity',
       'total',
       'method',
       ...inputKeys,
@@ -884,11 +907,10 @@ describe('old one QTC sales-order create POST', () => {
   });
   it('neighbor prior writes/signing and AR enum untouched', async () => {
     const f = fixture();
-    for (const pathname of [
-      '/api/v1/contracts',
-      '/api/v1/credit-limits',
-      '/api/v1/credit-decisions',
-    ])
+    expect(await f.dispatch({ pathname: '/api/v1/contracts', body: {} })).toEqual(
+      invalid('customerId is required'),
+    );
+    for (const pathname of ['/api/v1/credit-limits', '/api/v1/credit-decisions'])
       expect(await f.dispatch({ pathname, body: {} })).toEqual(invalid('customerId is required'));
     expect(await f.dispatch({ pathname: '/api/v1/contracts/' + id + '/sign', body: {} })).toEqual(
       invalid('provider is required'),

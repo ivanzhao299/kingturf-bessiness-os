@@ -7,11 +7,12 @@ import {
   FinSection,
   FinTable,
   finRows,
+  finMoneyText,
   finText,
   finWhen,
   type FinRow,
 } from './fin-kit';
-import type { PaymentTab } from './payment-ports';
+import type { PaymentTab, ReconciliationPreview } from './payment-ports';
 
 export const runStatus = (row: FinRow): string => {
   const state = finText(row, 'status');
@@ -32,11 +33,13 @@ export const PaymentDetail = (
     notice: string;
     canRun: boolean;
     busy: boolean;
+    preview: ReconciliationPreview | null;
     runningForm: boolean;
     error: string;
     onOpenRun: () => void;
     onClose: () => void;
     onSubmitRun: () => void;
+    onLoadPreview: () => void;
   }>,
 ) => {
   const { row } = props;
@@ -55,14 +58,17 @@ export const PaymentDetail = (
       </FinSection>
       <AllocationRows row={row} />
       {props.runningForm ? (
-        <FormSection
-          title="运行自动核销"
-          description={allocationOrderDescription}
-          fields={[]}
-          submitLabel="预览确认"
-          error={props.error}
-          onSubmit={props.onSubmitRun}
-        />
+        <>
+          <FormSection
+            title="运行自动核销"
+            description={allocationOrderDescription}
+            fields={[]}
+            submitLabel={props.preview === null ? '生成核销预览' : '确认运行核销'}
+            error={props.error}
+            onSubmit={props.preview === null ? props.onLoadPreview : props.onSubmitRun}
+          />
+          {props.preview ? <ReconciliationPreviewFacts preview={props.preview} /> : null}
+        </>
       ) : props.canRun ? (
         <button
           type="button"
@@ -79,6 +85,22 @@ export const PaymentDetail = (
   );
 };
 
+const ReconciliationPreviewFacts = ({ preview }: Readonly<{ preview: ReconciliationPreview }>) => (
+  <FinSection title="本次分配预览" testId="kt-payment-preview">
+    <p>{`按到期日、创建时间和应收单 ID 的顺序，共 ${String(preview.allocations.length)} 笔，收款余额 ${finMoneyText(preview.currency, preview.paymentRemainingAmount)}。`}</p>
+    <FinTable
+      testId="kt-payment-preview-table"
+      head={['次序', '应收单', '分配金额']}
+      empty="没有可核销的应收项目"
+      rows={preview.allocations.map((entry) => [
+        String(entry.order),
+        entry.openItemId,
+        <FinAmount currency={preview.currency} amount={entry.amount} />,
+      ])}
+    />
+    <p>{`本次未分配 ${finMoneyText(preview.currency, preview.remainingAmount)}`}</p>
+  </FinSection>
+);
 const PaymentFacts = ({ row }: Readonly<{ row: FinRow }>) => (
   <FinFacts
     items={[

@@ -11,4 +11,33 @@ export function paymentIntakePayload(values: Readonly<Record<string, string>>) {
   };
 }
 
-export const reconciliationPayload = (paymentId: string) => ({ paymentId });
+export const reconciliationPayload = (paymentId: string, previewFingerprint?: string) => ({
+  paymentId,
+  ...(previewFingerprint ? { previewFingerprint } : {}),
+});
+
+export function parseReconciliationPreview(value: unknown) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new Error('核销预览格式无效');
+  const row = value as Record<string, unknown>;
+  if (
+    typeof row.paymentId !== 'string' ||
+    typeof row.currency !== 'string' ||
+    typeof row.paymentRemainingAmount !== 'string' ||
+    typeof row.previewFingerprint !== 'string' ||
+    !/^[a-f0-9]{64}$/u.test(row.previewFingerprint) ||
+    typeof row.algorithm !== 'string' ||
+    typeof row.remainingAmount !== 'string' ||
+    !Array.isArray(row.allocations) ||
+    !row.allocations.every(
+      (item) =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as Record<string, unknown>).openItemId === 'string' &&
+        typeof (item as Record<string, unknown>).amount === 'string' &&
+        Number.isInteger((item as Record<string, unknown>).order),
+    )
+  )
+    throw new Error('核销预览格式无效');
+  return row as unknown as import('./payment-ports').ReconciliationPreview;
+}

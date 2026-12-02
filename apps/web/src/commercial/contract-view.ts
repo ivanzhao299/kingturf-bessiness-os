@@ -2,6 +2,7 @@ import { el } from '../dom';
 import { openForm } from '../shared/forms';
 import type { CreditContractViewContext } from './credit-contract-view-ports';
 import { createContractDocumentPanel } from './contract-documents';
+import { openContractPaymentPlanForm } from './payment-plan-form';
 
 function appendContractHeading(
   context: CreditContractViewContext,
@@ -14,47 +15,33 @@ function appendContractHeading(
   if (permissions.has('contract:revise') && issuedQuotes.length > 0) {
     const createContract = el('button', 'primary', '＋ 新建合同');
     createContract.addEventListener('click', () => {
-      openForm(
-        workspace,
-        '新建合同修订',
-        '合同正文使用结构化商务条款生成，并固定到所选报价快照。',
-        [
+      const choices = issuedQuotes.flatMap((item) => {
+        const opportunity = controller.opportunities.find((row) => row.id === item.opportunityId);
+        if (typeof opportunity?.customerId !== 'string') return [];
+        return [
           {
-            name: 'quoteRevisionId',
-            label: '已签发报价',
-            type: 'select',
-            required: true,
-            options: issuedQuotes.map((item) => ({
-              value: textValue(item.id, ''),
-              label: `${textValue(item.quoteNumber, '报价')} · 第 ${textValue(item.revision, '1')} 版`,
-            })),
-          },
-          { name: 'contractNumber', label: '合同编号', required: true },
-          { name: 'paymentTerms', label: '付款条款', type: 'textarea', required: true },
-          { name: 'deliveryTerms', label: '交付条款', type: 'textarea', required: true },
-          { name: 'warranty', label: '质保条款', type: 'textarea', required: true },
-          { name: 'acceptance', label: '验收标准', type: 'textarea', required: true },
-        ],
-        '创建合同修订',
-        async (values) => {
-          const quote = issuedQuotes.find((item) => item.id === values.quoteRevisionId);
-          const opportunity = controller.opportunities.find(
-            (item) => item.id === quote?.opportunityId,
-          );
-          if (!quote || typeof opportunity?.customerId !== 'string')
-            throw new Error('报价未关联有效客户');
-          await controller.submit('/api/v1/contracts', {
+            quoteRevisionId: textValue(item.id, ''),
+            quoteSnapshotId: textValue(item.issuedSnapshotId, ''),
+            quoteNumber: textValue(item.quoteNumber, '报价'),
             customerId: opportunity.customerId,
-            opportunityId: textValue(quote.opportunityId, ''),
-            contractNumber: values.contractNumber ?? '',
-            quoteRevisionId: textValue(quote.id, ''),
-            quoteSnapshotId: textValue(quote.issuedSnapshotId, ''),
-            content: {
-              paymentTerms: values.paymentTerms ?? '',
-              deliveryTerms: values.deliveryTerms ?? '',
-              warranty: values.warranty ?? '',
-              acceptance: values.acceptance ?? '',
-            },
+            opportunityId: textValue(item.opportunityId, ''),
+            currency: textValue(item.currency, ''),
+            total: textValue(item.total, ''),
+          },
+        ];
+      });
+      openContractPaymentPlanForm(
+        workspace,
+        choices,
+        async ({ quote, contractNumber, content, stages }) => {
+          await controller.submit('/api/v1/contracts', {
+            customerId: quote.customerId,
+            opportunityId: quote.opportunityId,
+            contractNumber,
+            quoteRevisionId: quote.quoteRevisionId,
+            quoteSnapshotId: quote.quoteSnapshotId,
+            content,
+            paymentPlanStages: stages,
           });
           await controller.load();
           status.textContent = controller.message;
@@ -92,6 +79,45 @@ function createContractCard(
   );
   const documentPanel = createContractDocumentPanel(context, contract);
   card.append(documentPanel);
+  const paymentPlanVersionId = recordText(contract, 'paymentPlanVersionId', 'paymentPlanVersionId');
+  if (state === 'DRAFT' && !paymentPlanVersionId && permissions.has('contract:revise')) {
+    const quote = (controller.views.get('/api/v1/quotes') ?? []).find(
+      (item) => item.id === contract.quote_revision_id,
+    );
+    const opportunity = controller.opportunities.find((item) => item.id === quote?.opportunityId);
+    const customerId = opportunity?.customerId;
+    if (quote && typeof customerId === 'string') {
+      const supplement = el('button', 'secondary', '补录付款计划');
+      supplement.addEventListener('click', () => {
+        openContractPaymentPlanForm(
+          workspace,
+          [
+            {
+              quoteRevisionId: textValue(quote.id, ''),
+              quoteSnapshotId: textValue(contract.quote_snapshot_id, ''),
+              quoteNumber: textValue(quote.quoteNumber, '报价'),
+              customerId: customerId,
+              opportunityId: textValue(quote.opportunityId, ''),
+              currency: textValue(quote.currency, ''),
+              total: textValue(quote.total, ''),
+            },
+          ],
+          async ({ stages }) => {
+            await controller.submit(
+              `/api/v1/contracts/${textValue(contract.id, '')}/payment-plan`,
+              {
+                paymentPlanStages: stages,
+              },
+            );
+            await controller.load();
+            status.textContent = controller.message;
+          },
+          'supplement',
+        );
+      });
+      card.append(supplement);
+    }
+  }
   if (state === 'DRAFT' && permissions.has('contract:sign')) {
     const sign = el('button', 'primary', '记录签署回执');
     sign.addEventListener('click', () => {

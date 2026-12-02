@@ -18,6 +18,11 @@ const reads = [
   { path: '/api/v1/contracts', capability: 'contract:read', view: 'contracts' },
   { path: '/api/v1/sales-orders', capability: 'sales-order:read', view: 'orders' },
   {
+    path: '/api/v1/sales-order-release-options',
+    capability: 'sales-order:create',
+    view: 'order-release-options',
+  },
+  {
     path: '/api/v1/reconciliation-runs',
     capability: 'reconciliation:read',
     view: 'reconciliation',
@@ -40,6 +45,7 @@ function fixture(
       'credit:read',
       'contract:read',
       'sales-order:read',
+      'sales-order:create',
       'reconciliation:read',
       'ar:read',
       'bank-payment:read',
@@ -65,6 +71,7 @@ function fixture(
     employees: {} as ApiDependencies['employees'],
     ...(options.available === false ? {} : { quoteToCash: quoteToCash as unknown as Qtc }),
   });
+
   const headers = { authorization: 'Bearer fixture', 'x-correlation-id': correlationId };
   const dispatch = (request: Partial<ApiRequest> = {}) =>
     app.dispatch({
@@ -482,3 +489,25 @@ for (const read of reads)
       expect(f.list).not.toHaveBeenCalled();
     });
   });
+
+describe('sales order release option field grant', () => {
+  it('returns only explicitly granted option collections', async () => {
+    const read = reads.find((entry) => entry.view === 'order-release-options');
+    if (!read) throw new Error('release option route missing');
+    const f = fixture(read, { fields: ['itemVersions'] });
+    f.list.mockResolvedValue([
+      {
+        itemVersions: [{ id, sku: 'FG-1', name: 'Finished good', base_unit_code: 'M2' }],
+        unitConversions: [{ sales_unit_code: 'M2', base_unit_code: 'M2', conversion_factor: '1' }],
+      },
+    ]);
+    const result = await f.dispatch();
+    expect(result).toEqual(
+      response(200, {
+        items: [
+          { itemVersions: [{ id, sku: 'FG-1', name: 'Finished good', base_unit_code: 'M2' }] },
+        ],
+      }),
+    );
+  });
+});

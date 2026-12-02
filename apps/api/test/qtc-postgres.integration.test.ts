@@ -143,36 +143,114 @@ describe('JTF-P1-E11..E17 PostgreSQL ledger acceptance', () => {
         correlation,
       ),
     ).rejects.toThrow(/not found/u);
+    const paymentId = identifier(payment.id);
+    const stalePreview = await qtc.previewReconciliation(paymentId, context);
+    const earlierInvoice = await qtc.postAr(
+      {
+        customerId: customer,
+        salesOrderId: null,
+        documentNumber: 'INV-0-EARLIER',
+        documentType: 'INVOICE',
+        currency: 'CNY',
+        amount: '50.000000',
+        dueAt: '2026-08-01T00:00:00.000Z',
+      },
+      'ar-earlier',
+      context,
+      correlation,
+    );
+    await expect(
+      qtc.reconcile(
+        { paymentId, previewFingerprint: identifier(stalePreview.previewFingerprint) },
+        'stale-confirm',
+        context,
+        correlation,
+      ),
+    ).rejects.toMatchObject({ code: 'conflict', preview: { paymentId } });
+    expect(
+      (
+        await db.query('SELECT count(*)::int n FROM reconciliation_runs WHERE tenant_id=$1', [
+          company,
+        ])
+      ).rows[0],
+    ).toEqual({ n: 0 });
+    expect(
+      (
+        await db.query('SELECT count(*)::int n FROM allocation_entries WHERE bank_payment_id=$1', [
+          paymentId,
+        ])
+      ).rows[0],
+    ).toEqual({ n: 0 });
+
+    const preview = await qtc.previewReconciliation(paymentId, context);
+    const previewFingerprint = identifier(preview.previewFingerprint);
     const attempts = await Promise.allSettled([
-      qtc.reconcile({ paymentId: identifier(payment.id) }, 'run-a', context, correlation),
-      qtc.reconcile({ paymentId: identifier(payment.id) }, 'run-b', context, correlation),
+      qtc.reconcile({ paymentId, previewFingerprint }, 'run-a', context, correlation),
+      qtc.reconcile({ paymentId, previewFingerprint }, 'run-b', context, correlation),
     ]);
-    expect(attempts.every((x) => x.status === 'fulfilled')).toBe(true);
-    const statuses = attempts.map((attempt) => {
-      if (attempt.status !== 'fulfilled') throw attempt.reason;
+    expect(attempts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1);
+    expect(attempts.filter((attempt) => attempt.status === 'rejected')).toHaveLength(1);
+    const stale = attempts.find((attempt) => attempt.status === 'rejected');
+    expect(stale).toMatchObject({ reason: { code: 'conflict' } });
+    const statuses = attempts.flatMap((attempt) => {
+      if (attempt.status !== 'fulfilled') return [];
       const value: unknown = attempt.value.status;
       if (typeof value !== 'string') throw new Error('Expected reconciliation status');
-      return value;
+      return [value];
     });
-    expect(statuses.sort()).toEqual(['COMPLETED', 'NO_MATCH']);
+    expect(statuses).toEqual(['COMPLETED']);
+    const successIndex = attempts.findIndex((attempt) => attempt.status === 'fulfilled');
+    const successAttempt = attempts[successIndex];
+    if (successAttempt?.status !== 'fulfilled') throw new Error('Expected one committed run');
+    const successKey = successIndex === 0 ? 'run-a' : 'run-b';
+    const replayed = await qtc.reconcile(
+      { paymentId, previewFingerprint },
+      successKey,
+      context,
+      correlation,
+    );
+    expect(replayed.id).toBe(successAttempt.value.id);
+
+    const noMatchPreview = await qtc.previewReconciliation(paymentId, context);
+    const noMatchInput = {
+      paymentId,
+      previewFingerprint: identifier(noMatchPreview.previewFingerprint),
+    };
+    const noMatch = await qtc.reconcile(noMatchInput, 'run-empty', context, correlation);
+    expect(noMatch).toMatchObject({ status: 'NO_MATCH', allocations: [] });
+    const noMatchReplay = await qtc.reconcile(
+      noMatchInput,
+      'run-empty-retry',
+      context,
+      correlation,
+    );
+    expect(noMatchReplay.id).toBe(noMatch.id);
+
     expect(
-      (await db.query('SELECT amount FROM allocation_entries WHERE ar_open_item_id=$1', [item.id]))
-        .rows,
-    ).toEqual([{ amount: '100.000000' }]);
+      (
+        await db.query(
+          'SELECT ar_open_item_id,amount FROM allocation_entries WHERE bank_payment_id=$1 ORDER BY allocation_order',
+          [paymentId],
+        )
+      ).rows,
+    ).toEqual([
+      { ar_open_item_id: earlierInvoice.id, amount: '50.000000' },
+      { ar_open_item_id: item.id, amount: '50.000000' },
+    ]);
     expect(
       (
         await db.query(
           "SELECT count(*)::int n FROM audit_events WHERE action IN ('ar.posted','bank-payment.received','reconciliation.completed')",
         )
       ).rows[0],
-    ).toEqual({ n: 4 });
+    ).toEqual({ n: 5 });
     expect(
       (
         await db.query('SELECT count(*)::int n FROM domain_event_outbox WHERE tenant_id=$1', [
           company,
         ])
       ).rows[0],
-    ).toEqual({ n: 4 });
+    ).toEqual({ n: 5 });
     const clearedPayments = await qtc.listOperationalPage(
       'payments',
       {

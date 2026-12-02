@@ -1,12 +1,12 @@
 import { el } from '../dom';
-import { openForm } from '../shared/forms';
 import { registerRelatedRecord } from './related-record';
-import { normalizePricingDecimal, multiplyPricingDecimals } from './decimal';
+import { openOrderReleaseForm } from './order-release-form';
 import type { FulfillmentViewContext } from './fulfillment-view-ports';
+import { allocateSignedDiscount } from './order-discount-allocation';
 
 export function appendSalesOrdersView(context: FulfillmentViewContext): void {
   const { workspace, status, controller, permissions } = context;
-  const { recordText, textValue, displayMoney } = context.ports;
+  const { recordText, textValue, recordValue, displayMoney } = context.ports;
   const panel = el('section', 'qtc-workbench order-workbench');
   const heading = el('div', 'pipeline-heading');
   const copy = el('div');
@@ -22,126 +22,109 @@ export function appendSalesOrdersView(context: FulfillmentViewContext): void {
       recordText(item, 'effectiveStatus', 'effectiveStatus') === 'SIGNED' &&
       Boolean(recordText(item, 'signatureEvidenceId', 'signatureEvidenceId')),
   );
-  if (
-    permissions.has('sales-order:create') &&
-    quotes.length &&
-    decisions.length &&
-    contracts.length
-  ) {
-    const create = el('button', 'primary', '＋ 释放销售订单');
-    create.addEventListener('click', () => {
-      openForm(
-        workspace,
-        '释放销售订单',
-        '请选择同一报价链上的信用和合同证据，服务器会再次验证全部引用。',
-        [
+  const releaseOptions = recordValue(
+    (controller.views.get('/api/v1/sales-order-release-options') ?? [])[0],
+  );
+  const rawItemVersions = Array.isArray(releaseOptions.itemVersions)
+    ? releaseOptions.itemVersions.map(recordValue)
+    : [];
+  const rawUnitConversions = Array.isArray(releaseOptions.unitConversions)
+    ? releaseOptions.unitConversions.map(recordValue)
+    : [];
+  const releaseActions = el('div', 'order-release-choices');
+  if (permissions.has('sales-order:create')) {
+    for (const quote of quotes) {
+      const quoteId = textValue(quote.id, '');
+      const quoteContracts = contracts.filter(
+        (contract) =>
+          recordText(contract, 'quoteRevisionId', 'quote_revision_id') === quoteId &&
+          Boolean(recordText(contract, 'paymentPlanVersionId', 'paymentPlanVersionId')),
+      );
+      const quoteDecisions = decisions.filter(
+        (decision) => recordText(decision, 'quoteRevisionId', 'quote_revision_id') === quoteId,
+      );
+      const rawQuoteLines = Array.isArray(quote.lines) ? quote.lines.map(recordValue) : [];
+      if (!quoteContracts.length || !quoteDecisions.length || !rawQuoteLines.length) continue;
+      let allocations: ReturnType<typeof allocateSignedDiscount>;
+      try {
+        allocations = allocateSignedDiscount(
+          rawQuoteLines.map((line) => ({
+            quoteLineId: recordText(line, 'id', 'id'),
+            lineNumber: Number(recordText(line, 'lineNumber', 'line_number')),
+            grossTotal: recordText(line, 'total', 'total'),
+          })),
+          recordText(quote, 'discount', 'discount', '0'),
+        );
+      } catch {
+        continue;
+      }
+      const orderLines = rawQuoteLines.map((line) => {
+        const id = recordText(line, 'id', 'id');
+        const net = allocations.find((entry) => entry.quoteLineId === id);
+        return {
+          id,
+          line_number: Number(recordText(line, 'lineNumber', 'line_number')),
+          description: recordText(line, 'description', 'description'),
+          quantity: recordText(line, 'quantity', 'quantity'),
+          unit_code: recordText(line, 'unitCode', 'unit_code'),
+          unit_price: recordText(line, 'unitPrice', 'unit_price'),
+          netTotal: net?.netTotal ?? '0.000000',
+        };
+      });
+      const create = el('button', 'primary', `释放 ${textValue(quote.quoteNumber, '报价')}`);
+      create.addEventListener('click', () => {
+        openOrderReleaseForm(
+          workspace,
           {
-            name: 'quoteRevisionId',
-            label: '已签发报价',
-            type: 'select',
-            required: true,
-            options: quotes.map((item) => ({
-              value: textValue(item.id, ''),
-              label: `${textValue(item.quoteNumber, '报价')} · ${recordText(item, 'currency', 'currency')} ${recordText(item, 'total', 'total')}`,
+            quoteRevisionId: quoteId,
+            quoteSnapshotId: textValue(quote.issuedSnapshotId, ''),
+            customerId: textValue(quote.customerId, ''),
+            opportunityId: textValue(quote.opportunityId, ''),
+            quoteNumber: textValue(quote.quoteNumber, '报价'),
+            currency: recordText(quote, 'currency', 'currency'),
+            total: recordText(quote, 'total', 'total'),
+            lines: orderLines,
+            creditDecisions: quoteDecisions.map((decision) => ({
+              id: textValue(decision.id, ''),
+              valid_until: recordText(decision, 'validUntil', 'valid_until'),
             })),
-          },
-          {
-            name: 'creditDecisionId',
-            label: '已批准信用决定',
-            type: 'select',
-            required: true,
-            options: decisions.map((item) => ({
-              value: textValue(item.id, ''),
-              label: `${textValue(item.id, '').slice(0, 8)} · 有效至 ${recordText(item, 'validUntil', 'valid_until').slice(0, 10)}`,
-            })),
-          },
-          {
-            name: 'contractRevisionId',
-            label: '已签合同',
-            type: 'select',
-            required: true,
-            options: contracts.map((item) => ({
-              value: textValue(item.id, ''),
-              label: recordText(
-                item,
-                'contractNumber',
-                'contractNumber',
-                textValue(item.id, '').slice(0, 8),
+            contracts: quoteContracts.map((contract) => ({
+              id: textValue(contract.id, ''),
+              contract_number: recordText(contract, 'contractNumber', 'contract_number'),
+              signature_evidence_id: recordText(
+                contract,
+                'signatureEvidenceId',
+                'signatureEvidenceId',
+              ),
+              payment_plan_version_id: recordText(
+                contract,
+                'paymentPlanVersionId',
+                'paymentPlanVersionId',
               ),
             })),
+            itemVersions: rawItemVersions.map((item) => ({
+              id: recordText(item, 'id', 'id'),
+              sku: recordText(item, 'sku', 'sku'),
+              name: recordText(item, 'name', 'name'),
+              base_unit_code: recordText(item, 'baseUnitCode', 'base_unit_code'),
+            })),
+            unitConversions: rawUnitConversions.map((conversion) => ({
+              sales_unit_code: recordText(conversion, 'salesUnitCode', 'sales_unit_code'),
+              base_unit_code: recordText(conversion, 'baseUnitCode', 'base_unit_code'),
+              conversion_factor: recordText(conversion, 'conversionFactor', 'conversion_factor'),
+            })),
           },
-          {
-            name: 'orderNumber',
-            label: '订单编号',
-            required: true,
-            minLength: 3,
-            maxLength: 64,
-            hint: '使用公司统一订单编号，避免与已有订单重复。',
+          async (payload) => {
+            await controller.submit('/api/v1/sales-orders', payload);
+            await controller.load();
+            status.textContent = controller.message;
           },
-          {
-            name: 'description',
-            label: '订单行说明',
-            required: true,
-            minLength: 2,
-            maxLength: 500,
-          },
-          {
-            name: 'quantity',
-            label: '数量',
-            type: 'number',
-            required: true,
-            value: '1',
-            min: 0.000001,
-            step: 0.000001,
-          },
-          {
-            name: 'unitPrice',
-            label: '含税单价',
-            type: 'number',
-            required: true,
-            min: 0.000001,
-            step: 0.000001,
-          },
-        ],
-        '验证并释放',
-        async (values) => {
-          const quote = quotes.find((item) => item.id === values.quoteRevisionId);
-          const contract = contracts.find((item) => item.id === values.contractRevisionId);
-          const opportunity = controller.opportunities.find(
-            (item) => item.id === quote?.opportunityId,
-          );
-          if (!quote || !contract || typeof opportunity?.customerId !== 'string')
-            throw new Error('订单依据未形成完整客户链');
-          const quantity = normalizePricingDecimal(values.quantity ?? '0');
-          const unitPrice = normalizePricingDecimal(values.unitPrice ?? '0');
-          const total = multiplyPricingDecimals(quantity, unitPrice);
-          await controller.submit('/api/v1/sales-orders', {
-            customerId: opportunity.customerId,
-            opportunityId: textValue(quote.opportunityId, ''),
-            orderNumber: values.orderNumber ?? '',
-            quoteRevisionId: textValue(quote.id, ''),
-            quoteSnapshotId: textValue(quote.issuedSnapshotId, ''),
-            creditDecisionId: values.creditDecisionId ?? '',
-            contractRevisionId: textValue(contract.id, ''),
-            signatureEvidenceId: recordText(contract, 'signatureEvidenceId', 'signatureEvidenceId'),
-            currency: recordText(quote, 'currency', 'currency', 'CNY'),
-            total,
-            lines: [
-              {
-                description: values.description ?? '',
-                quantity,
-                unitPrice,
-                total,
-              },
-            ],
-          });
-          await controller.load();
-          status.textContent = controller.message;
-        },
-      );
-    });
-    heading.append(copy, create);
-  } else heading.append(copy);
+        );
+      });
+      releaseActions.append(create);
+    }
+  }
+  heading.append(copy, releaseActions);
   panel.append(heading);
   const list = el('div', 'qtc-list');
   const related = new Map<string, HTMLElement>();

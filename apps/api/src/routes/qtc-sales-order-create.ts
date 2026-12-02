@@ -62,12 +62,61 @@ export function qtcSalesOrderCreateRoutes(context: Context): readonly RouteDefin
         ]);
         const lines = context.parsers.array(context.body.lines, 'lines').map((v, i): Line => {
           const l = context.parsers.objectBody(v);
-          context.parsers.allow(l, ['description', 'quantity', 'unitPrice', 'total']);
+          context.parsers.allow(l, [
+            'description',
+            'quantity',
+            'unitPrice',
+            'total',
+            'quoteLineId',
+            'lineKind',
+            'itemVersionId',
+            'salesUnitCode',
+            'baseUnitCode',
+            'conversionFactor',
+            'baseQuantity',
+            'requiredAt',
+          ]);
+          const kind =
+            l.lineKind === undefined
+              ? undefined
+              : context.parsers.string(l.lineKind, `lines[${String(i)}].lineKind`);
+          if (kind !== undefined && kind !== 'PRODUCT' && kind !== 'SERVICE')
+            throw new DomainError('invalid_request', 'Invalid order line kind');
+          const due =
+            l.requiredAt === undefined
+              ? undefined
+              : context.parsers.string(l.requiredAt, `lines[${String(i)}].requiredAt`);
+          if (due !== undefined && !/^\d{4}-\d{2}-\d{2}$/u.test(due))
+            throw new DomainError('invalid_request', 'Order line due date must use YYYY-MM-DD');
+          const factor =
+            l.conversionFactor === undefined
+              ? undefined
+              : context.parsers.string(l.conversionFactor, 'conversionFactor');
+          if (factor !== undefined && !/^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,12})?$/u.test(factor))
+            throw new DomainError('invalid_request', 'Conversion factor must fit numeric(24,12)');
           return {
             description: context.parsers.string(l.description, `lines[${String(i)}].description`),
             quantity: context.parsers.decimal(l.quantity, 'quantity'),
             unitPrice: context.parsers.decimal(l.unitPrice, 'unitPrice'),
             total: context.parsers.decimal(l.total, 'total'),
+            ...(l.quoteLineId === undefined
+              ? {}
+              : { quoteLineId: context.parsers.uuid(l.quoteLineId, 'quoteLineId') }),
+            ...(kind === undefined ? {} : { lineKind: kind }),
+            ...(l.itemVersionId === undefined
+              ? {}
+              : { itemVersionId: context.parsers.uuid(l.itemVersionId, 'itemVersionId') }),
+            ...(l.salesUnitCode === undefined
+              ? {}
+              : { salesUnitCode: context.parsers.string(l.salesUnitCode, 'salesUnitCode') }),
+            ...(l.baseUnitCode === undefined
+              ? {}
+              : { baseUnitCode: context.parsers.string(l.baseUnitCode, 'baseUnitCode') }),
+            ...(factor === undefined ? {} : { conversionFactor: factor }),
+            ...(l.baseQuantity === undefined
+              ? {}
+              : { baseQuantity: context.parsers.decimal(l.baseQuantity, 'baseQuantity') }),
+            ...(due === undefined ? {} : { requiredAt: due }),
           };
         });
         if (!lines.length)

@@ -27,6 +27,7 @@ import type { FastifyRouteGroupApp, FastifyRouteScope } from './registry.ts';
 
 const PAYMENT = '/api/v1/bank-payments';
 const RUN = '/api/v1/reconciliation-runs';
+const PREVIEW = '/api/v1/reconciliation-previews';
 const row = z.looseObject({ id: z.string().optional() });
 const page = z.object({
   items: z.array(row),
@@ -194,45 +195,66 @@ export function registerBankPaymentRoutes(
 }
 
 // Reuse the legacy validators, command dispatch and write DTO at both entry points.
-function registerPaymentWrites(app: FastifyRouteGroupApp, scope: FastifyRouteScope): void {
-  for (const pathname of [PAYMENT, RUN]) {
-    app.post(pathname, async (request, reply) => {
-      const body = objectBody(request.body);
-      const context = {
-        repository: () => repository(scope),
-        body,
-        authorization: scope.authorization,
-        authorizeScope: (permission: PermissionKey) =>
-          readContext(scope, permission, Object.keys(body)),
-        correlationId: scope.correlationId,
-        mutationDto,
-      };
-      const routes =
-        pathname === PAYMENT
-          ? qtcBankPaymentIntakeRoutes({
-              ...context,
-              parsers: {
-                allow,
-                uuid,
-                currency,
-                decimal,
-                timestamp,
-                string,
-                jsonObject,
-                idempotency,
+function registerPaymentWriteRoute(
+  app: FastifyRouteGroupApp,
+  scope: FastifyRouteScope,
+  pathname: string,
+): void {
+  app.post(pathname, async (request, reply) => {
+    const body = objectBody(request.body);
+    const context = {
+      repository: () => repository(scope),
+      body,
+      authorization: scope.authorization,
+      authorizeScope: (permission: PermissionKey) =>
+        readContext(scope, permission, Object.keys(body)),
+      correlationId: scope.correlationId,
+      mutationDto,
+    };
+    const routes =
+      pathname === PAYMENT
+        ? qtcBankPaymentIntakeRoutes({
+            ...context,
+            parsers: {
+              allow,
+              uuid,
+              currency,
+              decimal,
+              timestamp,
+              string,
+              jsonObject,
+              idempotency,
+            },
+          })
+        : qtcReconciliationRunRoutes({
+            ...context,
+            parsers: {
+              allow,
+              uuid,
+              idempotency,
+              fingerprint: (value) => {
+                const parsed = string(value, 'previewFingerprint');
+                if (!/^[a-f0-9]{64}$/u.test(parsed))
+                  throw new DomainError('invalid_request', 'previewFingerprint is invalid');
+                return parsed;
               },
-            })
-          : qtcReconciliationRunRoutes({ ...context, parsers: { allow, uuid, idempotency } });
-      // idempotency reads headers only. The original parsed request body goes to the legacy validator.
-      const input = { method: 'POST', pathname, headers: request.headers } as ApiRequest;
-      try {
-        const result = await dispatchRoutes(routes, input);
-        if (!result) throw new Error('Missing quote-to-cash write route');
-        void reply.code(result.statusCode);
-        return result.body;
-      } catch (error: unknown) {
-        throw pathname === RUN ? asAllocationGuard(error) : error;
-      }
-    });
+            },
+          });
+    // idempotency reads headers only. The original parsed request body goes to the legacy validator.
+    const input = { method: 'POST', pathname, headers: request.headers } as ApiRequest;
+    try {
+      const result = await dispatchRoutes(routes, input);
+      if (!result) throw new Error('Missing quote-to-cash write route');
+      void reply.code(result.statusCode);
+      return result.body;
+    } catch (error: unknown) {
+      throw pathname === RUN ? asAllocationGuard(error) : error;
+    }
+  });
+}
+
+function registerPaymentWrites(app: FastifyRouteGroupApp, scope: FastifyRouteScope): void {
+  for (const pathname of [PAYMENT, RUN, PREVIEW]) {
+    registerPaymentWriteRoute(app, scope, pathname);
   }
 }
