@@ -570,6 +570,7 @@ export async function runPlaywright(context, credentials, options = {}, args = [
     ...(process.env.E2E_LOCAL_MVP_JOURNEYS === '1'
       ? { E2E_LOCAL_MVP_JOURNEYS: '1', NODE_ENV: 'test' }
       : {}),
+    E2E_LOCAL_OUT: context.out,
     E2E_LOCAL_RESULTS: join(context.out, 'results'),
     ...Object.fromEntries(
       [
