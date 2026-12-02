@@ -1,4 +1,5 @@
 import { el } from '../dom';
+import { boundedCommandKey } from '../shared/command-idempotency-key';
 import { openForm } from '../shared/forms';
 import type { FulfillmentViewContext } from './fulfillment-view-ports';
 import { createProductionCostPolicyButton } from './production-cost-policy';
@@ -23,7 +24,7 @@ const runCostCalculation = async (
   revisionNumber: number,
   rejectedRunId: string | null,
 ): Promise<void> => {
-  const runNumber = `COST-${orderId.replaceAll('-', '')}-R${String(revisionNumber)}`;
+  const runNumber = `COST-${orderId.replaceAll('-', '').toUpperCase()}-R${String(revisionNumber)}`;
   await context.controller.submit(
     '/api/v1/production-cost-runs',
     calculationInput(orderId, policyId, runNumber, rejectedRunId),
@@ -38,6 +39,7 @@ function createProductionCostCard(
 ): HTMLElement {
   const { workspace, status, controller, permissions } = context;
   const { recordText, businessStateLabel, operationsNextAction } = context.ports;
+  const runId = String(run.id);
   const runState = recordText(run, 'state', 'state');
   const card = el('article', 'production-order-card');
   card.append(
@@ -71,10 +73,14 @@ function createProductionCostCard(
         ],
         '确认批准',
         async (values) => {
-          await controller.submit(`/api/v1/production-cost-runs/${String(run.id)}/approve`, {
+          const reference = String(values.evidenceReference);
+          await controller.submit(`/api/v1/production-cost-runs/${runId}/approve`, {
             reason: values.reason,
-            evidence: { reference: values.evidenceReference },
-            idempotencyKey: `APPROVE-${String(run.id)}-${String(values.evidenceReference)}`,
+            evidence: { reference },
+            idempotencyKey: boundedCommandKey(`APPROVE-${runId}-${reference}`, 'COST-APPROVE', [
+              runId,
+              reference,
+            ]),
           });
           await controller.load();
           status.textContent = controller.message;
@@ -95,10 +101,14 @@ function createProductionCostCard(
         ],
         '确认驳回',
         async (values) => {
-          await controller.submit(`/api/v1/production-cost-runs/${String(run.id)}/reject`, {
+          const reference = String(values.evidenceReference);
+          await controller.submit(`/api/v1/production-cost-runs/${runId}/reject`, {
             reason: values.reason,
-            evidence: { reference: values.evidenceReference },
-            idempotencyKey: `REJECT-${String(run.id)}-${String(values.evidenceReference)}`,
+            evidence: { reference },
+            idempotencyKey: boundedCommandKey(`REJECT-${runId}-${reference}`, 'COST-REJECT', [
+              runId,
+              reference,
+            ]),
           });
           await controller.load();
           status.textContent = controller.message;

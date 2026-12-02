@@ -3,6 +3,7 @@
 //（大写字母开头，其后大写字母 / 数字 / 下划线 / 连字符，总长不超过 64）——API 契约测试
 // production-order-execution.test.ts 用同一形状的键走真实解析链。
 // 工序报工与领退料的端点以幂等键去重；成品卷入库端点没有幂等键（唯一性由卷号 / 批次号约束）。
+import { boundedCommandKey } from '../../shared/command-idempotency-key';
 import type { ProductionOrderAction } from './production-order-state';
 
 export type ExecutionKeyKind = 'RPT' | 'MAT';
@@ -10,10 +11,6 @@ export type ExecutionKeyKind = 'RPT' | 'MAT';
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const MAX_LENGTH = 64;
 const TOKEN_LENGTH = 4;
-const STABLE_CODE = /^[A-Z][A-Z0-9_-]{0,63}$/u;
-const FNV128_OFFSET = 0x6c62272e07bb014262b821756295c58dn;
-const FNV128_PRIME = 0x0000000001000000000000000000013bn;
-const FNV128_MASK = (1n << 128n) - 1n;
 
 const pad = (value: number, length: number): string => String(value).padStart(length, '0');
 
@@ -48,28 +45,17 @@ export const executionIdempotencyKey = (
   return `${headOf(orderNumber, MAX_LENGTH - tail.length)}${tail}`;
 };
 
-// FNV-1a/128 gives long inputs a compact, repeatable command key. TextEncoder preserves
-// non-ASCII evidence in that calculation. The server records the original evidence and
-// canonical request hash. The calculation also works at the HTTP origin used by M4.
-const transitionFingerprint = (value: string): string => {
-  let hash = FNV128_OFFSET;
-  for (const byte of new TextEncoder().encode(value)) {
-    hash ^= BigInt(byte);
-    hash = (hash * FNV128_PRIME) & FNV128_MASK;
-  }
-  return hash.toString(16).padStart(32, '0').toUpperCase();
-};
-
 export const transitionIdempotencyKey = (
   orderId: string,
   orderNumber: string,
   action: ProductionOrderAction,
   evidenceReference: string,
 ): string => {
-  const legacy = `${orderNumber}-${action.toUpperCase()}-${evidenceReference}`;
-  if (legacy.length <= MAX_LENGTH && STABLE_CODE.test(legacy)) return legacy;
-  const fingerprint = transitionFingerprint(
-    JSON.stringify([orderId, orderNumber, action.toUpperCase(), evidenceReference]),
-  );
-  return `WO-${action.toUpperCase()}-${fingerprint}`;
+  const command = action.toUpperCase();
+  return boundedCommandKey(`${orderNumber}-${command}-${evidenceReference}`, `WO-${command}`, [
+    orderId,
+    orderNumber,
+    command,
+    evidenceReference,
+  ]);
 };
