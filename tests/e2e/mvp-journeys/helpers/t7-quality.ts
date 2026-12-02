@@ -50,9 +50,17 @@ const object = (value: unknown): Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : {};
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const field = (page: JourneyRunContext['page'], label: string) =>
-  page.getByLabel(
-    new RegExp(`^${label.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:\\s*必填)?$`, 'u'),
-  );
+  page
+    .locator('label.form-field')
+    .filter({
+      has: page.locator('span').filter({
+        hasText: new RegExp(
+          `^${label.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:\\s*必填)?$`,
+          'u',
+        ),
+      }),
+    })
+    .locator('input, select, textarea');
 
 function browserLocalDateTime(page: JourneyRunContext['page'], offsetMs: number): Promise<string> {
   return page.evaluate((offset) => {
@@ -763,7 +771,6 @@ export async function runT7ComplaintQualitySteps(
     await field(page, '整改责任人').selectOption(fixture.capaOwnerEmployeeId);
     const targetAt = await browserLocalDateTime(page, 14 * 86_400_000);
     await field(page, '目标完成时间').fill(targetAt);
-    await field(page, '根因摘要').fill('修订来料与表面工艺控制，防止同类批次重复。');
     await field(page, '处置证据编号').fill(`T7-CAPA-${run}-${viewport.id}`);
     const createdCapa = await submitVisibleForm(page, `/api/v1/ncrs/${ncrId}/capas`, '确认建立');
     expect(createdCapa.status()).toBe(201);
@@ -786,9 +793,12 @@ export async function runT7ComplaintQualitySteps(
       complaint_id: string;
       capa_id: string;
       owner_id: string;
+      root_matches: boolean;
     }>(
-      `SELECT n.id AS ncr_id,n.complaint_id,c.id AS capa_id,c.owner_id
+      `SELECT n.id AS ncr_id,n.complaint_id,c.id AS capa_id,c.owner_id,
+              c.root_cause_snapshot=s.root_cause AS root_matches
          FROM nonconformance_reports n JOIN capa_cases c ON c.ncr_id=n.id AND c.tenant_id=n.tenant_id
+         JOIN ncr_effective_states s ON s.tenant_id=n.tenant_id AND s.ncr_id=n.id
         WHERE n.tenant_id=$1 AND n.id=$2 AND n.complaint_id=$3 AND c.id=$4`,
       [fixture.companyId, ncrId, complaintId, capaId],
     );
@@ -798,6 +808,7 @@ export async function runT7ComplaintQualitySteps(
         complaint_id: complaintId,
         capa_id: capaId,
         owner_id: fixture.capaOwnerEmployeeId,
+        root_matches: true,
       },
     ]);
     recordStep(
@@ -808,6 +819,11 @@ export async function runT7ComplaintQualitySteps(
           'capa_owner_is_assigned',
           fixture.capaOwnerEmployeeId,
           linkedCapa.rows[0]?.owner_id ?? '',
+        ),
+        assertion(
+          'capa_copies_confirmed_ncr_root_cause',
+          true,
+          linkedCapa.rows[0]?.root_matches === true,
         ),
       ],
     );

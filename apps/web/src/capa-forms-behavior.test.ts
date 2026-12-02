@@ -29,7 +29,6 @@ const cases: readonly Case[] = [
       capaNumber: 'CAPA-1',
       ownerId: 'employee-1',
       targetAt: '2026-10-20T12:00',
-      rootCause: 'fixed root cause',
       evidenceReference: 'CREATE-EVIDENCE',
     },
     payload: {
@@ -37,7 +36,6 @@ const cases: readonly Case[] = [
       ownerId: 'employee-1',
       targetAt: new Date('2026-10-20T12:00').toISOString(),
       riskLevel: 'HIGH',
-      rootCauseSnapshot: { conclusion: 'fixed root cause' },
       complaintExpectedVersion: 7,
       evidence: { reference: 'CREATE-EVIDENCE' },
       idempotencyKey: 'CMP-FIXED-COMMAND-KEY',

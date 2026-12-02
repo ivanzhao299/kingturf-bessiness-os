@@ -804,7 +804,7 @@ export class PostgresComplaintRepository {
       ownerId: string;
       targetAt: string;
       riskLevel: Severity;
-      rootCauseSnapshot: JsonObject;
+      rootCauseSnapshot?: JsonObject;
       complaintExpectedVersion: number;
       evidence: JsonObject;
       idempotencyKey: string;
@@ -817,7 +817,9 @@ export class PostgresComplaintRepository {
       const ncr = await this.ncrCurrent(tx, input.ncrId, context);
       if (ncr.state !== 'DISPOSITIONED')
         throw new DomainError('conflict', 'CAPA requires an approved NCR disposition');
-      const canonical = { ...input };
+      // 沿用已确认的根因。显式提交同一快照的旧请求仍得到相同的幂等摘要。
+      const rootCauseSnapshot = input.rootCauseSnapshot ?? ncr.root_cause;
+      const canonical = { ...input, rootCauseSnapshot };
       const replay = (
         await tx.query<{ id: string; canonical_hash: string }>(
           'SELECT id,canonical_hash FROM capa_cases WHERE tenant_id=$1 AND idempotency_key=$2',
@@ -838,7 +840,7 @@ export class PostgresComplaintRepository {
             input.ownerId,
             input.targetAt,
             input.riskLevel,
-            input.rootCauseSnapshot,
+            rootCauseSnapshot,
             context.actor.employeeId,
             correlationId,
             input.idempotencyKey,
@@ -1350,8 +1352,13 @@ export class PostgresComplaintRepository {
       COMPLAINT_SCOPE,
     );
     const row = (
-      await tx.query<{ state: NcrState; sequence: number; complaint_id: string }>(
-        `SELECT s.state,s.sequence,n.complaint_id FROM nonconformance_reports n JOIN ncr_effective_states s ON s.tenant_id=n.tenant_id AND s.ncr_id=n.id JOIN customer_complaints c ON c.tenant_id=n.tenant_id AND c.id=n.complaint_id JOIN customers cu ON cu.tenant_id=c.tenant_id AND cu.id=c.customer_id WHERE n.tenant_id=$1 AND n.id=$2 AND ${secured.sql}`,
+      await tx.query<{
+        state: NcrState;
+        sequence: number;
+        complaint_id: string;
+        root_cause: JsonObject;
+      }>(
+        `SELECT s.state,s.sequence,n.complaint_id,s.root_cause FROM nonconformance_reports n JOIN ncr_effective_states s ON s.tenant_id=n.tenant_id AND s.ncr_id=n.id JOIN customer_complaints c ON c.tenant_id=n.tenant_id AND c.id=n.complaint_id JOIN customers cu ON cu.tenant_id=c.tenant_id AND cu.id=c.customer_id WHERE n.tenant_id=$1 AND n.id=$2 AND ${secured.sql}`,
         [context.actor.companyId, id, ...secured.values],
       )
     ).rows[0];

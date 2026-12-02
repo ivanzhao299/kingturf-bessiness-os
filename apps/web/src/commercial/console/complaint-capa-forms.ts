@@ -26,7 +26,7 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
   } = context;
   return opsForm(
     '建立纠正预防措施',
-    '指定整改责任人、目标日期和根因快照。',
+    '沿用不合格报告中已确认的根因。请指定整改责任人和目标完成时间。',
     [
       { name: 'capaNumber', label: '整改单号', required: true },
       {
@@ -42,7 +42,6 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
         type: 'datetime-local',
         required: true,
       },
-      { name: 'rootCause', label: '根因摘要', type: 'textarea', required: true },
       { name: 'evidenceReference', label: '处置证据编号', required: true },
     ],
     '确认建立',
@@ -53,7 +52,6 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
         ownerId: values.ownerId,
         targetAt: new Date(values.targetAt ?? '').toISOString(),
         riskLevel: recordText(complaint, 'severity', 'severity'),
-        rootCauseSnapshot: { conclusion: values.rootCause },
         complaintExpectedVersion: complaint.version,
         evidence: { reference: values.evidenceReference },
         idempotencyKey: complaintCommandKey(requestId),

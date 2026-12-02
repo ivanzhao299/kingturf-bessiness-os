@@ -271,8 +271,20 @@ describe('inline CAPA creation route contracts', () => {
     expect(await f.dispatch({ ...body, targetAt })).toEqual(invalid('targetAt is required'));
     noCalls(f);
   });
-  it.each([undefined, null, [], 'bad', false, 0])(
-    'snapshot %j is mandatory JSON, not default',
+  it('allows the command to use the confirmed NCR when the snapshot is omitted', async () => {
+    const f = fixture();
+    const request = Object.fromEntries(
+      Object.entries(body).filter(([key]) => key !== 'rootCauseSnapshot'),
+    );
+    expect(await f.dispatch(request)).toEqual(response(201, result));
+    expect(f.repository.createCapa).toHaveBeenCalledExactlyOnceWith(
+      Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'rootCauseSnapshot')),
+      repositoryContext,
+      correlationId,
+    );
+  });
+  it.each([null, [], 'bad', false, 0])(
+    'snapshot %j is rejected when an explicitly supplied value is not JSON object data',
     async (rootCauseSnapshot) => {
       const f = fixture();
       expect(await f.dispatch({ ...body, rootCauseSnapshot })).toEqual(

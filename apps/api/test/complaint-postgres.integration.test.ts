@@ -415,7 +415,6 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
   it('requires completed CAPA actions and an independent verifier', async () => {
     const complaint = await createComplaint('CMP-3', 'complaint-3');
     const ncr = randomUUID(),
-      capa = randomUUID(),
       action = randomUUID();
     await addComplaintEvent(complaint, 1, 'REPORTED', reporter, 'complaint-3-reported');
     await addComplaintEvent(complaint, 2, 'TRIAGED', investigator, 'complaint-3-triaged');
@@ -480,18 +479,62 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
       expect(Number(result.rows[0]?.difference)).toBe(0.000001);
       await tx.query('ROLLBACK TO SAVEPOINT date_boundary');
     });
-    await db.query(
-      `INSERT INTO capa_cases(id,tenant_id,capa_number,ncr_id,owner_id,target_at,risk_level,root_cause_snapshot,created_by,correlation_id,idempotency_key,canonical_hash)
-       VALUES($1,$2,'CAPA-1',$3,$4,statement_timestamp()+interval '30 days','MAJOR','{"cause":"process control"}',$4,$5,'capa-1',$6)`,
-      [capa, company, ncr, owner, randomUUID(), hash],
+    const createInput = {
+      capaNumber: 'CAPA-1',
+      ncrId: ncr,
+      ownerId: owner,
+      targetAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      riskLevel: 'MAJOR' as const,
+      complaintExpectedVersion: 4,
+      evidence: { disposition: 'independent' },
+      idempotencyKey: 'capa-1',
+    };
+    const createContext = {
+      actor: { companyId: company, employeeId: owner },
+      scopes: ['COMPANY'] as const,
+      anchors: [],
+    };
+    await expect(
+      repository.createCapa(
+        createInput,
+        {
+          ...createContext,
+          actor: { companyId: otherCompany, employeeId: outsider },
+        },
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      repository.createCapa(
+        { ...createInput, rootCauseSnapshot: { conclusion: 'different cause' } },
+        createContext,
+        randomUUID(),
+      ),
+    ).rejects.toThrow(/root cause snapshot must match confirmed NCR evidence/u);
+    const created = await repository.createCapa(createInput, createContext, randomUUID());
+    const capa = created.id;
+    if (typeof capa !== 'string') throw new Error('Expected CAPA identifier');
+    const snapshot = await db.query(
+      'SELECT root_cause_snapshot FROM capa_cases WHERE tenant_id=$1 AND id=$2',
+      [company, capa],
     );
+    expect(snapshot.rows).toEqual([{ root_cause_snapshot: { cause: 'process control' } }]);
+    await expect(
+      repository.createCapa(
+        {
+          ...createInput,
+          rootCauseSnapshot: { cause: 'process control' },
+        },
+        createContext,
+        randomUUID(),
+      ),
+    ).resolves.toMatchObject({ id: capa, replayed: true });
     const addCapaEvent = (sequence: number, state: string, key: string) =>
       db.query(
         `INSERT INTO capa_events(tenant_id,capa_id,sequence,state,reason,evidence,actor_id,expected_version,correlation_id,idempotency_key,canonical_hash)
          VALUES($1,$2,$3,$4,'CAPA evidence','{}',$5,$6,$7,$8,$9)`,
         [company, capa, sequence, state, owner, sequence - 1, randomUUID(), key, hash],
       );
-    await addCapaEvent(1, 'OPEN', 'capa-open');
     await db.query(
       `INSERT INTO capa_actions(id,tenant_id,capa_id,action_type,description,owner_id,due_at,created_by,correlation_id,idempotency_key,canonical_hash)
        VALUES($1,$2,$3,'CORRECTIVE','Reset tufting process controls',$4,statement_timestamp()+interval '15 days',$4,$5,'capa-action-1',$6)`,
@@ -578,7 +621,6 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
     expect(detailResponse?.body).toMatchObject({ id: ncr, capa: { actions: [{ id: action }] } });
     expect(detailResponse?.body).not.toHaveProperty('customerName');
     await addCapaEvent(4, 'VERIFIED', 'capa-verified');
-    await addComplaintEvent(complaint, 5, 'CAPA_ACTIVE', approver, 'complaint-3-capa-active');
     await addComplaintEvent(complaint, 6, 'VERIFIED', verifier, 'complaint-3-verified');
     await expect(
       addComplaintEvent(complaint, 7, 'CLOSED', approver, 'complaint-3-close-too-early'),

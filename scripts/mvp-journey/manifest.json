@@ -982,7 +982,10 @@
               "id": "quality.create-capa",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CAPA_OWNER"],
-              "requiredAssertionNames": ["capa_owner_is_assigned"]
+              "requiredAssertionNames": [
+                "capa_owner_is_assigned",
+                "capa_copies_confirmed_ncr_root_cause"
+              ]
             },
             {
               "id": "quality.link-capa",
@@ -5101,7 +5104,10 @@
               "id": "quality.create-capa",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CAPA_OWNER"],
-              "requiredAssertionNames": ["capa_owner_is_assigned"]
+              "requiredAssertionNames": [
+                "capa_owner_is_assigned",
+                "capa_copies_confirmed_ncr_root_cause"
+              ]
             },
             {
               "id": "quality.link-capa",
