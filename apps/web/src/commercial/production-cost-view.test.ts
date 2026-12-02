@@ -22,6 +22,7 @@ function mount(runState?: 'CALCULATED' | 'REJECTED') {
   const refreshViews = vi
     .fn<(paths: readonly string[]) => Promise<void>>()
     .mockResolvedValue(undefined);
+  const onListUpdated = vi.fn();
   const views = new Map<string, readonly Record<string, unknown>[]>([
     ['/api/v1/production-cost-policies', [{ id: 'policy-1' }]],
     ['/api/v1/production-orders', [{ id: orderId, state: 'COMPLETED', orderNumber: 'WO-1' }]],
@@ -35,6 +36,7 @@ function mount(runState?: 'CALCULATED' | 'REJECTED') {
   appendProductionCostView({
     workspace: workspace as unknown as HTMLElement,
     status: status as unknown as HTMLElement,
+    onListUpdated,
     permissions: new Set(['manufacturing-cost:calculate', 'manufacturing-cost:approve']),
     controller: {
       views,
@@ -68,7 +70,7 @@ function mount(runState?: 'CALCULATED' | 'REJECTED') {
     if (!button) throw new Error(`Missing cost action ${name}`);
     button.click();
   };
-  return { click, submit, refreshViews, workspace, status, views };
+  return { click, submit, refreshViews, onListUpdated, workspace, status, views };
 }
 
 it('submits valid stable numbers for both the initial cost and an allowed revision', () => {
@@ -112,6 +114,7 @@ it('shows the saved cost and removes the completed calculation action on the sam
   expect(view.workspace.textContent).not.toContain('核算 WO-1');
   expect(view.status.textContent).toBe('已保存；已取得回执');
   expect(view.refreshViews).toHaveBeenCalledExactlyOnceWith(['/api/v1/production-cost-runs']);
+  expect(view.onListUpdated).toHaveBeenCalledTimes(1);
 });
 
 it('explains a failed refresh after the cost has already been saved', async () => {

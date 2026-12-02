@@ -11,6 +11,7 @@ export type ProductionCostViewContext = FulfillmentViewContext & {
   controller: FulfillmentViewContext['controller'] & {
     refreshViews(paths: readonly string[]): Promise<void>;
   };
+  onListUpdated(): void;
 };
 
 const calculationInput = (
@@ -253,6 +254,7 @@ export function appendProductionCostView(context: ProductionCostViewContext): vo
     }
     if (!workspace.contains(panel)) return;
     renderProductionCostPanel(context, panel, refresh);
+    context.onListUpdated();
     status.textContent = controller.message;
   };
   renderProductionCostPanel(context, panel, refresh);

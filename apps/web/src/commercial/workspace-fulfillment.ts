@@ -1,4 +1,5 @@
 import { el } from '../dom';
+import { installWorkspaceListTools } from '../shared/workspace-list-tools';
 import type { WorkspaceAssemblyContext } from './workspace-assembly-ports';
 import type { FulfillmentViewContext } from './fulfillment-view-ports';
 import { appendProductionOrderConsole } from './console/production-order-host';
@@ -41,6 +42,10 @@ export function appendWorkspaceFulfillment(
       controller,
       permissions,
       ports: fulfillmentViewPorts,
+      onListUpdated: () => {
+        const shell = workspace.closest<HTMLElement>('.app-shell');
+        if (shell) installWorkspaceListTools(shell, { reuseDrawer: true });
+      },
     });
   }
   if (controller && permissions.has('shipment:read')) {
