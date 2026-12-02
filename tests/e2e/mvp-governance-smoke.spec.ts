@@ -52,6 +52,7 @@ testJourneyAcrossViewports(
     const organization = page.getByTestId('kt-org-page');
     const employeeSearch = organization.getByRole('searchbox', { name: '员工查询' });
     await employeeSearch.fill(employeeNumber);
+    await expect(employeeSearch).toHaveValue(employeeNumber);
     const searchResponsePromise = page.waitForResponse((response) => {
       const request = response.request();
       return (
@@ -121,6 +122,7 @@ testJourneyAcrossViewports(
     const reviewerOrganization = page.getByTestId('kt-org-page');
     const reviewerSearch = reviewerOrganization.getByRole('searchbox', { name: '员工查询' });
     await reviewerSearch.fill(employeeNumber);
+    await expect(reviewerSearch).toHaveValue(employeeNumber);
     const reviewerResponsePromise = page.waitForResponse((response) => {
       const request = response.request();
       return (
@@ -130,7 +132,7 @@ testJourneyAcrossViewports(
         response.ok()
       );
     });
-    await reviewerOrganization.getByRole('button', { name: '查询', exact: true }).click();
+    await reviewerSearch.press('Enter');
     const reviewerResponse = await reviewerResponsePromise;
     const reviewerData = (await reviewerResponse.json()) as {
       items: { id: string; employeeNumber: string; displayName: string }[];

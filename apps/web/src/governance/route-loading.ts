@@ -1,5 +1,5 @@
 import { appRouteFromHash, type AppRoute } from '../shared/navigation';
-import type { GovernanceController } from './controller';
+import type { GovernanceController, GovernanceView } from './controller';
 import {
   GOVERNANCE_ROUTE_ORDER,
   governanceSurfacesForRoute,
@@ -28,6 +28,20 @@ const surfacesForGovernanceRoute = (
         )
     : governanceSurfacesForRoute(visibleGovernanceSurfaces(permissions), route);
 
+// A route is ready once every permission-filtered source has settled. Presence in views is the
+// completion marker; failed reads are represented by a view with `error` and must reach the page
+// so its existing error/retry UI can render instead of leaving an endless loading skeleton.
+export const governanceRouteReadsComplete = (
+  permissions: ReadonlySet<string>,
+  route: AppRoute,
+  views: readonly GovernanceView[],
+): boolean => {
+  const loadedPaths = new Set(views.map((view) => view.path));
+  return surfacesForGovernanceRoute(permissions, route)
+    .flatMap((surface) => surface.paths)
+    .every((path) => loadedPaths.has(path));
+};
+
 // B1 初始加载范围：深链子路由只拉所需面；概览仅读取个人待办与通知计数。
 export const governanceInitialSurfaces = (
   permissions: ReadonlySet<string>,
@@ -42,6 +56,8 @@ export function installGovernanceRouteLoading(
   controller: GovernanceController,
   ports: RouteLoadingPorts,
 ) {
+  const inFlight = new Map<AppRoute, Promise<void>>();
+  let disposed = false;
   const loaded = (surface: GovernanceSurface): boolean =>
     surface.paths.every((path) => controller.views.some((view) => view.path === path));
   const rebuild = (route: AppRoute): HTMLElement =>
@@ -52,18 +68,33 @@ export function installGovernanceRouteLoading(
     const missing = surfacesForGovernanceRoute(controller.permissions, route).filter(
       (surface) => !loaded(surface),
     );
-    if (route === 'governance')
-      await controller.load(surfacesForGovernanceRoute(controller.permissions, route));
-    else if (missing.length) await controller.load(missing);
-    if (appRouteFromHash(globalThis.location.hash) !== route) return;
+    let pending = inFlight.get(route);
+    if (!pending) {
+      pending =
+        route === 'governance'
+          ? controller.load(surfacesForGovernanceRoute(controller.permissions, route))
+          : missing.length
+            ? controller.load(missing)
+            : Promise.resolve();
+      inFlight.set(route, pending);
+    }
+    try {
+      await pending;
+    } finally {
+      if (inFlight.get(route) === pending) inFlight.delete(route);
+    }
+    if (disposed || appRouteFromHash(globalThis.location.hash) !== route) return;
     const host = globalThis.document.querySelector<HTMLElement>(`[data-route-view="${route}"]`);
-    if (
-      host &&
-      (missing.length ||
-        route === 'governance' ||
-        route === 'governance/notifications' ||
-        host.dataset.governanceMounted !== 'true')
-    )
+    const stillMissing = surfacesForGovernanceRoute(controller.permissions, route).some(
+      (surface) => !loaded(surface),
+    );
+    if (stillMissing) return;
+    const forceRefresh = route === 'governance' || route === 'governance/notifications';
+    // A prior concurrent ensure may already have replaced the loading host. Do not replace a
+    // ready subpage again: the console owns transient state such as an in-progress search query.
+    const hostMounted = host?.dataset.governanceMounted === 'true';
+    const mountPending = host?.dataset.governanceMountState === 'loading';
+    if (host && (forceRefresh || (!hostMounted && !mountPending)))
       ports.replaceRouteView(host, rebuild(route));
   };
   const onHashChange = (): void => {
@@ -74,6 +105,7 @@ export function installGovernanceRouteLoading(
   return {
     ensure,
     dispose: (): void => {
+      disposed = true;
       globalThis.removeEventListener('hashchange', onHashChange);
     },
   };
@@ -92,5 +124,13 @@ export function mountGovernanceViews(
       ports.governanceWorkspace(controller),
       ...GOVERNANCE_ROUTE_ORDER.map((route) => ports.governanceSubpage(controller, route)),
     );
-  ports.onDispose(installGovernanceRouteLoading(controller, ports).dispose);
+  const loading = installGovernanceRouteLoading(controller, ports);
+  ports.onDispose(loading.dispose);
+  // A deep link can change while login is loading the shell, before its hash listener exists.
+  const route = appRouteFromHash(globalThis.location.hash);
+  if (
+    isGovernanceRoute(route) &&
+    !governanceRouteReadsComplete(controller.permissions, route, controller.views)
+  )
+    void loading.ensure(route);
 }
