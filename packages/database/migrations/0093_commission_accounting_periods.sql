@@ -104,11 +104,12 @@ CREATE TRIGGER commission_supplement_transition_guard BEFORE INSERT OR UPDATE ON
 CREATE TRIGGER commission_supplement_no_delete BEFORE DELETE ON commission_supplement_adjustments
   FOR EACH ROW EXECUTE FUNCTION protect_commission_period();
 
+-- Materialize the new value while rewriting the table. Existing commission
+-- rows stay protected by their UPDATE/DELETE trigger throughout the migration.
 ALTER TABLE commission_cases
-  ADD COLUMN posting_period text,
+  ADD COLUMN posting_period text GENERATED ALWAYS AS (accounting_period) STORED NOT NULL,
   ADD COLUMN supplement_adjustment_id uuid;
-UPDATE commission_cases SET posting_period = accounting_period;
-ALTER TABLE commission_cases ALTER COLUMN posting_period SET NOT NULL;
+ALTER TABLE commission_cases ALTER COLUMN posting_period DROP EXPRESSION;
 ALTER TABLE commission_cases
   ADD CONSTRAINT commission_case_supplement_fk FOREIGN KEY (supplement_adjustment_id, tenant_id)
     REFERENCES commission_supplement_adjustments(id, tenant_id);
