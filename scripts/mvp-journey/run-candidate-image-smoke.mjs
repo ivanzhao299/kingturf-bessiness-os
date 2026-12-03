@@ -17,10 +17,11 @@ import {
   seedMvpJourneyData,
   cleanupMvpJourneyData,
   tearDown,
-} from '../../e2e-local/stack.mjs';
-import { docker } from '../../e2e-local/exec.mjs';
+} from '../e2e-local/stack.mjs';
+import { docker } from '../e2e-local/exec.mjs';
 
 const root = resolveRoot();
+const browserWebOrigin = 'http://127.0.0.1:8080';
 const runId = process.env.GITHUB_RUN_ID ?? `local-${randomUUID()}`;
 const commitSha = requiredHex('MVP_JOURNEY_COMMIT_SHA', 40);
 const apiDigest = requiredDigest('MVP_JOURNEY_API_DIGEST');
@@ -99,10 +100,11 @@ function settingsForApi(databaseUrl, sessionSecret, out) {
     NODE_ENV: 'test',
     SESSION_SECRET: sessionSecret,
     SESSION_TTL_SECONDS: '14400',
-    SESSION_TRUSTED_ORIGINS: 'http://web:8080',
+    SESSION_TRUSTED_ORIGINS: browserWebOrigin,
     TOKEN_LOGIN_ENABLED: 'true',
     API_HOST: '0.0.0.0',
     API_PORT: '3000',
+    KINGTURF_RELEASE_SHA: commitSha,
     PASSWORD_SALT_BYTES: '16',
     PASSWORD_KEY_LENGTH: '32',
     PASSWORD_SCRYPT_COST: '16384',
@@ -117,7 +119,7 @@ function settingsForApi(databaseUrl, sessionSecret, out) {
 }
 
 async function waitForCandidate(runnerContainer, options) {
-  const probe = `const get = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; } }; process.exit((await get('http://api:3000/ready')) && (await get('http://web:8080/ready')) ? 0 : 1);`;
+  const probe = `const get = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; } }; process.exit((await get('http://api:3000/ready')) && (await get('${browserWebOrigin}/ready')) ? 0 : 1);`;
   for (let attempt = 0; attempt < 120; attempt += 1) {
     const result = await docker(['exec', runnerContainer, 'node', '-e', probe], {
       ...options,
@@ -169,6 +171,7 @@ let runnerCreated = false;
 let apiCreated = false;
 let webCreated = false;
 let networkCreated = false;
+let fixtureSetupStarted = false;
 let exitCode = 1;
 
 try {
@@ -186,7 +189,9 @@ try {
   let secrets = knownSecrets(credentials);
   const sessionSecret = randomBytes(32).toString('hex');
 
-  await checkedDocker(['network', 'create', network], { ...options, secrets });
+  const subnet = await runCaptured('python3', ['scripts/operations/private_docker_subnet.py']);
+  assert.match(subnet, /^198\.(18|19)\.\d{1,3}\.0\/24$/u);
+  await checkedDocker(['network', 'create', '--subnet', subnet, network], { ...options, secrets });
   networkCreated = true;
   await checkedDocker(
     [
@@ -213,7 +218,7 @@ try {
     { ...options, secrets },
   );
   runnerCreated = true;
-  const { dedicatedUrl } = await import('../../e2e-local/db-target.mjs');
+  const { dedicatedUrl } = await import('../e2e-local/db-target.mjs');
   const apiSettings = settingsForApi(dedicatedUrl({ fromContainer: true }), sessionSecret, out);
   // Connection details are passed by environment name through the harness, never argv.
   const apiEnv = { ...process.env, ...apiSettings };
@@ -235,22 +240,44 @@ try {
     { ...options, env: apiEnv, secrets },
   );
   apiCreated = true;
+  // Keep the real Web image in the browser's network namespace so Chromium
+  // exercises the allowed loopback origin and normal Secure Cookie handling.
   await checkedDocker(
-    ['run', '-d', '--name', webContainer, '--network', network, '--network-alias', 'web', webImage],
+    ['run', '-d', '--name', webContainer, '--network', `container:${context.container}`, webImage],
     { ...options, secrets },
   );
   webCreated = true;
   await waitForCandidate(context.container, { ...options, secrets });
   if (suiteId === 'mvp-full') {
-    await seedDemoData(context, credentials, { ...options, secrets }, 'http://api:3000');
-    await seedMvpJourneyData(context, { ...options, secrets });
+    fixtureSetupStarted = true;
+    await seedDemoData(context, credentials, { ...options, secrets }, browserWebOrigin);
+    try {
+      await seedMvpJourneyData(context, { ...options, secrets });
+    } finally {
+      // The fixture process atomically replaces the owned 0600 credentials
+      // file inside the browser container. Return it to the local runner UID.
+      if (typeof process.getuid === 'function' && typeof process.getgid === 'function')
+        await checkedDocker(
+          [
+            'exec',
+            '--user',
+            '0',
+            context.container,
+            'chown',
+            '--no-dereference',
+            `${process.getuid()}:${process.getgid()}`,
+            context.credsFile,
+          ],
+          { ...options, secrets },
+        );
+    }
     credentials = readCredentials(context);
     secrets = knownSecrets(credentials);
   }
 
   const browserSettings = {
     NODE_ENV: 'test',
-    KINGTURF_BASE_URL: 'http://web:8080',
+    KINGTURF_BASE_URL: browserWebOrigin,
     KINGTURF_ADMIN_LOGIN: credentials.admin.login,
     KINGTURF_ADMIN_PASSWORD: credentials.admin.password,
     KINGTURF_APPROVER_LOGIN: credentials.approver.login,
@@ -258,6 +285,7 @@ try {
     ...(credentials.__journeyOracleDatabaseUrl
       ? { E2E_LOCAL_DATABASE_URL: credentials.__journeyOracleDatabaseUrl }
       : {}),
+    MVP_JOURNEY_ACTOR_EMPLOYEES: JSON.stringify(credentials.__journeyActorEmployees ?? {}),
     MVP_JOURNEY_FIXTURE_DATA: JSON.stringify(credentials.__journeyFixtures ?? {}),
     MVP_JOURNEY_ROLE_CREDENTIALS: JSON.stringify(
       Object.fromEntries(
@@ -269,6 +297,8 @@ try {
           ]),
       ),
     ),
+    E2E_LOCAL_DATABASE: process.env.E2E_LOCAL_DATABASE,
+    E2E_LOCAL_OUT: out,
     E2E_LOCAL_RESULTS: join(out, 'results'),
     MVP_JOURNEY_COMMIT_SHA: commitSha,
     MVP_JOURNEY_RUN_ID: runId,
@@ -340,7 +370,7 @@ try {
   process.stderr.write(`candidate image acceptance failed: ${error.message}\n`);
   exitCode = 1;
 } finally {
-  if (prepared && process.env.E2E_LOCAL_MVP_JOURNEYS === '1') {
+  if (fixtureSetupStarted) {
     try {
       await cleanupMvpJourneyData(context, { ...options, secrets: knownSecrets() });
     } catch (error) {
@@ -350,12 +380,21 @@ try {
   }
   if (webCreated) await docker(['rm', '-f', webContainer], { ...options, capture: true });
   if (apiCreated) await docker(['rm', '-f', apiContainer], { ...options, capture: true });
-  if (networkCreated) await docker(['network', 'rm', network], { ...options, capture: true });
-  if (prepared) {
-    if (!runnerCreated) context.container = null;
-    await tearDown(context, { ...options, secrets: knownSecrets() });
-  } else if (runnerCreated) {
-    await docker(['rm', '-f', context.container], { ...options, capture: true });
+  try {
+    if (prepared) {
+      if (!runnerCreated) context.container = null;
+      await tearDown(context, { ...options, secrets: knownSecrets() });
+    } else if (runnerCreated) {
+      await docker(['rm', '-f', context.container], { ...options, capture: true });
+    }
+  } finally {
+    if (networkCreated) {
+      const removed = await docker(['network', 'rm', network], options);
+      if (removed.code !== 0) {
+        process.stderr.write('candidate image acceptance network cleanup failed\n');
+        exitCode = 1;
+      }
+    }
   }
 }
 process.exitCode = exitCode;

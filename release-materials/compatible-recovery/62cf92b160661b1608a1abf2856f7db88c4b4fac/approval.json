@@ -1,0 +1,40 @@
+{
+  "approved_at_utc": "2026-12-03T02:43:17.549530+00:00",
+  "approved_suffix": [
+    "0083_financial_credit_projection_guards.sql",
+    "0084_po_short_close.sql",
+    "0085_lead_conversion_command.sql",
+    "0086_frozen_bom_and_cost_revisions.sql",
+    "0087_quote_workflow_guard.sql",
+    "0088_contract_payment_plan_line_links.sql",
+    "0089_order_line_mrp_allocations.sql",
+    "0090_shipment_payment_gate.sql",
+    "0091_warehouse_issue_fulfillment.sql",
+    "0092_shipment_return_receipts.sql",
+    "0093_commission_accounting_periods.sql",
+    "0094_production_roll_line_allocations.sql",
+    "0095_purchase_proposal_line_allocations.sql",
+    "0096_posted_shipment_quality_reinspection.sql",
+    "0097_mrp_run_replans.sql",
+    "0098_order_line_schedule_revisions.sql",
+    "0099_order_line_schedule_permissions.sql",
+    "0100_mrp_run_bom_snapshots.sql",
+    "0101_shipment_dispatch_posted_roll_source.sql",
+    "0102_shipment_confirmed_payment_stage.sql"
+  ],
+  "approver": "Codex (delegated 2026-12-03 KingTurf PR #74 production release)",
+  "compatible_recovery": {
+    "api_digest": "sha256:dd1dbf7f40d419363f6b93f80e7186245e0de89db90a30b83dee6f280bfb8d3c",
+    "legacy_business_sha": "69d811509beae7d01bd7dc6a3d8dd0bbfa66476b",
+    "recovery_bundle_sha256": "52e7d1e40f8fd23664e0ad258bfe016dd7d35cab437f6888f04ae65825ff3c03",
+    "recovery_main_sha": "62cf92b160661b1608a1abf2856f7db88c4b4fac",
+    "recovery_release_sha": "e906281e57e6cc6dbf132161df99aa872d0692cf",
+    "report_sha256": "a7e2b88c381ca00106538f28fd7c9ea83faca56f3b093a0f469876209ce09247",
+    "target_manifest_sha256": "c013efc6ee1ec47263f39ba824c475a7444956117caff3e5569017f90e39355e",
+    "web_digest": "sha256:4ac0d67334f0577e7127d11c200a15ef3e2daac0e58a5186398eb72bb227c1e3"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "62cf92b160661b1608a1abf2856f7db88c4b4fac",
+  "transport_source_sha256": "91f504394bb24986a2c093256fb07fa3b273e65ec253aa458bc0e55917885b94",
+  "window_end_utc": "2026-12-03T10:43:17.549530+00:00"
+}
