@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Preparatory real-container B->R API rehearsal on a tmpfs PostgreSQL database.
+"""Run a real B->R rehearsal on a disposable PostgreSQL database.
 
-This emits isolated_b_to_r_rehearsal_v1 only. It is never compatible recovery
-approval/report material and has no production, registry, push, or deploy path.
+Local image IDs produce preparatory evidence. Formal evidence additionally
+requires original publication artifacts, pinned OCI images and the legacy SQL prefix.
 """
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -22,6 +24,27 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 PG_IMAGE = 'postgres:17.7-alpine3.23'
+OCI_PREFIX = 'ghcr.io/ivanzhao299/kingturf-erp-'
+MIGRATE = ['node', '--experimental-transform-types', 'packages/database/src/cli.ts', 'migrate']
+
+
+def utcnow():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True).encode()
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts' / (name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def command(args, *, input=None, check=True):
@@ -34,6 +57,55 @@ def command(args, *, input=None, check=True):
 def git_manifest(sha: str) -> dict[str, str]:
     names = command(['git', '-C', str(ROOT), 'ls-tree', '-r', '--name-only', sha, 'packages/database/migrations']).stdout.decode().splitlines()
     return {name.removeprefix('packages/database/migrations/'): hashlib.sha256(command(['git', '-C', str(ROOT), 'show', f'{sha}:{name}']).stdout).hexdigest() for name in names if name.endswith('.sql')}
+
+
+def published_images(directory, release_sha, manifest):
+    transport = load_script('recovery_material_transport')
+    provenance = json.loads((directory / 'provenance.json').read_bytes())
+    expected = {
+        'kind': 'compatible_recovery_export_v1', 'repository': 'ivanzhao299/kingturf-bessiness-os',
+        'event': 'workflow_dispatch', 'release_sha': release_sha,
+        'target_manifest_sha256': digest(canonical(manifest)),
+    }
+    if any(provenance.get(key) != value for key, value in expected.items()):
+        raise RuntimeError('publication identity or manifest differs from exact candidate')
+    if not re.fullmatch(r'[0-9a-f]{40}', provenance['main_sha']):
+        raise RuntimeError('publication must contain its trusted main snapshot')
+    repo_actions = 'repos/' + transport.REPOSITORY + '/actions/'
+    run = transport.gh_json(repo_actions + 'runs/' + str(provenance['run_id']))
+    artifacts = transport.gh_json(repo_actions + 'runs/' + str(provenance['run_id']) + '/artifacts')['artifacts']
+    artifact_name = 'compatible-recovery-material-' + release_sha
+    eligible = [artifact for artifact in artifacts if artifact['name'] == artifact_name]
+    if len(eligible) != 1:
+        raise RuntimeError('expected one exact release image publication')
+    artifact = transport.gh_json(repo_actions + 'artifacts/' + str(eligible[0]['id']))
+    transport.publication_metadata({
+        'run_id': provenance['run_id'], 'run_attempt': provenance['run_attempt'],
+        'export_control_sha': provenance['control_sha'], 'artifact_name': artifact_name,
+        'artifact_id': artifact['id'], 'artifact_sha256': artifact['digest'].removeprefix('sha256:'),
+    }, run, artifact)
+    archive = directory.with_suffix('.zip')
+    if 'sha256:' + transport.digest(archive) != artifact['digest']:
+        raise RuntimeError('original publication ZIP does not match GitHub')
+    with tempfile.TemporaryDirectory(prefix='kingturf-recovery-published-') as temp:
+        extracted = Path(temp) / 'export'
+        transport.safe_archive(archive, extracted, zipped=True)
+        downloaded = transport.file_inventory(extracted)
+        if set(downloaded) != transport.ARTIFACT_FILES or downloaded != transport.file_inventory(directory):
+            raise RuntimeError('local publication is not the validated ZIP extraction')
+    if json.loads((directory / 'migrations.json').read_bytes()) != manifest:
+        raise RuntimeError('published migration file differs from Git')
+    for name in ('recovery.tar.gz', 'source.bundle', 'release.json', 'migrations.json'):
+        with (directory / name).open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != provenance['files'][name]:
+                raise RuntimeError('original publication file hash differs: ' + name)
+    refs = {}
+    for name in ('api', 'web'):
+        value = provenance[name + '_digest']
+        if not re.fullmatch(r'sha256:[a-f0-9]{64}', value):
+            raise RuntimeError('publication is missing an immutable OCI digest')
+        refs[name] = OCI_PREFIX + name + '@' + value
+    return provenance, refs
 
 
 def request(base: str, path: str, *, method='GET', body=None, headers=None):
@@ -54,7 +126,7 @@ def wait_ready(base: str, sha: str):
                 status, raw = request(base, path)
                 if status != 200:
                     raise RuntimeError('probe not ready')
-                if path == '/version' and sha not in raw.decode():
+                if path == '/version' and json.loads(raw).get('sha') != sha:
                     raise RuntimeError('version does not match release SHA')
             return
         except (OSError, RuntimeError, TimeoutError):
@@ -69,6 +141,9 @@ def main():
     parser.add_argument('r_image', help='immutable local sha256:<image-id> for distinct recovery candidate R')
     parser.add_argument('r_sha')
     parser.add_argument('output', type=Path, help='new output directory under project tmp/')
+    parser.add_argument('--legacy-sha', help='observed pre-release production L SHA for formal evidence')
+    parser.add_argument('--b-publication', type=Path, help='original B publication directory with sibling .zip')
+    parser.add_argument('--r-publication', type=Path, help='original R publication directory with sibling .zip')
     args = parser.parse_args()
     for value in (args.b_sha, args.r_sha):
         if not re.fullmatch(r'[a-f0-9]{40}', value):
@@ -85,6 +160,35 @@ def main():
     b_manifest, r_manifest = git_manifest(args.b_sha), git_manifest(args.r_sha)
     if not b_manifest or b_manifest != r_manifest or len(b_manifest) < 83:
         raise SystemExit('B and R must have the same complete committed migration manifest')
+    formal = bool(args.legacy_sha or args.b_publication or args.r_publication)
+    if formal:
+        if not (args.legacy_sha and args.b_publication and args.r_publication):
+            raise SystemExit('formal mode requires L and both original publication directories')
+        if not re.fullmatch(r'[0-9a-f]{40}', args.legacy_sha) or args.legacy_sha in (args.b_sha, args.r_sha):
+            raise SystemExit('formal mode requires a distinct production predecessor L')
+        for sha in (args.legacy_sha, args.b_sha, args.r_sha):
+            command(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', sha, 'origin/main'])
+        prefix_manifest = git_manifest(args.legacy_sha)
+        if not prefix_manifest or len(prefix_manifest) >= len(b_manifest) or list(prefix_manifest.items()) != list(b_manifest.items())[:len(prefix_manifest)]:
+            raise RuntimeError('L must be an exact, shorter SQL prefix of B and R')
+        _, b_refs = published_images(args.b_publication, args.b_sha, b_manifest)
+        r_provenance, r_refs = published_images(args.r_publication, args.r_sha, r_manifest)
+        for ref, image in ((b_refs['api'], args.b_image), (r_refs['api'], args.r_image)):
+            actual = command(['docker', 'image', 'inspect', '-f', '{{.Id}}', ref]).stdout.decode().strip()
+            if actual != image:
+                raise RuntimeError('local API image ID differs from the published OCI digest')
+        if b_refs['web'] == r_refs['web']:
+            raise RuntimeError('formal recovery requires the independent R Web artifact')
+        command(['docker', 'image', 'inspect', r_refs['web']])
+        CLI_RECEIPT = '.release-migration-state/explicit-cli-execution.json'
+        plan_path = '.staging/wave2-1-1/plan.json'
+        steps = []
+
+        def mark(step):
+            steps.append({'name': step, 'result': 'PASS', 'at_utc': utcnow()})
+
+        def snapshot_files():
+            return {name: digest((out / name).read_bytes()) for name in (CLI_RECEIPT, plan_path)}
 
     for image, sha, path in ((args.b_image, args.b_sha, out / '.b-source.json'),
                              (args.r_image, args.r_sha, out / '.r-source.json')):
@@ -92,7 +196,7 @@ def main():
         path.write_text('verified\n')
 
     run_id = secrets.token_hex(6)
-    names = {key: f'kt-b2r-{run_id}-{key}' for key in ('network', 'db', 'b', 'r')}
+    names = {key: f'kt-b2r-{run_id}-{key}' for key in ('network', 'db', 'b', 'r', 'web')}
     password, session_secret = secrets.token_urlsafe(32), secrets.token_hex(32)
     database = f'ktb2r_{run_id}'
     database_url = f'postgresql://ktb2r:{password}@{names["db"]}:5432/{database}'
@@ -140,15 +244,16 @@ def main():
                             '-v', 'ON_ERROR_STOP=1', '-U', 'ktb2r', '-d', database,
                             '-c', registry_sql]).stdout.strip()
 
-        def migrate(image):
-            command(['docker', 'run', '--rm', '--network', names['network'], '--env-file', env_path,
-                     '--entrypoint', 'node', image, '--experimental-transform-types',
-                     'packages/database/src/cli.ts', 'migrate'])
+        def migrate(image, mount=()):
+            return command(['docker', 'run', '--rm', '--network', names['network'], '--env-file', env_path,
+                            *mount, '--entrypoint', MIGRATE[0], image, *MIGRATE[1:]])
 
         def start_api(name, image, sha, publish=False, *, write_fence='disabled', api_port='3000'):
             args_run = ['docker', 'run', '-d', '--name', name, '--network', names['network'],
                         '--env-file', env_path, '-e', f'KINGTURF_RELEASE_SHA={sha}',
                         '-e', f'KINGTURF_WRITE_FENCE={write_fence}', '-e', f'API_PORT={api_port}']
+            if name == names['r']:
+                args_run.extend(['--network-alias', 'api'])
             if publish:
                 args_run.extend(['--publish', f'127.0.0.1:{port}:3000'])
             args_run.append(image)
@@ -178,10 +283,48 @@ def main():
                 raise RuntimeError('host loopback unexpectedly reached a healthy API during the outage')
             return status
 
-        migrate(args.b_image)
+        if formal:
+            prefix_dir = out / 'legacy-sql'
+            prefix_dir.mkdir(mode=0o700)
+            for name, checksum in prefix_manifest.items():
+                sql = command(['git', '-C', str(ROOT), 'show', f'{args.legacy_sha}:packages/database/migrations/{name}']).stdout
+                if digest(sql) != checksum:
+                    raise RuntimeError('legacy checkout changed during the rehearsal')
+                (prefix_dir / name).write_bytes(sql)
+            migrate(args.r_image, ('--mount', f'type=bind,src={prefix_dir},dst=/app/packages/database/migrations,readonly'))
+            prefix_rows = json.loads(registry_snapshot())
+            if {row['name']: row['checksum'] for row in prefix_rows} != prefix_manifest:
+                raise RuntimeError('disposable PostgreSQL does not actually contain the exact L prefix')
+            path = out / plan_path
+            path.parent.mkdir(mode=0o700, parents=True)
+            orchestrator = load_script('release_orchestrator')
+            registry = [{key: row[key] for key in ('name', 'checksum')} for row in prefix_rows]
+            plan = orchestrator.build_plan(ROOT / 'packages/database/migrations', args.b_sha, registry)
+            if plan['classification'] != 'MATCHED_PREFIX_PENDING' or plan['manifest'] != b_manifest:
+                raise RuntimeError('release plan differs from the published candidate suffix')
+            path.write_bytes(canonical(plan))
+            began = utcnow()
+            migrated = migrate(args.r_image)
+            finished = utcnow()
+            cli_log = migrated.stdout + migrated.stderr
+            (out / 'migration-cli.log').write_bytes(cli_log)
+            receipt = {
+                'kind': 'isolated_migration_cli_execution_v1', 'isolated': True,
+                'release_sha': args.r_sha, 'target_manifest_sha256': digest(canonical(b_manifest)),
+                'command': MIGRATE, 'exit_code': migrated.returncode,
+                'started_at_utc': began, 'finished_at_utc': finished, 'log_sha256': digest(cli_log),
+            }
+            path = out / CLI_RECEIPT
+            path.parent.mkdir(mode=0o700)
+            path.write_bytes(canonical(receipt))
+            files_before = snapshot_files()
+        else:
+            migrate(args.b_image)
         start_api(names['b'], args.b_image, args.b_sha, True)
         wait_ready(base, args.b_sha)
         before = registry_snapshot()
+        if {row['name']: row['checksum'] for row in json.loads(before)} != b_manifest:
+            raise RuntimeError('disposable PostgreSQL does not contain the exact candidate manifest')
 
         seed_js = r'''import { randomUUID,randomBytes } from 'node:crypto';
 import { Database } from './packages/database/src/index.ts';
@@ -234,7 +377,10 @@ await db.close(); console.log(JSON.stringify({login,password}));'''
         created.remove(failed_name)
         outage_probe_after_b_failure = expect_unavailable()
 
-        migrate(args.r_image)
+        if formal:
+            mark('failed_candidate_switch')
+        else:
+            migrate(args.r_image)
         # R is exposed only on loopback and begins behind the same application
         # write fence used by the release recovery path.
         start_api(names['r'], args.r_image, args.r_sha, True, write_fence='enabled')
@@ -243,6 +389,26 @@ await db.close(); console.log(JSON.stringify({login,password}));'''
                                     headers={**auth, 'idempotency-key': idem_draft})
         if fenced_status != 503:
             raise RuntimeError('R write fence did not reject a mutating request')
+        if formal:
+            mark('recovery_started_fenced')
+            command(['docker', 'run', '-d', '--name', names['web'], '--network', names['network'],
+                     '--publish', '127.0.0.1::8080', r_refs['web']])
+            created.append(names['web'])
+            web_port = command(['docker', 'port', names['web'], '8080/tcp']).stdout.decode().strip()
+            if not re.fullmatch(r'127\.0\.0\.1:[0-9]+', web_port):
+                raise RuntimeError('recovery Web must be available only in the local rehearsal')
+            web_base = 'http://' + web_port
+            wait_ready(web_base, args.r_sha)
+            if request(web_base, '/')[0] != 200:
+                raise RuntimeError('R Web did not serve its application')
+            for name, ref in ((names['r'], r_refs['api']), (names['web'], r_refs['web'])):
+                running = command(['docker', 'inspect', '-f', '{{.Image}}', name]).stdout
+                expected = command(['docker', 'image', 'inspect', '-f', '{{.Id}}', ref]).stdout
+                if running != expected:
+                    raise RuntimeError('running recovery artifact differs from OCI publication')
+            mark('recovery_identity_health_ready_version')
+            command(['docker', 'rm', '-f', names['web']])
+            created.remove(names['web'])
 
         # Recreate only the API container with the exact image and database;
         # flipping the environment models the controlled unfence after R passed
@@ -252,6 +418,8 @@ await db.close(); console.log(JSON.stringify({login,password}));'''
         created.remove(names['r'])
         start_api(names['r'], args.r_image, args.r_sha, True, write_fence='disabled')
         wait_ready(base, args.r_sha)
+        if formal:
+            mark('write_fence_disabled')
         replay_status, replay_receipt = request(base, '/api/v1/tenant-settings', method='PUT', body=draft,
                                                 headers={**auth, 'idempotency-key': idem_draft})
         if replay_status != 201 or replay_receipt != write_receipt:
@@ -270,9 +438,48 @@ await db.close(); console.log(JSON.stringify({login,password}));'''
         item = next((row for row in json.loads(read_raw).get('items', []) if row.get('key') == 'ux.loginNoticeText'), None)
         if not item or item.get('publishedVersion') != 1 or len(item.get('history', [])) != 1:
             raise RuntimeError('R read did not observe one published version')
+        if formal:
+            mark('authenticated_write')
         after = registry_snapshot()
         if before != after:
             raise RuntimeError('migration registry changed during B/R switch')
+        if formal:
+            files_after = snapshot_files()
+            if files_before != files_after:
+                raise RuntimeError('migration state files changed during B/R switch')
+            mark('registry_and_state_unchanged')
+            binding = {
+                'legacy_business_sha': args.legacy_sha, 'recovery_release_sha': args.r_sha,
+                'recovery_main_sha': r_provenance['main_sha'],
+                'api_digest': r_provenance['api_digest'], 'web_digest': r_provenance['web_digest'],
+                'target_manifest_sha256': r_provenance['target_manifest_sha256'],
+                'recovery_bundle_sha256': r_provenance['files']['recovery.tar.gz'],
+            }
+            registry_before, registry_after = json.loads(before), json.loads(after)
+            report = {
+                'kind': 'compatible_application_recovery_drill_v1', 'isolated': True,
+                'candidate_release_sha': args.b_sha, 'bindings': binding, 'steps': steps,
+                'tested_at_utc': utcnow(),
+                'legacy_prefix': {'release_sha': args.legacy_sha, 'registry': prefix_rows,
+                                  'registry_sha256': digest(canonical(prefix_rows)),
+                                  'manifest_sha256': digest(canonical(prefix_manifest))},
+                'candidate_publication': {'api_digest': b_refs['api'].split('@', 1)[1],
+                                          'web_digest': b_refs['web'].split('@', 1)[1]},
+                'runtime': {'release_sha': args.r_sha, 'api_digest': binding['api_digest'],
+                            'web_digest': binding['web_digest']},
+                'authenticated_write': {'authenticated': True, 'status': publish_status,
+                                        'operation': 'Synthetic tenant-setting publish and idempotent replay'},
+                'registry': {'includes_applied_at': True, 'before': registry_before, 'after': registry_after,
+                             'before_sha256': digest(canonical(registry_before)),
+                             'after_sha256': digest(canonical(registry_after))},
+                'migration_state': {'method': 'explicit_cli', 'execution_receipt': receipt,
+                                    'before_files': files_before, 'after_files': files_after,
+                                    'before_sha256': digest(canonical(files_before)),
+                                    'after_sha256': digest(canonical(files_after))},
+            }
+            (out / 'report.json').write_bytes(canonical(report))
+            print(json.dumps({'verdict': 'PASS', 'kind': report['kind'], 'report': str(out / 'report.json')}))
+            return
         report = {'kind': 'isolated_b_to_r_rehearsal_v1', 'formal_recovery_proof': False,
                   'production_accessed': False, 'B': {'release_sha': args.b_sha, 'image_id': args.b_image},
                   'R': {'release_sha': args.r_sha, 'image_id': args.r_image},
