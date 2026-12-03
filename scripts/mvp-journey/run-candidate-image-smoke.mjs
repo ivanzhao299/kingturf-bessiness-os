@@ -169,6 +169,7 @@ let runnerCreated = false;
 let apiCreated = false;
 let webCreated = false;
 let networkCreated = false;
+let fixtureSetupStarted = false;
 let exitCode = 1;
 
 try {
@@ -186,7 +187,9 @@ try {
   let secrets = knownSecrets(credentials);
   const sessionSecret = randomBytes(32).toString('hex');
 
-  await checkedDocker(['network', 'create', network], { ...options, secrets });
+  const subnet = await runCaptured('python3', ['scripts/operations/private_docker_subnet.py']);
+  assert.match(subnet, /^198\.(18|19)\.\d{1,3}\.0\/24$/u);
+  await checkedDocker(['network', 'create', '--subnet', subnet, network], { ...options, secrets });
   networkCreated = true;
   await checkedDocker(
     [
@@ -242,6 +245,7 @@ try {
   webCreated = true;
   await waitForCandidate(context.container, { ...options, secrets });
   if (suiteId === 'mvp-full') {
+    fixtureSetupStarted = true;
     await seedDemoData(context, credentials, { ...options, secrets }, 'http://api:3000');
     await seedMvpJourneyData(context, { ...options, secrets });
     credentials = readCredentials(context);
@@ -340,7 +344,7 @@ try {
   process.stderr.write(`candidate image acceptance failed: ${error.message}\n`);
   exitCode = 1;
 } finally {
-  if (prepared && process.env.E2E_LOCAL_MVP_JOURNEYS === '1') {
+  if (fixtureSetupStarted) {
     try {
       await cleanupMvpJourneyData(context, { ...options, secrets: knownSecrets() });
     } catch (error) {
@@ -350,12 +354,21 @@ try {
   }
   if (webCreated) await docker(['rm', '-f', webContainer], { ...options, capture: true });
   if (apiCreated) await docker(['rm', '-f', apiContainer], { ...options, capture: true });
-  if (networkCreated) await docker(['network', 'rm', network], { ...options, capture: true });
-  if (prepared) {
-    if (!runnerCreated) context.container = null;
-    await tearDown(context, { ...options, secrets: knownSecrets() });
-  } else if (runnerCreated) {
-    await docker(['rm', '-f', context.container], { ...options, capture: true });
+  try {
+    if (prepared) {
+      if (!runnerCreated) context.container = null;
+      await tearDown(context, { ...options, secrets: knownSecrets() });
+    } else if (runnerCreated) {
+      await docker(['rm', '-f', context.container], { ...options, capture: true });
+    }
+  } finally {
+    if (networkCreated) {
+      const removed = await docker(['network', 'rm', network], options);
+      if (removed.code !== 0) {
+        process.stderr.write('candidate image acceptance network cleanup failed\n');
+        exitCode = 1;
+      }
+    }
   }
 }
 process.exitCode = exitCode;
