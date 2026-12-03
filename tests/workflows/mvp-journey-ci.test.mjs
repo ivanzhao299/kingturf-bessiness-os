@@ -222,6 +222,17 @@ test('merged-tree aggregate blocks skipped/missing jobs, wrong tree, missing sel
   assert.equal(evaluateRequiredJobs(missingBatch).accepted, false);
 });
 
+test('workflow leaves a 45-minute budget for the full quality command', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const quality = workflow.slice(
+    workflow.indexOf('  quality:'),
+    workflow.indexOf('  select-changes:'),
+  );
+  const minutes = quality.match(/^ {4}timeout-minutes: (\d+)/mu)?.[1];
+  assert.ok(Number(minutes) >= 45);
+  assert.match(quality, /run: pnpm ci:local/u);
+});
+
 test('workflow wires unconditional report upload and an always-run aggregate check', () => {
   const workflow = readFileSync(
     fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url)),
