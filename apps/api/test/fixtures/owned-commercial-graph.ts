@@ -33,6 +33,7 @@ export async function ownedCommercialGraph(
     | Readonly<{
         migrationDirectory?: string;
         stopAfterSignature?: boolean;
+        skipCommissionAccrual?: boolean;
         quoteLineQuantity?: string;
         productLineQuantities?: readonly string[];
         shipmentProduct?: Readonly<{
@@ -78,10 +79,13 @@ export async function ownedCommercialGraph(
     if (active.rows[0]?.schema !== owned.schema) throw new Error('Commercial schema mismatch');
     // The synthetic graph below seeds one commission accrual through the real API.
     // Give that isolated fixture its explicit accounting period before any business rows exist.
-    await database.query(
-      "INSERT INTO commission_accounting_periods(tenant_id,period,opened_by) VALUES($1,'2026-08',$2)",
-      [owned.company, owned.employee],
-    );
+    const skipCommissionAccrual =
+      typeof options !== 'string' && options.skipCommissionAccrual === true;
+    if (!skipCommissionAccrual)
+      await database.query(
+        "INSERT INTO commission_accounting_periods(tenant_id,period,opened_by) VALUES($1,'2026-08',$2)",
+        [owned.company, owned.employee],
+      );
     const sessionSecret = randomBytes(32).toString('hex');
     const reviewer = randomUUID();
     await database.query(
@@ -197,33 +201,36 @@ export async function ownedCommercialGraph(
       approver,
       stopAfter ?? false,
       shipmentProduct?.quantity ?? quoteLineQuantity ?? '1',
-      shipmentProduct && finishedGood
-        ? {
-            fullyFunded: true,
-            shipmentStageCount: shipmentProduct.shipmentStageCount ?? 3,
-            orderReleaseFixedAmount: '380000',
-            productLine: {
-              itemVersionId: identifier(finishedGood),
-              requiredAt: shipmentProduct.requiredAt,
-              quantity: shipmentProduct.quantity,
-              salesUnitCode: shipmentProduct.baseUnitCode,
-              baseUnitCode: shipmentProduct.baseUnitCode,
-              conversionFactor: '1',
-              baseQuantity: shipmentProduct.quantity,
-            },
-            lookupOrderLineId: async (orderId) => {
-              const result = await database.query<{ id: string }>(
-                "SELECT id FROM sales_order_lines WHERE tenant_id=$1 AND sales_order_id=$2 AND line_kind='PRODUCT' ORDER BY line_number LIMIT 1",
-                [owned.company, orderId],
-              );
-              const lineId = result.rows[0]?.id;
-              if (!lineId) throw new Error('Shipment fixture product order line missing');
-              return lineId;
-            },
-          }
-        : typeof options !== 'string' && options.productLineQuantities
-          ? { productLineQuantities: options.productLineQuantities }
-          : {},
+      {
+        skipCommissionAccrual,
+        ...(shipmentProduct && finishedGood
+          ? {
+              fullyFunded: true,
+              shipmentStageCount: shipmentProduct.shipmentStageCount ?? 3,
+              orderReleaseFixedAmount: '380000',
+              productLine: {
+                itemVersionId: identifier(finishedGood),
+                requiredAt: shipmentProduct.requiredAt,
+                quantity: shipmentProduct.quantity,
+                salesUnitCode: shipmentProduct.baseUnitCode,
+                baseUnitCode: shipmentProduct.baseUnitCode,
+                conversionFactor: '1',
+                baseQuantity: shipmentProduct.quantity,
+              },
+              lookupOrderLineId: async (orderId) => {
+                const result = await database.query<{ id: string }>(
+                  "SELECT id FROM sales_order_lines WHERE tenant_id=$1 AND sales_order_id=$2 AND line_kind='PRODUCT' ORDER BY line_number LIMIT 1",
+                  [owned.company, orderId],
+                );
+                const lineId = result.rows[0]?.id;
+                if (!lineId) throw new Error('Shipment fixture product order line missing');
+                return lineId;
+              },
+            }
+          : typeof options !== 'string' && options.productLineQuantities
+            ? { productLineQuantities: options.productLineQuantities }
+            : {}),
+      },
     );
     const orderLineId = graphBase.orderId
       ? ((

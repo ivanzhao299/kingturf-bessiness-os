@@ -15,6 +15,7 @@ export async function releasedOrderFixture(
     shipmentStageCount?: number;
     orderReleaseFixedAmount?: string;
     keyPrefix?: string;
+    skipCommissionAccrual?: boolean;
     existingCustomer?: Readonly<{ id: string; creditLimitId: string; creditValidUntil: string }>;
     quotePricing?: Readonly<{
       subtotal: string;
@@ -330,24 +331,26 @@ export async function releasedOrderFixture(
     paymentId: id(payment),
     previewFingerprint: id(reconciliationPreview, 'previewFingerprint'),
   });
-  const commissionPolicy = await request('/commission-policies', builder, {
-    code: 'AUTH-COM',
-    name: 'Synthetic commission',
-    applicability: { currency: 'CNY', channel: 'DIRECT' },
-    baseRateBasisPoints: 300,
-    minimumMarginBasisPoints: 2000,
-    releaseCollectionBasisPoints: 10000,
-    effectiveAt: '2026-01-01T00:00:00Z',
-    rules: [],
-    publish: true,
-  });
-  await request('/commission-periods/2026-08/open', builder, {});
-  await request('/commissions/accrue', builder, {
-    salesOrderId: id(order),
-    beneficiaryEmployeeId: id(session, 'employeeId'),
-    policyVersionId: id(commissionPolicy),
-    accountingPeriod: '2026-08',
-  });
+  if (!options.skipCommissionAccrual) {
+    const commissionPolicy = await request('/commission-policies', builder, {
+      code: 'AUTH-COM',
+      name: 'Synthetic commission',
+      applicability: { currency: 'CNY', channel: 'DIRECT' },
+      baseRateBasisPoints: 300,
+      minimumMarginBasisPoints: 2000,
+      releaseCollectionBasisPoints: 10000,
+      effectiveAt: '2026-01-01T00:00:00Z',
+      rules: [],
+      publish: true,
+    });
+    await request('/commission-periods/2026-08/open', builder, {});
+    await request('/commissions/accrue', builder, {
+      salesOrderId: id(order),
+      beneficiaryEmployeeId: id(session, 'employeeId'),
+      policyVersionId: id(commissionPolicy),
+      accountingPeriod: '2026-08',
+    });
+  }
   const riskPolicy = await request('/risk-policies', builder, {
     code: 'AUTH-RISK',
     name: 'Synthetic risk',
