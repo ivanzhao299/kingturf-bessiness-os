@@ -26,6 +26,10 @@ SUFFIX_RE = re.compile(r'^[0-9]{4}_[a-z0-9_]+\.sql$')
 SHA_RE = re.compile(r'^[0-9a-f]{40}$')
 HEALTH = 'http://127.0.0.1:4332/health'
 DRAIN_INFLIGHT_CUTOFF_DAYS = 7
+STOPPED_RUN = '47033201619-1'
+STOPPED_CANDIDATE = '62cf92b160661b1608a1abf2856f7db88c4b4fac'
+STOPPED_MIGRATION = '0093_commission_accounting_periods.sql'
+STOPPED_LEGACY = '69d811509beae7d01bd7dc6a3d8dd0bbfa66476b'
 
 
 def utcnow():
@@ -285,6 +289,77 @@ def require_plan(plan, approved_suffixes):
     return plan
 
 
+def verify_stopped_0093(orchestrator, previous, checkpoint, plan, rows):
+    """Bind the live registry and replacement to the original failed plan."""
+    require(previous.get('release_sha') == checkpoint.get('release_sha') == STOPPED_CANDIDATE
+            and plan.get('release_sha') != STOPPED_CANDIDATE
+            and checkpoint.get('plan_sha256') == orchestrator.plan_sha256(previous),
+            'stopped release and staged plan do not match the recorded incident')
+    require(checkpoint.get('verdict') == 'STOPPED'
+            and checkpoint.get('stop_stage') == 'apply:' + STOPPED_MIGRATION
+            and 'commission evidence is immutable' in checkpoint.get('stop_reason', ''),
+            'checkpoint does not record the expected migration failure')
+    old_manifest = previous['manifest']
+    classification, old_pending = orchestrator.classify_registry(rows, old_manifest)
+    require(classification == previous['classification'] == 'MATCHED_PREFIX_PENDING'
+            and len(rows) == 92 and len(old_manifest) == 102
+            and old_pending[0]['name'] == STOPPED_MIGRATION,
+            'live registry is not the incident prefix ending before 0093')
+    original_pending = previous['pending']
+    require(len(original_pending) == 20 and original_pending[10:] == old_pending,
+            'original migration suffix differs from the incident plan')
+    require(all(stage.get('status') == 'PASS' for stage in checkpoint['stages'])
+            and [stage['name'] for stage in checkpoint['stages'] if stage['name'].startswith('apply:')]
+            == ['apply:' + item['name'] for item in original_pending[:10]],
+            'checkpoint does not record the expected committed prefix')
+    # ON_ERROR_STOP may exit the original process before its final registry query.
+    # The fresh session still proves every checksum against the original and the replacement plan.
+    require(checkpoint.get('registry_after_stop') in ('UNAVAILABLE', rows),
+            'live registry differs from the stopped registry observation')
+    manifest = plan['manifest']
+    require(set(manifest) == set(old_manifest)
+            and [name for name in sorted(manifest) if manifest[name] != old_manifest[name]] == [STOPPED_MIGRATION]
+            and plan['pending'] == [dict(item, checksum=manifest[item['name']]) for item in old_pending],
+            'replacement must change exactly the failed 0093 migration')
+
+
+def verify_continuous_fence(orchestrator, fence, marker, host_fence, container, now):
+    orchestrator.check_write_fence(fence, now)
+    environment = api_environment(container)
+    state = container['State']
+    require(fence['method'] == 'controlled_old_api_shutdown'
+            and fence['api_release_sha'] == marker == environment.get('KINGTURF_RELEASE_SHA') == STOPPED_LEGACY
+            and host_fence == ['enabled'] and environment.get('KINGTURF_WRITE_FENCE') == 'enabled'
+            and state.get('Status') == 'exited' and state.get('Running') is False
+            and state.get('Restarting') is False,
+            'original stopped API and enabled write fence cannot be confirmed')
+    enabled, observed, stopped = (orchestrator.parse_instant(fence[key]) for key in
+                                  ('enabled_at_utc', 'observed_no_new_writes_utc', 'stopped_at_utc'))
+    started = orchestrator.parse_instant(state['StartedAt'])
+    finished = orchestrator.parse_instant(state['FinishedAt'])
+    require(enabled <= observed <= stopped <= now and started < observed + timedelta(seconds=1)
+            and max(started, observed) <= finished < stopped + timedelta(seconds=1),
+            'recorded shutdown does not match the stopped container timestamps')
+
+
+def stopped_resume(orchestrator, args, plan, rows):
+    root = args.prod_root
+    require(not root.is_symlink(), 'production root must not be a symlink')
+    marker = orchestrator.evidence_file(root, '.release-sha').read_text().strip()
+    previous = orchestrator.evidence_file(root, '.staging/wave2-' + STOPPED_RUN + '/plan.json')
+    checkpoint = orchestrator.evidence_file(root, '.release-migration-state/orchestration-state.json')
+    verify_stopped_0093(orchestrator, json.loads(previous.read_bytes()),
+                        json.loads(checkpoint.read_bytes()), plan, rows)
+    fence = json.loads(orchestrator.evidence_file(root, '.release-migration-evidence/write_fence.json').read_bytes())
+    env_path = orchestrator.evidence_file(root, '.env.production')
+    host_fence = re.findall(r'^KINGTURF_WRITE_FENCE=(.*)$', env_path.read_text(), re.MULTILINE)
+    binding = observe_api(args.attachments_dir)
+    verify_continuous_fence(orchestrator, fence, marker, host_fence, binding, utcnow())
+    emit('write-fence-retained', {'source_run': STOPPED_RUN, 'api_release_sha': marker,
+                                 'registry_prefix': len(rows)})
+    return binding
+
+
 # ------------------------------------------------------------------- host flow
 
 
@@ -373,6 +448,7 @@ def main():
     parser.add_argument('--expected-before', type=int, default=72)
     parser.add_argument('--expected-after', type=int, default=74)
     parser.add_argument('--recovery-approval', help='Approval file relative to .release-migration-evidence; default migration-recovery-approval.json when provisioned')
+    parser.add_argument('--resume-stopped-run', choices=[STOPPED_RUN])
     args = parser.parse_args()
 
     step = 'validate-inputs'
@@ -407,13 +483,14 @@ def main():
                 ro.check_publication_receipts(session)
                 emit(step, {'duplicate_groups': 0})
 
-            step = 'recovery-point'
-            stamp = utcnow().strftime('%Y%m%dT%H%M%SZ')
-            dump, sidecar = dump_paths(args.prod_root / '.release-backups', stamp)
-            dump.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            sha = dump_database(args.postgres_container, user, db, dump)
-            sidecar.write_text(sha + '  ' + dump.name + '\n')
-            emit('recovery-point', {'file': str(dump), 'sha256': sha})
+            if not args.resume_stopped_run:
+                step = 'recovery-point'
+                stamp = utcnow().strftime('%Y%m%dT%H%M%SZ')
+                dump, sidecar = dump_paths(args.prod_root / '.release-backups', stamp)
+                dump.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                sha = dump_database(args.postgres_container, user, db, dump)
+                sidecar.write_text(sha + '  ' + dump.name + '\n')
+                emit('recovery-point', {'file': str(dump), 'sha256': sha})
 
             step = 'plan'
             plan = ro.build_plan(migrations, args.candidate_sha, ro.read_registry(session))
@@ -430,30 +507,36 @@ def main():
             recovery_approval = selected_recovery_approval(ro, evidence, plan, (args.prod_root / '.release-sha').read_text().strip(), utcnow(), args.recovery_approval)
 
             step = 'write-fence'
-            api_binding = observe_api(args.attachments_dir)
-            original_environment = api_environment(api_binding)
-            api_sha = (args.prod_root / '.release-sha').read_text().strip()
-            require(original_environment.get('KINGTURF_RELEASE_SHA') == api_sha, 'API source release differs from marker')
-            t_fence = iso(utcnow())
-            env_path = args.prod_root / '.env.production'
-            env_path.write_text(enable_fence_text(env_path.read_text()))
-            fence_applied = True
-            compose(args.prod_root, 'up', '-d', '--no-deps', '--pull', 'never', 'api')
-            time.sleep(8)
-            fenced = observe_api(args.attachments_dir)
-            require(fenced['Image'] == api_binding['Image'] and fenced['Config']['Image'] == api_binding['Config']['Image'] and api_environment(fenced) == {**original_environment, 'KINGTURF_WRITE_FENCE': 'enabled'}, 'API source changed while enabling fence')
-            require(fenced['State'].get('Running') and not fenced['State'].get('Restarting') and [v for v in fenced['Config']['Env'] if v.startswith('KINGTURF_WRITE_FENCE=')] == ['KINGTURF_WRITE_FENCE=enabled'], 'Actual fenced API observation missing')
-            api_binding = fenced  # Compose may legitimately recreate it: bind the actual new full ID.
-            require(http_status('/health') == 200, 'fenced API health probe did not return 200')
-            fence_status = http_status('/api/v1/customers', method='POST')
-            require(fence_status == 503, f'write probe under fence returned {fence_status}, expected 503')
-            t_obs = iso(utcnow())
-            stop_verified_api(args.attachments_dir, api_binding)
-            t_stop = iso(utcnow())
-            fence = build_write_fence(api_sha, t_fence, t_obs, t_stop)
-            (evidence / 'write_fence.json').write_text(json.dumps(fence))
-            emit('write-fence', {'method': fence['method'], 'api_release_sha': api_sha,
-                                 'write_probe_status': fence_status})
+            if args.resume_stopped_run:
+                require(recovery_approval is not None, 'stopped migration requires fresh compatible recovery approval')
+                api_binding = stopped_resume(ro, args, plan, ro.read_registry(session))
+            else:
+                api_binding = observe_api(args.attachments_dir)
+                require(api_binding['State'].get('Running') is True and api_binding['State'].get('Restarting') is False,
+                        'ordinary migration requires a running source API')
+                original_environment = api_environment(api_binding)
+                api_sha = (args.prod_root / '.release-sha').read_text().strip()
+                require(original_environment.get('KINGTURF_RELEASE_SHA') == api_sha, 'API source release differs from marker')
+                t_fence = iso(utcnow())
+                env_path = args.prod_root / '.env.production'
+                env_path.write_text(enable_fence_text(env_path.read_text()))
+                fence_applied = True
+                compose(args.prod_root, 'up', '-d', '--no-deps', '--pull', 'never', 'api')
+                time.sleep(8)
+                fenced = observe_api(args.attachments_dir)
+                require(fenced['Image'] == api_binding['Image'] and fenced['Config']['Image'] == api_binding['Config']['Image'] and api_environment(fenced) == {**original_environment, 'KINGTURF_WRITE_FENCE': 'enabled'}, 'API source changed while enabling fence')
+                require(fenced['State'].get('Running') and not fenced['State'].get('Restarting') and [v for v in fenced['Config']['Env'] if v.startswith('KINGTURF_WRITE_FENCE=')] == ['KINGTURF_WRITE_FENCE=enabled'], 'Actual fenced API observation missing')
+                api_binding = fenced  # Compose may legitimately recreate it: bind the actual new full ID.
+                require(http_status('/health') == 200, 'fenced API health probe did not return 200')
+                fence_status = http_status('/api/v1/customers', method='POST')
+                require(fence_status == 503, f'write probe under fence returned {fence_status}, expected 503')
+                t_obs = iso(utcnow())
+                stop_verified_api(args.attachments_dir, api_binding)
+                t_stop = iso(utcnow())
+                fence = build_write_fence(api_sha, t_fence, t_obs, t_stop)
+                (evidence / 'write_fence.json').write_text(json.dumps(fence))
+                emit('write-fence', {'method': fence['method'], 'api_release_sha': api_sha,
+                                     'write_probe_status': fence_status})
 
             step = 'task-drain'
             # Gate intent: no IN-FLIGHT work crossing the maintenance window. Seed-era
@@ -487,6 +570,8 @@ def main():
             stamp2 = utcnow().strftime('%Y%m%dT%H%M%SZ')
             gate_dump = args.prod_root / '.release-backups' / f'wave2-{stamp2}.dump'
             attach = args.prod_root / '.release-backups' / f'attachments-{stamp2}.tar.gz'
+            if args.resume_stopped_run:
+                require(not gate_dump.exists() and not attach.exists(), 'incident backup path already exists')
             dump_sha = dump_database(args.postgres_container, user, db, gate_dump)
             with tarfile.open(attach, 'x:gz') as archive:
                 archive.add(args.attachments_dir, arcname='attachments')
@@ -510,11 +595,15 @@ def main():
                 command(['docker', 'exec', '-i', scratch, 'pg_restore', '--username=verify',
                          '--dbname=verification', '--no-owner', '--no-acl', '--exit-on-error'],
                         timeout=600, stdin_bytes=gate_dump.read_bytes())
-                restored = command(['docker', 'exec', scratch, 'psql', '-X', '-qAt', '-U', 'verify',
-                                    '-d', 'verification', '-c',
-                                    'SELECT count(*) FROM schema_migrations;']).decode().strip()
-                require(restored == str(args.expected_before),
-                        f'restored registry count {restored} != {args.expected_before}')
+                restore_psql = ['docker', 'exec', scratch, 'psql', '-X', '-qAt', '-U', 'verify',
+                                '-d', 'verification', '-c']
+                if args.resume_stopped_run:
+                    restored = json.loads(command([*restore_psql, ro.REGISTRY_SQL]))
+                    require(restored == rows, 'restored registry names or checksums differ from the live prefix')
+                else:
+                    restored = command([*restore_psql, 'SELECT count(*) FROM schema_migrations;']).decode().strip()
+                    require(restored == str(args.expected_before),
+                            f'restored registry count {restored} != {args.expected_before}')
             finally:
                 command(['docker', 'rm', '-f', scratch])
             backup = {
@@ -553,6 +642,9 @@ def main():
             emit('check-evidence', checked)
 
             step = 'state-archive'
+            if args.resume_stopped_run:
+                current = stopped_resume(ro, args, plan, ro.read_registry(session))
+                require(api_identity(current) == api_identity(api_binding), 'stopped API identity changed during recovery')
             archive_terminal_state(args.prod_root, args.candidate_sha)
 
             step = 'execute'

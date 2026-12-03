@@ -1,4 +1,5 @@
 import importlib.util
+from copy import deepcopy
 import json
 import unittest.mock
 from datetime import datetime, timedelta, timezone
@@ -10,6 +11,77 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('apply_migrations', ROOT / 'scripts/apply_migrations.py')
 am = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(am)
+orchestrator_spec = importlib.util.spec_from_file_location(
+    'stopped_resume_orchestrator', ROOT / 'scripts/release_orchestrator.py')
+orchestrator = importlib.util.module_from_spec(orchestrator_spec)
+orchestrator_spec.loader.exec_module(orchestrator)
+
+
+class StoppedMigrationTest(unittest.TestCase):
+    def setUp(self):
+        manifest = {f'{index:04d}_demo.sql': 'a' * 64 for index in range(1, 103) if index != 93}
+        manifest[am.STOPPED_MIGRATION] = 'b' * 64
+        ordered = [{'name': name, 'checksum': manifest[name]} for name in sorted(manifest)]
+        self.rows = ordered[:92]
+        original_candidate = '62cf92b160661b1608a1abf2856f7db88c4b4fac'
+        self.previous = {'release_sha': original_candidate, 'classification': 'MATCHED_PREFIX_PENDING',
+                         'manifest': manifest, 'pending': ordered[82:]}
+        self.checkpoint = {
+            'release_sha': original_candidate, 'plan_sha256': orchestrator.plan_sha256(self.previous),
+            'verdict': 'STOPPED', 'stop_stage': 'apply:' + am.STOPPED_MIGRATION,
+            'stop_reason': 'database session ended unexpectedly: commission evidence is immutable',
+            'stages': [{'name': 'apply:' + item['name'], 'status': 'PASS'}
+                       for item in self.previous['pending'][:10]],
+            'registry_after_stop': 'UNAVAILABLE',
+        }
+        self.plan = {
+            'release_sha': 'c' * 40, 'classification': 'MATCHED_PREFIX_PENDING',
+            'manifest': dict(manifest, **{am.STOPPED_MIGRATION: 'c' * 64}),
+            'pending': [dict(ordered[92], checksum='c' * 64), *ordered[93:]],
+        }
+
+    def verify(self):
+        am.verify_stopped_0093(orchestrator, self.previous, self.checkpoint, self.plan, self.rows)
+
+    def test_accepts_exact_stopped_incident_even_if_original_psql_exited(self):
+        self.verify()
+        self.checkpoint['registry_after_stop'] = self.rows
+        self.verify()
+
+    def test_rejects_stale_checkpoint_or_any_other_migration_edit(self):
+        self.checkpoint['stop_stage'] = 'apply:0094_demo.sql'
+        with self.assertRaisesRegex(RuntimeError, 'expected migration failure'):
+            self.verify()
+        self.checkpoint['stop_stage'] = 'apply:' + am.STOPPED_MIGRATION
+        self.plan['manifest']['0094_demo.sql'] = 'f' * 64
+        with self.assertRaisesRegex(RuntimeError, 'exactly the failed 0093'):
+            self.verify()
+
+    def test_rejects_live_historical_drift_and_missing_progress(self):
+        changed = deepcopy(self.rows)
+        changed[-1]['checksum'] = 'c' * 64
+        with self.assertRaisesRegex(RuntimeError, 'HISTORICAL_CHECKSUM_DRIFT'):
+            am.verify_stopped_0093(orchestrator, self.previous, self.checkpoint, self.plan, changed)
+        self.checkpoint['stages'].pop()
+        with self.assertRaisesRegex(RuntimeError, 'expected committed prefix'):
+            self.verify()
+
+    def test_checks_original_api_shutdown_and_active_fence(self):
+        now = datetime(2026, 12, 3, 5, tzinfo=timezone.utc)
+        fence = am.build_write_fence(am.STOPPED_LEGACY, '2026-12-03T04:34:55Z',
+                                     '2026-12-03T04:35:02Z', '2026-12-03T04:35:04Z')
+        container = {
+            'Config': {'Env': ['KINGTURF_RELEASE_SHA=' + am.STOPPED_LEGACY, 'KINGTURF_WRITE_FENCE=enabled']},
+            'State': {'Status': 'exited', 'Running': False, 'Restarting': False,
+                      'StartedAt': '2026-12-03T04:34:56.100502432Z',
+                      'FinishedAt': '2026-12-03T04:35:04.010502432Z'}
+        }
+        am.verify_continuous_fence(orchestrator, fence, am.STOPPED_LEGACY, ['enabled'], container, now)
+        with self.assertRaisesRegex(RuntimeError, 'enabled write fence'):
+            am.verify_continuous_fence(orchestrator, fence, am.STOPPED_LEGACY, ['disabled'], container, now)
+        container['State']['FinishedAt'] = '2026-12-03T04:35:05Z'
+        with self.assertRaisesRegex(RuntimeError, 'shutdown does not match'):
+            am.verify_continuous_fence(orchestrator, fence, am.STOPPED_LEGACY, ['enabled'], container, now)
 
 
 class PureLogicTest(unittest.TestCase):
