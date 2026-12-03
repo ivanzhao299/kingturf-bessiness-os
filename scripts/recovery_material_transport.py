@@ -372,7 +372,8 @@ def transport_plan(control, candidate_root, candidate, approval, out, *, fixed_c
     manifest = orchestrator.read_manifest(Path(candidate_root)/'packages/database/migrations')
     require(manifest == tree_manifest(control, candidate), 'target manifest must equal all B Git SQL files')
     suffix = approval.get('approved_suffix')
-    require(isinstance(suffix, list) and suffix and sorted(suffix) == sorted(manifest)[-len(suffix):], 'approved migrations must be the exact target suffix')
+    require(isinstance(suffix, list) and (not suffix or sorted(suffix) == sorted(manifest)[-len(suffix):]),
+            'approved migrations must be the exact target suffix')
     registry = [{'name': name, 'checksum': value} for name, value in sorted(manifest.items()) if name not in suffix]
     # This is a local material validation plan, not a live production registry claim.
     plan = orchestrator.build_plan(Path(candidate_root)/'packages/database/migrations', candidate, registry)

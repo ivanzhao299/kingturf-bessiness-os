@@ -454,6 +454,10 @@ else:
         future = '0083_future_approved.sql'
         plan_file = self.root/'future-plan.json'
         plan = tm.transport_plan(self.repo, self.repo, candidate, {'approved_suffix': [future]}, plan_file)
+        no_change = tm.transport_plan(self.repo, self.repo, candidate, {'approved_suffix': []},
+                                      self.root/'no-change-plan.json')
+        self.assertEqual(no_change['classification'], 'FULLY_MATCHED')
+        self.assertEqual(no_change['pending'], [])
         self.assertEqual(plan['manifest'], manifest)
         self.assertEqual(plan['classification'], 'MATCHED_PREFIX_PENDING')
         self.assertEqual(plan['pending'], [{'name': future, 'checksum': manifest[future]}])
