@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { expectedJourneyDatabase, journeyIdsForSuite } from './suite-id.mjs';
 
 const stableToken = (value) =>
@@ -12,6 +12,87 @@ function employeeFor(accounts, roleCode) {
 }
 
 const quoteIdentifier = (value) => `"${String(value).replaceAll('"', '""')}"`;
+
+async function ingestLead(database, companyId, token) {
+  const url = new URL('/api/v1/integrations/website/leads', process.env.MVP_WEBSITE_INGEST_ORIGIN);
+  assert.equal(url.protocol, 'http:');
+  assert.ok(
+    (url.hostname === 'api' && url.port === '3000') ||
+      (url.hostname === '127.0.0.1' && /^\d+$/u.test(url.port)),
+    'T1 website intake must target the isolated API',
+  );
+  assert.match(process.env.WEBSITE_LEAD_INGEST_SECRET ?? '', /^[a-f0-9]{64}$/u);
+  const application = 'Football field';
+  const companyName = `MVP T1 ${token}`;
+  const externalRef = `MVP-T1-${token}`;
+  const payload = {
+    application,
+    company: companyName,
+    contact: `${token.toLowerCase()}@kingturf.invalid`,
+    externalRef,
+    locale: 'en',
+    name: 'Synthetic website contact',
+  };
+  // All payload values are strings. Keep keys in the server's canonical order.
+  const send = (data, timestamp, validSignature = true) => {
+    const body = JSON.stringify(data);
+    const signature = createHmac('sha256', process.env.WEBSITE_LEAD_INGEST_SECRET)
+      .update(`${timestamp}.${body}`)
+      .digest('hex');
+    return fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-kingturf-timestamp': String(timestamp),
+        'x-kingturf-signature': `sha256=${validSignature ? signature : '0'.repeat(64)}`,
+      },
+      body,
+      signal: AbortSignal.timeout(10000),
+      redirect: 'error',
+    });
+  };
+  const timestamp = Math.floor(Date.now() / 1000);
+  const rejected = await Promise.all([
+    send(payload, timestamp, false),
+    send(payload, timestamp - 301),
+  ]);
+  for (const response of rejected) {
+    assert.equal(response.status, 403);
+    await response.body?.cancel();
+  }
+  const rejectedIngest = await database.query(
+    'SELECT id FROM website_lead_ingests WHERE tenant_id=$1 AND external_ref=$2',
+    [companyId, externalRef],
+  );
+  assert.equal(rejectedIngest.rowCount, 0, 'rejected submissions must not create an inquiry');
+
+  const concurrent = await Promise.all([send(payload, timestamp), send(payload, timestamp)]);
+  assert.deepEqual(concurrent.map((response) => response.status).sort(), [200, 201]);
+  const receipts = await Promise.all(concurrent.map((response) => response.json()));
+  const { leadId } = receipts[0];
+  assert.match(leadId, /^[0-9a-f-]{36}$/iu);
+  assert.ok(receipts.every((receipt) => receipt.leadId === leadId));
+  const retry = await send({ ...payload, company: 'Changed website retry' }, timestamp);
+  assert.equal(retry.status, 200, 'website retry must reuse the inquiry');
+  const repeated = await retry.json();
+  assert.equal(repeated.leadId, leadId);
+  assert.equal(repeated.duplicate, true);
+  const lead = await database.query(
+    `SELECT l.title, i.company_name FROM leads l JOIN website_lead_ingests i ON i.lead_id=l.id
+      WHERE l.id=$1 AND l.tenant_id=$2 AND l.source='WEBSITE' AND l.status='POOL'
+      AND i.tenant_id=$2 AND i.external_ref=$3`,
+    [leadId, companyId, externalRef],
+  );
+  assert.equal(lead.rowCount, 1, 'signed inquiry must belong to the fixture company');
+  assert.equal(lead.rows[0].company_name, companyName, 'retry must preserve the original company');
+  const audit = await database.query(
+    `SELECT id FROM audit_events
+     WHERE target_id=$1 AND organization_id=$2 AND action='lead.website_ingested'`,
+    [leadId, companyId],
+  );
+  assert.equal(audit.rowCount, 1, 'the inquiry must have exactly one successful intake audit');
+  return { leadId, leadTitle: lead.rows[0].title, externalRef, companyName };
+}
 
 /** Seed inquiry and command preconditions; T1's customer/opportunity stay UI-created. */
 export async function seedMvpJourneyFixture(database, { companyId, accounts, runId, suiteId }) {
@@ -46,55 +127,21 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
     (row) => row.id === leadOperatorId,
   ).organization_id;
 
-  // All inserts and hook DDL share one transaction: a failed seed leaves no partial fixtures/hooks.
-  return database.transaction(async (tx) => {
-    const result = {};
-    for (const viewport of [viewportId]) {
-      assert.ok(viewport, 'T1 seed requires one selected viewport');
-      for (const caseName of ['primary', 'concurrent', 'rollback']) {
-        const token = stableToken(`${runId}:T1:${viewport}:${caseName}:${randomUUID()}`);
-        const leadId = randomUUID();
-        const leadTitle = `MVP-T1-${caseName}-${viewport}-${token}`;
-        const externalRef = `MVP-T1-${caseName}-${viewport}-${token}`;
-        const companyName = `MVP T1 ${caseName} ${viewport} ${token}`;
-        await tx.query(
-          `INSERT INTO leads
-            (id,tenant_id,title,source,status,owner_id,owner_organization_id,created_by,updated_by)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`,
-          [
-            leadId,
-            companyId,
-            leadTitle,
-            caseName === 'primary' ? 'WEBSITE' : 'MVP',
-            caseName === 'primary' ? 'POOL' : 'CLAIMED',
-            caseName === 'primary' ? null : leadOperatorId,
-            ownerOrganizationId,
-            leadOperatorId,
-          ],
-        );
-        if (caseName === 'primary')
-          await tx.query(
-            `INSERT INTO website_lead_ingests
-              (tenant_id,lead_id,external_ref,contact_name,company_name,contact,country,
-               application,project_brief,locale,source_page)
-             VALUES($1,$2,$3,$4,$5,$6,'US','Sports field','Synthetic MVP journey inquiry','en','/mvp-journey')`,
-            [
-              companyId,
-              leadId,
-              externalRef,
-              `T1 Contact ${caseName} ${viewport}`,
-              companyName,
-              `t1-${caseName}-${viewport}-${token.toLowerCase()}@example.test`,
-            ],
-          );
-        if (caseName === 'primary') {
-          result[viewport] = { leadId, leadTitle, externalRef, companyName };
-        } else {
-          const prefix = caseName === 'concurrent' ? 'concurrent' : 'rollback';
-          result[viewport][`${prefix}LeadId`] = leadId;
-          result[viewport][`${prefix}LeadTitle`] = leadTitle;
-        }
-      }
+  assert.ok(viewportId, 'T1 seed requires one selected viewport');
+  const newToken = (label) => stableToken(`${runId}:T1:${viewportId}:${label}:${randomUUID()}`);
+  const fixture = {};
+  const fixtures = await database.transaction(async (tx) => {
+    const result = { [viewportId]: fixture };
+    for (const prefix of ['concurrent', 'rollback']) {
+      const leadId = randomUUID();
+      const leadTitle = `MVP-T1-${prefix}-${viewportId}-${newToken(prefix)}`;
+      await tx.query(
+        `INSERT INTO leads
+          (id,tenant_id,title,source,status,owner_id,owner_organization_id,created_by,updated_by)
+         VALUES($1,$2,$3,'MVP','CLAIMED',$4,$5,$4,$4)`,
+        [leadId, companyId, leadTitle, leadOperatorId, ownerOrganizationId],
+      );
+      Object.assign(fixture, { [`${prefix}LeadId`]: leadId, [`${prefix}LeadTitle`]: leadTitle });
     }
 
     for (const viewport of [viewportId]) {
@@ -129,6 +176,21 @@ export async function seedMvpJourneyFixture(database, { companyId, accounts, run
     }
     return result;
   });
+
+  try {
+    const primary = await ingestLead(database, companyId, newToken('primary'));
+    const j04 = await ingestLead(database, companyId, newToken('j04'));
+    Object.assign(fixture, primary, {
+      j04LeadId: j04.leadId,
+      j04LeadTitle: j04.leadTitle,
+      j04ExternalRef: j04.externalRef,
+      j04CompanyName: j04.companyName,
+    });
+    return fixtures;
+  } catch (error) {
+    await cleanupMvpJourneyFixture(database, { suiteId, journeyFixtures: { T1: fixtures } });
+    throw error;
+  }
 }
 
 /** Admin-only hook; registry invokes it from seed failure cleanup and normal teardown. */

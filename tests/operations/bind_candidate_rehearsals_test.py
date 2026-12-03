@@ -177,6 +177,24 @@ class CandidateRehearsalBindingTest(unittest.TestCase):
         self.assertTrue(report['runtime']['databaseDownAlertedAndRecovered'])
         self.assertGreater(len(report['evidenceSha256']), 1)
 
+    def test_live_prefix_is_bound_to_approved_registry(self):
+        self.args.prefix_sha = self.legacy
+        self.args.require_live_prefix = True
+        paths = ('migration/source-manifest.json', 'migration/receipt.json')
+        for name in paths:
+            report = json.loads((self.root / name).read_bytes())
+            self.write(name, dict(report, prefix_sha=self.legacy))
+        source = json.loads((self.root / paths[0]).read_bytes())
+        prefix = {'release_sha': self.legacy, 'registry': [
+            {'name': row['path'], 'checksum': row['sha256']} for row in source['prefix']
+        ]}
+        self.write_recovery(self.recovery_approval, dict(self.recovery_report, legacy_prefix=prefix))
+        self.assertEqual(binding.bind(self.args)['verdict'], 'PASS')
+        prefix['registry'][0]['checksum'] = 'e' * 64
+        self.write_recovery(self.recovery_approval, dict(self.recovery_report, legacy_prefix=prefix))
+        with self.assertRaisesRegex(ValueError, 'approved_recovery_prefix'):
+            binding.bind(self.args)
+
     def test_stopped_resume_reuses_both_exact_images_from_recovery_report(self):
         self.args.require_recovery_candidate_digests = True
         with self.assertRaisesRegex(ValueError, 'candidate_image_digest_mismatch'):

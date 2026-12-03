@@ -598,6 +598,7 @@ describe('提交失败不再写进加载错误面', () => {
     };
     const host = mount(OpportunityListPage, ports);
     await click(host, 'kt-opportunity-create');
+    await fill(host, 'customerId', 'customer-1');
     await fill(host, 'name', '新的商机');
     await fill(host, 'value', '500000');
     await fill(host, 'currency', 'CNY');

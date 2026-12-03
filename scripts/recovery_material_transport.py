@@ -372,7 +372,8 @@ def transport_plan(control, candidate_root, candidate, approval, out, *, fixed_c
     manifest = orchestrator.read_manifest(Path(candidate_root)/'packages/database/migrations')
     require(manifest == tree_manifest(control, candidate), 'target manifest must equal all B Git SQL files')
     suffix = approval.get('approved_suffix')
-    require(isinstance(suffix, list) and suffix and sorted(suffix) == sorted(manifest)[-len(suffix):], 'approved migrations must be the exact target suffix')
+    require(isinstance(suffix, list) and (not suffix or sorted(suffix) == sorted(manifest)[-len(suffix):]),
+            'approved migrations must be the exact target suffix')
     registry = [{'name': name, 'checksum': value} for name, value in sorted(manifest.items()) if name not in suffix]
     # This is a local material validation plan, not a live production registry claim.
     plan = orchestrator.build_plan(Path(candidate_root)/'packages/database/migrations', candidate, registry)
@@ -489,8 +490,8 @@ def prepare_material(control, control_sha, candidate_root, candidate, bundle, *,
     return {'mode': 'compatible_recovery', 'candidate_sha': candidate, 'manifest_sha256': canonical(plan['manifest']), 'files': file_inventory(dest)}
 
 
-def approved_candidate_digests(control, control_sha, candidate):
-    """Read the immutable B image identities from the exact approved rehearsal report."""
+def approved_rehearsal_report(control, control_sha, candidate):
+    """Read the approved report directly from immutable control C."""
     control = Path(control)
     control_identity(control, control_sha)
     selected = approved_selection(control, candidate, control_sha)
@@ -510,7 +511,11 @@ def approved_candidate_digests(control, control_sha, candidate):
             and report.get('isolated') is True
             and report.get('bindings') == {key: value for key, value in binding.items() if key != 'report_sha256'},
             'candidate recovery report identity differs from approval')
-    publication = report.get('candidate_publication')
+    return report
+
+
+def approved_candidate_digests(control, control_sha, candidate):
+    publication = approved_rehearsal_report(control, control_sha, candidate).get('candidate_publication')
     require(isinstance(publication, dict) and set(publication) == {'api_digest', 'web_digest'}
             and all(isinstance(value, str) and re.fullmatch(r'sha256:[0-9a-f]{64}', value)
                     for value in publication.values()), 'candidate OCI identities are missing or invalid')
@@ -519,7 +524,7 @@ def approved_candidate_digests(control, control_sha, candidate):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('export', 'prepare', 'candidate-digests'))
+    parser.add_argument('action', choices=('export', 'prepare', 'candidate-digests', 'legacy-prefix-sha'))
     parser.add_argument('--control-root', type=Path, required=True)
     parser.add_argument('--control-sha', required=True)
     parser.add_argument('--candidate-sha', required=True)
@@ -535,6 +540,15 @@ def main():
     try:
         if args.action == 'export':
             result = export_material(args.source_root, args.control_root, args.control_sha, args.candidate_sha, args.api_digest, args.web_digest, args.output)
+        elif args.action == 'legacy-prefix-sha':
+            report = approved_rehearsal_report(args.control_root, args.control_sha, args.candidate_sha)
+            prefix = report.get('legacy_prefix')
+            sha = report['bindings'].get('legacy_business_sha')
+            require(isinstance(prefix, dict) and prefix.get('release_sha') == sha
+                    and isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{40}', sha),
+                    'approved recovery report lacks a valid live migration baseline')
+            print(sha)
+            return
         elif args.action == 'candidate-digests':
             result = approved_candidate_digests(args.control_root, args.control_sha, args.candidate_sha)
         else:

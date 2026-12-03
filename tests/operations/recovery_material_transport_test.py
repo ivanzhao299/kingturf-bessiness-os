@@ -454,6 +454,10 @@ else:
         future = '0083_future_approved.sql'
         plan_file = self.root/'future-plan.json'
         plan = tm.transport_plan(self.repo, self.repo, candidate, {'approved_suffix': [future]}, plan_file)
+        no_change = tm.transport_plan(self.repo, self.repo, candidate, {'approved_suffix': []},
+                                      self.root/'no-change-plan.json')
+        self.assertEqual(no_change['classification'], 'FULLY_MATCHED')
+        self.assertEqual(no_change['pending'], [])
         self.assertEqual(plan['manifest'], manifest)
         self.assertEqual(plan['classification'], 'MATCHED_PREFIX_PENDING')
         self.assertEqual(plan['pending'], [{'name': future, 'checksum': manifest[future]}])
@@ -873,7 +877,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
     def test_inputs_permissions_job_graph_and_production_approval_lock_stay_fixed(self):
         contracts = {
             'release-images.yml': ('5e0b2f229fee0c57c2cbab75adb7b04bcd384dd6c218119ec08a831ad6609bc7', [('publish', None)]),
-            'release.yml': ('850c64d80a78223605af7dafe3d02776511ef28bfc5cc0d0857ea237bf75ae8a', [('validate', None), ('build', 'validate'), ('verify', '[validate, build]'), ('m4-viewport', '[validate, build]'), ('m4-report', '[validate, build, verify, m4-viewport]'), ('deploy', '[validate, build, verify, m4-viewport, m4-report]'), ('post', '[validate, build, verify, m4-report, deploy]')]),
+            'release.yml': ('d4e93e1b30a178a9eaa8bdace4195f55fc9216f4402e6ceac99ba80a2f5fd989', [('validate', None), ('build', 'validate'), ('verify', '[validate, build]'), ('m4-viewport', '[validate, build]'), ('m4-report', '[validate, build, verify, m4-viewport]'), ('deploy', '[validate, build, verify, m4-viewport, m4-report]'), ('post', '[validate, build, verify, m4-report, deploy]')]),
             'recover-application-images.yml': ('d9964a1daf3c8ee14644f13b8aa239f7716f2a47598af21c2eee0cceeb3cbd7c', [('validate', None), ('verify', 'validate'), ('deploy', '[validate, verify]')]),
             'release-rollback.yml': ('08194512bbc712db0e3ca8e26b2db5875bdb8e7bd231288c345b76a0c8b2aee0', [('validate', None), ('restore', 'validate'), ('deploy', '[validate, restore]')]),
         }

@@ -150,7 +150,7 @@ describe('U3-COM-1 商机列表控制台', () => {
     expect(host.querySelector('[data-testid="kt-opportunity-create"]')).toBeNull();
   });
 
-  it('create 流：新建抽屉提交载荷与原表单逐字段同构（% → 基点、none → null）', async () => {
+  it('requires a customer before creating a manual opportunity', async () => {
     const ports = portsFor([opportunity()], ['opportunity:create']);
     const host = mount(ports);
     element(host.querySelector('[data-testid="kt-opportunity-create"]')).click();
@@ -161,7 +161,7 @@ describe('U3-COM-1 商机列表控制台', () => {
     const customerSelect = element(
       selects.find((item) => item.getAttribute('name') === 'customerId'),
     );
-    customerSelect.value = 'none';
+    customerSelect.value = '';
     customerSelect.dispatchEvent(new Event('input', { bubbles: true }));
     const currencySelect = element(
       selects.find((item) => item.getAttribute('name') === 'currency'),
@@ -188,8 +188,15 @@ describe('U3-COM-1 商机列表控制台', () => {
     await flush();
     element(drawer.querySelector('button[type="submit"]')).click();
     await flush();
+    expect(ports.createOpportunity).not.toHaveBeenCalled();
+    expect(drawer.textContent).toContain('请选择关联客户');
+    customerSelect.value = 'customer-1';
+    customerSelect.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    element(drawer.querySelector('button[type="submit"]')).click();
+    await flush();
     expect(ports.createOpportunity).toHaveBeenCalledExactlyOnceWith({
-      customerId: null,
+      customerId: 'customer-1',
       leadId: null,
       name: '俱乐部球场',
       value: '800000',

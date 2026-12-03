@@ -14,6 +14,10 @@ type T1ViewportFixture = Readonly<{
   leadTitle: string;
   externalRef: string;
   companyName: string;
+  j04LeadId: string;
+  j04LeadTitle: string;
+  j04ExternalRef: string;
+  j04CompanyName: string;
 }>;
 
 function fixturesForT1(viewportId: string): T1ViewportFixture {
@@ -136,9 +140,21 @@ export type T1CommercialSeed = Readonly<{
 }>;
 
 /** Executes the first three T1 writes through their production page entry points. */
-export async function runT1LeadConversion(context: JourneyRunContext): Promise<T1CommercialSeed> {
+export async function runT1LeadConversion(
+  context: JourneyRunContext,
+  source: 'primary' | 'j04' = 'primary',
+): Promise<T1CommercialSeed> {
   const { page, viewport, recordStep } = context;
-  const fixture = fixturesForT1(viewport.id);
+  const data = fixturesForT1(viewport.id);
+  const fixture =
+    source === 'j04'
+      ? {
+          leadId: data.j04LeadId,
+          leadTitle: data.j04LeadTitle,
+          externalRef: data.j04ExternalRef,
+          companyName: data.j04CompanyName,
+        }
+      : data;
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
   if (!connection) throw new Error('E2E_LOCAL_DATABASE_URL is required for independent SQL checks');
   const database = await openJourneyOracleDatabase(connection, context);

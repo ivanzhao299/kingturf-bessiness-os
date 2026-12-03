@@ -14,6 +14,8 @@ export type JourneyOracleDatabase = Readonly<{
 function expectedName(journey: LocalJourneyContext): string {
   const suiteId = process.env.MVP_JOURNEY_SUITE_ID ?? 'mvp-full';
   if (suiteId === 'mvp-full') return `kingturf_test_gov_mvp_${journey.viewport.id}`;
+  if (suiteId === 'mvp-j04-specialty')
+    return `kingturf_test_gov_mvp_t2_0a0400000000_${journey.viewport.id}`;
   const match = /^mvp-t([1-7])-batch$/u.exec(suiteId);
   const databaseName = process.env.E2E_LOCAL_DATABASE ?? '';
   if (!match || !/^kingturf_test_gov_mvp_t[1-7]_[a-f0-9]{12}_(desktop|mobile)$/u.test(databaseName))

@@ -2,7 +2,9 @@
 
 > **D1 已上线（2026-11-20）**：**常规发布唯一入口 = `release.yml`**（单输入 commit_sha；validate→build→verify→deploy 单锁内联条件迁移→post；首跑 44609703668 零迁移路径已验证，迁移路径待首个含迁移发布验证后关闭——TD-REL-008）。应用级回滚入口 = `release-rollback.yml`（单输入历史已发布 SHA；首验另批）。**旧通道 `recover-application-images.yml` / `apply-migrations.yml` / `release-images.yml` 降级为应急/维护用途**（人工缝合输入仅应急时按 runbook 使用；退役待 D1 连续 N 次稳定另议）。安全契约（production 审批/并发组/known_hosts/字节校验/恢复点/fail-closed）在新旧入口中完全一致。首跑证据见 [ui-console-deployment-2026-11-20](../evidence/ui-console-deployment-2026-11-20.md) §8。
 
-## 当前应用发布契约（2026-11-17）
+**当前放行政策（2026-12-04）。** 常规发布走 `release.yml`，合并和部署按有效 CI 结果逐次人工授权。下文早期发布入口和配置记录用于对应历史版本。 [当前 CI 与放行契约](../CI.md#全系统-mvp-的质量与发布入口)
+
+## 应用发布契约沿革（2026-11-17）
 
 74 项迁移已经完成（Wave2 对齐）。自 D1 上线（2026-11-20）起生产应用发布常规入口为 `release.yml`；以下「`recover-application-images.yml` 为唯一入口」的描述降级为应急通道历史。旧 `deploy-production.yml` 文件已于 A-F1（2026-11-19）删除，其历史见 git 记录。新迁移执行、历史改写和生产数据恢复必须另行授权及设计。以下迁移时代流程描述保留为历史，不能据此重执行迁移。
 
@@ -29,7 +31,7 @@ The ext4 data disk is mounted at `/data`; backups belong to `/data/kingturf-erp-
 
 The GitHub `production` environment must contain `PROD_SSH_HOST`, `PROD_SSH_PORT`, `PROD_SSH_USER`, `PROD_SSH_PRIVATE_KEY`, and `PROD_DEPLOY_PATH`. The remote `.env.production` is created and retained by operations; it is never overwritten by rsync.
 
-Within the API container, persistent attachments are available at `/var/lib/kingturf/attachments`. They must be included in the backup policy and never removed by deployment or rollback. The host reverse proxy routes `erp.kingturf.cn` to port `4332`. Releases must use `.github/workflows/deploy-production.yml` with an exact main SHA; manual file uploads are not a release path.
+Within the API container, persistent attachments are available at `/var/lib/kingturf/attachments`. Backups must include attachments, and deployment and rollback must preserve them. The host reverse proxy routes `erp.kingturf.cn` to port `4332`. Dispatch routine releases through `.github/workflows/release.yml` from main with the exact authorized candidate SHA.
 
 ## Release input and control policy
 
@@ -41,7 +43,7 @@ Historical main commits remain eligible for application rollback using the same 
 
 Only the production `deploy` job uses concurrency group `kingturf-erp-production` with `cancel-in-progress: false`; ordinary CI and verification remain parallel. Any future workflow writing the same production target must use this exact group, without incorporating branch, workflow name or candidate SHA. GitHub's default concurrency has one pending slot; a newer pending request can replace an older pending request. This is mutual exclusion, not a durable queue for every dispatch. See [GitHub concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency). Manual SSH, interrupted remote processes and out-of-band scripts are outside this scheduler's lock; operators must inspect running processes and runtime health before recovery.
 
-These controls require a trusted workflow and protected main history. Enable main required reviews/status checks, forbid force push/deletion and restrict the production environment to main with independent approval. Workflow self-checks cannot prevent a sufficiently privileged user from modifying the workflow to bypass them. Batch 1 audits and recommends these GitHub settings; it does not apply them.
+The project owner reaffirmed manual release authorization on 2026-12-04. GitHub enforcement rules and production environment reviewers remain disabled. Before merging, the release coordinator must verify the two CI results on the latest PR test-merge tree. Production dispatch remains on main and requires recorded authorization for the specific release. Anyone with sufficient repository privileges can bypass manual checks. [CI and release policy](../CI.md#全系统-mvp-的质量与发布入口)
 
 Run `pnpm test:release-guardrails` for local Git/input tests and shell replay with isolated command substitutes. These tests require Git, Bash, Python 3 and standard Linux utilities; the existing Ubuntu CI runner provides them. `pnpm lint` includes the release scripts and `pnpm test` includes these guardrail tests before workspace tests. This does not trigger a deployment or prove the hosted scheduler, SSH runtime or database rollback has been exercised.
 

@@ -2,6 +2,8 @@
 
 [全系统 MVP 最终设计方案](tasks/all-modules-mvp-review-2026-12-01.md) 是首版设计入口，覆盖 48 条路由、10 项上下游交接和 8 项已采纳裁定。[分阶段实施方案](tasks/all-modules-mvp-implementation-2026-12-02.md) 将问题落实到开发包、依赖和 7 组验收样单；[六组独立终审记录](evidence/all-modules-review-2026-12-01.md) 可查问题依据与修订去向。[CI 实施与发布放行](tasks/all-modules-mvp-implementation-2026-12-02.md#ci-实施与发布放行) 定义日常检查、候选复验和部署依赖。 [实施与验收记录](evidence/all-modules-mvp-delivery-2026-12-02.md) 追踪各 PR、真库和浏览器实测。
 
+[全系统 MVP 后续实施与上线方案](tasks/all-modules-mvp-post-release-plan-2026-12-03.md) 已获批准，覆盖人工放行、精确制品、存量迁移、联合恢复点、首轮 C1/C2 和限定试用。[分步骤实施细则](tasks/all-modules-mvp-post-release-execution-2026-12-04.md) 明确 11 步派工、验收与部署顺序。
+
 [物流历史 PG 风险对照](evidence/logistics-risk-crosswalk-2026-12-02.md) 逐项记录旧发货套件八项保障在当前模型的替代行为、已实跑范围与未覆盖项。
 
 [成本 handoff 冻结证据与新版浏览器验收分离](evidence/mvp-cost-legacy-proof-separation.md) 记录旧成本 7 项诊断断言的哈希保持，以及新版成本决策→报价政策预校验→报价创建的独立 Chromium 证明。

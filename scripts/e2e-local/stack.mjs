@@ -292,7 +292,7 @@ function containerSettings(context, sessionSecret) {
     PASSWORD_SCRYPT_PARALLELIZATION: '1',
     ATTACHMENT_STORAGE_ADAPTER: 'local',
     ATTACHMENT_LOCAL_DIRECTORY: join(context.out, 'attachments'),
-    WEBSITE_LEAD_INGEST_SECRET: '',
+    WEBSITE_LEAD_INGEST_SECRET: context.websiteIngestSecret ?? '',
     LOGIN_RATE_LIMIT_ENABLED: 'false',
   };
 }
@@ -431,6 +431,8 @@ export async function seedMvpJourneyData(context, options = {}) {
     E2E_LOCAL_CREDS_FILE: context.credsFile,
     MVP_JOURNEY_SUITE_ID: suiteId,
     MVP_JOURNEY_RUN_ID: process.env.MVP_JOURNEY_RUN_ID,
+    WEBSITE_LEAD_INGEST_SECRET: context.websiteIngestSecret ?? '',
+    MVP_WEBSITE_INGEST_ORIGIN: context.websiteIngestOrigin ?? '',
     ...(selectedViewport ? { MVP_JOURNEY_VIEWPORT: selectedViewport } : {}),
   };
   const seeded = await docker(
@@ -522,6 +524,10 @@ export async function bringUp(context, { skipBuild = false, skipSeed = false, ..
     );
   if (!skipBuild) await buildWeb(context, options);
   await startContainer(context, options);
+  if (process.env.E2E_LOCAL_MVP_JOURNEYS === '1') {
+    context.websiteIngestSecret = randomBytes(32).toString('hex');
+    context.websiteIngestOrigin = `http://127.0.0.1:${context.apiPort}`;
+  }
   await startServices(context, options);
   await waitUntilReady(context, options);
   if (!skipSeed) {
