@@ -174,6 +174,8 @@ const materialFields = (state: ProductionOrderViewState): readonly FormSectionFi
 ];
 
 const CODE_HINT = '大写字母开头，其后为大写字母、数字、下划线或连字符，不超过 64 个字符';
+const outputAllocationsOf = (state: ProductionOrderViewState) =>
+  records(state.detail?.outputAllocations ?? state.selected?.outputAllocations);
 const outputFields = (state: ProductionOrderViewState): readonly FormSectionField[] => [
   {
     name: 'operationReportId',
@@ -185,6 +187,23 @@ const outputFields = (state: ProductionOrderViewState): readonly FormSectionFiel
       label: `${state.ports.recordText(item, 'completedAt', 'completed_at')} · 良品 ${state.ports.recordText(item, 'goodQuantity', 'good_quantity')}`,
     })),
   },
+  ...(outputAllocationsOf(state).length > 0
+    ? [
+        {
+          name: 'salesOrderLineId',
+          label: '销售订单行',
+          type: 'select',
+          required: true,
+          hint: '卷按整卷数量显式归属到一个销售订单行；提交时服务端锁定并校验该行剩余量。',
+          options: outputAllocationsOf(state)
+            .filter((item) => quantityOf(item.remainingQuantity) > 0)
+            .map((item) => ({
+              value: idOf(item.salesOrderLineId),
+              label: `订单行 ${state.ports.recordText(item, 'lineNumber', 'lineNumber')} · 剩余 ${formatQuantity(item.remainingQuantity)} ${state.ports.recordText(item, 'baseUnitCode', 'baseUnitCode')}`,
+            })),
+        } satisfies FormSectionField,
+      ]
+    : []),
   { name: 'rollNumber', label: '成品卷号', required: true, hint: CODE_HINT },
   { name: 'lotNumber', label: '成品批次号', required: true, hint: CODE_HINT },
   {

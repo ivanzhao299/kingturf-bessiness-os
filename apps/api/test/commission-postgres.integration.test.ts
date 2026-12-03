@@ -95,6 +95,184 @@ describe('commission repository real PostgreSQL contracts', () => {
     fixture = undefined;
   });
 
+  it('blocks closed-period accrual and posts an independently approved cross-year supplement in the open period', async () => {
+    const { context, db, reviewerEmployee } = state();
+    await repository.openPeriod('2027-02', context, randomUUID());
+    await repository.openPeriod('2027-03', context, randomUUID());
+    await repository.openPeriod('2026-12', context, randomUUID());
+    // The attributed month must exist before closing; its immutable row cannot be reopened.
+    await repository.openPeriod('2027-01', context, randomUUID());
+    await repository.closePeriod('2027-01', context, randomUUID());
+    const policy = await repository.createPolicy(policyInput('CROSS_YEAR'), context, randomUUID());
+    const input = { ...accrueInput(identifier(policy)), accountingPeriod: '2027-01' };
+    await expect(
+      db.query(
+        `INSERT INTO commission_supplement_adjustments(tenant_id,sales_order_id,beneficiary_employee_id,policy_version_id,attribution_period,posting_period,reason,request_actor_id,request_correlation_id,idempotency_key)
+         VALUES($1,$2,$3,$4,'2027-01','2026-12','invalid reverse period',$3,$5,$6)`,
+        [
+          context.actor.companyId,
+          input.salesOrderId,
+          input.beneficiaryEmployeeId,
+          input.policyVersionId,
+          randomUUID(),
+          randomUUID(),
+        ],
+      ),
+    ).rejects.toBeTruthy();
+    await expect(
+      repository.accrue(input, randomUUID(), context, randomUUID()),
+    ).rejects.toMatchObject({ code: 'conflict' });
+
+    for (const postingPeriod of ['2027-01', '2026-12']) {
+      await expect(
+        repository.requestSupplement(
+          {
+            salesOrderId: input.salesOrderId,
+            beneficiaryEmployeeId: input.beneficiaryEmployeeId,
+            policyVersionId: input.policyVersionId,
+            attributionPeriod: '2027-01',
+            postingPeriod,
+            reason: '补计过账期间必须晚于原归属期间',
+          },
+          randomUUID(),
+          context,
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    expect(
+      (
+        await db.query<{ count: string }>(
+          `SELECT count(*)::text count FROM commission_supplement_adjustments WHERE tenant_id=$1 AND sales_order_id=$2 AND policy_version_id=$3`,
+          [context.actor.companyId, input.salesOrderId, input.policyVersionId],
+        )
+      ).rows[0]?.count,
+    ).toBe('0');
+
+    const request = await repository.requestSupplement(
+      {
+        salesOrderId: input.salesOrderId,
+        beneficiaryEmployeeId: input.beneficiaryEmployeeId,
+        policyVersionId: input.policyVersionId,
+        attributionPeriod: '2027-01',
+        postingPeriod: '2027-02',
+        reason: '原期间关账后发现漏计',
+      },
+      randomUUID(),
+      context,
+      randomUUID(),
+    );
+    const id = identifier(request);
+    await expect(
+      repository.requestSupplement(
+        {
+          salesOrderId: input.salesOrderId,
+          beneficiaryEmployeeId: input.beneficiaryEmployeeId,
+          policyVersionId: input.policyVersionId,
+          attributionPeriod: '2027-01',
+          postingPeriod: '2027-02',
+          reason: '不同幂等键不能重复创建同一来源补计',
+        },
+        randomUUID(),
+        context,
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    await expect(repository.closePeriod('2027-02', context, randomUUID())).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    await expect(repository.approveSupplement(id, context, randomUUID())).rejects.toMatchObject({
+      code: 'forbidden',
+    });
+    const approverContext = {
+      ...context,
+      actor: { ...context.actor, employeeId: reviewerEmployee },
+    };
+    const approved = await repository.approveSupplement(id, approverContext, randomUUID());
+    expect(approved).toMatchObject({
+      state: 'APPROVED',
+      attribution_period: '2027-01',
+      posting_period: '2027-02',
+    });
+    const posted = await repository.accrue(
+      {
+        salesOrderId: input.salesOrderId,
+        beneficiaryEmployeeId: input.beneficiaryEmployeeId,
+        policyVersionId: input.policyVersionId,
+        accountingPeriod: '2027-01',
+        supplementAdjustmentId: id,
+      },
+      `commission-supplement:${id}`,
+      approverContext,
+      randomUUID(),
+    );
+    expect(posted).toMatchObject({ accountingPeriod: '2027-01', postingPeriod: '2027-02' });
+    expect(
+      (
+        await db.query(
+          'SELECT accounting_period,posting_period FROM commission_cases WHERE id=$1',
+          [identifier(posted)],
+        )
+      ).rows,
+    ).toEqual([{ accounting_period: '2027-01', posting_period: '2027-02' }]);
+    expect(
+      (
+        await db.query(
+          'SELECT state,posted_case_id FROM commission_supplement_adjustments WHERE id=$1',
+          [id],
+        )
+      ).rows,
+    ).toEqual([{ state: 'POSTED', posted_case_id: identifier(posted) }]);
+    await expect(repository.openPeriod('2027-01', context, randomUUID())).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    await expect(
+      repository.accrue(input, randomUUID(), context, randomUUID()),
+    ).rejects.toMatchObject({ code: 'conflict' });
+  }, 30_000);
+
+  it('serializes concurrent supplemental requests for the same commission source', async () => {
+    const { context } = state();
+    await repository.openPeriod('2027-02', context, randomUUID());
+    await repository.openPeriod('2027-01', context, randomUUID());
+    await repository.closePeriod('2027-01', context, randomUUID());
+    const policy = await repository.createPolicy(
+      policyInput('CONCURRENT_SUPPLEMENT'),
+      context,
+      randomUUID(),
+    );
+    const input = {
+      salesOrderId: state().graph.orderId,
+      beneficiaryEmployeeId: context.actor.employeeId,
+      policyVersionId: identifier(policy),
+      attributionPeriod: '2027-01',
+      postingPeriod: '2027-02',
+      reason: '并发重试必须只创建一条补计申请',
+    };
+    const attempts = await Promise.allSettled(
+      [randomUUID(), randomUUID()].map((key) =>
+        repository.requestSupplement(input, key, context, randomUUID()),
+      ),
+    );
+    expect(attempts.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const rejected = attempts.find((result) => result.status === 'rejected');
+    expect(rejected?.status).toBe('rejected');
+    if (rejected?.status === 'rejected')
+      expect(rejected.reason).toMatchObject({ code: 'conflict' });
+    const active = await state().db.query<{ count: number }>(
+      `SELECT count(*)::int count FROM commission_supplement_adjustments
+       WHERE tenant_id=$1 AND sales_order_id=$2 AND beneficiary_employee_id=$3 AND policy_version_id=$4
+         AND state IN('PENDING','APPROVED','POSTED')`,
+      [
+        context.actor.companyId,
+        input.salesOrderId,
+        input.beneficiaryEmployeeId,
+        input.policyVersionId,
+      ],
+    );
+    expect(active.rows[0]?.count).toBe(1);
+  }, 30_000);
+
   it('versions and publishes policies with exact paired aggregate evidence', async () => {
     const { context, otherContext, db } = state();
     const created = randomUUID(),
@@ -448,7 +626,11 @@ describe('commission repository real PostgreSQL contracts', () => {
         'not_found',
       ],
       [accrueInput(identifier(published)), otherContext, 'not_found'],
-      [{ ...accrueInput(identifier(published)), accountingPeriod: '2026-13' }, context, '23514'],
+      [
+        { ...accrueInput(identifier(published)), accountingPeriod: '2026-13' },
+        context,
+        'invalid_request',
+      ],
     ] as const) {
       const before = await counts(),
         correlation = randomUUID();
@@ -518,7 +700,7 @@ describe('commission repository real PostgreSQL contracts', () => {
     ).toEqual([{ version: 1 }]);
     expect(await evidenceCounts(correlation)).toEqual({ audit: '0', outbox: '0' });
   });
-  it('TD-SEC-010 characterization: a known accrual key bypasses current owner scope', async () => {
+  it('TD-SEC-010 rejects accrual replay outside the current owner scope', async () => {
     const { context, reviewerEmployee } = state();
     const policy = await repository.createPolicy(
       policyInput('SEC010-ACCRUE'),
@@ -544,7 +726,7 @@ describe('commission repository real PostgreSQL contracts', () => {
     expect(await counts()).toEqual(baseline);
     expect(await evidenceCounts(correlation)).toEqual({ audit: '0', outbox: '0' });
   });
-  it('TD-SEC-010 characterization: an old event key returns another inaccessible case evidence', async () => {
+  it('TD-SEC-010 rejects replay of a case event through a different case', async () => {
     const { context, reviewerEmployee } = state();
     const first = await accrue('SEC010-EVENT-A');
     const other = await accrue('SEC010-EVENT-B');

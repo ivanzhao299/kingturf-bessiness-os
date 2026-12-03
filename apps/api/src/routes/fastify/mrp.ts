@@ -188,7 +188,7 @@ const RUN_ROW_SCHEMA = RUN_ROOT_SCHEMA.extend({
   calculations: z.array(CALCULATION_SCHEMA),
   proposals: z.array(PROPOSAL_ROW_SCHEMA),
 }).partial();
-// 批次详情的解释行项（additive）。批次不保存 BOM / 库存快照：这些行项是按当前数据还原的。
+// 新批次的 BOM 按计算时的快照展示，旧批次从目录重构。库存明细按当前数据还原。
 const DEMAND_SNAPSHOT_SCHEMA = z
   .looseObject({
     id: z.string(),
@@ -278,16 +278,18 @@ const runDetailSchema = RUN_ROOT_SCHEMA.extend({
   proposals: z.array(PROPOSAL_ROW_SCHEMA),
   demandSnapshots: z.array(DEMAND_SNAPSHOT_SCHEMA),
   bomEdges: z.array(BOM_EDGE_SCHEMA).optional(),
+  bomEvidence: z.enum(['FROZEN', 'LEGACY_RECONSTRUCTED']).optional(),
   inventoryOffsets: z.array(INVENTORY_OFFSET_SCHEMA).optional(),
   scheduledReceipts: z.array(SCHEDULED_RECEIPT_SCHEMA).optional(),
   executions: z.array(EXECUTION_SCHEMA).optional(),
   purchaseOrders: z
     .array(
-      z.object({
+      z.looseObject({
         proposalId: z.string(),
         orderId: z.string(),
         poNumber: z.string(),
         status: z.string(),
+        lines: z.array(z.unknown()).optional(),
       }),
     )
     .optional(),
@@ -515,7 +517,9 @@ export function registerMrpReadRoutes(app: FastifyRouteGroupApp, scope: FastifyR
         inventory: may('inventory:read'),
         receipts: may('procurement:read'),
         executions: may('production:read'),
-        purchaseOrders: may('procurement:read'),
+        // MRP readers get only the execution summary tied to this run's proposals;
+        // supplier/customer/price fields remain outside this projection.
+        purchaseOrders: may('mrp:read'),
       });
       if (!found) {
         void reply.code(404).send({

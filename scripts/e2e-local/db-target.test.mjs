@@ -6,6 +6,7 @@ import {
   ADMIN_DATABASE_URL,
   assertDedicatedName,
   assertDedicatedUrl,
+  assertE2ELocalUrl,
   databaseName,
   dedicatedDatabaseName,
   dedicatedUrl,
@@ -62,6 +63,66 @@ test('dedicated URLs must be loopback, test-segmented and not shared', () => {
     () => assertDedicatedUrl('postgresql://user:placeholder@db.example.com:5432/kingturf_test_e2e'),
     /loopback host/u,
   );
+  assert.throws(
+    () =>
+      assertDedicatedUrl(
+        'postgresql://user:placeholder@host.docker.internal:5432/kingturf_test_e2e',
+      ),
+    /loopback host/u,
+  );
+});
+
+test('local E2E URLs allow only the Docker gateway and exact disposable MVP database', async () => {
+  await withEnvironment({ NODE_ENV: 'test' }, async () => {
+    const url = 'postgresql://user:placeholder@host.docker.internal:5432/kingturf_test_gov_mvp';
+    assert.equal(assertE2ELocalUrl(url, 'kingturf_test_gov_mvp'), url);
+    const t3Mobile = 'kingturf_test_gov_mvp_t3_a1b2c3d4e5f6_mobile';
+    assert.equal(
+      assertE2ELocalUrl(
+        `postgresql://user:placeholder@host.docker.internal:5432/${t3Mobile}`,
+        t3Mobile,
+      ),
+      `postgresql://user:placeholder@host.docker.internal:5432/${t3Mobile}`,
+    );
+    assert.throws(
+      () =>
+        assertE2ELocalUrl(
+          'postgresql://user:placeholder@host.docker.internal:5432/kingturf_test_gov_mvp_t3_a1b2c3d4e5f6',
+          'kingturf_test_gov_mvp_t3_a1b2c3d4e5f6',
+        ),
+      /exact disposable MVP database name/u,
+    );
+    assert.throws(
+      () => assertE2ELocalUrl(url, 'kingturf_test_gov_mvp_mobile'),
+      /exact disposable MVP database name/u,
+    );
+    assert.throws(
+      () =>
+        assertE2ELocalUrl(
+          'postgresql://user:placeholder@host.docker.internal:5432/kingturf_dev',
+          'kingturf_dev',
+        ),
+      /exact disposable MVP database name/u,
+    );
+    assert.throws(
+      () =>
+        assertE2ELocalUrl(
+          'postgresql://user:placeholder@db.example.com:5432/kingturf_test_gov_mvp',
+          'kingturf_test_gov_mvp',
+        ),
+      /exact disposable MVP database name/u,
+    );
+  });
+  await withEnvironment({ NODE_ENV: 'production' }, async () => {
+    assert.throws(
+      () =>
+        assertE2ELocalUrl(
+          'postgresql://user:placeholder@host.docker.internal:5432/kingturf_test_gov_mvp',
+          'kingturf_test_gov_mvp',
+        ),
+      /exact disposable MVP database name/u,
+    );
+  });
 });
 
 test('the admin connection string is required and must point at a loopback server', async () => {

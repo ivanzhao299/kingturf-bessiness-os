@@ -21,6 +21,7 @@ import {
 } from './procurement-read-repositories.ts';
 import {
   assertPurchaseProposal,
+  allocatePurchaseOrderLineMrpCapacity,
   cancelOpenPurchaseOrder,
   closeShortPurchaseOrderLine,
   issueDraftPurchaseOrder,
@@ -39,6 +40,12 @@ import {
   readInventoryBalancePage,
   type InventoryLedgerFilter,
 } from './inventory-ledger-read-repository.ts';
+import {
+  createInventoryLocation,
+  moveInventory,
+  type InventoryLocationInput,
+  type InventoryMovementInput,
+} from './inventory-ledger-write-repository.ts';
 
 const hash = (value: unknown) => createHash('sha256').update(canonicalize(value)).digest('hex');
 
@@ -433,7 +440,12 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
-      await assertPurchaseProposal(tx, input.mrpProposalId, context);
+      const proposal = await assertPurchaseProposal(tx, input.mrpProposalId, context);
+      if (proposal && input.lines.some((line) => line.requiredAt !== proposal.due_at))
+        throw new DomainError(
+          'conflict',
+          '要求到货日必须与来源建议需求日期一致；如需调整，请重新计算并释放新建议后再建单',
+        );
       const content = { ...input };
       const row = (
         await tx.query<{ id: string }>(
@@ -471,7 +483,7 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
             : 'Purchase order requires an active supplier',
         );
       for (const [index, line] of input.lines.entries()) {
-        const inserted = await tx.query(
+        const inserted = await tx.query<{ id: string }>(
           `INSERT INTO purchase_order_lines(tenant_id,purchase_order_id,line_number,item_version_id,quantity,unit_price,required_at)
            SELECT $1,$2,$3,v.id,$4,$5,$6 FROM manufacturing_item_versions v JOIN supplier_item_qualifications q ON q.item_version_id=v.id AND q.tenant_id=v.tenant_id
            WHERE v.id=$7 AND v.tenant_id=$1 AND v.status='PUBLISHED' AND q.supplier_id=$8 AND q.status IN('APPROVED','CONDITIONAL')
@@ -492,6 +504,22 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
             'conflict',
             'Purchase item requires a valid supplier qualification',
           );
+        if (proposal) {
+          if (proposal.item_version_id !== line.itemVersionId)
+            throw new DomainError('conflict', '采购订单物料必须与来源建议中的物料一致');
+          const insertedLine = inserted.rows[0];
+          if (!insertedLine) throw new Error('Purchase order line insert failed');
+          await allocatePurchaseOrderLineMrpCapacity(
+            tx,
+            {
+              proposalId: proposal.id,
+              lineId: insertedLine.id,
+              itemVersionId: line.itemVersionId,
+              quantity: line.quantity,
+            },
+            context,
+          );
+        }
       }
       if (input.issue) {
         await lockActivePurchaseSupplier(tx, row.id, context);
@@ -703,96 +731,11 @@ export class PostgresProcurementRepository extends PostgresProcurementReadReposi
     });
   }
 
-  public move(
-    input: {
-      movementType:
-        | 'ISSUE'
-        | 'RETURN'
-        | 'TRANSFER_IN'
-        | 'TRANSFER_OUT'
-        | 'ADJUSTMENT_IN'
-        | 'ADJUSTMENT_OUT';
-      itemVersionId: string;
-      lotId: string;
-      locationId: string;
-      quantity: string;
-      occurredAt: string;
-      sourceType: string;
-      sourceId: string;
-    },
-    context: Context,
-    correlationId: string,
-  ) {
-    return this.db.transaction(async (tx) => {
-      company(context);
-      const positive = ['RETURN', 'TRANSFER_IN', 'ADJUSTMENT_IN'].includes(input.movementType);
-      const delta = positive ? input.quantity : `-${input.quantity}`;
-      const content = { ...input, quantityDelta: delta };
-      const row = (
-        await tx.query<{ id: string; sequence: string }>(
-          `INSERT INTO inventory_movements(tenant_id,movement_type,item_version_id,lot_id,location_id,quantity_delta,occurred_at,source_type,source_id,canonical_hash,actor_id,correlation_id)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id,sequence::text`,
-          [
-            context.actor.companyId,
-            input.movementType,
-            input.itemVersionId,
-            input.lotId,
-            input.locationId,
-            delta,
-            input.occurredAt,
-            input.sourceType,
-            input.sourceId,
-            hash(content),
-            context.actor.employeeId,
-            correlationId,
-          ],
-        )
-      ).rows[0];
-      if (!row) throw new Error('Inventory movement insert failed');
-      const result = json({
-        id: row.id,
-        sequence: row.sequence,
-        canonicalHash: hash(content),
-        ...content,
-      });
-      await evidence(
-        tx,
-        'inventory.moved',
-        'inventory-movement',
-        row.id,
-        context,
-        correlationId,
-        result,
-      );
-      return result;
-    });
+  public move(input: InventoryMovementInput, context: Context, correlationId: string) {
+    return moveInventory(this.db, input, context, correlationId);
   }
 
-  public createLocation(
-    input: { code: string; name: string; locationType: string },
-    context: Context,
-    correlationId: string,
-  ) {
-    return this.db.transaction(async (tx) => {
-      company(context);
-      const row = (
-        await tx.query<{ id: string }>(
-          'INSERT INTO inventory_locations(tenant_id,code,name,location_type) VALUES($1,$2,$3,$4) RETURNING id',
-          [context.actor.companyId, input.code, input.name, input.locationType],
-        )
-      ).rows[0];
-      if (!row) throw new Error('Inventory location insert failed');
-      const result = json({ id: row.id, active: true, ...input });
-      await evidence(
-        tx,
-        'inventory-location.created',
-        'inventory-location',
-        row.id,
-        context,
-        correlationId,
-        result,
-      );
-      return result;
-    });
+  public createLocation(input: InventoryLocationInput, context: Context, correlationId: string) {
+    return createInventoryLocation(this.db, input, context, correlationId);
   }
 }

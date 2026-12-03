@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { executionIdempotencyKey, executionKeyStamp } from './production-order-keys';
+import {
+  executionIdempotencyKey,
+  executionKeyStamp,
+  transitionIdempotencyKey,
+} from './production-order-keys';
 
 // U3-MFG-5：车间执行幂等键由前端生成（不再让用户手填）。形状须被服务端 assertStableCode
 // 接受——下面的正则与服务端同一条（apps/api 经 @kingturf/domain 的 assertStableCode；
@@ -61,5 +65,70 @@ describe('execution idempotency key', () => {
     const next = executionIdempotencyKey('WO-1', 'RPT', new Date(at.getTime() + 1000), token);
     expect(first).not.toBe(next);
     expect(next).toBe('WO-1-RPT-20261124090508-A1B2');
+  });
+
+  it('保留合法短状态流转键，长码或自由文字改用稳定且有区分度的合法指纹', () => {
+    const short = transitionIdempotencyKey('wo-1', 'WO-KT-2026-001', 'release', 'EV-1');
+    expect(short).toBe('WO-KT-2026-001-RELEASE-EV-1');
+
+    const longEvidence = `T2-RELEASE-${'A'.repeat(80)}`;
+    const longKey = transitionIdempotencyKey(
+      'work-order-uuid-1',
+      'WO-T2-VERY-LONG-WORK-ORDER-NUMBER-DESKTOP',
+      'release',
+      longEvidence,
+    );
+    const retryKey = transitionIdempotencyKey(
+      'work-order-uuid-1',
+      'WO-T2-VERY-LONG-WORK-ORDER-NUMBER-DESKTOP',
+      'release',
+      longEvidence,
+    );
+    expect(longKey).toBe(retryKey);
+    expect(longKey).toHaveLength(43);
+    expect(longKey).toMatch(STABLE_CODE);
+    expect(longKey).not.toContain(longEvidence);
+
+    expect(
+      transitionIdempotencyKey(
+        'work-order-uuid-1',
+        'WO-T2-VERY-LONG-WORK-ORDER-NUMBER-DESKTOP',
+        'release',
+        `${longEvidence}B`,
+      ),
+    ).not.toBe(longKey);
+    expect(
+      transitionIdempotencyKey(
+        'work-order-uuid-1',
+        'WO-T2-VERY-LONG-WORK-ORDER-NUMBER-DESKTOP',
+        'start',
+        longEvidence,
+      ),
+    ).not.toBe(longKey);
+    expect(
+      transitionIdempotencyKey(
+        'work-order-uuid-2',
+        'WO-T2-VERY-LONG-WORK-ORDER-NUMBER-DESKTOP',
+        'release',
+        longEvidence,
+      ),
+    ).not.toBe(longKey);
+
+    const freeTextKey = transitionIdempotencyKey(
+      'work-order-uuid-1',
+      'WO-KT-2026-001',
+      'release',
+      '复核 by operator',
+    );
+    expect(freeTextKey).toMatch(STABLE_CODE);
+    expect(freeTextKey).not.toContain('复核');
+    expect(freeTextKey).toBe(
+      transitionIdempotencyKey(
+        'work-order-uuid-1',
+        'WO-KT-2026-001',
+        'release',
+        '复核 by operator',
+      ),
+    );
   });
 });

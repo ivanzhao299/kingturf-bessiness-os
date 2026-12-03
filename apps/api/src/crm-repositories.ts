@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   DomainError,
   assertCustomerTransition,
@@ -101,7 +102,7 @@ type OpportunityRow = {
   created_at: string;
   updated_at: string;
 };
-const required = <T>(value: T | undefined, message: string): T => {
+const required = <T>(value: T | null | undefined, message: string): T => {
   if (!value) throw new DomainError('conflict', message);
   return value;
 };
@@ -199,6 +200,41 @@ export type LeadPage = Readonly<{
   items: readonly LeadPageItem[];
   nextCursor: string | null;
 }>;
+export type LeadConversionCustomer = Readonly<{
+  id: string;
+  customerNumber: string;
+  name: string;
+}>;
+export type LeadWebsiteInquiry = Readonly<{
+  externalRef: string;
+  contactName: string;
+  companyName: string | null;
+  contact: string;
+  country: string | null;
+  application: string;
+  projectBrief: string | null;
+  locale: 'zh' | 'en';
+  sourcePage: string | null;
+  receivedAt: string;
+}>;
+export type LeadConversionResult = Readonly<{
+  receiptId: string;
+  leadId: string;
+  customerId: string;
+  opportunityId: string;
+  leadVersion: number;
+  status: 'CONVERTED';
+}>;
+export type LeadConversionInput = Readonly<{
+  customerId: string;
+  expectedVersion: number;
+  opportunityName: string;
+  value: string;
+  currency: string;
+  probabilityBasisPoints: number;
+  expectedCloseDate: string;
+  reason: string;
+}>;
 type LeadActivityRow = LeadRow & Readonly<{ last_activity_at: string | Date | null }>;
 const leadPageItem = (r: LeadActivityRow): LeadPageItem => ({
   ...lead(r),
@@ -251,6 +287,73 @@ export class PostgresCrmRepository {
       )
     ).rows.map(customer);
   }
+  // Additive 3B path: keyset paging for the CRM console. The old listCustomers method
+  // stays unchanged for legacy callers. Search fields are explicit so callers can
+  // avoid matching values the current user is not allowed to see.
+  public async listCustomerPage(
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+    filter: Readonly<{
+      limit: number;
+      cursor?: string;
+      query?: string;
+      searchName: boolean;
+      searchNumber: boolean;
+      status?: string;
+    }>,
+  ) {
+    const secured = recordScopeSql(scopes, anchors, actor, 'c', 2, CRM_SCOPE);
+    const values: unknown[] = [actor.companyId, ...secured.values];
+    const add = (value: unknown): string => {
+      values.push(value);
+      return `$${String(values.length)}`;
+    };
+    const clauses = ['c.tenant_id=$1', 'c.deleted_at IS NULL', secured.sql];
+    const query = filter.query?.trim();
+    if (query) {
+      const searchable: string[] = [];
+      if (filter.searchName) searchable.push(`c.name ILIKE ${add(`%${query}%`)}`);
+      if (filter.searchNumber) searchable.push(`c.customer_number ILIKE ${add(`%${query}%`)}`);
+      clauses.push(searchable.length ? `(${searchable.join(' OR ')})` : 'FALSE');
+    }
+    if (filter.status) clauses.push(`c.status=${add(filter.status)}`);
+    const countValues = [...values];
+    // The count reuses only SQL fragments built here; every filter value is bound through `add`.
+    const customerPageCountPredicates = [...clauses];
+    if (filter.cursor) {
+      values.push(filter.cursor);
+      clauses.push(
+        `EXISTS(SELECT 1 FROM customers page_cursor WHERE page_cursor.tenant_id=$1 AND page_cursor.id=$${String(values.length)}::uuid AND page_cursor.deleted_at IS NULL AND (c.updated_at < page_cursor.updated_at OR (c.updated_at=page_cursor.updated_at AND c.id > page_cursor.id)))`,
+      );
+    }
+    const limit = Math.min(Math.max(filter.limit, 1), 100);
+    values.push(limit + 1);
+    const rows = (
+      await this.db.query<CustomerRow>(
+        `SELECT c.* FROM customers c WHERE ${clauses.join(' AND ')} ORDER BY c.updated_at DESC,c.id LIMIT $${String(values.length)}`,
+        values,
+      )
+    ).rows;
+    const summary = (
+      await this.db.query<{ total: string; active: string; newThisMonth: string }>(
+        `SELECT count(*)::text AS total,
+          count(*) FILTER (WHERE c.status='ACTIVE')::text AS active,
+          count(*) FILTER (WHERE c.created_at >= date_trunc('month', now()))::text AS "newThisMonth"
+         FROM customers c WHERE ${customerPageCountPredicates.join(' AND ')}`,
+        countValues,
+      )
+    ).rows[0];
+    return {
+      items: rows.slice(0, limit).map(customer),
+      nextCursor: rows.length > limit ? (rows[limit - 1]?.id ?? null) : null,
+      summary: {
+        total: Number(summary?.total ?? '0'),
+        active: Number(summary?.active ?? '0'),
+        newThisMonth: Number(summary?.newThisMonth ?? '0'),
+      },
+    };
+  }
   public async findCustomer(
     id: string,
     actor: Actor,
@@ -286,10 +389,22 @@ export class PostgresCrmRepository {
         )
       ).rows[0];
       if (!r) throw new DomainError('conflict', 'Customer could not be created');
-      await auditEvent(tx, 'customer.created', actor, 'customer', r.id, correlationId, r.version, {
-        customerNumber: r.customer_number,
-      });
-      return customer(r);
+      const receiptId = required(
+        await auditEvent(
+          tx,
+          'customer.created',
+          actor,
+          'customer',
+          r.id,
+          correlationId,
+          r.version,
+          {
+            customerNumber: r.customer_number,
+          },
+        ),
+        'Customer audit receipt missing',
+      );
+      return { ...customer(r), receiptId };
     });
   }
   public async transitionCustomer(
@@ -638,6 +753,7 @@ export class PostgresCrmRepository {
       return lead(row);
     });
   }
+
   public async claimLead(
     id: string,
     expectedVersion: number,
@@ -670,7 +786,7 @@ export class PostgresCrmRepository {
         await tx.query<{
           command_type: string;
           subject_id: string;
-          payload: { lead: LeadDto };
+          payload: { lead: LeadDto; receiptId?: string };
           request_fingerprint: string;
         }>(
           'SELECT command_type,subject_id,payload,request_fingerprint FROM crm_command_results WHERE tenant_id=$1 AND idempotency_key=$2',
@@ -684,7 +800,7 @@ export class PostgresCrmRepository {
           prior.request_fingerprint !== requestFingerprint
         )
           throw new DomainError('conflict', 'Idempotency-Key was used for a different command');
-        return prior.payload.lead;
+        return { ...prior.payload.lead, receiptId: prior.payload.receiptId ?? '' };
       }
       if (locked.status !== 'POOL')
         throw new DomainError('conflict', `Illegal lead transition: ${locked.status} -> CLAIMED`);
@@ -708,18 +824,271 @@ export class PostgresCrmRepository {
         "INSERT INTO lead_transitions(tenant_id,lead_id,from_status,to_status,actor_id,reason) VALUES($1,$2,$3,'CLAIMED',$4,'Pool claim')",
         [actor.companyId, id, locked.status, actor.employeeId],
       );
-      await auditEvent(tx, 'lead.claimed', actor, 'lead', id, correlationId, r.version, {
-        from: locked.status,
-        to: 'CLAIMED',
-      });
+      const receiptId = required(
+        await auditEvent(tx, 'lead.claimed', actor, 'lead', id, correlationId, r.version, {
+          from: locked.status,
+          to: 'CLAIMED',
+        }),
+        'Lead claim audit receipt missing',
+      );
       const dto = lead(r);
       await tx.query(
         "INSERT INTO crm_command_results(tenant_id,idempotency_key,command_type,subject_id,payload,request_fingerprint) VALUES($1,$2,'LEAD_CLAIM',$3,$4,$5)",
-        [actor.companyId, idempotencyKey, id, { lead: dto }, requestFingerprint],
+        [actor.companyId, idempotencyKey, id, { lead: dto, receiptId }, requestFingerprint],
       );
-      return dto;
+      return { ...dto, receiptId };
     });
   }
+
+  public async listConversionCustomers(
+    leadId: string,
+    query: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ): Promise<readonly LeadConversionCustomer[]> {
+    const leadScope = recordScopeSql(scopes, anchors, actor, 'l', 5, CRM_SCOPE);
+    const customerScope = recordScopeSql(
+      scopes,
+      anchors,
+      actor,
+      'c',
+      5 + leadScope.values.length,
+      CRM_SCOPE,
+    );
+    const normalized = query.trim().toLocaleLowerCase('en-US');
+    if (normalized.length < 2)
+      throw new DomainError('invalid_request', 'Search must contain at least two characters');
+    return (
+      await this.db.query<LeadConversionCustomer>(
+        'SELECT c.id,c.customer_number AS "customerNumber",c.name ' +
+          'FROM leads l JOIN customers c ON c.tenant_id=l.tenant_id AND c.deleted_at IS NULL ' +
+          'WHERE l.id=$1 AND l.tenant_id=$2 AND l.deleted_at IS NULL ' +
+          "AND l.status IN ('CLAIMED','QUALIFIED') AND l.owner_id=$3 " +
+          'AND ' +
+          leadScope.sql +
+          ' AND ' +
+          customerScope.sql +
+          " AND c.status IN ('PROSPECT','ACTIVE') " +
+          "AND (lower(c.name) LIKE $4 || '%' OR lower(c.customer_number) LIKE $4 || '%' OR c.id::text LIKE $4 || '%') " +
+          'ORDER BY lower(c.name),c.id LIMIT 25',
+        [
+          leadId,
+          actor.companyId,
+          actor.employeeId,
+          normalized,
+          ...leadScope.values,
+          ...customerScope.values,
+        ],
+      )
+    ).rows;
+  }
+
+  public async ownedWebsiteInquiry(
+    leadId: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ): Promise<LeadWebsiteInquiry | null> {
+    const leadScope = recordScopeSql(scopes, anchors, actor, 'l', 3, CRM_SCOPE);
+    const row = (
+      await this.db.query<Omit<LeadWebsiteInquiry, 'receivedAt'> & { receivedAt: string | Date }>(
+        'SELECT i.external_ref AS "externalRef",i.contact_name AS "contactName",' +
+          'i.company_name AS "companyName",i.contact,i.country,i.application,i.project_brief AS "projectBrief",' +
+          'i.locale,i.source_page AS "sourcePage",i.received_at AS "receivedAt" ' +
+          'FROM leads l JOIN website_lead_ingests i ON i.lead_id=l.id AND i.tenant_id=l.tenant_id ' +
+          'WHERE l.id=$1 AND l.tenant_id=$2 AND l.deleted_at IS NULL AND l.owner_id=$3 ' +
+          "AND l.status IN ('CLAIMED','QUALIFIED','CONVERTED') AND " +
+          leadScope.sql,
+        [leadId, actor.companyId, actor.employeeId, ...leadScope.values],
+      )
+    ).rows[0];
+    return row === undefined ? null : { ...row, receivedAt: timestamp(row.receivedAt) };
+  }
+
+  public async convertLead(
+    id: string,
+    input: LeadConversionInput,
+    actor: Actor,
+    correlationId: string,
+    idempotencyKey: string,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ): Promise<LeadConversionResult> {
+    return this.db.transaction(async (tx) => {
+      const requestFingerprint = createHash('sha256')
+        .update(
+          canonicalJson({
+            leadId: id,
+            customerId: input.customerId,
+            expectedVersion: input.expectedVersion,
+            opportunityName: input.opportunityName,
+            value: input.value,
+            currency: input.currency,
+            probabilityBasisPoints: input.probabilityBasisPoints,
+            expectedCloseDate: input.expectedCloseDate,
+            reason: input.reason,
+            actorId: actor.employeeId,
+          }),
+        )
+        .digest('hex');
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))', [
+        actor.companyId,
+        idempotencyKey,
+      ]);
+      const locked = (await this.requireScopedSubject(
+        tx,
+        'leads',
+        id,
+        actor,
+        scopes,
+        anchors,
+        true,
+      )) as LeadRow;
+      const prior = (
+        await tx.query<{
+          lead_id: string;
+          customer_id: string;
+          opportunity_id: string;
+          source_version: number;
+          request_fingerprint: string;
+          receipt_id: string;
+        }>(
+          'SELECT lead_id,customer_id,opportunity_id,source_version,request_fingerprint,receipt_id ' +
+            'FROM lead_conversions WHERE tenant_id=$1 AND idempotency_key=$2',
+          [actor.companyId, idempotencyKey],
+        )
+      ).rows[0];
+      if (prior) {
+        if (prior.lead_id !== id || prior.request_fingerprint !== requestFingerprint)
+          throw new DomainError('conflict', 'Idempotency-Key was used for a different command');
+        return {
+          receiptId: prior.receipt_id,
+          leadId: prior.lead_id,
+          customerId: prior.customer_id,
+          opportunityId: prior.opportunity_id,
+          leadVersion: prior.source_version + 1,
+          status: 'CONVERTED',
+        };
+      }
+      if (locked.owner_id !== actor.employeeId)
+        throw new DomainError('forbidden', 'Only the current lead owner may convert this lead');
+      if (locked.status !== 'CLAIMED' && locked.status !== 'QUALIFIED')
+        throw new DomainError('conflict', 'Only a claimed lead can be converted');
+      if (locked.version !== input.expectedVersion)
+        throw new DomainError('conflict', 'Lead version is stale');
+      if (locked.customer_id !== null && locked.customer_id !== input.customerId)
+        throw new DomainError('conflict', 'Select the customer already linked to this lead');
+      const selectedCustomer = (await this.requireScopedSubject(
+        tx,
+        'customers',
+        input.customerId,
+        actor,
+        scopes,
+        anchors,
+      )) as CustomerRow;
+      if (selectedCustomer.status !== 'PROSPECT' && selectedCustomer.status !== 'ACTIVE')
+        throw new DomainError('conflict', 'Customer is not available for lead conversion');
+      const priorOpportunity = (
+        await tx.query<{ id: string }>(
+          'SELECT id FROM opportunities WHERE tenant_id=$1 AND lead_id=$2 AND deleted_at IS NULL LIMIT 1 FOR UPDATE',
+          [actor.companyId, id],
+        )
+      ).rows[0];
+      if (priorOpportunity)
+        throw new DomainError('conflict', 'An opportunity already references this lead');
+      assertLeadTransition(locked.status, 'CONVERTED');
+      const employee = (
+        await tx.query<{ organization_id: string }>(
+          'SELECT organization_id FROM employees WHERE id=$1 AND company_id=$2 AND active AND deleted_at IS NULL',
+          [actor.employeeId, actor.companyId],
+        )
+      ).rows[0];
+      if (!employee) throw new DomainError('forbidden', 'Active employee required');
+      const created = (
+        await tx.query<OpportunityRow>(
+          'INSERT INTO opportunities(' +
+            'tenant_id,customer_id,lead_id,name,owner_id,owner_organization_id,value,currency,' +
+            'probability_basis_points,expected_close_date,created_by,updated_by' +
+            ') VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$5,$5) RETURNING *',
+          [
+            actor.companyId,
+            selectedCustomer.id,
+            id,
+            input.opportunityName,
+            actor.employeeId,
+            employee.organization_id,
+            input.value,
+            input.currency,
+            input.probabilityBasisPoints,
+            input.expectedCloseDate,
+          ],
+        )
+      ).rows[0];
+      if (!created) throw new DomainError('conflict', 'Opportunity could not be created');
+      const updated = required(
+        (
+          await tx.query<LeadRow>(
+            "UPDATE leads SET customer_id=$3,status='CONVERTED',version=version+1," +
+              'updated_at=now(),updated_by=$4 ' +
+              "WHERE id=$1 AND tenant_id=$2 AND version=$5 AND status IN ('CLAIMED','QUALIFIED') " +
+              'AND owner_id=$4 RETURNING *',
+            [id, actor.companyId, selectedCustomer.id, actor.employeeId, input.expectedVersion],
+          )
+        ).rows[0],
+        'Lead changed during conversion',
+      );
+      await tx.query(
+        'INSERT INTO lead_transitions(tenant_id,lead_id,from_status,to_status,actor_id,reason) ' +
+          "VALUES($1,$2,$3,'CONVERTED',$4,$5)",
+        [actor.companyId, id, locked.status, actor.employeeId, input.reason],
+      );
+      const receiptId = required(
+        await auditEvent(tx, 'lead.converted', actor, 'lead', id, correlationId, updated.version, {
+          customerId: selectedCustomer.id,
+          opportunityId: created.id,
+        }),
+        'Lead conversion audit receipt missing',
+      );
+      await auditEvent(
+        tx,
+        'opportunity.created',
+        actor,
+        'opportunity',
+        created.id,
+        correlationId,
+        created.version,
+        { leadId: id, customerId: selectedCustomer.id },
+      );
+      await tx.query(
+        'INSERT INTO lead_conversions(' +
+          'tenant_id,lead_id,customer_id,opportunity_id,actor_id,source_version,' +
+          'idempotency_key,request_fingerprint,reason,receipt_id' +
+          ') VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+        [
+          actor.companyId,
+          id,
+          selectedCustomer.id,
+          created.id,
+          actor.employeeId,
+          input.expectedVersion,
+          idempotencyKey,
+          requestFingerprint,
+          input.reason,
+          receiptId,
+        ],
+      );
+      return {
+        receiptId,
+        leadId: id,
+        customerId: selectedCustomer.id,
+        opportunityId: created.id,
+        leadVersion: updated.version,
+        status: 'CONVERTED',
+      } satisfies LeadConversionResult;
+    });
+  }
+
   public async transitionLead(
     id: string,
     to: LeadDto['status'],
@@ -731,6 +1100,8 @@ export class PostgresCrmRepository {
     anchors: readonly ScopeAnchor[],
     requiredFrom?: LeadDto['status'],
   ) {
+    if (to === 'CONVERTED')
+      throw new DomainError('conflict', 'Lead conversion requires the atomic conversion command');
     return this.db.transaction(async (tx) => {
       const locked = (await this.requireScopedSubject(
         tx,
@@ -772,7 +1143,11 @@ export class PostgresCrmRepository {
         id,
         correlationId,
         row.version,
-        { from: locked.status, to, reason },
+        {
+          from: locked.status,
+          to,
+          reason,
+        },
       );
       return lead(row);
     });
@@ -872,13 +1247,18 @@ export class PostgresCrmRepository {
         subjectId,
         correlationId,
         updated.version,
-        { assigneeId, reason, ...(poolAssignment ? { from: 'POOL', to: 'CLAIMED' } : {}) },
+        {
+          assigneeId,
+          reason,
+          ...(poolAssignment ? { from: 'POOL', to: 'CLAIMED' } : {}),
+        },
       );
       return subjectType === 'CUSTOMER'
         ? customer(updated as CustomerRow)
         : lead(updated as LeadRow);
     });
   }
+
   public async createActivity(
     customerId: string,
     input: {

@@ -10,7 +10,7 @@ import {
 } from './fin-kit';
 import { OpsTimeline } from './ops-ledger';
 
-export type QualityView = 'plans' | 'inspections' | 'complaints' | 'lots';
+export type QualityView = 'plans' | 'inspections' | 'complaints' | 'lots' | 'capa';
 type DetailProps = Readonly<{ row: FinRow; label: (value: string) => string }>;
 
 const evidence = (value: unknown): string => {
@@ -101,36 +101,108 @@ export const slaRemaining = (row: FinRow, now = Date.now()): string => {
   return `${due < now ? '已逾期' : '剩余'} ${String(Math.floor(minutes / 60))} 小时 ${String(minutes % 60)} 分`;
 };
 
-export const ComplaintDetail = ({ row, label }: DetailProps) => (
-  <>
-    <FinFacts
-      items={[
-        ['客户', finText(row, 'customerName', 'customer_name') || '—'],
-        ['问题描述', finText(row, 'description') || '—'],
-        ['客户诉求', finText(row, 'customerRequest', 'customer_request') || '—'],
-      ]}
-    />
-    <FinSection title="SLA 处理时限" testId="kt-qi-complaint-sla">
+export const ComplaintDetail = ({ row, label }: DetailProps) => {
+  const ncr = finRecord(row.ncr);
+  const capa = finRecord(ncr.capa);
+  const capaActions = finRows(capa.actions);
+  return (
+    <>
       <FinFacts
         items={[
-          ['首次响应', finWhen(row, 'responseDueAt', 'response_due_at')],
-          ['临时遏制', finWhen(row, 'containmentDueAt', 'containment_due_at')],
-          ['根因确认', finWhen(row, 'rootCauseDueAt', 'root_cause_due_at')],
-          ['关闭期限', finWhen(row, 'closureDueAt', 'closure_due_at')],
-          ['关闭倒计时', slaRemaining(row)],
+          ['客户', finText(row, 'customerName', 'customer_name') || '—'],
+          ['问题描述', finText(row, 'description') || '—'],
+          ['客户诉求', finText(row, 'customerRequest', 'customer_request') || '—'],
+          ['原销售订单', finText(row, 'salesOrderId', 'sales_order_id') || '—'],
+          ['原发货单', finText(row, 'shipmentId', 'shipment_id') || '—'],
+          ['原批次', finText(row, 'inventoryLotId', 'inventory_lot_id') || '—'],
+          ['关联检验单', finText(row, 'qualityInspectionId', 'quality_inspection_id') || '—'],
         ]}
       />
-    </FinSection>
-    <FinSection title="投诉时间线" testId="kt-qi-complaint-timeline">
-      <OpsTimeline
-        testId="kt-qi-complaint-events"
-        empty="暂无投诉记录"
-        value={row.events}
-        stateLabel={(value) => label(typeof value === 'string' ? value : '')}
-      />
-    </FinSection>
-  </>
-);
+      <FinSection title="SLA 处理时限" testId="kt-qi-complaint-sla">
+        <FinFacts
+          items={[
+            ['首次响应', finWhen(row, 'responseDueAt', 'response_due_at')],
+            ['临时遏制', finWhen(row, 'containmentDueAt', 'containment_due_at')],
+            ['根因确认', finWhen(row, 'rootCauseDueAt', 'root_cause_due_at')],
+            ['关闭期限', finWhen(row, 'closureDueAt', 'closure_due_at')],
+            ['关闭倒计时', slaRemaining(row)],
+          ]}
+        />
+      </FinSection>
+      <FinSection title="投诉时间线" testId="kt-qi-complaint-timeline">
+        <OpsTimeline
+          testId="kt-qi-complaint-events"
+          empty="暂无投诉记录"
+          value={row.events}
+          stateLabel={(value) => label(typeof value === 'string' ? value : '')}
+        />
+      </FinSection>
+      {Object.keys(ncr).length > 0 ? (
+        <FinSection title="不合格报告（NCR）" testId="kt-qi-complaint-ncr">
+          <FinFacts
+            items={[
+              ['NCR 编号', finText(ncr, 'ncrNumber', 'ncr_number') || '—'],
+              ['NCR 状态', label(finText(ncr, 'state'))],
+              ['处置结论', finText(ncr, 'disposition') || '—'],
+              ['关联 CAPA', finText(capa, 'capaNumber', 'capa_number') || '—'],
+            ]}
+          />
+          <OpsTimeline
+            testId="kt-qi-complaint-ncr-events"
+            empty="暂无 NCR 状态记录"
+            value={ncr.events}
+            stateLabel={(value) => label(typeof value === 'string' ? value : '')}
+          />
+        </FinSection>
+      ) : null}
+      {Object.keys(capa).length > 0 ? (
+        <FinSection title="纠正与预防措施（CAPA）" testId="kt-qi-complaint-capa">
+          <FinFacts
+            items={[
+              ['CAPA 编号', finText(capa, 'capaNumber', 'capa_number') || '—'],
+              ['CAPA 状态', label(finText(capa, 'state'))],
+              [
+                '根因快照',
+                finText(finRecord(capa.rootCauseSnapshot ?? capa.root_cause_snapshot), 'summary') ||
+                  '已记录',
+              ],
+            ]}
+          />
+          <FinTable
+            testId="kt-qi-complaint-capa-actions"
+            head={['纠正措施', '负责人', '期限', '完成状态']}
+            empty="暂无 CAPA 措施"
+            rows={capaActions.map((action) => [
+              finText(action, 'description') || '—',
+              finText(action, 'ownerName', 'owner_name') ||
+                finText(action, 'ownerId', 'owner_id') ||
+                '—',
+              finWhen(action, 'dueAt', 'due_at'),
+              Object.keys(finRecord(action.completion)).length ? '已完成' : '待完成',
+            ])}
+          />
+          <OpsTimeline
+            testId="kt-qi-complaint-capa-events"
+            empty="暂无 CAPA 状态记录"
+            value={capa.events}
+            stateLabel={(value) => label(typeof value === 'string' ? value : '')}
+          />
+          <FinTable
+            testId="kt-qi-complaint-capa-verifications"
+            head={['验证时间', '标准', '样本范围', '结果']}
+            empty="暂无 CAPA 验证记录"
+            rows={finRows(capa.verifications).map((verification) => [
+              finWhen(verification, 'verifiedAt', 'verified_at'),
+              finText(verification, 'standard') || '—',
+              finText(verification, 'sampleScope', 'sample_scope') || '—',
+              finText(verification, 'result') || '—',
+            ])}
+          />
+        </FinSection>
+      ) : null}
+    </>
+  );
+};
 
 const lotGroups = [
   {

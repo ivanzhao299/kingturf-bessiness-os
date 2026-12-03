@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals';
+import { requestId, RequestError } from '../../http';
 import { useEffect } from 'preact/hooks';
 import {
   DataTable,
@@ -23,7 +24,6 @@ import {
   type FinRow,
 } from './fin-kit';
 import {
-  allocationOrderDescription,
   PaymentDetail,
   PaymentIntake,
   paymentCanRun,
@@ -31,13 +31,13 @@ import {
   resultHash,
   runStatus,
 } from './payment-detail';
+import { PAYMENT_PATH, type PaymentPorts, type PaymentTab } from './payment-ports';
 import {
-  PAYMENT_PATH,
-  RECONCILIATION_PATH,
-  type PaymentPorts,
-  type PaymentTab,
-} from './payment-ports';
-import { paymentIntakePayload, reconciliationPayload } from './payment-payload';
+  parseReconciliationPreview,
+  paymentIntakePayload,
+  reconciliationPayload,
+} from './payment-payload';
+import type { ReconciliationPreview } from './payment-ports';
 import { reloadSelectedDetail, syncSelected } from './selected-sync';
 
 const idOf = (row: FinRow): string => finText(row, 'id');
@@ -177,6 +177,8 @@ function createPaymentState(ports: PaymentPorts) {
   const error = signal('');
   const notice = signal('');
   const busy = signal(false);
+  const preview = signal<ReconciliationPreview | null>(null);
+  const retryKey = signal('');
   const confirmation = createConfirm();
   const paymentQuery = () => ({
     limit: 50,
@@ -218,6 +220,8 @@ function createPaymentState(ports: PaymentPorts) {
     selected.value = null;
     form.value = null;
     error.value = '';
+    preview.value = null;
+    retryKey.value = '';
   };
   const open = (kind: PaymentTab, row: FinRow, next: typeof form.value = null) => {
     tab.value = kind;
@@ -225,6 +229,8 @@ function createPaymentState(ports: PaymentPorts) {
     form.value = next;
     notice.value = '';
     error.value = '';
+    preview.value = null;
+    retryKey.value = '';
     void reloadSelectedDetail(selection());
   };
   const afterWrite = async (message: string, drawer: boolean): Promise<void> => {
@@ -244,28 +250,71 @@ function createPaymentState(ports: PaymentPorts) {
       error.value = failureMessage(cause, '登记收款失败');
     }
   };
-  const run = async (row: FinRow): Promise<void> => {
+  const run = async (row: FinRow, currentPreview: ReconciliationPreview): Promise<void> => {
     if (busy.value) return;
     busy.value = true;
     error.value = '';
+    const key = retryKey.value || requestId();
+    retryKey.value = key;
     try {
-      await ports.submit(RECONCILIATION_PATH, reconciliationPayload(idOf(row)));
+      await ports.submitReconciliation(
+        reconciliationPayload(idOf(row), currentPreview.previewFingerprint),
+        key,
+      );
+      retryKey.value = '';
+      preview.value = null;
       await afterWrite(`已完成核销运行 ${paymentReference(row)}`, true);
     } catch (cause: unknown) {
+      if (cause instanceof RequestError && cause.status === 409) {
+        const body = cause.body;
+        const latest =
+          body && typeof body === 'object' ? (body as Record<string, unknown>).preview : null;
+        if (latest) {
+          preview.value = parseReconciliationPreview(latest);
+          retryKey.value = '';
+          error.value = '收款或应收余额已变化，系统已更新分配预览。请检查后再次确认。';
+          return;
+        }
+      }
       error.value = failureMessage(cause, '核销运行失败');
+    } finally {
+      busy.value = false;
+    }
+  };
+  const loadPreview = async (): Promise<void> => {
+    const row = selected.value;
+    if (!row || busy.value || !paymentCanRun(row, ports.permissions)) return;
+    busy.value = true;
+    error.value = '';
+    preview.value = null;
+    try {
+      preview.value = await ports.previewReconciliation(idOf(row));
+    } catch (cause: unknown) {
+      error.value = failureMessage(cause, '生成核销预览失败');
     } finally {
       busy.value = false;
     }
   };
   const confirmRun = (): void => {
     const row = selected.value;
-    if (!row || busy.value || !paymentCanRun(row, ports.permissions)) return;
+    const currentPreview = preview.value;
+    if (!row || !currentPreview || busy.value || !paymentCanRun(row, ports.permissions)) return;
+    const allocations = currentPreview.allocations.length
+      ? currentPreview.allocations
+          .map(
+            (entry) =>
+              `第 ${String(entry.order)} 笔 · ${finMoneyText(currentPreview.currency, entry.amount)}`,
+          )
+          .join('；')
+      : '没有可核销的应收项目';
     askConfirm(confirmation, {
-      title: '确认运行核销',
-      message: allocationOrderDescription,
+      title: '确认付款核销',
+      message: `按到期日、创建时间和应收单 ID 排序。
+${allocations}
+剩余未核销：${finMoneyText(currentPreview.currency, currentPreview.remainingAmount)}`,
       confirmLabel: '确认运行核销',
       destructive: true,
-      run: () => run(row),
+      run: () => run(row, currentPreview),
     });
   };
   return {
@@ -282,6 +331,7 @@ function createPaymentState(ports: PaymentPorts) {
     error,
     notice,
     busy,
+    preview,
     confirmation,
     reloadAll,
     reloadLedger,
@@ -290,6 +340,7 @@ function createPaymentState(ports: PaymentPorts) {
     open,
     intake,
     confirmRun,
+    loadPreview,
     reloadPayments: () => paymentPage.reload(paymentQuery()),
     morePayments: () => {
       void paymentPage.loadMore(paymentQuery());
@@ -435,15 +486,20 @@ export function PaymentConsolePage(ports: PaymentPorts) {
             notice={model.notice.value}
             canRun={tab === 'payments' && paymentCanRun(selected, ports.permissions)}
             busy={model.busy.value}
+            preview={model.preview.value}
             runningForm={form === 'reconcile'}
             error={model.error.value}
             onOpenRun={() => {
               model.notice.value = '';
               model.error.value = '';
               model.form.value = 'reconcile';
+              void model.loadPreview();
             }}
             onClose={model.close}
             onSubmitRun={model.confirmRun}
+            onLoadPreview={() => {
+              void model.loadPreview();
+            }}
           />
         ) : null}
         {form === 'intake' ? (

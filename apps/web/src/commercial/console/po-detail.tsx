@@ -5,7 +5,7 @@
 // 状态流转图（DRAFT→ISSUED→PARTIALLY_RECEIVED→RECEIVED，CANCELLED 终止）。几何样式取
 // kt tokens 内联（无既有原语类；本批不新增 CSS 文件——文件边界）。
 import { Fragment } from 'preact';
-import type { FormSectionField } from '@kingturf/ui';
+import { FormSection, type FormSectionField } from '@kingturf/ui';
 import type { ContractDocumentRow, PurchaseOrderConsolePorts, PurchaseOrderRow } from './po-ports';
 
 export type DocumentFormKind = 'ocr' | 'review' | 'sign';
@@ -23,6 +23,13 @@ export type PoDetailState = Readonly<{
     kind: DocumentFormKind,
     values: Readonly<Record<string, string>>,
   ) => Promise<void>;
+  activeShortCloseLineId: string | null;
+  openShortClose: (lineId: string) => void;
+  runShortClose: (
+    line: Readonly<Record<string, unknown>>,
+    values: Readonly<Record<string, string>>,
+  ) => Promise<void>;
+  closeShortClose: () => void;
 }>;
 
 // 行项/收货记录投影（list('orders')/findPurchaseOrder 的 lines/receipts 形态）。
@@ -31,6 +38,43 @@ const linesOf = (row: PurchaseOrderRow | null): readonly Record<string, unknown>
 
 const receiptsOf = (row: PurchaseOrderRow | null): readonly Record<string, unknown>[] =>
   row && Array.isArray(row.receipts) ? (row.receipts as Record<string, unknown>[]) : [];
+
+const BomPaths = ({ paths }: Readonly<{ paths: readonly unknown[] }>) => {
+  if (paths.length === 0) return null;
+  return (
+    <details>
+      <summary>{`BOM 路径 ${String(paths.length)} 条`}</summary>
+      <ul>
+        {paths.map((path, index) => (
+          <li key={String(index)}>
+            {Array.isArray(path) ? path.map(String).join(' → ') : String(path)}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+};
+
+const PoMrpLineage = ({
+  allocation,
+  index,
+  ports,
+}: Readonly<{
+  allocation: Record<string, unknown>;
+  index: number;
+  ports: PurchaseOrderConsolePorts;
+}>) => {
+  const orderNumber = ports.textValue(allocation.sourceSalesOrderNumber, '销售订单');
+  const lineNumber = ports.textValue(allocation.sourceSalesOrderLineNumber, String(index + 1));
+  const trace = allocation.mrpTrace as Record<string, unknown> | undefined;
+  const bomPaths = Array.isArray(trace?.bomPaths) ? trace.bomPaths : [];
+  return (
+    <li key={ports.textValue(allocation.id, String(index))}>
+      {`${orderNumber} · 第 ${lineNumber} 行：销售需求 ${ports.textValue(allocation.sourceSalesQuantity, '—')} ${ports.textValue(allocation.sourceSalesUnitCode, '')}，建议分配 ${ports.textValue(allocation.allocated_quantity ?? allocation.allocatedQuantity, '—')} ${ports.textValue(allocation.proposal_unit_code ?? allocation.proposalUnitCode, '')}；已释放 ${ports.textValue(allocation.released_quantity ?? allocation.releasedQuantity, '0')}，仍占用 ${ports.textValue(allocation.active_quantity ?? allocation.activeQuantity, '0')}`}
+      <BomPaths paths={bomPaths} />
+    </li>
+  );
+};
 
 export const PoLines = ({ state }: Readonly<{ state: PoDetailState }>) => {
   const row = state.selected;
@@ -44,11 +88,72 @@ export const PoLines = ({ state }: Readonly<{ state: PoDetailState }>) => {
     );
   return (
     <ul class="console-summary" data-testid="kt-po-lines">
-      {lines.map((line, index) => (
-        <li key={state.ports.textValue(line.id, String(index))}>
-          {`${state.ports.textValue(line.sku, '—')} · ${state.ports.textValue(line.itemName, '—')} · 数量 ${state.ports.textValue(line.quantity, '—')} · 单价 ${state.ports.textValue(line.unit_price ?? line.unitPrice, '—')} · 要求到货 ${state.ports.textValue(line.requiredAt ?? line.required_at, '—')} · 已收 ${state.ports.textValue(line.receivedQuantity ?? line.received_quantity, '0')}`}
-        </li>
-      ))}
+      {lines.map((line, index) => {
+        const lineId = state.ports.textValue(line.id, '');
+        const remaining = Number(line.openQuantity ?? line.open_quantity ?? 0);
+        const status = state.ports.recordText(row, 'status', 'status');
+        const mayClose =
+          state.permissions.has('procurement:manage') &&
+          (status === 'ISSUED' || status === 'PARTIALLY_RECEIVED') &&
+          Number.isFinite(remaining) &&
+          remaining > 0;
+        const mrpAllocations = Array.isArray(line.mrpAllocations)
+          ? (line.mrpAllocations as Record<string, unknown>[])
+          : [];
+        return (
+          <li key={lineId || String(index)}>
+            <span>{`${state.ports.textValue(line.sku, '—')} · ${state.ports.textValue(line.itemName, '—')} · 订购 ${state.ports.textValue(line.quantity, '—')} · 单价 ${state.ports.textValue(line.unit_price ?? line.unitPrice, '—')} · 要求到货 ${state.ports.textValue(line.requiredAt ?? line.required_at, '—')} · 已收 ${state.ports.textValue(line.receivedQuantity ?? line.received_quantity, '0')} · 短交关闭 ${state.ports.textValue(line.shortClosedQuantity ?? line.short_closed_quantity, '0')} · 剩余 ${state.ports.textValue(line.openQuantity ?? line.open_quantity, '0')}`}</span>
+            {mrpAllocations.length > 0 ? (
+              <ul aria-label="建议来源销售订单行" data-testid="kt-po-mrp-line-sources">
+                {mrpAllocations.map((allocation, sourceIndex) => (
+                  <PoMrpLineage
+                    key={state.ports.textValue(allocation.id, String(sourceIndex))}
+                    allocation={allocation}
+                    index={sourceIndex}
+                    ports={state.ports}
+                  />
+                ))}
+              </ul>
+            ) : null}
+            {mayClose ? (
+              state.activeShortCloseLineId === lineId ? (
+                <div>
+                  <FormSection
+                    title="关闭该行未收余量"
+                    description={`将关闭当前全部未收余量 ${state.ports.textValue(line.openQuantity ?? line.open_quantity, '0')}。此操作会释放对应在途计划且不可撤销。`}
+                    fields={[
+                      {
+                        name: 'reason',
+                        label: '短交原因',
+                        type: 'textarea',
+                        required: true,
+                        minLength: 2,
+                        maxLength: 1000,
+                      },
+                    ]}
+                    submitLabel="确认关闭未收余量"
+                    onSubmit={(values) => state.runShortClose(line, values)}
+                  />
+                  <button type="button" class="secondary compact" onClick={state.closeShortClose}>
+                    返回
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  class="secondary compact"
+                  data-testid="kt-po-short-close-open"
+                  onClick={() => {
+                    state.openShortClose(lineId);
+                  }}
+                >
+                  关闭未收余量
+                </button>
+              )
+            ) : null}
+          </li>
+        );
+      })}
     </ul>
   );
 };

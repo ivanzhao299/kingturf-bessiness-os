@@ -10,6 +10,7 @@ declare module 'pg' {
   };
   export class Pool {
     constructor(options: { connectionString: string; max: number });
+    on(event: 'error', listener: (error: Error, client: PoolClient) => void): this;
     query<T extends QueryResultRow = QueryResultRow>(
       text: string,
       values?: unknown[],

@@ -112,6 +112,10 @@ export function createOnlineEditorWorkspace(
   send.type = 'button';
   send.hidden = !permissions.send;
   send.title = '查看发送条件并选择客户沟通渠道';
+  const archive = el('button', 'secondary danger compact', '归档文档');
+  archive.type = 'button';
+  archive.hidden = !permissions.manage || documentData.state === 'ARCHIVED';
+  archive.setAttribute('data-testid', 'kt-document-archive');
   commandBar.append(
     viewGroup,
     pageSize,
@@ -122,6 +126,7 @@ export function createOnlineEditorWorkspace(
     print,
     downloadOnline,
     send,
+    archive,
   );
   const body = el('div');
   body.className = 'business-document-body';
@@ -166,6 +171,7 @@ export function createOnlineEditorWorkspace(
     downloadOnline,
     translate,
     send,
+    archive,
     body,
     upgradedLegacyOutline,
   };

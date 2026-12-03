@@ -455,19 +455,6 @@ export function createShellOverview(
     roleTaskGrid.append(el('p', 'empty', '当前岗位暂无可处理业务入口'));
   roleHome.append(roleTaskGrid);
   content.append(roleHome);
-  const metrics = el('section', 'metrics');
-  metrics.setAttribute('data-route-view', 'overview');
-  for (const [label, metric, note, tone] of [
-    ['本月销售预测', '¥ 0', '等待商机数据', 'emerald'],
-    ['活跃线索', String(controller.visibleLeads().length), '需持续推进', 'blue'],
-    ['待审批事项', '0', '当前无阻塞', 'amber'],
-    ['应收余额', '¥ 0', '回款风险正常', 'violet'],
-  ] as const) {
-    const card = el('article', `metric ${tone}`);
-    card.append(el('span', 'metric-label', label), el('strong', '', metric), el('small', '', note));
-    metrics.append(card);
-  }
-  if (allPermissions.has('executive-dashboard:read')) content.append(metrics);
   const flow = el('section', 'panel business-flow');
   flow.setAttribute('data-route-view', 'overview');
   const flowHead = el('div', 'panel-head');

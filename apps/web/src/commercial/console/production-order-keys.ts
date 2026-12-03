@@ -3,6 +3,9 @@
 //（大写字母开头，其后大写字母 / 数字 / 下划线 / 连字符，总长不超过 64）——API 契约测试
 // production-order-execution.test.ts 用同一形状的键走真实解析链。
 // 工序报工与领退料的端点以幂等键去重；成品卷入库端点没有幂等键（唯一性由卷号 / 批次号约束）。
+import { boundedCommandKey } from '../../shared/command-idempotency-key';
+import type { ProductionOrderAction } from './production-order-state';
+
 export type ExecutionKeyKind = 'RPT' | 'MAT';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -40,4 +43,19 @@ export const executionIdempotencyKey = (
 ): string => {
   const tail = `-${kind}-${executionKeyStamp(now)}-${random()}`;
   return `${headOf(orderNumber, MAX_LENGTH - tail.length)}${tail}`;
+};
+
+export const transitionIdempotencyKey = (
+  orderId: string,
+  orderNumber: string,
+  action: ProductionOrderAction,
+  evidenceReference: string,
+): string => {
+  const command = action.toUpperCase();
+  return boundedCommandKey(`${orderNumber}-${command}-${evidenceReference}`, `WO-${command}`, [
+    orderId,
+    orderNumber,
+    command,
+    evidenceReference,
+  ]);
 };

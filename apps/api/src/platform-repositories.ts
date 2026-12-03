@@ -1008,10 +1008,22 @@ export class PostgresRuleRepository {
   }
 }
 
+type WorkflowSubjectAccess = Readonly<{
+  authorizeInTransaction(
+    tx: SqlClient,
+    objectType: string,
+    objectId: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ): Promise<boolean>;
+}>;
+
 export class PostgresWorkflowRepository {
   public constructor(
     private readonly db: Database,
     private readonly audit = new TransactionalAuditWriter(),
+    private readonly subjectAccess?: WorkflowSubjectAccess,
   ) {}
   public async list(tenantId: string, filter: PageFilter = { limit: 50 }) {
     const values: unknown[] = [tenantId];
@@ -1160,6 +1172,8 @@ export class PostgresWorkflowRepository {
     idempotencyKey: string,
     actor: Actor,
     correlationId: string,
+    scopes: readonly DataScope[] = [],
+    anchors: readonly ScopeAnchor[] = [],
   ) {
     if (!idempotencyKey || idempotencyKey.length > 200)
       throw new DomainError('invalid_request', 'A bounded idempotency key is required');
@@ -1171,6 +1185,18 @@ export class PostgresWorkflowRepository {
         )
       ).rows[0];
       if (!v) throw new DomainError('not_found', 'Published workflow not found');
+      if (
+        !this.subjectAccess ||
+        !(await this.subjectAccess.authorizeInTransaction(
+          tx,
+          subjectType,
+          subjectId,
+          actor,
+          scopes,
+          anchors,
+        ))
+      )
+        throw new DomainError('not_found', 'Workflow subject is not registered or unavailable');
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
         `workflow-start:${actor.companyId}:${v.id}:${idempotencyKey}`,
       ]);
@@ -1244,6 +1270,70 @@ export class PostgresWorkflowRepository {
       (row) => row.id,
     );
   }
+  public async taskHistory(
+    taskId: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[] = [],
+  ) {
+    return this.db.transaction(async (tx) => {
+      const task = (
+        await tx.query<{
+          id: string;
+          instance_id: string;
+          step_key: string;
+          status: string;
+          version: number;
+          subject_type: string;
+          subject_id: string;
+          state: string;
+          workflow_version: number;
+        }>(
+          `SELECT t.id,t.instance_id,t.step_key,t.status,t.version,
+                  w.subject_type,w.subject_id,w.state,w.version workflow_version
+           FROM workflow_tasks t JOIN workflow_instances w
+             ON w.id=t.instance_id AND w.tenant_id=t.tenant_id
+           WHERE t.id=$1 AND t.tenant_id=$2 AND (
+             t.assigned_actor_id=$3 OR w.requester_id=$3 OR EXISTS(
+               SELECT 1 FROM workflow_decisions d
+               WHERE d.tenant_id=t.tenant_id AND d.task_id=t.id AND d.actor_id=$3
+             ) OR (t.assigned_role_code IS NOT NULL AND EXISTS(
+               SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id
+               WHERE era.employee_id=$3 AND r.organization_id=$2
+                 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL
+             ))
+           ) FOR SHARE OF t,w`,
+          [taskId, actor.companyId, actor.employeeId],
+        )
+      ).rows[0];
+      if (
+        !task ||
+        !this.subjectAccess ||
+        !(await this.subjectAccess.authorizeInTransaction(
+          tx,
+          task.subject_type,
+          task.subject_id,
+          actor,
+          scopes,
+          anchors,
+        ))
+      )
+        throw new DomainError('not_found', 'Workflow task history not found');
+      const decisions = (
+        await tx.query(
+          'SELECT id,actor_id AS "actorId",decision,comment,decided_at AS "decidedAt" FROM workflow_decisions WHERE tenant_id=$1 AND task_id=$2 ORDER BY decided_at,id',
+          [actor.companyId, taskId],
+        )
+      ).rows;
+      const transitions = (
+        await tx.query(
+          'SELECT id,from_state AS "fromState",to_state AS "toState",actor_id AS "actorId",reason,occurred_at AS "occurredAt" FROM workflow_transitions WHERE tenant_id=$1 AND instance_id=$2 ORDER BY occurred_at,id',
+          [actor.companyId, task.instance_id],
+        )
+      ).rows;
+      return { task, decisions, transitions };
+    });
+  }
   public async decide(
     taskId: string,
     decision: string,
@@ -1252,6 +1342,8 @@ export class PostgresWorkflowRepository {
     expectedVersion: number,
     actor: Actor,
     correlationId: string,
+    scopes: readonly DataScope[] = [],
+    anchors: readonly ScopeAnchor[] = [],
   ) {
     if (!idempotencyKey || idempotencyKey.length > 200)
       throw new DomainError('invalid_request', 'A bounded idempotency key is required');
@@ -1260,12 +1352,52 @@ export class PostgresWorkflowRepository {
         `workflow-decision:${actor.companyId}:${taskId}:${idempotencyKey}`,
       ]);
       const prior = (
-        await tx.query(
-          'SELECT d.* FROM workflow_decisions d JOIN workflow_tasks t ON t.id=d.task_id AND t.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.task_id=$2 AND d.idempotency_key=$3 AND d.actor_id=$4 AND d.decision=$5 AND d.comment IS NOT DISTINCT FROM $6 AND (t.assigned_actor_id=$4 OR (t.assigned_role_code IS NOT NULL AND EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id WHERE era.employee_id=$4 AND r.organization_id=$1 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))',
+        await tx.query<{ subject_type: string; subject_id: string }>(
+          'SELECT d.*,w.subject_type,w.subject_id FROM workflow_decisions d JOIN workflow_tasks t ON t.id=d.task_id AND t.tenant_id=d.tenant_id JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id WHERE d.tenant_id=$1 AND d.task_id=$2 AND d.idempotency_key=$3 AND d.actor_id=$4 AND d.decision=$5 AND d.comment IS NOT DISTINCT FROM $6 AND (t.assigned_actor_id=$4 OR (t.assigned_role_code IS NOT NULL AND EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id WHERE era.employee_id=$4 AND r.organization_id=$1 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))',
           [actor.companyId, taskId, idempotencyKey, actor.employeeId, decision, comment],
         )
       ).rows[0];
-      if (prior) return prior;
+      if (prior) {
+        if (
+          !this.subjectAccess ||
+          !(await this.subjectAccess.authorizeInTransaction(
+            tx,
+            prior.subject_type,
+            prior.subject_id,
+            actor,
+            scopes,
+            anchors,
+          ))
+        )
+          throw new DomainError('not_found', 'Workflow subject is not registered or unavailable');
+        return prior;
+      }
+      const subject = (
+        await tx.query<{ subject_type: string; subject_id: string }>(
+          `SELECT w.subject_type,w.subject_id FROM workflow_tasks t
+           JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id
+           WHERE t.id=$1 AND t.tenant_id=$2 AND t.status IN('OPEN','CLAIMED')
+             AND (t.assigned_actor_id=$3 OR (t.assigned_role_code IS NOT NULL AND EXISTS(
+               SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id
+               WHERE era.employee_id=$3 AND r.organization_id=$2
+                 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))
+           FOR UPDATE OF t`,
+          [taskId, actor.companyId, actor.employeeId],
+        )
+      ).rows[0];
+      if (
+        !subject ||
+        !this.subjectAccess ||
+        !(await this.subjectAccess.authorizeInTransaction(
+          tx,
+          subject.subject_type,
+          subject.subject_id,
+          actor,
+          scopes,
+          anchors,
+        ))
+      )
+        throw new DomainError('not_found', 'Workflow subject is not registered or unavailable');
       const task = (
         await tx.query<{ instance_id: string; step_key: string }>(
           "UPDATE workflow_tasks t SET status='DECIDED',version=version+1,claimed_by=$3 WHERE t.id=$1 AND t.tenant_id=$2 AND t.version=$4 AND t.status IN('OPEN','CLAIMED') AND (t.assigned_actor_id=$3 OR (t.assigned_role_code IS NOT NULL AND EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id WHERE era.employee_id=$3 AND r.organization_id=$2 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL))) RETURNING instance_id,step_key",

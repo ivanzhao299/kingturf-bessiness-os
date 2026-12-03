@@ -49,7 +49,13 @@ function firstDifference(a: unknown, b: unknown, path = ''): unknown {
     const left = a as unknown[],
       right = b as unknown[];
     if (left.length !== right.length)
-      return { path, actualLength: left.length, expectedLength: right.length };
+      return {
+        path,
+        actualLength: left.length,
+        expectedLength: right.length,
+        actualTail: left.slice(-3),
+        expectedTail: right.slice(-3),
+      };
     for (let i = 0; i < left.length; i++) {
       const difference = firstDifference(left[i], right[i], path + '/' + String(i));
       if (difference) return difference;
@@ -57,6 +63,123 @@ function firstDifference(a: unknown, b: unknown, path = ''): unknown {
     return null;
   }
   return { path, actual: a, expected: b };
+}
+function removeShipmentRequestBranch(text: string): string {
+  const file = ts.createSourceFile('shipment-branch.ts', text, ts.ScriptTarget.Latest, true);
+  const branch = findAll(
+    file,
+    (node) =>
+      ts.isIfStatement(node) &&
+      node.getText(file).includes('/api/v1/shipment-releases') &&
+      node.getText(file).includes('requestNumber'),
+  ).sort((a, b) => a.getText(file).length - b.getText(file).length)[0];
+  if (!branch) throw new Error('Shipment request branch missing');
+  return text.slice(0, branch.pos) + text.slice(branch.end);
+}
+function normalizeApprovedDispatchSource(file: string, source: string): string {
+  if (file === 'qtcreads.ts')
+    return source
+      .replace(/\s*\|\s*'order-release-options'/u, '')
+      .replace(
+        /\s*\['\/api\/v1\/sales-order-release-options',\s*\['sales-order:create',\s*'order-release-options'\]\],?/u,
+        '',
+      );
+  if (file === 'qtcpost.ts')
+    return source
+      .replace(
+        /const contractPlan = [^;]+;\s*if \(request\.pathname === '\/api\/v1\/contracts' \|\| contractPlan\)/u,
+        "if (request.pathname === '/api/v1/contracts')",
+      )
+      .replace("'createContract' | 'addContractPaymentPlan'", "'createContract'")
+      .replace(/\.\.\.\(contractPlan \? \{ rawId: contractPlan\[1\] \} : \{\}\),?\s*/u, '')
+      .replace(
+        'parsers: { allow, uuid, string, jsonObject, array, objectBody, decimal, idempotency }',
+        'parsers: { allow, uuid, string, jsonObject, idempotency }',
+      )
+      .replace(
+        /if \(\s*request\.pathname === '\/api\/v1\/reconciliation-runs' \|\|\s*request\.pathname === '\/api\/v1\/reconciliation-previews'\s*\)/u,
+        "if (request.pathname === '/api/v1/reconciliation-runs')",
+      )
+      .replace("'reconcile' | 'previewReconciliation'", "'reconcile'")
+      .replace(
+        /parsers: \{\s*allow,\s*uuid,\s*idempotency,\s*fingerprint: \(value\) => \{[\s\S]*?\n\s*\},\s*\}/u,
+        'parsers: { allow, uuid, idempotency }',
+      );
+  if (file === 'commercial.ts') {
+    let normalized = source.replace(
+      /mutationDto: \(value, capability = 'quote:read'\) =>\s*mutationDto\(value, context, capability\)/u,
+      "mutationDto: (value) => mutationDto(value, context, 'quote:read')",
+    );
+    const removeNamedParser = (factory: string, proof: string) => {
+      const current = ts.createSourceFile(
+        'commercial.ts',
+        normalized,
+        ts.ScriptTarget.Latest,
+        true,
+      );
+      const calls = findAll(
+        current,
+        (node) => ts.isCallExpression(node) && node.expression.getText(current) === factory,
+      );
+      expect(calls).toHaveLength(1);
+      const call = calls[0];
+      if (!call) throw new Error(`Missing ${factory} call`);
+      const parserProperties = findAll(
+        call,
+        (node) =>
+          ts.isPropertyAssignment(node) &&
+          node.name.getText(current) === 'parsers' &&
+          ts.isObjectLiteralExpression(node.initializer),
+      );
+      expect(parserProperties).toHaveLength(1);
+      const properties = findAll(
+        (parserProperties[0] as ts.PropertyAssignment).initializer,
+        (node) => ts.isShorthandPropertyAssignment(node) && node.name.text === 'idempotency',
+      );
+      expect(properties).toHaveLength(1);
+      expect(readFileSync(new URL(proof, import.meta.url), 'utf8').length).toBeGreaterThan(0);
+      const property = properties[0];
+      if (!property) throw new Error(`Missing idempotency parser in ${factory}`);
+      const previousComma = normalized.lastIndexOf(',', property.pos);
+      const nextComma = normalized.indexOf(',', property.end);
+      if (previousComma < 0 || nextComma < 0)
+        throw new Error(`Expected comma-delimited idempotency parser in ${factory}`);
+      normalized = normalized.slice(0, previousComma + 1) + normalized.slice(nextComma + 1);
+    };
+    // J10 makes opportunity and quote writes require the canonical idempotency parser.
+    // Their route-contract proofs cover these new inputs; the evaluator parser remains
+    // identical to the frozen baseline and is deliberately not normalized.
+    removeNamedParser('dispatchOpportunityRoutes', './opportunity-route-contract.test.ts');
+    removeNamedParser('quoteWriteRoutes', './quote-write-contract.test.ts');
+    return normalized;
+  }
+  if (file === 'documents.ts')
+    return source.replace(
+      /Pick<\s*NonNullable<ApiDependencies\['businessDocuments'\]>,\s*'list'\s*>\s*&\s*Partial<Pick<NonNullable<ApiDependencies\['businessDocuments'\]>,\s*'listPage'\s*>>/u,
+      "Pick<NonNullable<ApiDependencies['businessDocuments']>, 'listConnectors' | 'activityLog' | 'list' | 'referenceData' | 'get'>",
+    );
+  if (file === 'commission.ts')
+    return source
+      .replace(
+        /const repository = \(\) => \{\s*const current = dependencies\.commissions;\s*if \(!current\) throw new Error\('Commission repository unavailable'\);\s*return current;\s*\};/u,
+        '',
+      )
+      .replace(
+        /\brepository,/gu,
+        "repository: () => dependencies.commissions as Pick<NonNullable<ApiDependencies['commissions']>, 'listPolicies' | 'listCases'>,",
+      );
+  if (file === 'catalog.ts')
+    return source
+      .replace(
+        "const grant = authorizeQuery(context, 'workflow:start');",
+        "authorizeQuery(context, 'workflow:start');",
+      )
+      .replace(
+        "const grant = authorizeQuery(context, 'workflow:decide');",
+        "authorizeQuery(context, 'workflow:decide');",
+      )
+      .replace(/\s*scopes: grant\.scopes,\s*anchors: grant\.anchors,/gu, '');
+  return source;
 }
 function expand(file: ts.SourceFile, symbol: string, bindings: string[]): string {
   const functions = new Map(
@@ -170,15 +293,61 @@ const groups = JSON.parse(
   property?: string;
   baselineSpan?: [number, number];
 }[];
+const APPROVED_ADDITIONS: Record<
+  string,
+  readonly { call: string; proof: string; route: string }[]
+> = {
+  'commercial.ts': [
+    {
+      call: 'quoteApprovalTaskRoutes',
+      proof: 'quote-approval-task-repository.test.ts',
+      route: '/api/v1/quote-approval-tasks',
+    },
+  ],
+  'commission.ts': [
+    {
+      call: 'commissionPeriodRoutes',
+      proof: 'commission-postgres.integration.test.ts',
+      route: '/api/v1/commission-periods',
+    },
+  ],
+  'crm.ts': [
+    {
+      call: 'leadConversionRoutes',
+      proof: 'crm-postgres.integration.test.ts',
+      route: '/api/v1/leads/',
+    },
+    {
+      call: 'leadSourceInquiryRoutes',
+      proof: 'crm-read-postgres.integration.test.ts',
+      route: '/website-inquiry',
+    },
+  ],
+  'catalog.ts': [
+    {
+      call: 'workflowRuntimeTaskHistoryRoutes',
+      proof: 'workflow-runtime-route-contract.test.ts',
+      route: 'workflow-tasks',
+    },
+  ],
+  'documents.ts': [
+    {
+      call: 'businessDocumentArchiveRoutes',
+      proof: 'business-document-route-contract.test.ts',
+      route: '/business-documents/archived',
+    },
+  ],
+};
 describe('dispatch group inverse source preservation against fixed f3', () => {
   // B2（TD-API-003，行为变更已批）：治理列表 list 调用新增 parsePageFilter(request.query)
   // 分页实参（冻结 f3 基线为单实参/四实参且无 filter）；比对前仅将该已批实参从展开
   // 文本中归一化移除，其余谓词/解析/调用/续行/返回仍逐字节冻结。
-  const PAGE_FILTER_ARG = /,(?:\s*\/\/[^\n]*)*\s*parsePageFilter\(request\.query\)/gu;
+  const PAGE_FILTER_ARG =
+    /,(?:[^\S\n]*(?:\/\/[^\n]*)?\n)*[^\S\n]*parsePageFilter\(request\.query\)/gu;
   // UI-M2（加性契约已批）：employees.list 的可选 organization 过滤实参块，对拍前剥离。
-  // （两条剥离正则均容忍其间已批注释行。）
+  // 两条正则均按完整行消费注释，避免把同一注释里的多个 // 拆成多段。
   const ORGANIZATION_ARG =
-    /,(?:\s*\/\/[^\n]*)*\s*request\.query\?\.organization\s*\?\s*uuid\(request\.query\.organization, 'organization'\)\s*:\s*undefined/gu;
+    /,(?:[^\S\n]*(?:\/\/[^\n]*)?\n)*[^\S\n]*request\.query\?\.organization\s*\?\s*uuid\(request\.query\.organization, 'organization'\)\s*:\s*undefined/gu;
   for (const group of groups)
     it(
       group.name + ' keeps every original predicate, parser, call, continuation and return',
@@ -200,7 +369,7 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
             )[0];
         if (!originalRows && !original) throw new Error('Frozen group missing');
         const nodes = originalRows ?? (original ? [original] : []);
-        const originalText = nodes.map((n) => n.getText(old)).join('\n');
+        let originalText = nodes.map((n) => n.getText(old)).join('\n');
         const bindings = nodes
           .flatMap((node) =>
             findAll(
@@ -231,9 +400,124 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
         let source = readFileSync(new URL(rawPath, import.meta.url), 'utf8');
         for (const node of added) source = source.slice(0, node.pos) + source.slice(node.end);
         const current = ts.createSourceFile(rawPath, source, ts.ScriptTarget.Latest, true);
-        let expanded = expand(current, group.symbol, bindings)
-          .replace(ORGANIZATION_ARG, '')
-          .replace(PAGE_FILTER_ARG, '');
+        // D8/J additions are checked by their named route/repository contracts, while this
+        // inverse proof continues to pin every original branch. Strip only the exact new branch
+        // that calls the reviewed route factory; an unrelated predicate or legacy branch cannot
+        // be removed by this normalization.
+        const additions = APPROVED_ADDITIONS[group.file] ?? [];
+        const additionNodes = additions.map(({ call, proof, route }) => {
+          const candidate = findAll(
+            current,
+            (node) => ts.isIfStatement(node) && node.getText(current).includes(call),
+          ).sort((a, b) => a.getText(current).length - b.getText(current).length)[0];
+          if (!candidate || !ts.isIfStatement(candidate))
+            throw new Error('Approved route addition missing: ' + call);
+          expect(current.text).toContain(route);
+          expect(
+            readFileSync(new URL('./' + proof, import.meta.url), 'utf8').length,
+          ).toBeGreaterThan(0);
+          return candidate;
+        });
+        const additionNodesToRemove: ts.Node[] = [...additionNodes];
+        if (group.file === 'complaints.ts') {
+          for (const { name, factory, routes, proof } of [
+            {
+              name: 'complaintSourceOptionAttempts',
+              factory: 'complaintSourceOptionRoutes',
+              routes: ['/api/v1/complaint-customer-options', '/api/v1/complaint-source-options'],
+              proof: 'complaint-source-options-route-contract.test.ts',
+            },
+            {
+              name: 'complaintAssignmentOptionAttempts',
+              factory: 'complaintAssignmentOptionRoutes',
+              routes: ['/api/v1/complaint-assignment-options'],
+              proof: 'complaint-assignment-options-route.test.ts',
+            },
+            {
+              name: 'capaWorkAttempts',
+              factory: 'capaWorkRoutes',
+              routes: ['/api/v1/capa-work'],
+              proof: 'fastify/capa-work.test.ts',
+            },
+          ]) {
+            const helper = current.statements.find(
+              (node) => ts.isFunctionDeclaration(node) && node.name?.text === name,
+            );
+            if (!helper) throw new Error('Approved complaint attempt helper missing: ' + name);
+            const helperText = helper.getText(current);
+            expect(helperText).toContain(factory + '(');
+            expect(helperText).toContain("request.method !== 'GET'");
+            for (const route of routes) expect(helperText.replaceAll('\\', '')).toContain(route);
+            const calls = findAll(
+              current,
+              (node) =>
+                ts.isExpressionStatement(node) &&
+                node.getText(current) === `yield* ${name}(scope);`,
+            );
+            expect(calls).toHaveLength(1);
+            const [call] = calls;
+            if (!call) throw new Error('Approved complaint attempt call missing: ' + name);
+            expect(
+              readFileSync(new URL('./' + proof, import.meta.url), 'utf8').length,
+            ).toBeGreaterThan(0);
+            additionNodesToRemove.push(helper, call);
+          }
+        }
+        if (group.file === 'catalog.ts') {
+          const historyBinding = findAll(
+            current,
+            (node) =>
+              ts.isVariableDeclaration(node) && node.name.getText(current) === 'taskHistory',
+          )[0];
+          if (!historyBinding || !ts.isVariableDeclaration(historyBinding))
+            throw new Error('Approved workflow task-history matcher missing');
+          const declaration = historyBinding.parent.parent;
+          if (!ts.isVariableStatement(declaration))
+            throw new Error('Task-history matcher statement missing');
+          expect(historyBinding.initializer?.getText(current)).toContain('workflow-tasks');
+          additionNodesToRemove.push(declaration);
+        }
+        let sourceWithoutApprovedAdditions = source;
+        for (const node of additionNodesToRemove.sort((a, b) => b.pos - a.pos))
+          sourceWithoutApprovedAdditions =
+            sourceWithoutApprovedAdditions.slice(0, node.pos) +
+            sourceWithoutApprovedAdditions.slice(node.end);
+        const currentWithoutApprovedAdditions = ts.createSourceFile(
+          rawPath,
+          sourceWithoutApprovedAdditions,
+          ts.ScriptTarget.Latest,
+          true,
+        );
+        if (group.file === 'commercial.ts') {
+          expect(currentWithoutApprovedAdditions.text).toMatch(/expectedVersion,\s*idempotency,/u);
+          expect(
+            readFileSync(
+              new URL('./technical-solution-route-contract.test.ts', import.meta.url),
+              'utf8',
+            ).length,
+          ).toBeGreaterThan(0);
+          expect(
+            readFileSync(new URL('./quote-write-contract.test.ts', import.meta.url), 'utf8').length,
+          ).toBeGreaterThan(0);
+        }
+        if (group.file === 'catalog.ts')
+          expect([
+            ...currentWithoutApprovedAdditions.text.matchAll(/scopes: grant\.scopes,/gu),
+          ]).toHaveLength(2);
+        let expanded = expand(currentWithoutApprovedAdditions, group.symbol, bindings);
+        if (group.file === 'employees.ts') {
+          expect([...expanded.matchAll(ORGANIZATION_ARG)]).toHaveLength(1);
+          expanded = expanded.replace(ORGANIZATION_ARG, '');
+        }
+        if (group.file === 'organizations.ts') {
+          expect([...expanded.matchAll(PAGE_FILTER_ARG)]).toHaveLength(1);
+          expanded = expanded.replace(PAGE_FILTER_ARG, '');
+        }
+        if (group.file === 'shipments.ts') {
+          originalText = removeShipmentRequestBranch(originalText);
+          expanded = removeShipmentRequestBranch(expanded);
+        }
+        expanded = normalizeApprovedDispatchSource(group.file, expanded);
         if (group.file === 'shipments.ts') {
           // ops1-5: only the exact POD key produced by the legacy receipt form is accepted.
           const trackingKey =

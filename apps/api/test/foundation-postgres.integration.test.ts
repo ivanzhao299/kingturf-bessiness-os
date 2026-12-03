@@ -1,10 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Database, migrate } from '@kingturf/database';
-import type { ObjectAccessAuthorizer, ObjectStorage } from '@kingturf/domain';
+import { Database, migrate, type SqlClient } from '@kingturf/database';
+import type { AuthorizationContext, ObjectAccessAuthorizer, ObjectStorage } from '@kingturf/domain';
 import { PostgresEmployeeRepository } from '../src/repositories.js';
 import { PostgresBusinessDocumentRepository } from '../src/business-document-repositories.js';
-import { projectBusinessDocumentDetail } from '../src/routes/business-document-reads.js';
+import { PostgresBusinessDocumentArchiveRepository } from '../src/business-document-archive-repositories.js';
+import {
+  businessDocumentListReadRoutes,
+  projectBusinessDocumentDetail,
+} from '../src/routes/business-document-reads.js';
+import { dispatchRoutes } from '../src/routes/types.js';
 import {
   InProcessEventDispatcher,
   EmployeeObjectInstanceResolver,
@@ -50,14 +55,23 @@ describe('JTF-P0-E12..E15 PostgreSQL acceptance', () => {
       return Promise.resolve();
     },
   };
-  const access: ObjectAccessAuthorizer = {
-    authorize(type, id, candidate, scopes) {
-      return Promise.resolve(
-        type === 'employee' &&
-          id === recipient &&
-          candidate.companyId === company &&
-          scopes.includes('COMPANY'),
-      );
+  const canAccess: ObjectAccessAuthorizer['authorize'] = (type, id, candidate, scopes) =>
+    Promise.resolve(
+      type === 'employee' &&
+        id === recipient &&
+        candidate.companyId === company &&
+        scopes.includes('COMPANY'),
+    );
+  const access = {
+    authorize: canAccess,
+    authorizeInTransaction(
+      _tx: SqlClient,
+      type: string,
+      id: string,
+      candidate: typeof actor,
+      scopes: readonly import('@kingturf/types').DataScope[],
+    ) {
+      return canAccess(type, id, candidate, scopes);
     },
   };
 
@@ -289,6 +303,16 @@ describe('JTF-P0-E12..E15 PostgreSQL acceptance', () => {
     const first = await repository.dispatch(created.id, sendInput, context, randomUUID());
     expect(first).toMatchObject({ channel: 'EMAIL', status: 'QUEUED' });
     expect(await repository.dispatch(created.id, sendInput, context, randomUUID())).toEqual(first);
+    const ordinaryReader = await repository.get(created.id, context);
+    const deliveryReceipts = ordinaryReader.deliveryReceipts as readonly Record<string, unknown>[];
+    const safeReceipt = deliveryReceipts[0];
+    expect(safeReceipt?.receiptId).toBe(first.id);
+    expect(safeReceipt?.documentVersion).toBe(1);
+    expect(safeReceipt?.channel).toBe('EMAIL');
+    expect(safeReceipt?.status).toBe('QUEUED');
+    expect(ordinaryReader.dispatches).toEqual([]);
+    expect(JSON.stringify(deliveryReceipts)).not.toContain('buyer@example.test');
+    expect(JSON.stringify(deliveryReceipts)).not.toContain('recipientName');
     await expect(
       repository.dispatch(
         created.id,
@@ -889,6 +913,210 @@ describe('JTF-P0-E12..E15 PostgreSQL acceptance', () => {
         )
       ).rows,
     ).toEqual(before);
+  });
+
+  it('3B saved-document search and cursor pages are stable and creator scoped on PostgreSQL', async () => {
+    const repository = new PostgresBusinessDocumentRepository(db);
+    const context = { actor, scopes: ['COMPANY'] as const };
+    const documents = await Promise.all(
+      Array.from({ length: 10 }, (_, index) =>
+        repository.create(
+          {
+            templateKey: '13-quotes',
+            title: `Page marker ${String(index).padStart(2, '0')}`,
+            route: 'quotes',
+            content: { body: 'Synthetic pagination fixture' },
+          },
+          actor,
+          randomUUID(),
+        ),
+      ),
+    );
+    const documentIds = documents.map((document) => document.id);
+    await db.query(
+      'UPDATE business_documents SET updated_at=$2 WHERE tenant_id=$1 AND id=ANY($3::uuid[])',
+      [company, '2026-11-15T12:00:00.000Z', documentIds],
+    );
+    const first = await repository.listPage('quotes', context, {
+      limit: 8,
+      query: 'Page marker',
+      searchTitle: true,
+    });
+    expect(first.items).toHaveLength(8);
+    expect(first.total).toBe(10);
+    expect(first.nextCursor).toBe(first.items[7]?.id);
+    const second = await repository.listPage('quotes', context, {
+      limit: 8,
+      query: 'Page marker',
+      ...(first.nextCursor ? { cursor: first.nextCursor } : {}),
+      searchTitle: true,
+    });
+    expect(second.items).toHaveLength(2);
+    expect(second.nextCursor).toBeNull();
+    const pageIds = [...first.items, ...second.items].map((item) => item.id);
+    expect(pageIds.every((id) => typeof id === 'string')).toBe(true);
+    expect(new Set(pageIds.filter((id): id is string => typeof id === 'string')).size).toBe(10);
+
+    const privateEmployee = randomUUID();
+    await db.query(
+      'INSERT INTO employees(id,company_id,organization_id,employee_number,display_name,normalized_email) VALUES($1,$2,$3,$4,$5,$6)',
+      [
+        privateEmployee,
+        company,
+        organization,
+        `DOC-${privateEmployee.slice(0, 8)}`,
+        'Private author',
+        `${privateEmployee}@owned.test`,
+      ],
+    );
+    const privateDocument = await repository.create(
+      {
+        templateKey: '13-quotes',
+        title: 'Private page marker',
+        route: 'quotes',
+        content: { body: 'Private synthetic content' },
+      },
+      { companyId: company, employeeId: privateEmployee },
+      randomUUID(),
+    );
+    const privateContext = {
+      actor: { companyId: company, employeeId: privateEmployee },
+      scopes: [] as const,
+    };
+    const privatePage = await repository.listPage('quotes', privateContext, {
+      limit: 8,
+      query: 'Private page marker',
+      searchTitle: true,
+    });
+    expect(privatePage.items.map((item) => item.id)).toEqual([privateDocument.id]);
+    expect(privatePage.total).toBe(1);
+    expect(
+      await repository.listPage(
+        'quotes',
+        { actor, scopes: [] },
+        {
+          limit: 8,
+          query: 'Private page marker',
+          searchTitle: true,
+        },
+      ),
+    ).toMatchObject({ items: [], total: 0 });
+    await expect(repository.get(privateDocument.id, { actor, scopes: [] })).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const foreignCursorId = first.nextCursor ?? documents[0]?.id;
+    if (!foreignCursorId) throw new Error('Expected a company-scoped page cursor');
+    const foreignCursor = await repository.listPage('quotes', privateContext, {
+      limit: 8,
+      cursor: foreignCursorId,
+      searchTitle: true,
+    });
+    expect(foreignCursor.items).toEqual([]);
+    expect(foreignCursor.total).toBe(1);
+
+    const restrictedAuthorization = {
+      actor,
+      permissions: new Map([['business-document:read', { scopes: ['COMPANY'], fields: ['id'] }]]),
+    } as unknown as AuthorizationContext;
+    const listRoutes = businessDocumentListReadRoutes({
+      repository: () => repository,
+      authorization: restrictedAuthorization,
+      grant: { scopes: ['COMPANY'], anchors: [] } as never,
+    });
+    const legacyList = await dispatchRoutes(listRoutes, {
+      method: 'GET',
+      pathname: '/api/v1/business-documents',
+    });
+    const legacyItems = (legacyList?.body as { items?: readonly Record<string, unknown>[] }).items;
+    expect(legacyItems?.length).toBeGreaterThan(0);
+    expect(legacyItems?.every((item) => Object.keys(item).every((field) => field === 'id'))).toBe(
+      true,
+    );
+  });
+
+  it('3D archives only authorized documents with an audit receipt and exposes scoped history', async () => {
+    const repository = new PostgresBusinessDocumentArchiveRepository(db);
+    const context = { actor, scopes: ['COMPANY'] as const };
+    const documents = new PostgresBusinessDocumentRepository(db);
+    const document = await documents.create(
+      {
+        templateKey: '13-quotes',
+        title: 'Archive history marker',
+        route: 'quotes',
+        content: { body: 'Synthetic archive fixture' },
+      },
+      actor,
+      randomUUID(),
+    );
+    await expect(
+      repository.archive(
+        document.id,
+        { expectedVersion: 99, reason: 'Stale version' },
+        context,
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(
+      await repository.archive(
+        document.id,
+        { expectedVersion: 1, reason: 'Superseded draft' },
+        context,
+        randomUUID(),
+      ),
+    ).toMatchObject({ id: document.id, state: 'ARCHIVED', currentVersion: 1 });
+    const history = await repository.listArchivedPage('quotes', context, {
+      limit: 1,
+      query: 'Archive history marker',
+    });
+    expect(history).toMatchObject({ total: 1, items: [{ id: document.id, state: 'ARCHIVED' }] });
+    const active = await documents.listPage('quotes', context, { limit: 10, searchTitle: true });
+    expect(active.items.map((item) => item.id)).not.toContain(document.id);
+    expect(
+      (
+        await db.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM audit_events WHERE action='business-document.archive' AND target_id=$1 AND organization_id=$2",
+          [document.id, company],
+        )
+      ).rows[0]?.count,
+    ).toBe('1');
+    const privateEmployee = randomUUID();
+    await db.query(
+      'INSERT INTO employees(id,company_id,organization_id,employee_number,display_name,normalized_email) VALUES($1,$2,$3,$4,$5,$6)',
+      [
+        privateEmployee,
+        company,
+        organization,
+        `ARC-${privateEmployee.slice(0, 8)}`,
+        'Private archive reader',
+        `${privateEmployee}@archive.test`,
+      ],
+    );
+    await expect(
+      repository.archive(
+        document.id,
+        { expectedVersion: 1, reason: 'Unauthorized attempt' },
+        { actor: { companyId: company, employeeId: privateEmployee }, scopes: [] },
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    expect(
+      await repository.listArchivedPage(
+        'quotes',
+        {
+          actor: { companyId: company, employeeId: privateEmployee },
+          scopes: [],
+        },
+        { limit: 10 },
+      ),
+    ).toMatchObject({ items: [], total: 0 });
+    await expect(
+      repository.archive(
+        document.id,
+        { expectedVersion: 1, reason: 'Repeat request' },
+        context,
+        randomUUID(),
+      ),
+    ).resolves.toMatchObject({ state: 'ARCHIVED' });
   });
 
   it('TD-CONN-001: connector updates use compare-and-swap after initial creation', async () => {

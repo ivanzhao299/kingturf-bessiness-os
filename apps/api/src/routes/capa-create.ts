@@ -39,7 +39,9 @@ function creationInput(
     ownerId: p.uuid(body.ownerId, 'ownerId'),
     targetAt: p.timestamp(body.targetAt, 'targetAt'),
     riskLevel: riskLevel as CapaInput['riskLevel'],
-    rootCauseSnapshot: p.jsonObject(body.rootCauseSnapshot, 'rootCauseSnapshot'),
+    ...(body.rootCauseSnapshot === undefined
+      ? {}
+      : { rootCauseSnapshot: p.jsonObject(body.rootCauseSnapshot, 'rootCauseSnapshot') }),
     complaintExpectedVersion: p.integer(
       body.complaintExpectedVersion,
       'complaintExpectedVersion',

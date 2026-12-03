@@ -12,6 +12,23 @@ export type Opportunity = Readonly<{
 
 export type CommercialApi = Readonly<{
   listOpportunities(): Promise<readonly Opportunity[]>;
+  listOpportunityPage?: (
+    query: string,
+    cursor?: string,
+    limit?: number,
+  ) => Promise<
+    Readonly<{
+      items: readonly Opportunity[];
+      nextCursor: string | null;
+      total: number;
+      summary: Readonly<{
+        active: number;
+        overdue: number;
+        closingSoon: number;
+        customerMissing: number;
+      }>;
+    }>
+  >;
   list(path: string): Promise<readonly Record<string, unknown>[]>;
   listCostMatrixSummaries?(query: CostMatrixQuery): Promise<CostMatrixPage>;
   get?(path: string): Promise<Record<string, unknown>>;
@@ -19,6 +36,7 @@ export type CommercialApi = Readonly<{
     path: string,
     payload: Record<string, unknown>,
     method?: 'POST' | 'PATCH' | 'PUT',
+    idempotencyKey?: string,
   ): Promise<Record<string, unknown>>;
   uploadCtrAttachment(versionId: string, file: File): Promise<Record<string, unknown>>;
   uploadContractDocument?(

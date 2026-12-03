@@ -60,18 +60,17 @@ jobs:
     outputs:
       api_digest: ${{ steps.digests.outputs.api_digest }}
       web_digest: ${{ steps.digests.outputs.web_digest }}
+    env:
+      RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+      RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.validate.outputs.commit_sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify commit is in main history
-        env:
-          RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
-        run: |
-          set -euo pipefail
-          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+      - name: Verify and materialize candidate from trusted main history
+        run: python3 -I scripts/materialize_release_candidate.py --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" --output "$RUNNER_TEMP/release-candidate"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Log in to GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -83,16 +82,16 @@ jobs:
         id: api
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
-          context: .
-          file: infra/docker/Dockerfile.api-preview
+          context: ${{ runner.temp }}/release-candidate
+          file: ${{ runner.temp }}/release-candidate/infra/docker/Dockerfile.api-preview
           push: true
           tags: ghcr.io/ivanzhao299/kingturf-erp-api:${{ needs.validate.outputs.commit_sha }}
       - name: Build and push Web image
         id: web
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
-          context: .
-          file: infra/docker/Dockerfile.web-preview
+          context: ${{ runner.temp }}/release-candidate
+          file: ${{ runner.temp }}/release-candidate/infra/docker/Dockerfile.web-preview
           push: true
           tags: ghcr.io/ivanzhao299/kingturf-erp-web:${{ needs.validate.outputs.commit_sha }}
       - name: Cross-check pushed tags resolve to the emitted digests
@@ -126,17 +125,28 @@ jobs:
   verify:
     needs: [validate, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 45 # A3-P2-9 (A-F1)
+    timeout-minutes: 60 # Includes exact candidate-image migration and outage/recovery rehearsals.
+    outputs:
+      candidate_rehearsal_sha256: ${{ steps.bind_candidate.outputs.report_sha256 }}
+      candidate_recovery_sha: ${{ steps.bind_candidate.outputs.recovery_sha }}
+      web_static_manifest_sha256: ${{ steps.web_static_manifest.outputs.sha256 }}
     permissions:
       contents: read
       packages: read
       actions: read
     env:
       RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+      RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
       API_DIGEST: ${{ needs.build.outputs.api_digest }}
       WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
       DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/kingturf_test
       NODE_ENV: test
+      E2E_LOCAL_ADMIN_DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/postgres
+      MVP_JOURNEY_COMMIT_SHA: ${{ needs.validate.outputs.commit_sha }}
+      MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+      MVP_JOURNEY_API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      MVP_JOURNEY_WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      MVP_JOURNEY_SUITE_ID: m0-governance-smoke
     services:
       postgres:
         image: postgres:17.7-alpine3.23
@@ -152,23 +162,33 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.validate.outputs.commit_sha }}
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Verify exact candidate checkout
-        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+      - name: Verify and materialize candidate from trusted main history
+        run: python3 -I scripts/materialize_release_candidate.py --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" --output "$RUNNER_TEMP/release-candidate"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.33.4
       - uses: actions/setup-node@v6
         with:
           node-version: 24.13.0 # A3-P3-11 (A-F1): pin across workflows
-          cache: pnpm
+      # Trusted publication jobs intentionally do not restore/save shared package caches.
       - run: pnpm ci:local
+        working-directory: ${{ runner.temp }}/release-candidate
+      - name: Pull the Playwright runner image selected by the locked test package
+        run: |
+          set -euo pipefail
+          image="$(node --input-type=module -e 'import { resolveImage } from "./scripts/e2e-local/stack.mjs"; console.log(resolveImage())')"
+          [[ "$image" =~ ^mcr\.microsoft\.com/playwright:v[0-9.]+-noble$ ]]
+          docker pull "$image"
+          docker image inspect "$image" --format '{{.Id}}' | grep -Eq '^sha256:[a-f0-9]{64}$'
+        working-directory: ${{ runner.temp }}/release-candidate
 
       - name: Checkout immutable release control
         uses: actions/checkout@v6
         with:
-          ref: ${{ needs.validate.outputs.control_sha }}
+          ref: ${{ github.workflow_sha }}
           path: .release-control
           fetch-depth: 0
           persist-credentials: false
@@ -178,11 +198,75 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Prepare original approved OCI bytes
-        run: bash .release-control/scripts/prepare_release_bundle.sh "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST" "$RUNNER_TEMP/recovery-bundle"
+        run: bash "$GITHUB_WORKSPACE/.release-control/scripts/prepare_release_bundle.sh" "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST" "$RUNNER_TEMP/recovery-bundle"
+        working-directory: ${{ runner.temp }}/release-candidate
       - name: Import and verify approved images on isolated runner
         run: python3 .release-control/scripts/oci_image_transport.py import "$RUNNER_TEMP/recovery-bundle" > "$RUNNER_TEMP/recovery-bundle/transport.json"
+      - name: Record static application bytes from the approved Web image
+        id: web_static_manifest
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-rehearsals"
+          manifest="$RUNNER_TEMP/release-rehearsals/web-static-manifest.json"
+          python3 -I .release-control/scripts/operations/verify_release_web_static.py collect \
+            "$RUNNER_TEMP/recovery-bundle/transport.json" "$manifest"
+          printf 'sha256=%s\n' "$(sha256sum "$manifest" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - name: Real API and Web startup against fully migrated CI database
         run: bash .release-control/scripts/smoke_release_images.sh "$RUNNER_TEMP/recovery-bundle"
+      - name: Run M0 role handoff in the exact release candidate OCI images
+        run: pnpm journey:candidate-images
+        working-directory: ${{ runner.temp }}/release-candidate
+        env:
+          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-mvp-journey
+          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-mvp-journey/journey-evidence.json
+      - name: Retain sanitized candidate image evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-candidate-image-evidence-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate-mvp-journey/journey-evidence.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Record candidate image journey coverage boundary
+        if: always()
+        run: |
+          {
+            echo '## Candidate image browser acceptance'
+            printf -- '- Source commit: `%s`\n' "$RELEASE_SHA"
+            printf -- '- API digest: `%s`\n' "$API_DIGEST"
+            printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
+            echo '- Executed suite: `m0-governance-smoke` (admin → employee-reader role handoff).'
+            echo '- Independent M4 desktop/mobile browser jobs and the exact 14-case report gate run separately.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Rehearse 0082 prefix through the exact candidate migration CLI
+        env:
+          CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+          PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/recovery-bundle/transport.json" "$API_DIGEST" "$RELEASE_SHA" "$RUNNER_TEMP/release-rehearsals/api-image.json" <<'PYTHON'
+          import json,pathlib,re,sys
+          report=json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          image=report['images']['api']
+          expected='sha256:'+sys.argv[2].removeprefix('sha256:')
+          assert report['release_sha']==sys.argv[3], 'imported OCI belongs to a different candidate'
+          assert image['approved_digest']==expected, 'imported API digest differs from build output'
+          assert image['local_ref'].endswith('@'+expected), 'local API ref is not immutable'
+          assert image['local_ref'] in image['target']['repo_digests'], 'imported immutable ref is not retained'
+          assert re.fullmatch(r'sha256:[a-f0-9]{64}',image['target']['image_id']), 'imported API image ID is invalid'
+          output=pathlib.Path(sys.argv[4]); output.parent.mkdir(parents=True,exist_ok=True)
+          output.write_text(json.dumps({'api_image_ref':image['local_ref'],'api_image_id':image['target']['image_id']},sort_keys=True)+'\n')
+          PYTHON
+          API_IMAGE_REF="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_ref"])' "$RUNNER_TEMP/release-rehearsals/api-image.json")"
+          mkdir -p "$RUNNER_TEMP/release-rehearsals"
+          bash .release-control/scripts/operations/rehearse_0082_migration_prefix.sh \
+            "$API_IMAGE_REF" "$RELEASE_SHA" "$RUNNER_TEMP/release-rehearsals/migration" "$PREFIX_SHA"
+      - name: Rehearse database-down alerts and isolated recovery on the exact candidate API image
+        run: |
+          set -euo pipefail
+          API_IMAGE_REF="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_ref"])' "$RUNNER_TEMP/release-rehearsals/api-image.json")"
+          bash .release-control/scripts/operations/rehearse_runtime_alerts.sh \
+            "$API_IMAGE_REF" "$RELEASE_SHA" "$RUNNER_TEMP/release-rehearsals/runtime"
       - name: Prepare explicitly approved compatible recovery material
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
@@ -191,8 +275,51 @@ jobs:
           set -euo pipefail
           python3 -I .release-control/scripts/recovery_material_transport.py prepare \
             --control-root .release-control --control-sha "$CONTROL_SHA" \
-            --source-root "$GITHUB_WORKSPACE" --candidate-sha "$RELEASE_SHA" \
+            --source-root "$RUNNER_TEMP/release-candidate" --candidate-sha "$RELEASE_SHA" \
+            --require-compatible-recovery \
             --output "$RUNNER_TEMP/recovery-bundle"
+      - name: Bind migration, runtime, and compatible R evidence to this B/R/C candidate run
+        id: bind_candidate
+        env:
+          CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+          PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+        run: |
+          set -euo pipefail
+          API_IMAGE_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_id"])' "$RUNNER_TEMP/release-rehearsals/api-image.json")"
+          python3 -I .release-control/scripts/operations/bind_candidate_rehearsals.py \
+            --evidence-dir "$RUNNER_TEMP/release-rehearsals" \
+            --recovery-dir "$RUNNER_TEMP/recovery-bundle/compatible-recovery" \
+            --candidate-sha "$RELEASE_SHA" --control-sha "$CONTROL_SHA" \
+            --run-id "$GITHUB_RUN_ID" --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
+            --api-image-id "$API_IMAGE_ID" --prefix-sha "$PREFIX_SHA" \
+            --output "$RUNNER_TEMP/release-rehearsals/release-binding.json"
+          python3 - "$RUNNER_TEMP/release-rehearsals/release-binding.json" >> "$GITHUB_OUTPUT" <<'PYTHON'
+          import hashlib,json,pathlib,sys
+          path=pathlib.Path(sys.argv[1])
+          report=json.loads(path.read_bytes())
+          print('report_sha256='+hashlib.sha256(path.read_bytes()).hexdigest())
+          print('recovery_sha='+report['recovery']['releaseSha'])
+          PYTHON
+          python3 - "$RUNNER_TEMP/release-rehearsals/release-binding.json" >> "$GITHUB_STEP_SUMMARY" <<'PYTHON'
+          import json,pathlib,sys
+          report=json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          print('## Candidate migration and runtime recovery evidence')
+          print(f"- Control C: `{report['controlSha']}`")
+          print(f"- Candidate B: `{report['candidateSha']}`")
+          print(f"- Compatible recovery R: `{report['recovery']['releaseSha']}`")
+          print(f"- Workflow run: `{report['workflowRunId']}`")
+          print(f"- API / Web OCI: `{report['apiDigest']}` / `{report['webDigest']}`")
+          print(f"- Migration prefix: `{report['migrationPrefix']['startMigrationCount']}` → `{report['migrationPrefix']['candidateMigrationCount']}` fully matched")
+          print('- Isolated database-down alerts, readiness recovery, queue and latency trigger/recovery: PASS; production accessed: false.')
+          PYTHON
+      - name: Retain sanitized candidate migration and runtime recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/release-rehearsals/
+          if-no-files-found: warn
+          retention-days: 90
       - name: Bind fixed control scripts and transfer artifact
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
@@ -217,8 +344,175 @@ jobs:
             ${{ runner.temp }}/recovery-bundle.sha256
           retention-days: 30
 
+  m4-viewport:
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: [desktop, mobile]
+    env:
+      RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+      RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+      API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/kingturf_test
+      NODE_ENV: test
+      E2E_LOCAL_ADMIN_DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/postgres
+      MVP_JOURNEY_COMMIT_SHA: ${{ needs.validate.outputs.commit_sha }}
+      MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+      MVP_JOURNEY_API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      MVP_JOURNEY_WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      MVP_JOURNEY_SUITE_ID: mvp-full
+      MVP_JOURNEY_VIEWPORT: ${{ matrix.viewport }}
+    services:
+      postgres:
+        image: postgres:17.7-alpine3.23
+        env:
+          POSTGRES_DB: kingturf_test
+          POSTGRES_USER: kingturf_test
+          POSTGRES_PASSWORD: ephemeral-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kingturf_test -d kingturf_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and materialize candidate from trusted main history
+        run: python3 -I scripts/materialize_release_candidate.py --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" --output "$RUNNER_TEMP/release-candidate"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.13.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: ${{ runner.temp }}/release-candidate
+      - name: Pull the Playwright runner image selected by the locked test package
+        run: |
+          set -euo pipefail
+          image="$(node --input-type=module -e 'import { resolveImage } from "./scripts/e2e-local/stack.mjs"; console.log(resolveImage())')"
+          [[ "$image" =~ ^mcr\.microsoft\.com/playwright:v[0-9.]+-noble$ ]]
+          docker pull "$image"
+          docker image inspect "$image" --format '{{.Id}}' | grep -Eq '^sha256:[a-f0-9]{64}$'
+        working-directory: ${{ runner.temp }}/release-candidate
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run M4 T1–T7 in the isolated ${{ matrix.viewport }} database
+        run: pnpm journey:candidate-images
+        working-directory: ${{ runner.temp }}/release-candidate
+        env:
+          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}
+          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}/journey-evidence.json
+      - name: Retain M4 ${{ matrix.viewport }} evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-m4-${{ matrix.viewport }}-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}/journey-evidence.json
+          if-no-files-found: error
+          retention-days: 90
+
+  m4-report:
+    needs: [validate, build, verify, m4-viewport]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      report_sha256: ${{ steps.bind.outputs.report_sha256 }}
+    env:
+      RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+      RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+      API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-control
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and materialize candidate data for report validation
+        run: python3 -I .release-control/scripts/materialize_release_candidate.py --repo .release-control --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" --output .candidate
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.13.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: .release-control
+      - name: Download this run's desktop M4 report
+        uses: actions/download-artifact@v4
+        with:
+          name: mvp-m4-desktop-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/m4/desktop
+      - name: Download this run's mobile M4 report
+        uses: actions/download-artifact@v4
+        with:
+          name: mvp-m4-mobile-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/m4/mobile
+      - name: Aggregate and verify exactly 14 M4 journey viewports
+        id: bind
+        run: |
+          set -euo pipefail
+          node .release-control/scripts/mvp-journey/aggregate-viewports.mjs \
+            --desktop "$RUNNER_TEMP/m4/desktop/journey-evidence.json" \
+            --mobile "$RUNNER_TEMP/m4/mobile/journey-evidence.json" \
+            --out "$RUNNER_TEMP/m4/journey-evidence.json" \
+            --manifest "$GITHUB_WORKSPACE/.candidate/scripts/mvp-journey/manifest.json"
+          report_sha256="$(sha256sum "$RUNNER_TEMP/m4/journey-evidence.json" | cut -d ' ' -f 1)"
+          REPORT_SHA256="$report_sha256" python3 - <<'PYTHON'
+          import json,os,pathlib
+          value={'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'commitSha':os.environ['RELEASE_SHA'],'runId':os.environ['MVP_JOURNEY_RUN_ID'],'apiDigest':os.environ['API_DIGEST'],'webDigest':os.environ['WEB_DIGEST'],'reportSha256':os.environ['REPORT_SHA256'],'journeyViewports':14}
+          pathlib.Path(os.environ['RUNNER_TEMP'],'m4/m4-release-binding.json').write_text(json.dumps(value,sort_keys=True)+'\n')
+          PYTHON
+          node .release-control/scripts/mvp-journey/verify-m4-release-report.mjs \
+            --report "$RUNNER_TEMP/m4/journey-evidence.json" \
+            --manifest "$GITHUB_WORKSPACE/.candidate/scripts/mvp-journey/manifest.json" \
+            --binding-summary "$RUNNER_TEMP/m4/m4-release-binding.json" \
+            --report-sha256 "$report_sha256" \
+            --control-sha "$RELEASE_CONTROL_SHA" \
+            --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
+            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
+          printf 'report_sha256=%s\n' "$report_sha256" >> "$GITHUB_OUTPUT"
+          {
+            echo '## M4 viewport-isolated business journey acceptance'
+            printf -- '- Source commit: `%s`\n' "$RELEASE_SHA"
+            printf -- '- Workflow run: `%s`\n' "$MVP_JOURNEY_RUN_ID"
+            printf -- '- API digest: `%s`\n' "$API_DIGEST"
+            printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
+            echo '- Desktop and mobile ran in separate jobs with independent PostgreSQL services.'
+            echo '- Aggregated evidence contains and verifies exactly 14 journey/viewport cases.'
+            printf -- '- M4 report SHA-256: `%s`\n' "$report_sha256"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain verified aggregate M4 report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/m4/journey-evidence.json
+            ${{ runner.temp }}/m4/m4-release-binding.json
+          if-no-files-found: error
+          retention-days: 90
+
   deploy:
-    needs: [validate, build, verify]
+    needs: [validate, build, verify, m4-viewport, m4-report]
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 50
@@ -227,9 +521,15 @@ jobs:
       cancel-in-progress: false
     outputs:
       migration_summary: ${{ steps.plan.outputs.migration_summary }}
+      web_static_evidence_sha256: ${{ steps.public_web_bytes.outputs.sha256 }}
     env:
       RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
       RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+      API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+      M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
+      WEB_STATIC_MANIFEST_SHA256: ${{ needs.verify.outputs.web_static_manifest_sha256 }}
       PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
       PROD_SSH_PORT: ${{ secrets.PROD_SSH_PORT }}
       PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
@@ -240,20 +540,32 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.validate.outputs.control_sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Checkout migration candidate
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.validate.outputs.commit_sha }}
-          path: .candidate
-          persist-credentials: false
+      - name: Verify and materialize candidate from trusted main history
+        run: python3 -I scripts/materialize_release_candidate.py --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" --output .candidate
       - uses: actions/setup-node@v6
         with:
           node-version: 24.13.0
       - name: Revalidate fixed control and candidate main history under production lock
         run: node scripts/validate_release.mjs
+      - name: Download this run's verified M4 release report
+        uses: actions/download-artifact@v4
+        with:
+          name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-m4
+      - name: Reverify M4 bytes and all 14 cases before production access
+        run: |
+          set -euo pipefail
+          node scripts/mvp-journey/verify-m4-release-report.mjs \
+            --report "$RUNNER_TEMP/verified-m4/journey-evidence.json" \
+            --manifest "$GITHUB_WORKSPACE/.candidate/scripts/mvp-journey/manifest.json" \
+            --binding-summary "$RUNNER_TEMP/verified-m4/m4-release-binding.json" \
+            --report-sha256 "$M4_REPORT_SHA256" \
+            --control-sha "$RELEASE_CONTROL_SHA" \
+            --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
+            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
       - uses: actions/download-artifact@v4
         with:
           name: approved-application-image-bundle
@@ -271,6 +583,28 @@ jobs:
           done
           python3 scripts/oci_image_transport.py verify "$RUNNER_TEMP/approved-bundle/extracted"
           test "$PROD_DEPLOY_PATH" = /data/kingturf-erp
+      - name: Download this run's candidate migration and runtime rehearsal evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-candidate-rehearsals
+      - name: Reverify migration prefix and runtime recovery bindings before production access
+        env:
+          PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$WEB_STATIC_MANIFEST_SHA256" \
+            "$RUNNER_TEMP/verified-candidate-rehearsals/web-static-manifest.json" | sha256sum -c -
+          API_IMAGE_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_id"])' "$RUNNER_TEMP/verified-candidate-rehearsals/api-image.json")"
+          python3 -I scripts/operations/bind_candidate_rehearsals.py \
+            --evidence-dir "$RUNNER_TEMP/verified-candidate-rehearsals" \
+            --recovery-dir "$RUNNER_TEMP/approved-bundle/extracted/compatible-recovery" \
+            --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" \
+            --run-id "$GITHUB_RUN_ID" --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
+            --api-image-id "$API_IMAGE_ID" --prefix-sha "$PREFIX_SHA" \
+            --output "$RUNNER_TEMP/recomputed-candidate-binding.json"
+          cmp "$RUNNER_TEMP/recomputed-candidate-binding.json" \
+            "$RUNNER_TEMP/verified-candidate-rehearsals/release-binding.json"
       - name: Pin independently verified production SSH host key
         run: |
           set -euo pipefail
@@ -407,6 +741,16 @@ jobs:
           python3 scripts/verify_public_https.py --host erp.kingturf.cn --path /health --expected '{"status":"ok"}'
           python3 scripts/verify_public_https.py --host erp.kingturf.cn --path /ready --expected '{"status":"ready"}'
           curl --fail --silent --show-error --max-time 30 https://erp.kingturf.cn/version | python3 -c 'import json,sys;assert json.load(sys.stdin)["sha"]==sys.argv[1]' "$RELEASE_SHA"
+      - name: Verify public application bytes against the approved Web image
+        id: public_web_bytes
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/approved-bundle/results"
+          evidence="$RUNNER_TEMP/approved-bundle/results/public-web-static.json"
+          python3 -I scripts/operations/verify_release_web_static.py verify \
+            "$RUNNER_TEMP/verified-candidate-rehearsals/web-static-manifest.json" \
+            "$WEB_STATIC_MANIFEST_SHA256" "$evidence"
+          printf 'sha256=%s\n' "$(sha256sum "$evidence" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - name: Upload public release evidence only
         if: always()
         uses: actions/upload-artifact@v4
@@ -417,7 +761,7 @@ jobs:
           retention-days: 90
 
   post:
-    needs: [validate, build, verify, deploy]
+    needs: [validate, build, verify, m4-report, deploy]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -425,12 +769,83 @@ jobs:
         with:
           name: application-recovery-evidence
           path: evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-m4
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-candidate-rehearsals
+      - name: Write the release receipt bound to the verified M4 report
+        env:
+          RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+          RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+          API_DIGEST: ${{ needs.build.outputs.api_digest }}
+          WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+          MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+          M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
+          CANDIDATE_REHEARSAL_SHA256: ${{ needs.verify.outputs.candidate_rehearsal_sha256 }}
+          CANDIDATE_RECOVERY_SHA: ${{ needs.verify.outputs.candidate_recovery_sha }}
+          MIGRATION_SUMMARY: ${{ needs.deploy.outputs.migration_summary }}
+          WEB_STATIC_MANIFEST_SHA256: ${{ needs.verify.outputs.web_static_manifest_sha256 }}
+          WEB_STATIC_EVIDENCE_SHA256: ${{ needs.deploy.outputs.web_static_evidence_sha256 }}
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib,json,os,pathlib
+          report_path=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-m4/journey-evidence.json'
+          report_bytes=report_path.read_bytes()
+          report_sha256=hashlib.sha256(report_bytes).hexdigest()
+          assert report_sha256==os.environ['M4_REPORT_SHA256'], 'M4 report SHA-256 mismatch in post receipt'
+          binding_path=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-m4/m4-release-binding.json'
+          binding=json.loads(binding_path.read_bytes())
+          expected_binding={'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'commitSha':os.environ['RELEASE_SHA'],'runId':os.environ['MVP_JOURNEY_RUN_ID'],'apiDigest':os.environ['API_DIGEST'],'webDigest':os.environ['WEB_DIGEST'],'reportSha256':report_sha256,'journeyViewports':14}
+          assert binding==expected_binding, 'M4 binding summary identity mismatch in post receipt'
+          report=json.loads(report_bytes)
+          expected={'commitSha':os.environ['RELEASE_SHA'],'runId':os.environ['MVP_JOURNEY_RUN_ID'],'apiDigest':os.environ['API_DIGEST'],'webDigest':os.environ['WEB_DIGEST']}
+          assert report.get('candidate')==dict(expected,manifestSha256=report.get('candidate',{}).get('manifestSha256')), 'M4 report candidate identity mismatch in post receipt'
+          assert report.get('suiteId')=='mvp-full' and len(report.get('journeys',[]))==14, 'M4 report is not the complete 14-case suite'
+          rehearsal_path=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-candidate-rehearsals/release-binding.json'
+          rehearsal_bytes=rehearsal_path.read_bytes()
+          rehearsal_sha256=hashlib.sha256(rehearsal_bytes).hexdigest()
+          assert rehearsal_sha256==os.environ['CANDIDATE_REHEARSAL_SHA256'], 'candidate rehearsal report SHA-256 mismatch'
+          rehearsal=json.loads(rehearsal_bytes)
+          assert rehearsal.get('verdict')=='PASS' and rehearsal.get('kind')=='isolated_release_candidate_rehearsals_v1', 'candidate rehearsal report failed'
+          assert rehearsal.get('controlSha')==os.environ['RELEASE_CONTROL_SHA'] and rehearsal.get('candidateSha')==os.environ['RELEASE_SHA'], 'candidate rehearsal B/C identity mismatch'
+          assert rehearsal.get('workflowRunId')==expected['runId'] and rehearsal.get('apiDigest')==os.environ['API_DIGEST'] and rehearsal.get('webDigest')==os.environ['WEB_DIGEST'], 'candidate rehearsal run/OCI identity mismatch'
+          assert rehearsal.get('recovery',{}).get('releaseSha')==os.environ['CANDIDATE_RECOVERY_SHA'], 'compatible R identity mismatch'
+          web_manifest_path=rehearsal_path.with_name('web-static-manifest.json')
+          web_manifest_bytes=web_manifest_path.read_bytes()
+          web_manifest_sha256=hashlib.sha256(web_manifest_bytes).hexdigest()
+          assert web_manifest_sha256==os.environ['WEB_STATIC_MANIFEST_SHA256'], 'Web static manifest hash mismatch'
+          web_evidence_bytes=pathlib.Path('evidence/public-web-static.json').read_bytes()
+          web_evidence_sha256=hashlib.sha256(web_evidence_bytes).hexdigest()
+          assert web_evidence_sha256==os.environ['WEB_STATIC_EVIDENCE_SHA256'], 'Public Web evidence hash mismatch'
+          web_candidate={key:binding[key] for key in ('commitSha','controlSha','runId','webDigest')}
+          web_manifest=json.loads(web_manifest_bytes)
+          web_paths={'/'+entry['path'] for entry in web_manifest['files']}|{'/'}
+          assert web_manifest.get('schemaVersion')==1 and web_manifest.get('candidate')==web_candidate and '/index.html' in web_paths, 'Web manifest identity mismatch'
+          web_evidence=json.loads(web_evidence_bytes)
+          assert web_evidence.get('schemaVersion')==1 and web_evidence.get('candidate')==web_candidate and web_evidence.get('host')=='erp.kingturf.cn', 'Public Web evidence identity mismatch'
+          assert web_evidence.get('manifestSha256')==web_manifest_sha256 and len(web_evidence['matchedPaths'])==len(web_paths) and set(web_evidence['matchedPaths'])==web_paths, 'Public Web evidence incomplete'
+          receipt={'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'workflowRunId':expected['runId'],'candidate':report['candidate'],'candidateRehearsalSha256':rehearsal_sha256,'compatibleRecoverySha':rehearsal['recovery']['releaseSha'],'migrationPrefix':rehearsal['migrationPrefix'],'runtimeRehearsal':rehearsal['runtime'],'m4ReportSha256':report_sha256,'m4JourneyViewports':14,'migrationSummary':os.environ['MIGRATION_SUMMARY'],'deploymentEvidenceArtifact':'application-recovery-evidence','webStaticManifestSha256':web_manifest_sha256,'publicWebStaticSha256':web_evidence_sha256,'publicWebMatchedPaths':len(web_paths)}
+          pathlib.Path('evidence/release-receipt.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
+          PYTHON
+      - name: Retain bound release receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-verification-receipt-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: evidence/release-receipt.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Publish release summary
         env:
           RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
           API_DIGEST: ${{ needs.build.outputs.api_digest }}
           WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
           MIGRATION_SUMMARY: ${{ needs.deploy.outputs.migration_summary }}
+          M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
+          CANDIDATE_REHEARSAL_SHA256: ${{ needs.verify.outputs.candidate_rehearsal_sha256 }}
         # printf (not an unquoted heredoc): markdown backticks around the values
         # would otherwise be executed as command substitution by the shell.
         run: |
@@ -439,5 +854,8 @@ jobs:
             printf -- '- API digest: `%s`\n' "$API_DIGEST"
             printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
             printf -- '- Migration: %s\n' "$MIGRATION_SUMMARY"
+            printf -- '- Verified M4 report SHA-256: `%s` (14 cases, same workflow run)\n' "$M4_REPORT_SHA256"
+            printf -- '- Candidate migration/runtime report SHA-256: `%s` (B/R/C-bound)\n' "$CANDIDATE_REHEARSAL_SHA256"
+            printf -- '- Release receipt: `release-verification-receipt-%s-%s` artifact\n' "$RELEASE_SHA" "$GITHUB_RUN_ID"
             printf -- '- Deployment evidence: application-recovery-evidence artifact (deployment.json / postcheck.json / runtime.json)\n'
           } >> "$GITHUB_STEP_SUMMARY"

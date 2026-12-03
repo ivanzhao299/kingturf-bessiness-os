@@ -69,6 +69,43 @@ const mount = (ports: OpportunityListPorts): TestElement => {
 };
 
 describe('U3-COM-1 商机列表控制台', () => {
+  it('按需加载商机游标页，搜索走服务端且摘要独立于当前页', async () => {
+    const second = opportunity({ id: 'op-2', name: '远洋球场' });
+    const loadPage = vi.fn().mockResolvedValue({
+      items: [second],
+      nextCursor: null,
+      total: 2,
+      summary: { active: 12, overdue: 3, closingSoon: 4, customerMissing: 2 },
+    });
+    const host = mount(
+      portsFor([opportunity()], [], {
+        initialNextCursor: 'op-1',
+        initialTotal: 2,
+        initialSummary: { active: 12, overdue: 3, closingSoon: 4, customerMissing: 2 },
+        loadPage,
+      }),
+    );
+    expect(host.textContent).toContain('12');
+    const more = host
+      .querySelectorAll('button')
+      .find((button) => button.textContent === '继续加载');
+    if (!more) throw new Error('Next page button missing');
+    more.click();
+    await flush();
+    expect(loadPage).toHaveBeenCalledWith('', 'op-1');
+    expect(host.textContent).toContain('远洋球场');
+    const search = host.querySelector(
+      '[data-testid="kt-opportunity-search"]',
+    ) as HTMLInputElement | null;
+    if (!search) throw new Error('Opportunity search missing');
+    search.value = '远洋';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 280));
+    await flush();
+    expect(loadPage).toHaveBeenLastCalledWith('远洋');
+    expect(host.textContent).toContain('已加载 1 / 2 条记录');
+  });
+
   it('渲染页头标题；列表视图保留主列表（阶段/金额/赢率/预计成交）', async () => {
     const host = mount(portsFor([opportunity()]));
     expect(host.textContent).toContain('商机阶段看板');
@@ -216,6 +253,29 @@ describe('U3-COM-1 商机列表控制台', () => {
     await flush();
     expect(host.querySelector('[data-testid="kt-opportunity-transition"]')).toBeNull();
     expect(host.textContent).toContain('暂无可用操作');
+  });
+
+  it('仅对历史线索商机展示补关联客户，并提交客户与修复依据', async () => {
+    const legacy = opportunity({ customerId: null, leadId: 'lead-1' });
+    const linkLegacyCustomer = vi.fn().mockResolvedValue([{ ...legacy, customerId: 'customer-1' }]);
+    const host = mount(portsFor([legacy], ['opportunity:update'], { linkLegacyCustomer }));
+    element(host.querySelector('[data-testid="kt-opportunity-open"]')).click();
+    await flush();
+    const form = element(host.querySelector('[data-testid="kt-opportunity-customer-link"]'));
+    const select = element(form.querySelector('select')) as unknown as HTMLSelectElement;
+    select.value = 'customer-1';
+    select.dispatchEvent(new Event('input', { bubbles: true }));
+    const reason = element(form.querySelector('textarea')) as unknown as HTMLTextAreaElement;
+    reason.value = '核对历史客户档案';
+    reason.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    element(form.querySelector('button[type="submit"]')).click();
+    await flush();
+    expect(linkLegacyCustomer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: 'op-1', leadId: 'lead-1' }),
+      'customer-1',
+      '核对历史客户档案',
+    );
   });
 
   it('刷新动作走端口 refresh，失败时错误就地呈现（看板为 alert，列表为 DataTable error 面）', async () => {

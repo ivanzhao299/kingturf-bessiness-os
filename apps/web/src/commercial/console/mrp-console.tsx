@@ -320,6 +320,7 @@ export function MrpConsolePage(ports: MrpConsolePorts) {
     inputSearch: bundle.inputSearch.value,
     mayManagePolicy: ports.permissions.has('mrp-policy:manage'),
     mayRun: ports.permissions.has('mrp:run'),
+    mayReplan: ports.permissions.has('mrp:replan') && ports.permissions.has('mrp:run'),
     mayApprove: ports.permissions.has('mrp:approve'),
     mayRelease: ports.permissions.has('mrp:release'),
     canRead: (tab) => ports.permissions.has(TAB_READ[tab]),
@@ -343,6 +344,7 @@ export function MrpConsolePage(ports: MrpConsolePorts) {
     runPolicy: mutations.runPolicy,
     runDemand: mutations.runDemand,
     runRun: mutations.runRun,
+    runReplan: mutations.runReplan,
     runDecision: mutations.runDecision,
   });
 

@@ -8,35 +8,105 @@ export async function releasedOrderFixture(
   ) => Promise<Record<string, unknown>>,
   builder: string,
   approver: string,
+  stopAfterSignature = false,
+  quoteLineQuantity = '1',
+  options: Readonly<{
+    fullyFunded?: boolean;
+    shipmentStageCount?: number;
+    orderReleaseFixedAmount?: string;
+    keyPrefix?: string;
+    existingCustomer?: Readonly<{ id: string; creditLimitId: string; creditValidUntil: string }>;
+    quotePricing?: Readonly<{
+      subtotal: string;
+      discount: string;
+      total: string;
+      cost: string;
+      margin: string;
+      marginBasisPoints: number;
+      discountBasisPoints: number;
+    }>;
+    productLine?: Readonly<{
+      itemVersionId: string;
+      requiredAt: string;
+      quantity?: string;
+      salesUnitCode: string;
+      baseUnitCode: string;
+      conversionFactor?: string;
+      baseQuantity: string;
+    }>;
+    productLineQuantities?: readonly string[];
+    lookupOrderLineId?: (orderId: string) => Promise<string>;
+  }> = {},
 ): Promise<{
   orderId: string;
   customerId: string;
   opportunityId: string;
   collectionId: string;
   handoffId: string;
+  quoteRevisionId: string;
+  quoteSnapshotId: string;
+  creditDecisionId: string;
+  contractRevisionId: string;
+  signatureEvidenceId: string;
+  orderLineId: string;
+  itemVersionId: string;
+  requiredAt: string;
+  arDocumentId: string;
+  paymentId: string;
+  reconciliationRunId: string;
 }> {
+  const resolvedQuantity = options.productLine?.quantity ?? quoteLineQuantity;
+  const shipmentStageCount = options.shipmentStageCount ?? 1;
+  if (!Number.isInteger(shipmentStageCount) || shipmentStageCount < 1 || shipmentStageCount > 12)
+    throw new Error('Fixture shipment stage count must be between 1 and 12');
+  if (!/^\d+$/u.test(resolvedQuantity) || BigInt(resolvedQuantity) <= 0n)
+    throw new Error('Fixture quote quantity must be a positive integer');
+  const pricing = options.quotePricing ?? {
+    subtotal: '1000000',
+    discount: '50000',
+    total: '950000',
+    cost: '700000',
+    margin: '250000',
+    marginBasisPoints: 2631,
+    discountBasisPoints: 500,
+  };
+  const { subtotal: quoteGross, discount: quoteDiscount, total: quoteNet } = pricing;
+  const named = (value: string) => (options.keyPrefix ? `${options.keyPrefix}-${value}` : value);
+  const quoteUnitPrice = (BigInt(quoteGross) / BigInt(resolvedQuantity)).toString();
+  const lineQuantities = options.productLineQuantities ?? [resolvedQuantity];
+  if (
+    lineQuantities.length === 0 ||
+    lineQuantities.some((quantity) => !/^\d+$/u.test(quantity) || BigInt(quantity) <= 0n) ||
+    lineQuantities.reduce((sum, quantity) => sum + BigInt(quantity), 0n) !==
+      BigInt(resolvedQuantity)
+  )
+    throw new Error('Fixture product line quantities must sum to the signed product quantity');
   const id = (item: Record<string, unknown>, key = 'id'): string => {
     const value = item[key];
     if (typeof value !== 'string') throw new Error(`Fixture missing ${key}`);
     return value;
   };
-  const customer = await request('/customers', builder, {
-    name: 'Synthetic authorization customer',
-    customerNumber: 'AUTH-CUSTOMER',
-    tags: [],
-  });
+  const customerId =
+    options.existingCustomer?.id ??
+    id(
+      await request('/customers', builder, {
+        name: 'Synthetic authorization customer',
+        customerNumber: named('AUTH-CUSTOMER'),
+        tags: [],
+      }),
+    );
   const opportunity = await request('/opportunities', builder, {
-    customerId: id(customer),
+    customerId,
     leadId: null,
     name: 'SENSITIVE-OPPORTUNITY',
-    value: '950000',
+    value: quoteNet,
     currency: 'CNY',
     probabilityBasisPoints: 6000,
     expectedCloseDate: '2099-06-30',
   });
   const ctr = await request('/ctrs', builder, {
     opportunityId: id(opportunity),
-    code: 'AUTH-CTR',
+    code: named('AUTH-CTR'),
     title: 'Synthetic turf requirements',
     requirements: { pileHeightMm: 50 },
   });
@@ -47,14 +117,14 @@ export async function releasedOrderFixture(
   });
   const solution = await request('/technical-solutions', builder, {
     opportunityId: id(opportunity),
-    code: 'AUTH-TS',
+    code: named('AUTH-TS'),
     ctrVersionId: id(ctr),
     specification: { secret: 'SENSITIVE-TECHNICAL', pileHeightMm: 50 },
     assumptions: [],
     final: true,
   });
   const model = await request('/cost-models', builder, {
-    code: 'AUTH-COST',
+    code: named('AUTH-COST'),
     name: 'Synthetic cost',
     currency: 'CNY',
     publish: true,
@@ -70,14 +140,14 @@ export async function releasedOrderFixture(
         description: 'Synthetic turf',
         quantity: '1',
         unit: 'EA',
-        unitCost: '700000',
+        unitCost: pricing.cost,
         currency: 'CNY',
       },
     ],
     context: {},
   });
   const policy = await request('/sales-policies', builder, {
-    code: 'AUTH-POLICY',
+    code: named('AUTH-POLICY'),
     name: 'Synthetic policy',
     publish: true,
     rules: [],
@@ -85,10 +155,13 @@ export async function releasedOrderFixture(
   const evaluation = await request('/sales-policy-evaluations', builder, {
     policyVersionId: id(policy),
     costDecisionId: id(cost),
-    context: { marginBasisPoints: 2631, discountBasisPoints: 500 },
+    context: {
+      marginBasisPoints: pricing.marginBasisPoints,
+      discountBasisPoints: pricing.discountBasisPoints,
+    },
   });
   const quote = await request('/quotes', builder, {
-    quoteNumber: 'AUTH-QUOTE',
+    quoteNumber: named('AUTH-QUOTE'),
     opportunityId: id(opportunity),
     ctrVersionId: id(ctr),
     technicalSolutionRevisionId: id(solution),
@@ -96,22 +169,23 @@ export async function releasedOrderFixture(
     policyVersionId: id(policy),
     policyEvaluationId: id(evaluation),
     currency: 'CNY',
-    subtotal: '1000000',
-    discount: '50000',
-    total: '950000',
-    costTotal: '700000',
-    margin: '250000',
-    marginBasisPoints: 2631,
+    subtotal: quoteGross,
+    discount: quoteDiscount,
+    total: quoteNet,
+    costTotal: pricing.cost,
+    margin: pricing.margin,
+    marginBasisPoints: pricing.marginBasisPoints,
     validUntil: '2099-06-30T23:59:59Z',
-    lines: [
-      {
+    lines: lineQuantities.map((quantity) => {
+      const lineGross = (BigInt(quantity) * BigInt(quoteUnitPrice)).toString();
+      return {
         description: 'Turf',
-        quantity: '1',
-        unitCode: 'EA',
-        unitPrice: '1000000',
-        total: '1000000',
-      },
-    ],
+        quantity,
+        unitCode: options.productLine?.salesUnitCode ?? 'EA',
+        unitPrice: quoteUnitPrice,
+        total: lineGross,
+      };
+    }),
   });
   await request(`/quote-revisions/${id(quote)}/approve`, builder, {
     decision: 'APPROVED',
@@ -123,40 +197,81 @@ export async function releasedOrderFixture(
     (item) => item.id === quote.id,
   );
   if (!issued) throw new Error('Issued quote unavailable');
-  const limit = await request('/credit-limits', builder, {
-    customerId: id(customer),
-    currency: 'CNY',
-    amount: '5000000',
-    effectiveAt: '2026-01-01T00:00:00Z',
-    expiresAt: '2099-12-31T23:59:59Z',
-  });
+  const creditLimitId =
+    options.existingCustomer?.creditLimitId ??
+    id(
+      await request('/credit-limits', builder, {
+        customerId,
+        currency: 'CNY',
+        amount: '5000000',
+        effectiveAt: '2026-01-01T00:00:00Z',
+        expiresAt: '2099-12-31T23:59:59Z',
+      }),
+    );
   const credit = await request('/credit-decisions', builder, {
-    customerId: id(customer),
+    customerId,
     quoteRevisionId: id(quote),
     quoteSnapshotId: id(issued, 'issuedSnapshotId'),
-    creditLimitId: id(limit),
-    validUntil: '2099-03-31T23:59:59Z',
+    creditLimitId,
+    validUntil: options.existingCustomer?.creditValidUntil ?? '2099-03-31T23:59:59Z',
   });
   await request(`/credit-decisions/${id(credit)}/approve`, approver, {
     decision: 'APPROVED',
     reason: 'Independent synthetic credit approval',
   });
   const contract = await request('/contracts', builder, {
-    customerId: id(customer),
+    customerId,
     opportunityId: id(opportunity),
-    contractNumber: 'AUTH-CONTRACT',
+    contractNumber: named('AUTH-CONTRACT'),
     quoteRevisionId: id(quote),
     quoteSnapshotId: id(issued, 'issuedSnapshotId'),
     content: { paymentTerms: 'Synthetic payment terms' },
+    paymentPlanStages: [
+      {
+        stageCode: 'PREPAYMENT',
+        dueEvent: 'ORDER_RELEASE',
+        dueAt: null,
+        cumulativeKind: options.orderReleaseFixedAmount === undefined ? 'RATIO' : 'FIXED',
+        cumulativeRatio: options.orderReleaseFixedAmount === undefined ? '0' : null,
+        cumulativeFixedAmount: options.orderReleaseFixedAmount ?? null,
+      },
+      ...Array.from({ length: shipmentStageCount }, (_, index) => ({
+        stageCode: shipmentStageCount === 1 ? 'FINAL' : `SHIPMENT_${String(index + 1)}`,
+        dueEvent: 'SHIPMENT' as const,
+        dueAt: null,
+        cumulativeKind: 'RATIO' as const,
+        cumulativeRatio: '1',
+        cumulativeFixedAmount: null,
+      })),
+    ],
   });
   const signed = await request(`/contracts/${id(contract)}/sign`, builder, {
     provider: 'LOCAL_TEST_EVIDENCE',
-    providerReceiptId: 'SYNTHETIC-RECEIPT',
+    providerReceiptId: named('SYNTHETIC-RECEIPT'),
     payload: { acknowledged: true },
     signedAt: '2026-08-16T12:00:00Z',
   });
+  if (stopAfterSignature)
+    return {
+      orderId: '',
+      customerId,
+      opportunityId: id(opportunity),
+      collectionId: '',
+      handoffId: '',
+      quoteRevisionId: id(quote),
+      quoteSnapshotId: id(issued, 'issuedSnapshotId'),
+      creditDecisionId: id(credit),
+      contractRevisionId: id(contract),
+      signatureEvidenceId: id(signed),
+      orderLineId: '',
+      itemVersionId: options.productLine?.itemVersionId ?? '',
+      requiredAt: options.productLine?.requiredAt ?? '',
+      arDocumentId: '',
+      paymentId: '',
+      reconciliationRunId: '',
+    };
   const order = await request('/sales-orders', builder, {
-    customerId: id(customer),
+    customerId,
     opportunityId: id(opportunity),
     orderNumber: 'AUTH-ORDER',
     quoteRevisionId: id(quote),
@@ -165,30 +280,56 @@ export async function releasedOrderFixture(
     contractRevisionId: id(contract),
     signatureEvidenceId: id(signed),
     currency: 'CNY',
-    total: '950000',
+    total: quoteNet,
     lines: [
-      { description: 'Synthetic order', quantity: '1', unitPrice: '950000', total: '950000' },
+      {
+        description: 'Synthetic order',
+        quantity: resolvedQuantity,
+        unitPrice: quoteUnitPrice,
+        total: quoteNet,
+        quoteLineId: (issued.lines as Record<string, unknown>[])[0]?.id as string,
+        lineKind: options.productLine ? 'PRODUCT' : 'SERVICE',
+        ...(options.productLine
+          ? {
+              itemVersionId: options.productLine.itemVersionId,
+              salesUnitCode: options.productLine.salesUnitCode,
+              baseUnitCode: options.productLine.baseUnitCode,
+              baseQuantity: options.productLine.baseQuantity,
+              requiredAt: options.productLine.requiredAt,
+              ...(options.productLine.conversionFactor === undefined
+                ? {}
+                : { conversionFactor: options.productLine.conversionFactor }),
+            }
+          : { salesUnitCode: 'EA' }),
+      },
     ],
   });
+  const orderLineId = options.lookupOrderLineId ? await options.lookupOrderLineId(id(order)) : '';
   const receivable = await request('/ar-open-items', builder, {
-    customerId: id(customer),
+    customerId,
     salesOrderId: id(order),
     documentNumber: 'SENSITIVE-AR',
     documentType: 'INVOICE',
     currency: 'CNY',
-    amount: '950000',
-    dueAt: '2026-01-01T00:00:00Z',
+    amount: quoteNet,
+    dueAt: options.fullyFunded ? '2099-12-31T23:59:59Z' : '2026-01-01T00:00:00Z',
   });
   const session = await request('/auth/session', builder);
   const payment = await request('/bank-payments', builder, {
-    customerId: id(customer),
+    customerId,
     currency: 'CNY',
-    amount: '100000',
+    amount: options.fullyFunded ? quoteNet : '100000',
     receivedAt: '2026-08-16T12:00:00Z',
     bankReference: 'SENSITIVE-PAYMENT',
     rawPayload: { source: 'LOCAL_TEST' },
   });
-  await request('/reconciliation-runs', builder, { paymentId: id(payment) });
+  const reconciliationPreview = await request('/reconciliation-previews', builder, {
+    paymentId: id(payment),
+  });
+  const reconciliation = await request('/reconciliation-runs', builder, {
+    paymentId: id(payment),
+    previewFingerprint: id(reconciliationPreview, 'previewFingerprint'),
+  });
   const commissionPolicy = await request('/commission-policies', builder, {
     code: 'AUTH-COM',
     name: 'Synthetic commission',
@@ -200,6 +341,7 @@ export async function releasedOrderFixture(
     rules: [],
     publish: true,
   });
+  await request('/commission-periods/2026-08/open', builder, {});
   await request('/commissions/accrue', builder, {
     salesOrderId: id(order),
     beneficiaryEmployeeId: id(session, 'employeeId'),
@@ -223,41 +365,59 @@ export async function releasedOrderFixture(
     validUntil: '2099-01-01T00:00:00Z',
     dueAt: '2099-01-01T00:00:00Z',
   });
-  const collection = await request('/collection-cases', builder, {
-    caseNumber: 'AUTH-COLLECTION',
-    arOpenItemId: id(receivable),
-    assignedTo: id(session, 'employeeId'),
-    priority: 'HIGH',
-    reason: 'Synthetic overdue receivable',
-    idempotencyKey: 'AUTH-COLLECTION',
-  });
-  await request(`/collection-cases/${id(collection)}/followups`, builder, {
-    channel: 'PHONE',
-    occurredAt: '2026-08-01T08:00:00Z',
-    contactPerson: 'Synthetic debtor',
-    outcome: 'Synthetic unpaid',
-    evidence: {},
-    idempotencyKey: 'AUTH-FOLLOWUP',
-  });
-  const handoff = await request(`/collection-cases/${id(collection)}/legal-handoffs`, builder, {
-    handoffNumber: 'SENSITIVE-LEGAL-HANDOFF',
-    reason: 'Synthetic handoff',
-    idempotencyKey: 'AUTH-HANDOFF',
-  });
-  await request(`/legal-handoffs/${id(handoff)}/accept`, approver, {
-    reason: 'SENSITIVE-LEGAL-REASON',
-    evidence: { reference: 'SENSITIVE-LEGAL-EVIDENCE' },
-    idempotencyKey: 'AUTH-LEGAL-ACCEPT',
-  });
-  await request(`/legal-handoffs/${id(handoff)}/evidence-packages`, approver, {
-    packageNumber: 'SENSITIVE-PACKAGE',
-    idempotencyKey: 'AUTH-PACKAGE',
-  });
+  const collection = options.fullyFunded
+    ? undefined
+    : await request('/collection-cases', builder, {
+        caseNumber: 'AUTH-COLLECTION',
+        arOpenItemId: id(receivable),
+        assignedTo: id(session, 'employeeId'),
+        priority: 'HIGH',
+        reason: 'Synthetic overdue receivable',
+        idempotencyKey: 'AUTH-COLLECTION',
+      });
+  if (collection)
+    await request(`/collection-cases/${id(collection)}/followups`, builder, {
+      channel: 'PHONE',
+      occurredAt: '2026-08-01T08:00:00Z',
+      contactPerson: 'Synthetic debtor',
+      outcome: 'Synthetic unpaid',
+      evidence: {},
+      idempotencyKey: 'AUTH-FOLLOWUP',
+    });
+  const handoff = collection
+    ? await request(`/collection-cases/${id(collection)}/legal-handoffs`, builder, {
+        handoffNumber: 'SENSITIVE-LEGAL-HANDOFF',
+        reason: 'Synthetic handoff',
+        idempotencyKey: 'AUTH-HANDOFF',
+      })
+    : undefined;
+  if (handoff)
+    await request(`/legal-handoffs/${id(handoff)}/accept`, approver, {
+      reason: 'SENSITIVE-LEGAL-REASON',
+      evidence: { reference: 'SENSITIVE-LEGAL-EVIDENCE' },
+      idempotencyKey: 'AUTH-LEGAL-ACCEPT',
+    });
+  if (handoff)
+    await request(`/legal-handoffs/${id(handoff)}/evidence-packages`, approver, {
+      packageNumber: 'SENSITIVE-PACKAGE',
+      idempotencyKey: 'AUTH-PACKAGE',
+    });
   return {
     orderId: id(order),
-    customerId: id(customer),
+    customerId,
     opportunityId: id(opportunity),
-    collectionId: id(collection),
-    handoffId: id(handoff),
+    collectionId: collection ? id(collection) : '',
+    handoffId: handoff ? id(handoff) : '',
+    quoteRevisionId: id(quote),
+    quoteSnapshotId: id(issued, 'issuedSnapshotId'),
+    creditDecisionId: id(credit),
+    contractRevisionId: id(contract),
+    signatureEvidenceId: id(signed),
+    orderLineId,
+    itemVersionId: options.productLine?.itemVersionId ?? '',
+    requiredAt: options.productLine?.requiredAt ?? '',
+    arDocumentId: id(receivable),
+    paymentId: id(payment),
+    reconciliationRunId: id(reconciliation),
   };
 }

@@ -21,23 +21,46 @@ import {
   commissionPolicyVersionRoutes,
 } from '../commission-policy-writes.ts';
 import { commissionReadRoutes } from '../commission-reads.ts';
+import { commissionPeriodRoutes } from '../commission-periods.ts';
 import { dispatchRoutes } from '../types.ts';
 import { routeReply, type RouteAttempts, type RouteDispatchContext } from './context.ts';
 export function* commissionAttempts(scope: RouteDispatchContext): RouteAttempts {
   const { request, dependencies, context, correlationId } = scope;
   if (dependencies.commissions) {
+    const repository = () => {
+      const current = dependencies.commissions;
+      if (!current) throw new Error('Commission repository unavailable');
+      return current;
+    };
     if (request.method === 'GET' && request.pathname === '/api/v1/commission-policies') {
       yield routeReply(
         dispatchRoutes(
           commissionReadRoutes({
-            repository: () =>
-              dependencies.commissions as Pick<
-                NonNullable<ApiDependencies['commissions']>,
-                'listPolicies' | 'listCases'
-              >,
+            repository,
             authorization: context,
             authorizeQuery,
             permittedDto,
+          }),
+          request,
+        ),
+      );
+    }
+    if (
+      request.pathname === '/api/v1/commission-periods' ||
+      request.pathname.startsWith('/api/v1/commission-periods/') ||
+      request.pathname === '/api/v1/commission-supplements' ||
+      request.pathname.startsWith('/api/v1/commission-supplements/')
+    ) {
+      yield routeReply(
+        dispatchRoutes(
+          commissionPeriodRoutes({
+            repository,
+            authorization: context,
+            authorizeQuery,
+            correlationId,
+            parsers: { objectBody, allow, string, uuid, idempotency },
+            permittedDto,
+            mutationDto,
           }),
           request,
         ),
@@ -47,11 +70,7 @@ export function* commissionAttempts(scope: RouteDispatchContext): RouteAttempts 
       yield routeReply(
         dispatchRoutes(
           commissionReadRoutes({
-            repository: () =>
-              dependencies.commissions as Pick<
-                NonNullable<ApiDependencies['commissions']>,
-                'listPolicies' | 'listCases'
-              >,
+            repository,
             authorization: context,
             authorizeQuery,
             permittedDto,

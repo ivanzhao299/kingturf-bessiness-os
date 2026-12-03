@@ -65,6 +65,9 @@ export function parseKnownDocumentResponse(path: string, value: unknown): unknow
       const page = parseResponseItems(value);
       for (const item of page.items) parseDocument(item);
     } else parseDocument(value);
+  } else if (pathname === '/api/v1/business-documents/archived') {
+    const page = parseResponseItems(value);
+    for (const item of page.items) parseDocument(item);
   } else if (/^\/api\/v1\/business-documents\/[^/]+$/u.test(pathname)) parseDocument(value);
   else if (
     pathname === '/api/v1/document-connectors' ||

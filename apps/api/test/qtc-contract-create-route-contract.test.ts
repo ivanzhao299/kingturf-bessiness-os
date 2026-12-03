@@ -20,6 +20,7 @@ const keys = [
   'quoteRevisionId',
   'quoteSnapshotId',
   'content',
+  'paymentPlanStages',
 ] as const;
 const uuidKeys = ['customerId', 'opportunityId', 'quoteRevisionId', 'quoteSnapshotId'] as const;
 const returned: JsonObject = {
@@ -89,6 +90,16 @@ function fixture(
     quoteRevisionId: id,
     quoteSnapshotId: other,
     content,
+    paymentPlanStages: [
+      {
+        stageCode: 'FULL',
+        dueEvent: 'ORDER_RELEASE',
+        dueAt: null,
+        cumulativeKind: 'RATIO',
+        cumulativeRatio: '1',
+        cumulativeFixedAmount: null,
+      },
+    ],
   };
   const headers: Record<string, string | undefined> = {
     authorization: 'Bearer fixture',
@@ -158,6 +169,7 @@ describe('old one QTC contract create POST', () => {
         quoteRevisionId: id,
         quoteSnapshotId: other,
         content,
+        paymentPlanStages: f.body.paymentPlanStages,
       },
       ' raw key ',
       { actor, scopes: f.scopes, anchors: f.anchors },
@@ -224,7 +236,13 @@ describe('old one QTC contract create POST', () => {
           headers: { ...f.headers, 'idempotency-key': '' },
         }),
       ).toEqual(
-        invalid(key === 'content' ? 'content must be a JSON object' : key + ' is required'),
+        invalid(
+          key === 'content'
+            ? 'content must be a JSON object'
+            : key === 'paymentPlanStages'
+              ? 'New contracts require a payment plan'
+              : key + ' is required',
+        ),
       );
       expect(f.get).not.toHaveBeenCalled();
       expect(f.createContract).not.toHaveBeenCalled();
@@ -234,7 +252,13 @@ describe('old one QTC contract create POST', () => {
         body = { ...f.body };
       Reflect.deleteProperty(body, key);
       expect(await f.dispatch({ body })).toEqual(
-        invalid(key === 'content' ? 'content must be a JSON object' : key + ' is required'),
+        invalid(
+          key === 'content'
+            ? 'content must be a JSON object'
+            : key === 'paymentPlanStages'
+              ? 'New contracts require a payment plan'
+              : key + ' is required',
+        ),
       );
     });
   }
@@ -305,7 +329,13 @@ describe('old one QTC contract create POST', () => {
       for (const key of keys.slice(index)) body[key] = null;
       const key = keys[index] ?? 'customerId';
       expect(await f.dispatch({ body, headers: { ...f.headers, 'idempotency-key': '' } })).toEqual(
-        invalid(key === 'content' ? 'content must be a JSON object' : key + ' is required'),
+        invalid(
+          key === 'content'
+            ? 'content must be a JSON object'
+            : key === 'paymentPlanStages'
+              ? 'New contracts require a payment plan'
+              : key + ' is required',
+        ),
       );
     }
   });
@@ -647,7 +677,11 @@ describe('old one QTC contract create POST', () => {
       invalid('contractRevisionId must be a UUID'),
     );
     for (const pathname of ['/api/v1/credit-limits', '/api/v1/credit-decisions'])
-      expect(await f.dispatch({ pathname, body: {} })).toEqual(invalid('customerId is required'));
+      expect(await f.dispatch({ pathname, body: {} })).toEqual(
+        pathname === '/api/v1/contracts'
+          ? invalid('customerId is required')
+          : invalid('customerId is required'),
+      );
     expect(
       await f.dispatch({
         pathname: '/api/v1/credit-decisions/' + id + '/approve',

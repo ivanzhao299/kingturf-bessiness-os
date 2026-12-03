@@ -8,11 +8,15 @@ import { records } from './mrp-state';
 import type { CommercialController } from '../store/controller';
 import type { OperationsViewContext } from '../operations-view-ports';
 import { ITEM_VERSIONS_PATH, itemVersionChoicesOf, perView } from './console-choices';
+import { loadPurchaseProposalSources } from './po-sources';
 import type {
   MrpChoice,
   MrpConsolePorts,
   MrpPage,
   MrpProposalQuery,
+  MrpReplanEntry,
+  MrpScheduleChange,
+  MrpScheduleLine,
   MrpSnapshot,
 } from './mrp-ports';
 
@@ -62,6 +66,26 @@ export function appendMrpConsole(
         label: recordText(row, 'name', 'name'),
       }));
     },
+    loadPurchaseProposalSource: async (proposalId) => {
+      const { items } = await loadPurchaseProposalSources(read, proposalId);
+      return items.find((item) => item.id === proposalId) ?? null;
+    },
+    loadProductionRoutings: async () => {
+      if (!read || !permissions.has('routing:read')) return [];
+      const page = await read('/api/v1/manufacturing-routings');
+      return records(page.items).flatMap((row) => {
+        const itemVersionId = recordText(row, 'productItemVersionId', 'product_item_version_id');
+        const value = recordText(row, 'id', 'id');
+        if (!itemVersionId || !value) return [];
+        return [
+          {
+            value,
+            itemVersionId,
+            label: `${recordText(row, 'code', 'code')} · ${recordText(row, 'name', 'name')}`,
+          },
+        ];
+      });
+    },
     recordText: (record, camel, snake, fallback) => recordText(record, camel, snake, fallback),
     textValue: (value, fallback = '') =>
       typeof value === 'string' || typeof value === 'number' ? String(value) : fallback,
@@ -80,7 +104,36 @@ export function appendMrpConsole(
       if (!read) return null;
       return await read(`${RUNS_PATH}/${encodeURIComponent(runId)}`);
     },
-    submit: async (path, payload, method) => {
+    loadReplans: async (runId) => {
+      if (!read) return [];
+      const result = await read(`${RUNS_PATH}/${encodeURIComponent(runId)}/replans`);
+      return Array.isArray(result.items) ? (result.items as readonly MrpReplanEntry[]) : [];
+    },
+    loadScheduleChanges: async (runId) => {
+      if (!read) throw new Error('无法读取计划改期');
+      const result = await read(`${RUNS_PATH}/${encodeURIComponent(runId)}/schedule-changes`);
+      return {
+        items: Array.isArray(result.items) ? (result.items as readonly MrpScheduleChange[]) : [],
+        eligibleLines: Array.isArray(result.eligibleLines)
+          ? (result.eligibleLines as readonly MrpScheduleLine[])
+          : [],
+      };
+    },
+    submit: async (path, payload, method, idempotencyKey) => {
+      if (idempotencyKey) {
+        const submitReturningRecord = controller.submitReturningRecord?.bind(
+          controller,
+        ) as unknown as
+          | ((
+              requestPath: string,
+              requestPayload: Record<string, unknown>,
+              requestMethod: 'POST' | 'PATCH' | 'PUT' | undefined,
+              requestIdempotencyKey: string,
+            ) => Promise<Record<string, unknown>>)
+          | undefined;
+        if (!submitReturningRecord) throw new Error('当前客户端不支持幂等请求头');
+        return await submitReturningRecord(path, payload, method, idempotencyKey);
+      }
       await controller.submit(path, payload, method);
       return null;
     },

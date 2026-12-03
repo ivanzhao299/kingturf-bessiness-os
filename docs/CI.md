@@ -1,10 +1,20 @@
 # CI 配置决定
 
-**2026-12-02 当前入口。** 常规 CI 对 PR、main 推送及手动运行执行 quality；现行正式应用发布由 release.yml 手动触发。发布按候选迁移注册表动态计算，生产环境审批和串行发布锁由现行工作流承接。开发期 MVP 拟新增按包启用的双视口岗位验证、候选镜像完整验收与发布证据校验，实施责任与阶段见[CI 实施与发布放行](tasks/all-modules-mvp-implementation-2026-12-02.md#ci-实施与发布放行)。现行入口见[质量工作流](../.github/workflows/ci.yml)与[发布工作流](../.github/workflows/release.yml)。
+## 全系统 MVP 的质量与发布入口
+
+| 入口                   | 检查内容                                                                                                                                                                         | 放行条件                                                                                                                                                                         |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PR、main 推送与手动 CI | `quality` 在 PostgreSQL 17 上运行 `pnpm ci:local`。选择器按实际变更域从清单选岗位链。M0 使用合成管理员和只读账号；分批业务链取同一套锁定版本浏览器，在隔离库运行桌面和手机流程。 | 汇总检查核对受测提交、必需任务结论和旅程选择结果。受影响业务缺已启用的验收、报告缺失、任务跳过或失败均阻止通过。                                                                 |
+| 手动应用发布           | 选择 main 历史中的候选 B，固定本次工作流控制版本 C。构建 API/Web 制品后，运行 M0、按视口分开的全套旅程和恢复材料核验，从已验证的 Web OCI 导出应用静态文件清单。                  | 发布需有同次运行、同一候选和同一对 OCI 摘要的 7 × 2 项业务结果，兼容恢复版 R 的实测材料、生产环境审批及发布锁。独立 runner 校验公开端点与 Web 文件，回执绑定清单和公网证据摘要。 |
+| 数据迁移               | 从当前生产注册表识别已执行前缀，按候选源码与制品逐条比对，只执行批准的后缀。                                                                                                     | 迁移完成必须达到 `FULLY_MATCHED`。部署人员从本次清单读取条数；下文历史版本的计数只适用于相应发布。                                                                               |
+
+新测试按“真实岗位操作 → API 命令 → PostgreSQL 凭证/台账 → 下游岗位回读”取证。旧用例保留仍适用的不变量，功能替换时登记等价风险和新证据。分批启用依据、独立预期与生产放行口径见[分阶段实施方案](tasks/all-modules-mvp-implementation-2026-12-02.md#ci-实施与发布放行)。实现和运行进度见[实施与验收记录](evidence/all-modules-mvp-delivery-2026-12-02.md)、[旅程清单](../scripts/mvp-journey/manifest.json)、[质量工作流](../.github/workflows/ci.yml)和[发布工作流](../.github/workflows/release.yml)。
+
+GitHub 合并保护须由仓库管理员将 `quality` 和 `Required merged-tree quality and journey summary` 设为 main 必需检查，并在 PR 的测试合并提交上核对两个上下文。2026-12-02 实查 main 的有效规则列表为空，`production` 环境的保护规则列表也为空。当前账号的仓库权限为 `WRITE`。仓库管理员需启用上述必需检查并为生产环境设置审核人，发布时应从实际工作流核验审核结果。
 
 历史记录：2026-11-19（A-F1）当时发布入口为 `recover-application-images.yml`（仅已FULLY_MATCHED的**74**-schema应用发布；迁移计数已于Wave2对齐74）；原 `deploy-production.yml` 文件已于 A-F1 删除（其封闭首步骤的历史描述见 git 历史），以下原部署盘点是历史。新入口保留精确候选与固定控制SHA、完整ci:local、production审批/并发锁；新增批准OCI字节传输、真实API/Web启动、只读schema全等、联合恢复演练及运行身份校验。见[当前生产契约](deployment/PRODUCTION_PARK_HOST.md)。源码CI和模拟传输不代替真实跨daemon及生产验收。
 
-Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成桌面打包或 Release 流水线。常规提交继续以 `pnpm ci:local` 为唯一完整门禁。
+Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成桌面打包或 Release 流水线。源码质量链的本地入口为 `pnpm ci:local`。其中的 `pnpm typecheck` 检查应用、共享包和 Playwright 套件，以在浏览器运行前发现夹具与交接字段的类型错误。
 
 > 依据已归档的 `docs/exec-plans/completed/harness-2026-10-21.md`（原 `docs/HARNESS-RULES.md`）§3（框架识别与条件式 CI）与附录 C 模板建立。
 > 本文档记录框架判定结论、现有 CI 盘点与后续 CI 相关决策，长期保留（§14.3）。
@@ -21,7 +31,7 @@ Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成�
 | `src-tauri/Cargo.toml` 依赖含 `tauri`                            | 不命中 | 全仓 `find -name 'Cargo.toml'`、`find -name '*.rs'` 零命中                            |
 | 任意 `package.json` 依赖含 `@tauri-apps/cli` / `@tauri-apps/api` | 不命中 | 根及全部 8 个子包 `package.json` 与 `pnpm-lock.yaml` 大小写不敏感 grep `tauri` 零命中 |
 
-- **实际技术形态**：
+- **框架判定时的技术栈快照**：
   - 前端 `apps/web`：Vite 7.3.6 构建的**无框架（vanilla TypeScript）SPA**，原生 DOM 操作，零 UI 库依赖
   - 后端 `apps/api`：Node.js 24 原生 `node:http` 服务器（`apps/api/src/server.ts`），无 express/fastify
   - 数据层：PostgreSQL 17 + 原生 `pg` 8.22.0 + 74 个手写 SQL 迁移（`packages/database/migrations/`）
@@ -32,7 +42,7 @@ Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成�
 
 | 文件                                      | 触发条件                                                | 覆盖平台         | 是否自动发布     | 备注                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ----------------------------------------- | ------------------------------------------------------- | ---------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.github/workflows/ci.yml`                | `pull_request` + `push`（仅 main）+ `workflow_dispatch` | 仅 ubuntu-latest | 否               | 单 job `quality`：postgres:17.7-alpine3.23 service 容器 + `pnpm ci:local` 完整门禁链，30 分钟超时（TD-GATE-004，原 15 分钟），permissions contents:read                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `.github/workflows/ci.yml`                | `pull_request` + `push`（仅 main）+ `workflow_dispatch` | 仅 ubuntu-latest | 否               | `quality` 使用隔离 PostgreSQL 17 运行完整 `pnpm ci:local`，上限 45 分钟。另有 M0、按改动选择的业务旅程和合并树汇总。权限为 contents:read                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `.github/workflows/deploy-production.yml` | **仅 `workflow_dispatch`**（必填输入 `commit_sha`）     | 仅 ubuntu-latest | **否（纯手动）** | 三段式：`validate`（SHA 守卫）→ `verify`（对指定 SHA 跑 lint/typecheck/test/build，带 PG service）→ `deploy`（`environment: production`，SSH 到新加坡主机，pg_dump 恢复点 → rsync → nginx 配置校验（sha256 比对）→ **受控迁移阶段（Phase 12C：`release_orchestrator.py` 证据门禁 + 严格前缀分类 + 仅批准后缀 + `FULLY_MATCHED` 校验，任何证据缺失在触碰容器前 fail-closed）** → `docker compose -f infra/docker/compose.production.yaml up -d --build`（单次执行，失败仅诊断不自动重试）→ `/health` `/ready` `/version` 探针，version 必须等于 commit_sha） |
 
 **审计结论**（阶段 1 只审计、不改动）：
@@ -60,6 +70,23 @@ Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成�
 
 ## 5. 变更历史
 
+## 6. Fastify 写接口限流（2026-12-02）
+
+`apps/api/src/routes/fastify/registry.ts` 注册的 `@fastify/rate-limit` 使用跨逐请求 Fastify 实例共享的 `ContactRateLimitStore`。对已认证写请求（POST/PUT/PATCH/DELETE）在 `preHandler` 阶段执行，超额返回 429，业务 handler 和仓储不会运行。默认键由租户、员工、读写类别和固定业务操作组构成；路径参数不进入键，防止按对象 ID 绕过配额。一般 GET/HEAD/OPTIONS 不计入全局写额度；客户分页、质检来源、发运/仓库来源与列表等有界但较重的读取在 Fastify route `config.rateLimit` 上显式限流。下面的限制均按 **60 秒窗口**计算：
+
+| 操作组 / 路由范围                                                    | 每租户、员工额度 | 说明                                         |
+| -------------------------------------------------------------------- | ---------------: | -------------------------------------------- |
+| 报价策略评估 `/quotes/policy-evaluation`、对账 `/reconciliation-*`   |               10 | 高成本计算分别独立计数                       |
+| MRP 计算 `/mrp-runs`                                                 |               30 | 与 MRP 策略、需求及建议操作分桶              |
+| 报价写入 `/quotes`、银行收款 `/bank-payments`、发运与仓库出入库      |               30 | 报价、收款、发运、仓库操作分别按业务组计数   |
+| 其它 Fastify 写接口                                                  |              120 | 包括 CRM、采购、制造、质检、催收等固定操作组 |
+| 客户列表读取 `/customers`                                            |              120 | 显式路由额度；独立于客户写额度               |
+| 质检来源、发运/仓库来源与位置、发运列表/详情读取                     |               60 | 显式路由额度；独立于对应写额度               |
+| 客户联系人路由                                                       |              120 | 显式规则；列表、详情、创建共用同一 actor 桶  |
+| 采购单短交关闭 `/purchase-orders/:orderId/lines/:lineId/short-close` |               30 | 显式 `groupId` 桶，与普通采购单写操作分开    |
+
+限流键使用经认证的 `companyId` 和 `employeeId`，再加读写类别与受控操作组；门槛不信任请求体提供的租户或员工标识。联系人有意跨读写共享既有额度，采购短交通过独立 `groupId` 保持独立。`ContactRateLimitStore` 的计数 map 为进程共享、短窗口过期清理，适配每请求创建的 Fastify 路由组；多进程/多副本部署若要跨进程统一配额，需换集中式 store。验证记录：报价写入第 31 次为 429 且仓储调用数不再增加；受限来源 GET 第 61 次及仓库出库 POST 第 31 次在仓储前返回 429；不同读写操作/员工额度隔离；联系人列表与详情共用既有额度；采购短交额度仍独立。定向 Fastify 测试与实现证据登记在 `docs/evidence/all-modules-mvp-delivery-2026-12-02.md`。
+
 2026-11-26，不可变恢复报告格式口径（TD-GATE-008）：原manual报告与C内report.json必须原字节全等，不能由格式化重写后仅重算批准摘要。独立修复4f934cd仅在.prettierignore排除 `release-materials/compatible-recovery/*/report.json`；真实非报告canonical夹具旧退出1、新退出0，另五类文件仍受检查，六项边界符合预期且原字节不变。完整format:check通过；内容、来源、时序、原件与摘要绑定继续经既有材料门。见[集成验收§9.2](evidence/ux-wave-integration-2026-11-26.md#92-不可变恢复报告的格式门禁冲突)。
 
 2026-11-26，production 构建口径纠正（TD-GATE-007）：`ci:local` 父 shell 继续使用 `NODE_ENV=test`，仅 build 子命令显式设为 `NODE_ENV=production`，与实际发行镜像保持相同编译模式。独立同源控制实验确认原 test 构建注入 JSX 开发元数据，造成 18 个 hash 路径及 index/manifest 字节差异；production 全49发行文件已与实际镜像逐文件 SHA-256 匹配。旧 test 构建浏览器回执保留，最终集成完整 CI 与 production 字节浏览器验收另跑。详见[集成验收 §5](evidence/ux-wave-integration-2026-11-26.md#5-production-构建口径纠正td-gate-007)。
@@ -77,6 +104,8 @@ Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成�
 2026-11-24，本地真浏览器 e2e（主协调，TD-TEST-023 待入库）：浏览器经 Docker 中转访问宿主机上的预览与 API 时，首屏约 70 个新连接偶发 TCP 建连卡顿约 15 秒，`p1-demo.spec.ts` 随机失败 1–2 例（trace 分段计时：连接建立 14.7 秒，服务端 42 毫秒即答）。浏览器、预览代理、API 三个进程放进同一个 Playwright 容器、只有数据库连接穿过 Docker 后，仓库原配置三轮 11 / 11。workflow 零改动。见[UX 波次真浏览器验收](evidence/ux-real-browser-verification-2026-11-24.md)。
 
 2026-11-24，推送 CI 超时预算（主协调，TD-GATE-004）：`ci.yml` 的 quality 任务上限原为 15 分钟，而测试套件增长后在 GitHub runner 上 API 套件约 609 秒、全链约 16–17 分钟；上一次绿色运行 14 分 44 秒已贴线。发布 `d1dc0f3` 时，推送触发的 CI（run 45306133010）在 API 178 个文件与 Web 48 个文件全部通过后约 40 秒被超时终止，没有任何测试失败；同一提交在发布流水线的 verify 任务（上限 45 分钟）里跑同一条 `pnpm ci:local` 并通过，随后完成真实启动冒烟与部署。上限提到 30 分钟。见 [UX 波次发布记录](evidence/ux-wave-release-2026-11-24.md)。
+
+2026-12-03，MVP 扩展后的合并树运行在约 24 分钟完成 API 套件（246 个文件），随后通过 Web 套件（79 个文件），但 `quality` 仍因 30 分钟上限中止。上限设为 45 分钟，为剩余包的检查、生产构建和审计留下时间。发布 verify 另含候选镜像演练，上限为 60 分钟。质量命令与合并汇总的失败条件继续使用原契约。[GitHub CI](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/46997184338)
 
 | 日期       | 变更                                                                                                        | 原因                                                                                                  |
 | ---------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |

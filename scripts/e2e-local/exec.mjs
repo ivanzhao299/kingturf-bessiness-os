@@ -65,6 +65,8 @@ const VALUE_OPTIONS = new Set([
   '-w',
   '--mount',
   '--add-host',
+  '--network',
+  '--network-alias',
   '--shm-size',
   '--time',
 ]);

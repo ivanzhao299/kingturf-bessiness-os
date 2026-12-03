@@ -13,6 +13,26 @@ LEGACY_CHANNELS = (
 
 
 class ReleasePipelineContract(unittest.TestCase):
+    def test_public_web_bytes_are_bound_to_the_current_approved_image_and_receipt(self):
+        text = RELEASE.read_text()
+        self.assertLess(
+            text.index('oci_image_transport.py import'),
+            text.index('verify_release_web_static.py collect'),
+        )
+        self.assertLess(
+            text.index('Transfer and recover application only'),
+            text.index('verify_release_web_static.py verify'),
+        )
+        for binding in (
+            'steps.web_static_manifest.outputs.sha256',
+            'needs.verify.outputs.web_static_manifest_sha256',
+            'steps.public_web_bytes.outputs.sha256',
+            'needs.deploy.outputs.web_static_evidence_sha256',
+            'web_evidence.get(\'manifestSha256\')==web_manifest_sha256',
+            "'publicWebStaticSha256':web_evidence_sha256",
+        ):
+            self.assertIn(binding, text)
+
     def test_release_yml_single_input_job_chain_and_internal_digest_passing(self):
         text = RELEASE.read_text()
         for contract in (
@@ -22,15 +42,18 @@ class ReleasePipelineContract(unittest.TestCase):
             'node scripts/validate_release.mjs',
             'pnpm ci:local',
             'needs: [validate, build]',
-            'needs: [validate, build, verify]',
-            'needs: [validate, build, verify, deploy]',
+            'needs: [validate, build, verify, m4-viewport, m4-report]',
+            'needs: [validate, build, verify, m4-report, deploy]',
             'needs.build.outputs.api_digest',
             'needs.build.outputs.web_digest',
             'api_digest=${{ steps.api.outputs.digest }}',
             'web_digest=${{ steps.web.outputs.digest }}',
             'packages: write',
-            'prepare_release_bundle.sh "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST"',
+            'prepare_release_bundle.sh" "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST"',
             'smoke_release_images.sh',
+            'rehearse_0082_migration_prefix.sh',
+            'rehearse_runtime_alerts.sh',
+            'bind_candidate_rehearsals.py',
             'oci_image_transport.py import',
             'release_orchestrator.py plan',
             '--approved-suffixes',
@@ -94,13 +117,62 @@ class ReleasePipelineContract(unittest.TestCase):
         import yaml
 
         release = yaml.safe_load(RELEASE.read_text())
-        self.assertEqual(list(release['jobs'].keys()), ['validate', 'build', 'verify', 'deploy', 'post'])
+        self.assertEqual(
+            list(release['jobs'].keys()),
+            ['validate', 'build', 'verify', 'm4-viewport', 'm4-report', 'deploy', 'post'],
+        )
         self.assertEqual(release['jobs']['build']['needs'], 'validate')
         self.assertEqual(release['jobs']['verify']['needs'], ['validate', 'build'])
-        self.assertEqual(release['jobs']['deploy']['needs'], ['validate', 'build', 'verify'])
-        self.assertEqual(release['jobs']['post']['needs'], ['validate', 'build', 'verify', 'deploy'])
+        self.assertEqual(release['jobs']['m4-viewport']['needs'], ['validate', 'build'])
+        self.assertEqual(release['jobs']['m4-report']['needs'], ['validate', 'build', 'verify', 'm4-viewport'])
+        self.assertEqual(
+            release['jobs']['deploy']['needs'],
+            ['validate', 'build', 'verify', 'm4-viewport', 'm4-report'],
+        )
+        self.assertEqual(
+            release['jobs']['post']['needs'],
+            ['validate', 'build', 'verify', 'm4-report', 'deploy'],
+        )
         on_release = release[True]  # YAML 1.1 parses the bare `on:` key as boolean True
         self.assertEqual(list(on_release['workflow_dispatch']['inputs'].keys()), ['commit_sha'])
+
+    def test_release_uses_only_trusted_control_checkouts_and_verified_candidate_materialization(self):
+        import yaml
+
+        release = yaml.safe_load(RELEASE.read_text())
+        checkouts = [
+            step
+            for job in release['jobs'].values()
+            for step in job.get('steps', [])
+            if step.get('uses', '').startswith('actions/checkout@')
+        ]
+        self.assertTrue(checkouts)
+        for checkout in checkouts:
+            ref = checkout.get('with', {}).get('ref')
+            self.assertEqual(ref, '${{ github.workflow_sha }}')
+            self.assertNotIn('inputs.commit_sha', ref)
+            self.assertNotIn('needs.validate.outputs.commit_sha', ref)
+        self.assertIn('scripts/materialize_release_candidate.py', RELEASE.read_text())
+        self.assertIn('trusted main history', RELEASE.read_text())
+        materializer = (ROOT / 'scripts/materialize_release_candidate.py').read_text()
+        self.assertIn('"worktree", "add", "--detach"', materializer)
+        self.assertIn('merge-base", "--is-ancestor"', materializer)
+
+    def test_candidate_migration_manifest_uses_B_cwd_and_fixed_C_prepare_script(self):
+        import yaml
+
+        release = yaml.safe_load(RELEASE.read_text())
+        verify = release['jobs']['verify']
+        prepare = next(
+            step for step in verify['steps']
+            if step.get('name') == 'Prepare original approved OCI bytes'
+        )
+        self.assertEqual(prepare['working-directory'], '${{ runner.temp }}/release-candidate')
+        self.assertIn(
+            'bash "$GITHUB_WORKSPACE/.release-control/scripts/prepare_release_bundle.sh"',
+            prepare['run'],
+        )
+        self.assertNotIn('bash .release-control/scripts/prepare_release_bundle.sh', prepare['run'])
 
         rollback = yaml.safe_load(ROLLBACK.read_text())
         self.assertEqual(list(rollback['jobs'].keys()), ['validate', 'restore', 'deploy'])
@@ -134,6 +206,70 @@ class ReleasePipelineContract(unittest.TestCase):
         post = text.split('\n  post:', 1)[1]
         self.assertIn("printf '## Release deployed: `%s`\\n' \"$RELEASE_SHA\"", post)
         self.assertNotIn('<<EOF', post)
+
+    def test_candidate_rehearsals_are_in_verify_and_fail_closed_before_deploy(self):
+        import yaml
+
+        release = yaml.safe_load(RELEASE.read_text())
+        verify = release['jobs']['verify']
+        self.assertEqual(verify['needs'], ['validate', 'build'])
+        step_names = [step.get('name', '') for step in verify['steps']]
+        migration = step_names.index('Rehearse 0082 prefix through the exact candidate migration CLI')
+        runtime = step_names.index('Rehearse database-down alerts and isolated recovery on the exact candidate API image')
+        binding = step_names.index('Bind migration, runtime, and compatible R evidence to this B/R/C candidate run')
+        upload = step_names.index('Retain sanitized candidate migration and runtime recovery evidence')
+        recover_material = step_names.index('Prepare explicitly approved compatible recovery material')
+        self.assertLess(migration, runtime)
+        self.assertLess(runtime, binding)
+        self.assertLess(binding, upload)
+        self.assertLess(recover_material, binding)
+        recovery_step = verify['steps'][recover_material]
+        self.assertIn('python3 -I .release-control/scripts/recovery_material_transport.py prepare', recovery_step['run'])
+        self.assertIn('--source-root "$RUNNER_TEMP/release-candidate" --candidate-sha "$RELEASE_SHA"', recovery_step['run'])
+        self.assertLess(binding, upload)
+        self.assertIn('verify', release['jobs']['deploy']['needs'])
+        self.assertIn('m4-report', release['jobs']['deploy']['needs'])
+        binding_step = verify['steps'][binding]
+        self.assertIn('--control-sha "$CONTROL_SHA"', binding_step['run'])
+        self.assertIn('--run-id "$GITHUB_RUN_ID"', binding_step['run'])
+        self.assertIn('--api-digest "$API_DIGEST"', binding_step['run'])
+        self.assertIn('--web-digest "$WEB_DIGEST"', binding_step['run'])
+        self.assertIn('--recovery-dir "$RUNNER_TEMP/recovery-bundle/compatible-recovery"', binding_step['run'])
+        self.assertEqual(verify['timeout-minutes'], 60)
+        deploy = release['jobs']['deploy']
+        deploy_names = [step.get('name', '') for step in deploy['steps']]
+        candidate_download = deploy_names.index('Download this run\'s candidate migration and runtime rehearsal evidence')
+        candidate_reverify = deploy_names.index('Reverify migration prefix and runtime recovery bindings before production access')
+        production_read = deploy_names.index('Read production migration registry (read-only)')
+        self.assertLess(candidate_download, candidate_reverify)
+        self.assertLess(candidate_reverify, production_read)
+        self.assertIn('candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}',
+                      deploy['steps'][candidate_download]['with']['name'])
+        self.assertIn('--recovery-dir "$RUNNER_TEMP/approved-bundle/extracted/compatible-recovery"',
+                      deploy['steps'][candidate_reverify]['run'])
+
+        verify_outputs = release['jobs']['verify']['outputs']
+        self.assertIn('steps.bind_candidate.outputs.report_sha256', verify_outputs['candidate_rehearsal_sha256'])
+        post = release['jobs']['post']
+        self.assertIn('verify', post['needs'])
+        self.assertEqual(sum('candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}'
+                             in step.get('with', {}).get('name', '') for step in post['steps']), 1)
+        post_run = '\n'.join(step.get('run', '') for step in post['steps'])
+        self.assertIn('candidateRehearsalSha256', post_run)
+        post_env = '\n'.join(str(step.get('env', {})) for step in post['steps'])
+        self.assertIn('CANDIDATE_REHEARSAL_SHA256', post_env)
+
+    def test_release_jobs_do_not_restore_or_write_shared_package_manager_caches(self):
+        release_text = RELEASE.read_text()
+        self.assertNotRegex(release_text, r'(?m)^\s*cache:\s*pnpm\s*$')
+        self.assertNotIn('actions/cache@', release_text)
+        # Routine CI may retain its isolated branch-scoped package cache; release
+        # jobs must not consume or populate that mutable cross-workflow state.
+        ci_text = (ROOT / '.github/workflows/ci.yml').read_text()
+        self.assertIn('cache: pnpm', ci_text)
+        self.assertIn('actions/upload-artifact@v4', release_text)
+        self.assertIn('actions/download-artifact@v4', release_text)
+        self.assertIn('mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}', release_text)
 
 
 if __name__ == '__main__':

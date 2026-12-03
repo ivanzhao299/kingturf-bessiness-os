@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { MrpPurchaseOrderDrawer } from './mrp-purchase-order';
+import { MrpProductionOrderDrawer } from './mrp-production-order';
 // MFG-6：建议详情抽屉——概要、净需求怎么算（算式原文 + 政策口径 + 扣了哪些库存 + 在途采购）、需求从
 // 哪来（解释树：需求信号及其来源单据 → 经哪些 BOM 层级）、冻结覆盖、流转记录、执行工单。解释树的
 // 数据由前端基于批次详情的行项计算（mrp-explanation.ts），不为呈现新增读端点；详情未到达时回退
@@ -29,6 +30,7 @@ import {
 import { decisionActions, type MrpViewState } from './mrp-console-actions';
 import { ConsoleNotice } from './console-notice';
 import { FocusAnchor } from './focus-anchor';
+import { MrpPurchaseExecutionSection } from './mrp-purchase-execution';
 
 type Props = Readonly<{ state: MrpViewState }>;
 type Labeler = (value: unknown) => string;
@@ -159,13 +161,22 @@ const TreeSection = ({
 }: Readonly<{ current: MrpRow; detail: MrpRow | null; label: Labeler }>) => {
   const tree = detail ? explanationOf(detail, current) : [];
   const edgesReadable = detail?.bomEdges !== undefined;
+  let bomCaption = '当前详情未提供 BOM 版本来源。';
+  if (detail?.bomEvidence === 'FROZEN') bomCaption = 'BOM 路径来自本批次计算时冻结的版本。';
+  if (detail?.bomEvidence === 'LEGACY_RECONSTRUCTED')
+    bomCaption = '历史 BOM 按基准日从当前目录重构，仅供参考。';
   return (
     <Section title="需求从哪来（解释树）" testId="kt-mrp-tree-section">
+      {edgesReadable ? (
+        <p class="mrp-muted" data-testid="kt-mrp-bom-evidence">
+          {bomCaption}
+        </p>
+      ) : null}
       {tree.length === 0 ? (
         <p class="mrp-muted">
           {detail
             ? edgesReadable
-              ? '在当前可还原的 BOM 中未找到对应日期的需求路径。'
+              ? '本批次未找到对应日期的需求路径。'
               : '当前权限范围未提供 bom:read 明细，未找到这条建议对应的直接需求信号。'
             : '需求来源与 BOM 层级随计算批次详情加载。'}
         </p>
@@ -174,9 +185,7 @@ const TreeSection = ({
           <p class="mrp-muted">
             根是需求信号（来自销售订单或其它业务单据），下面每一层是经 BOM
             展开出来的组件；标出的是这条建议对应的物料与需求日期。
-            {edgesReadable
-              ? ' 路径按基准日生效、当前可查的已发布 BOM 还原。'
-              : ' 当前权限范围未提供 bom:read 明细，只列出直接需求信号。'}
+            {edgesReadable ? null : ' 当前权限范围未提供 bom:read 明细，只列出直接需求信号。'}
           </p>
           <ul class="mrp-tree" data-testid="kt-mrp-tree">
             {tree.map((node) => (
@@ -280,8 +289,33 @@ const ExecutionSection = ({
   );
 };
 
+const SourceOrderLinesSection = ({ current }: Readonly<{ current: MrpRow }>) => {
+  const allocations = records(current.salesOrderAllocations);
+  if (current.salesOrderAllocations === undefined) return null;
+  return (
+    <Section title="来源销售订单行" testId="kt-mrp-sales-order-allocations">
+      {allocations.length === 0 ? (
+        <p class="mrp-muted">该建议没有可分配的销售订单行来源。</p>
+      ) : (
+        <ul class="mrp-ledger">
+          {allocations.map((allocation) => (
+            <li
+              key={textOf(allocation.salesOrderLineId)}
+              data-testid="kt-mrp-sales-order-allocation"
+            >
+              <strong>{`销售订单 ${textOf(allocation.orderNumber)} · 行 ${textOf(allocation.lineNumber)}`}</strong>
+              <span>{`${textOf(allocation.description)} · ${textOf(allocation.baseQuantity)} ${textOf(allocation.baseUnitCode)}`}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+};
+
 export const MrpProposalDrawer = ({ state }: Props) => {
   const [creatingPurchase, setCreatingPurchase] = useState(false);
+  const [creatingProduction, setCreatingProduction] = useState(false);
   const row = state.selected;
   if (!row) return null;
   const { ports } = state;
@@ -299,17 +333,31 @@ export const MrpProposalDrawer = ({ state }: Props) => {
     (candidate) => idOf(candidate) === textOf(current.mrp_run_id),
   );
   const actions = decisionActions(state, current);
-  if (
-    creatingPurchase &&
+  const canCreatePurchase =
     current.proposal_type === 'PURCHASE' &&
-    state.permissions.has('procurement:manage')
-  )
+    status === 'RELEASED' &&
+    state.permissions.has('procurement:manage');
+  if (creatingPurchase && canCreatePurchase)
     return (
       <MrpPurchaseOrderDrawer
         state={state}
         origin={current}
         close={() => {
           setCreatingPurchase(false);
+        }}
+      />
+    );
+  if (
+    creatingProduction &&
+    current.proposal_type === 'PRODUCTION' &&
+    state.permissions.has('production:plan')
+  )
+    return (
+      <MrpProductionOrderDrawer
+        state={state}
+        origin={current}
+        close={() => {
+          setCreatingProduction(false);
         }}
       />
     );
@@ -326,7 +374,7 @@ export const MrpProposalDrawer = ({ state }: Props) => {
             {`下一步：${ports.operationsNextAction(status)}`}
           </p>
           <span class="po-row-actions">
-            {current.proposal_type === 'PURCHASE' && state.permissions.has('procurement:manage') ? (
+            {canCreatePurchase ? (
               <button
                 type="button"
                 class="primary"
@@ -336,6 +384,20 @@ export const MrpProposalDrawer = ({ state }: Props) => {
                 }}
               >
                 建立采购订单
+              </button>
+            ) : null}
+            {current.proposal_type === 'PRODUCTION' &&
+            status === 'RELEASED' &&
+            state.permissions.has('production:plan') ? (
+              <button
+                type="button"
+                class="primary"
+                data-testid="kt-mrp-create-production-order"
+                onClick={() => {
+                  setCreatingProduction(true);
+                }}
+              >
+                建立生产工单
               </button>
             ) : null}
             {actions.map((action) => (
@@ -393,27 +455,11 @@ export const MrpProposalDrawer = ({ state }: Props) => {
       ) : null}
       <NetSection current={current} detail={detail} />
       <TreeSection current={current} detail={detail} label={label} />
+      <SourceOrderLinesSection current={current} />
       <FreezeSection current={current} />
       <LedgerSection current={current} label={label} />
       <ExecutionSection current={current} detail={detail} label={label} />
-      {current.proposal_type === 'PURCHASE' ? (
-        <Section title="执行（引用这条建议的采购订单）" testId="kt-mrp-purchases">
-          {detail?.purchaseOrders === undefined ? (
-            <p class="mrp-muted">当前权限范围未提供采购订单明细</p>
-          ) : (
-            <ul class="mrp-ledger">
-              {records(detail.purchaseOrders)
-                .filter((order) => order.proposalId === idOf(current))
-                .map((order) => (
-                  <li key={textOf(order.orderId)} data-testid="kt-mrp-purchase">
-                    <strong>{textOf(order.poNumber)}</strong>
-                    <span>{label(order.status)}</span>
-                  </li>
-                ))}
-            </ul>
-          )}
-        </Section>
-      ) : null}
+      <MrpPurchaseExecutionSection current={current} detail={detail} label={label} />
       {/* 建议决定之后按钮变化时，把键盘焦点带回抽屉。 */}
       <FocusAnchor token={`${status}|${String(actions.length)}`} />
     </DetailDrawer>

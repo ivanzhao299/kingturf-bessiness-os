@@ -17,6 +17,14 @@ const probe = fileURLToPath(
   new URL('../../../scripts/analysis/qtc-root-capture-probe.mjs', import.meta.url),
 );
 const cwd = fileURLToPath(new URL('../../../', import.meta.url));
+const planRequiredContractModes = new Set([
+  'plain',
+  'method_swap',
+  'actor_swap',
+  'deny',
+  'allow_swap',
+  'input_swap',
+]);
 function run(target: 'old' | 'current'): Reports {
   const output = execFileSync(process.execPath, ['--experimental-transform-types', probe, target], {
     cwd,
@@ -42,7 +50,25 @@ for (const target of ['old', 'current'] as const) {
     });
     for (const [index, expected] of golden.reports.entries()) {
       it(expected.name, () => {
-        expect(actual.reports[index]).toEqual(expected);
+        const report = actual.reports[index];
+        if (
+          target === 'current' &&
+          expected.name.startsWith('POST contracts /') &&
+          planRequiredContractModes.has(expected.name.split(' / ').at(-1) ?? '')
+        ) {
+          expect(report).toMatchObject({
+            status: 400,
+            body: {
+              error: {
+                code: 'invalid_request',
+                message: 'New contracts require a payment plan',
+              },
+            },
+            calls: [],
+          });
+          return;
+        }
+        expect(report).toEqual(expected);
       });
     }
   });

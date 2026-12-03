@@ -1,0 +1,5260 @@
+{
+  "schemaVersion": 1,
+  "manifestVersion": "mvp-journeys-v1",
+  "enabledSuites": [
+    "m0-governance-smoke",
+    "mvp-t1-batch",
+    "mvp-t2-batch",
+    "mvp-t3-batch",
+    "mvp-t4-batch",
+    "mvp-t5-batch",
+    "mvp-t6-batch",
+    "mvp-t7-batch",
+    "mvp-full"
+  ],
+  "mandatorySuites": ["m0-governance-smoke"],
+  "journeyDomains": {
+    "governance": ["T7"],
+    "lead-conversion": ["T1"],
+    "finance-credit-cash-ar": ["T3", "T4", "T6"],
+    "manufacturing-cost-planning": ["T2"],
+    "quality-shipping-delivery": ["T3", "T5", "T7"],
+    "commercial-cross-domain": ["T1", "T3", "T4", "T6"]
+  },
+  "journeyAllDomains": ["ci-infrastructure", "shared-platform"],
+  "releaseSuites": ["m0-governance-smoke", "mvp-full"],
+  "viewports": [
+    {
+      "id": "desktop",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "mobile",
+      "width": 390,
+      "height": 844
+    }
+  ],
+  "suites": {
+    "mvp-full": {
+      "specs": [
+        "tests/e2e/mvp-journeys/t1.spec.ts",
+        "tests/e2e/mvp-journeys/t2.spec.ts",
+        "tests/e2e/mvp-journeys/t3.spec.ts",
+        "tests/e2e/mvp-journeys/t4.spec.ts",
+        "tests/e2e/mvp-journeys/t5.spec.ts",
+        "tests/e2e/mvp-journeys/t6.spec.ts",
+        "tests/e2e/mvp-journeys/t7.spec.ts"
+      ],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CTR_REVIEWER"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SOLUTION_ENGINEER"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true,
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["ctr.submit", 0, "ctr.approve", 0],
+            ["quote.create-approval", 0, "quote.approve", 0],
+            ["quote.approve", 0, "quote.issue", 0],
+            ["credit.evaluate", 0, "credit.approve", 0]
+          ]
+        },
+        {
+          "id": "T2",
+          "steps": [
+            {
+              "id": "order-line.allocate",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
+              "id": "purchase.receive-partial",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.close-short",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "purchase.receive-closed-line",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
+            },
+            {
+              "id": "purchase.create-replenishment",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.receive-remainder",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "work-order.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.consume-frozen-bom",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "roll.create",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T3",
+          "steps": [
+            {
+              "id": "cost.calculate-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "cost.reject-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "cost.revise-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "work-order.reject-close-current-rejected",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "cost.approve-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "work-order.close-after-approved",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "quality.inspection.open",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.isolate-roll",
+              "outcomes": ["rejected", "rejected"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.inspection.reinspect",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.release-rolls",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "quality.reject-wrong-source",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["cost.calculate-v1", 0, "cost.reject-v1", 0],
+            ["cost.revise-v2", 0, "cost.approve-v2", 0]
+          ]
+        },
+        {
+          "id": "T4",
+          "steps": [
+            {
+              "id": "ar.seed-competing-invoices",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_AR_ACCOUNTANT", "KT_AR_ACCOUNTANT"]
+            },
+            {
+              "id": "payment.block-cross-currency",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-fifo-first",
+              "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": [
+                "KT_CASHIER",
+                "KT_RECONCILIATION_ACCOUNTANT",
+                "KT_RECONCILIATION_ACCOUNTANT"
+              ]
+            },
+            {
+              "id": "shipment.block-unallocated-cash",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "cash.allocate-target-order",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-shipment-balance",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "shipment.release-prepayment",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "shipment.release-credit-sale",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T5",
+          "steps": [
+            {
+              "id": "shipment.request-roll",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHIPMENT_REQUESTER",
+                "KT_SHIPMENT_REQUESTER",
+                "KT_SHIPMENT_REQUESTER"
+              ]
+            },
+            {
+              "id": "shipment.read-list-detail-page",
+              "outcomes": ["observed", "observed", "observed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.release-request",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.reject-terminal-release-replay",
+              "outcomes": ["rejected", "rejected", "rejected"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.create-issue",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.create-issue-competitor",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "shipment.reject-concurrent-overissue",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "warehouse.cancel-losing-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "warehouse.post-issue",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.post-credit-7-issue",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.fund-seven-unit-race",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "assertions": [
+                "race_source_invoice_paid_in_full",
+                "race_source_signed_shipment_gate_satisfied",
+                "race_source_signed_shipment_paid_amount"
+              ]
+            },
+            {
+              "id": "shipment.confirm-same-7-roll-concurrency",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "errorCode": "CONFLICT",
+              "requiredAssertionNames": [
+                "losing_confirmation_error_code",
+                "losing_confirmation_conflicts_with_posted_quantity",
+                "competing_request_has_an_eligible_payment_stage",
+                "concurrent_confirmation_consumes_one_seven_unit_roll",
+                "losing_confirmation_has_no_downstream_writes",
+                "order_line_source_quantity_is_ten"
+              ]
+            },
+            {
+              "id": "shipment.allocate-4-2-4",
+              "outcomes": ["rolled-back", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ],
+              "errorCode": "INTERNAL_ERROR"
+            },
+            {
+              "id": "shipment.block-isolated-roll",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.plan.create-shipment-reinspection",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_PLAN_ENGINEER"]
+            },
+            {
+              "id": "quality.reinspection.open",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.sample",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "shipment.block-posted-roll-quality",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "quality.reinspection.result",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "shipment.dispatch",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.reject-incomplete-pod",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_LOGISTICS_COORDINATOR"]
+            },
+            {
+              "id": "shipment.pod",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_LOGISTICS_COORDINATOR",
+                "KT_LOGISTICS_COORDINATOR",
+                "KT_LOGISTICS_COORDINATOR"
+              ]
+            },
+            {
+              "id": "return.receive-original-roll",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "returned_quantity_enters_new_quarantine_lot",
+                "returned_quantity_is_exactly_two"
+              ]
+            },
+            {
+              "id": "shipment.reject-implicit-replenishment",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T6",
+          "steps": [
+            {
+              "id": "commission.prepare-policy-period",
+              "outcomes": ["committed", "committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_COMMISSION_POLICY_ADMIN",
+                "KT_COMMISSION_PAYROLL_APPROVER",
+                "KT_COMMISSION_PAYROLL_APPROVER",
+                "KT_COMMISSION_PAYROLL_APPROVER",
+                "KT_COMMISSION_PAYROLL_APPROVER"
+              ]
+            },
+            {
+              "id": "ar.prepare-control-orders",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "prior_invoices_settled_before_controls",
+                "t4_fifo_control_has_same_customer_currency",
+                "control_orders_share_t1_customer_currency",
+                "control_orders_are_distinct_from_t1",
+                "two_unbilled_orders_of_100"
+              ]
+            },
+            {
+              "id": "ar.create-overdue-fixture",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "ar.apply-credit-note",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "credit_note_amount",
+                "unapplied_credit_note_remains_separate",
+                "overdue_invoice_balance_remains_60",
+                "invoice_net_of_unapplied_credit_is_30"
+              ]
+            },
+            {
+              "id": "collection.reject-credit-note",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_COLLECTION_SPECIALIST"]
+            },
+            {
+              "id": "risk.evaluate-invoice",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_RISK_MANAGER"]
+            },
+            {
+              "id": "ar.clear-fifo-candidate",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "commission.collect-to-49",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": ["collected_ratio_basis_points", "invoice_49_exact_amount"]
+            },
+            {
+              "id": "commission.accrue-at-49",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_case_frozen_below_threshold",
+                "commission_case_links_order_policy_and_beneficiary",
+                "commission_accounting_period_matches_current_month",
+                "collection_threshold_bps"
+              ]
+            },
+            {
+              "id": "commission.reject-below-threshold",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_remains_frozen",
+                "rejected_release_leaves_no_ledger_entry",
+                "rejected_release_leaves_no_success_receipt"
+              ]
+            },
+            {
+              "id": "commission.top-up-to-50",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "threshold_50_percent_exact",
+                "top_up_reconciliation_applies_to_exact_invoice",
+                "commission_beneficiary_unchanged"
+              ]
+            },
+            {
+              "id": "commission.release-at-threshold",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": ["commission_released_at_exact_threshold"]
+            },
+            {
+              "id": "commission.pay",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "payment_ledger_amount_matches_response",
+                "payment_event_month_is_actual_month"
+              ]
+            },
+            {
+              "id": "commission.reject-closed-period",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "closed_attribution_period_remains_closed",
+                "rejected_closed_period_accrual_leaves_no_commission_case"
+              ]
+            },
+            {
+              "id": "commission.request-open-period-supplement",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "supplement_keeps_original_attribution_period",
+                "supplement_names_later_posting_period",
+                "supplement_preserves_source_order_identity"
+              ]
+            },
+            {
+              "id": "commission.approve-open-period-repost",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER", "KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "attribution_month_preserved",
+                "posting_month_is_open",
+                "supplement_is_posted",
+                "approver_is_a_different_employee_from_requester",
+                "supplement_ledger_amount_matches_case_detail",
+                "supplement_accrual_event_month_is_actual_month"
+              ]
+            },
+            {
+              "id": "commission.clawback",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "paid_amount_reversed_by_equal_amount",
+                "clawback_ledger_amount_matches_response",
+                "clawback_event_month_is_actual_month"
+              ]
+            },
+            {
+              "id": "dashboard.reconcile-ledger",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": [
+                "attribution_month_accrued_metric",
+                "event_period_paid_metric",
+                "event_period_clawback_metric"
+              ]
+            }
+          ],
+          "distinctActorSteps": [
+            [
+              "commission.request-open-period-supplement",
+              0,
+              "commission.approve-open-period-repost",
+              0
+            ]
+          ]
+        },
+        {
+          "id": "T7",
+          "steps": [
+            {
+              "id": "navigation.open-task",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"],
+              "requiredAssertionNames": ["queue_contains_exact_T1_revision"]
+            },
+            {
+              "id": "handoff.find-receipt",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"],
+              "requiredAssertionNames": [
+                "receipt_targets_exact_T1_quote",
+                "original_creation_audit_receipt_exists"
+              ]
+            },
+            {
+              "id": "quote.approve-source-task",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"],
+              "requiredAssertionNames": ["approved_exact_source_revision", "revision_state"]
+            },
+            {
+              "id": "documents.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "document_uses_t1_quote_customer",
+                "document_uses_t1_quote_revision_subject"
+              ]
+            },
+            {
+              "id": "documents.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "documents.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "documents.queue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "documents.read-queued-receipt",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "receipt_belongs_to_t1_quote_revision",
+                "receipt_status",
+                "readback_matches_saved_queue_receipt",
+                "audit_only_dispatch_projection_absent"
+              ]
+            },
+            {
+              "id": "documents.archive",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "quality.publish-complaint-sla",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": ["published_sla_is_major"]
+            },
+            {
+              "id": "quality.create-complaint",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMPLAINT_REGISTRAR"],
+              "requiredAssertionNames": [
+                "complaint_source_is_delivered_T5_ticket",
+                "complaint_source_customer_matches_quote",
+                "complaint_source_lot_matches_shipped_roll",
+                "complaint_source_inspection_matches_delivered_roll",
+                "complaint_preserves_T5_pod_reference",
+                "complaint_ticket_matches_T5_return_receipt_and_lot",
+                "source_return_is_two_units_in_quarantine"
+              ]
+            },
+            {
+              "id": "quality.triage-complaint",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMPLAINT_COORDINATOR"],
+              "requiredAssertionNames": ["complaint_assigned_to_investigator"]
+            },
+            {
+              "id": "quality.investigate-complaint",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMPLAINT_COORDINATOR"],
+              "requiredAssertionNames": [
+                "complaint_entered_investigation",
+                "assigned_investigator_remains_responsible",
+                "coordinator_and_assignee_are_distinct"
+              ]
+            },
+            {
+              "id": "quality.create-ncr",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_belongs_to_complaint"]
+            },
+            {
+              "id": "quality.contain-ncr",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_contained"]
+            },
+            {
+              "id": "quality.confirm-root-cause",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_root_cause_confirmed"]
+            },
+            {
+              "id": "quality.approve-ncr-disposition",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": ["ncr_disposition_approved"]
+            },
+            {
+              "id": "quality.create-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": [
+                "capa_owner_is_assigned",
+                "capa_copies_confirmed_ncr_root_cause"
+              ]
+            },
+            {
+              "id": "quality.link-capa",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["complaint_detail_links_real_NCR_and_CAPA"]
+            },
+            {
+              "id": "quality.add-capa-action",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["action_created_on_capa"]
+            },
+            {
+              "id": "quality.complete-capa-action",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["all_actions_ready_for_verification"]
+            },
+            {
+              "id": "quality.verify-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_VERIFIER"],
+              "requiredAssertionNames": ["capa_effectiveness_passed"]
+            },
+            {
+              "id": "quality.close-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["capa_archived_after_verification"]
+            },
+            {
+              "id": "quality.close-complaint-chain",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": [
+                "all_quality_cases_archived",
+                "separate_verifier_on_original_inspected_roll"
+              ]
+            },
+            {
+              "id": "directory.search-page",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_IAM_ADMIN"],
+              "requiredAssertionNames": [
+                "directory_next_page_uses_server_cursor",
+                "directory_search_resets_previous_cursor",
+                "searched_login_is_exact_synthetic_auditor"
+              ]
+            },
+            {
+              "id": "authorization.revoke",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_IAM_ADMIN", "KT_SYSTEM_AUDITOR"],
+              "requiredAssertionNames": [
+                "revoked_role_assignment_count",
+                "peer_assignments_for_same_role_are_unchanged",
+                "unaffected_employee_still_reads",
+                "revoked_reader_error_code",
+                "revoked_subject_is_distinct"
+              ]
+            },
+            {
+              "id": "session.logout",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": ["login_form_restored", "server_session_revoked"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["handoff.find-receipt", 0, "quote.approve-source-task", 0],
+            ["documents.submit", 0, "documents.approve", 0],
+            ["quality.triage-complaint", 0, "quality.create-ncr", 0],
+            ["quality.create-ncr", 0, "quality.approve-ncr-disposition", 0],
+            ["quality.approve-ncr-disposition", 0, "quality.create-capa", 0],
+            ["quality.complete-capa-action", 0, "quality.verify-capa", 0],
+            ["quality.verify-capa", 0, "quality.close-capa", 0],
+            ["quality.create-complaint", 0, "quality.close-complaint-chain", 1],
+            ["quality.publish-complaint-sla", 0, "quality.create-complaint", 0]
+          ]
+        }
+      ],
+      "roles": [
+        "KT_LEAD_OPERATOR",
+        "KT_CUSTOMER_STEWARD",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_CTR_REVIEWER",
+        "KT_SOLUTION_ENGINEER",
+        "KT_COST_ANALYST",
+        "KT_SALES_POLICY_ADMIN",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_ISSUER",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_ORDER_OPERATOR",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_PROCUREMENT_BUYER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_DEMAND_PLANNER",
+        "KT_MRP_APPROVER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_MANAGER",
+        "KT_AR_ACCOUNTANT",
+        "KT_CASHIER",
+        "KT_RECONCILIATION_ACCOUNTANT",
+        "KT_RISK_MANAGER",
+        "KT_SHIPMENT_REQUESTER",
+        "KT_SHIPMENT_EXCEPTION_APPROVER",
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_LOGISTICS_COORDINATOR",
+        "KT_COMMISSION_POLICY_ADMIN",
+        "KT_COMMISSION_ACCOUNTANT",
+        "KT_COMMISSION_PAYROLL_APPROVER",
+        "KT_COLLECTION_SPECIALIST",
+        "KT_COLLECTION_MANAGER",
+        "KT_LEGAL_CASE_MANAGER",
+        "KT_COMPLAINT_REGISTRAR",
+        "KT_COMPLAINT_COORDINATOR",
+        "KT_QUALITY_INVESTIGATOR",
+        "KT_CAPA_OWNER",
+        "KT_CAPA_VERIFIER",
+        "KT_SYSTEM_AUDITOR",
+        "KT_IAM_ADMIN",
+        "KT_PLATFORM_OPERATOR",
+        "KT_EXECUTIVE_VIEWER"
+      ]
+    },
+    "m0-governance-smoke": {
+      "specs": ["tests/e2e/mvp-governance-smoke.spec.ts"],
+      "journeys": [
+        {
+          "id": "M0-GOV-PEOPLE",
+          "steps": [
+            {
+              "id": "employee.search",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_TEST_ADMIN"]
+            },
+            {
+              "id": "employee.update",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_TEST_ADMIN"]
+            },
+            {
+              "id": "reviewer.find-updated-employee",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "reviewer.cannot-edit",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            }
+          ],
+          "distinctActorSteps": []
+        }
+      ],
+      "roles": ["KT_TEST_ADMIN", "KT_EMPLOYEE_READER"]
+    },
+    "mvp-t1-batch": {
+      "prBatch": {
+        "journeyIds": ["T1"],
+        "requires": [],
+        "runner": "scripts/mvp-journey/run-local-t1-batch.mjs"
+      },
+      "specs": ["tests/e2e/mvp-journeys/t1.spec.ts"],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CTR_REVIEWER"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SOLUTION_ENGINEER"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true,
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["ctr.submit", 0, "ctr.approve", 0],
+            ["quote.create-approval", 0, "quote.approve", 0],
+            ["quote.approve", 0, "quote.issue", 0],
+            ["credit.evaluate", 0, "credit.approve", 0]
+          ]
+        }
+      ],
+      "roles": [
+        "KT_LEAD_OPERATOR",
+        "KT_CUSTOMER_STEWARD",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_CTR_REVIEWER",
+        "KT_SOLUTION_ENGINEER",
+        "KT_COST_ANALYST",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_ISSUER",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_ORDER_OPERATOR",
+        "KT_MANUFACTURING_COST_APPROVER"
+      ]
+    },
+    "mvp-t2-batch": {
+      "prBatch": {
+        "journeyIds": ["T1", "T2"],
+        "requires": ["T1"],
+        "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
+      },
+      "specs": ["tests/e2e/mvp-journeys/t1.spec.ts", "tests/e2e/mvp-journeys/t2.spec.ts"],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CTR_REVIEWER"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SOLUTION_ENGINEER"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true,
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["ctr.submit", 0, "ctr.approve", 0],
+            ["quote.create-approval", 0, "quote.approve", 0],
+            ["quote.approve", 0, "quote.issue", 0],
+            ["credit.evaluate", 0, "credit.approve", 0]
+          ]
+        },
+        {
+          "id": "T2",
+          "steps": [
+            {
+              "id": "order-line.allocate",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
+              "id": "purchase.receive-partial",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.close-short",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "purchase.receive-closed-line",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
+            },
+            {
+              "id": "purchase.create-replenishment",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.receive-remainder",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "work-order.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.consume-frozen-bom",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "roll.create",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            }
+          ],
+          "distinctActorSteps": []
+        }
+      ],
+      "roles": [
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_MRP_APPROVER",
+        "KT_LEAD_OPERATOR",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
+        "KT_PRODUCTION_SUPERVISOR"
+      ]
+    },
+    "mvp-t3-batch": {
+      "prBatch": {
+        "journeyIds": ["T1", "T2", "T3"],
+        "requires": ["T1", "T2"],
+        "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
+      },
+      "specs": [
+        "tests/e2e/mvp-journeys/t1.spec.ts",
+        "tests/e2e/mvp-journeys/t2.spec.ts",
+        "tests/e2e/mvp-journeys/t3.spec.ts"
+      ],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CTR_REVIEWER"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SOLUTION_ENGINEER"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true,
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["ctr.submit", 0, "ctr.approve", 0],
+            ["quote.create-approval", 0, "quote.approve", 0],
+            ["quote.approve", 0, "quote.issue", 0],
+            ["credit.evaluate", 0, "credit.approve", 0]
+          ]
+        },
+        {
+          "id": "T2",
+          "steps": [
+            {
+              "id": "order-line.allocate",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
+              "id": "purchase.receive-partial",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.close-short",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "purchase.receive-closed-line",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
+            },
+            {
+              "id": "purchase.create-replenishment",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.receive-remainder",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "work-order.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.consume-frozen-bom",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "roll.create",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T3",
+          "steps": [
+            {
+              "id": "cost.calculate-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "cost.reject-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "cost.revise-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "work-order.reject-close-current-rejected",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "cost.approve-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "work-order.close-after-approved",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "quality.inspection.open",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.isolate-roll",
+              "outcomes": ["rejected", "rejected"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.inspection.reinspect",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.release-rolls",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "quality.reject-wrong-source",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["cost.calculate-v1", 0, "cost.reject-v1", 0],
+            ["cost.revise-v2", 0, "cost.approve-v2", 0]
+          ]
+        }
+      ],
+      "roles": [
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_LEAD_OPERATOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_MANAGER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
+        "KT_SHIPMENT_REQUESTER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
+        "KT_MRP_APPROVER"
+      ]
+    },
+    "mvp-t4-batch": {
+      "prBatch": {
+        "journeyIds": ["T1", "T2", "T3", "T4"],
+        "requires": ["T1", "T2", "T3"],
+        "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
+      },
+      "specs": [
+        "tests/e2e/mvp-journeys/t1.spec.ts",
+        "tests/e2e/mvp-journeys/t2.spec.ts",
+        "tests/e2e/mvp-journeys/t3.spec.ts",
+        "tests/e2e/mvp-journeys/t4.spec.ts"
+      ],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CTR_REVIEWER"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SOLUTION_ENGINEER"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true,
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["ctr.submit", 0, "ctr.approve", 0],
+            ["quote.create-approval", 0, "quote.approve", 0],
+            ["quote.approve", 0, "quote.issue", 0],
+            ["credit.evaluate", 0, "credit.approve", 0]
+          ]
+        },
+        {
+          "id": "T2",
+          "steps": [
+            {
+              "id": "order-line.allocate",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
+              "id": "purchase.receive-partial",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.close-short",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "purchase.receive-closed-line",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
+            },
+            {
+              "id": "purchase.create-replenishment",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.receive-remainder",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "work-order.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.consume-frozen-bom",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "roll.create",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T3",
+          "steps": [
+            {
+              "id": "cost.calculate-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "cost.reject-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "cost.revise-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "work-order.reject-close-current-rejected",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "cost.approve-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "work-order.close-after-approved",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "quality.inspection.open",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.isolate-roll",
+              "outcomes": ["rejected", "rejected"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.inspection.reinspect",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.release-rolls",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "quality.reject-wrong-source",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["cost.calculate-v1", 0, "cost.reject-v1", 0],
+            ["cost.revise-v2", 0, "cost.approve-v2", 0]
+          ]
+        },
+        {
+          "id": "T4",
+          "steps": [
+            {
+              "id": "ar.seed-competing-invoices",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_AR_ACCOUNTANT", "KT_AR_ACCOUNTANT"]
+            },
+            {
+              "id": "payment.block-cross-currency",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-fifo-first",
+              "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": [
+                "KT_CASHIER",
+                "KT_RECONCILIATION_ACCOUNTANT",
+                "KT_RECONCILIATION_ACCOUNTANT"
+              ]
+            },
+            {
+              "id": "shipment.block-unallocated-cash",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "cash.allocate-target-order",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-shipment-balance",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "shipment.release-prepayment",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "shipment.release-credit-sale",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
+            }
+          ],
+          "distinctActorSteps": []
+        }
+      ],
+      "roles": [
+        "KT_AR_ACCOUNTANT",
+        "KT_CASHIER",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_LEAD_OPERATOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_MANAGER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
+        "KT_RECONCILIATION_ACCOUNTANT",
+        "KT_SHIPMENT_REQUESTER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_MRP_APPROVER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_SALES_POLICY_ADMIN"
+      ]
+    },
+    "mvp-t5-batch": {
+      "prBatch": {
+        "journeyIds": ["T1", "T2", "T3", "T4", "T5"],
+        "requires": ["T1", "T2", "T3", "T4"],
+        "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
+      },
+      "specs": [
+        "tests/e2e/mvp-journeys/t1.spec.ts",
+        "tests/e2e/mvp-journeys/t2.spec.ts",
+        "tests/e2e/mvp-journeys/t3.spec.ts",
+        "tests/e2e/mvp-journeys/t4.spec.ts",
+        "tests/e2e/mvp-journeys/t5.spec.ts"
+      ],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CTR_REVIEWER"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SOLUTION_ENGINEER"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true,
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["ctr.submit", 0, "ctr.approve", 0],
+            ["quote.create-approval", 0, "quote.approve", 0],
+            ["quote.approve", 0, "quote.issue", 0],
+            ["credit.evaluate", 0, "credit.approve", 0]
+          ]
+        },
+        {
+          "id": "T2",
+          "steps": [
+            {
+              "id": "order-line.allocate",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
+              "id": "purchase.receive-partial",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.close-short",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "purchase.receive-closed-line",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
+            },
+            {
+              "id": "purchase.create-replenishment",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.receive-remainder",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "work-order.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.consume-frozen-bom",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "roll.create",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T3",
+          "steps": [
+            {
+              "id": "cost.calculate-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "cost.reject-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "cost.revise-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "work-order.reject-close-current-rejected",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "cost.approve-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "work-order.close-after-approved",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "quality.inspection.open",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.isolate-roll",
+              "outcomes": ["rejected", "rejected"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.inspection.reinspect",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.release-rolls",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "quality.reject-wrong-source",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["cost.calculate-v1", 0, "cost.reject-v1", 0],
+            ["cost.revise-v2", 0, "cost.approve-v2", 0]
+          ]
+        },
+        {
+          "id": "T4",
+          "steps": [
+            {
+              "id": "ar.seed-competing-invoices",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_AR_ACCOUNTANT", "KT_AR_ACCOUNTANT"]
+            },
+            {
+              "id": "payment.block-cross-currency",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-fifo-first",
+              "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": [
+                "KT_CASHIER",
+                "KT_RECONCILIATION_ACCOUNTANT",
+                "KT_RECONCILIATION_ACCOUNTANT"
+              ]
+            },
+            {
+              "id": "shipment.block-unallocated-cash",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "cash.allocate-target-order",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-shipment-balance",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "shipment.release-prepayment",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "shipment.release-credit-sale",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T5",
+          "steps": [
+            {
+              "id": "shipment.request-roll",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHIPMENT_REQUESTER",
+                "KT_SHIPMENT_REQUESTER",
+                "KT_SHIPMENT_REQUESTER"
+              ]
+            },
+            {
+              "id": "shipment.read-list-detail-page",
+              "outcomes": ["observed", "observed", "observed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.release-request",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.reject-terminal-release-replay",
+              "outcomes": ["rejected", "rejected", "rejected"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.create-issue",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.create-issue-competitor",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "shipment.reject-concurrent-overissue",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "warehouse.cancel-losing-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "warehouse.post-issue",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.post-credit-7-issue",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.fund-seven-unit-race",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "assertions": [
+                "race_source_invoice_paid_in_full",
+                "race_source_signed_shipment_gate_satisfied",
+                "race_source_signed_shipment_paid_amount"
+              ]
+            },
+            {
+              "id": "shipment.confirm-same-7-roll-concurrency",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "errorCode": "CONFLICT",
+              "requiredAssertionNames": [
+                "losing_confirmation_error_code",
+                "losing_confirmation_conflicts_with_posted_quantity",
+                "competing_request_has_an_eligible_payment_stage",
+                "concurrent_confirmation_consumes_one_seven_unit_roll",
+                "losing_confirmation_has_no_downstream_writes",
+                "order_line_source_quantity_is_ten"
+              ]
+            },
+            {
+              "id": "shipment.allocate-4-2-4",
+              "outcomes": ["rolled-back", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ],
+              "errorCode": "INTERNAL_ERROR"
+            },
+            {
+              "id": "shipment.block-isolated-roll",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.plan.create-shipment-reinspection",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_PLAN_ENGINEER"]
+            },
+            {
+              "id": "quality.reinspection.open",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.sample",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "shipment.block-posted-roll-quality",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "quality.reinspection.result",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "shipment.dispatch",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.reject-incomplete-pod",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_LOGISTICS_COORDINATOR"]
+            },
+            {
+              "id": "shipment.pod",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_LOGISTICS_COORDINATOR",
+                "KT_LOGISTICS_COORDINATOR",
+                "KT_LOGISTICS_COORDINATOR"
+              ]
+            },
+            {
+              "id": "return.receive-original-roll",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "returned_quantity_enters_new_quarantine_lot",
+                "returned_quantity_is_exactly_two"
+              ]
+            },
+            {
+              "id": "shipment.reject-implicit-replenishment",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            }
+          ],
+          "distinctActorSteps": []
+        }
+      ],
+      "roles": [
+        "KT_AR_ACCOUNTANT",
+        "KT_CASHIER",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_LEAD_OPERATOR",
+        "KT_LOGISTICS_COORDINATOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_MANAGER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
+        "KT_RECONCILIATION_ACCOUNTANT",
+        "KT_SHIPMENT_REQUESTER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_MRP_APPROVER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_SALES_POLICY_ADMIN"
+      ]
+    },
+    "mvp-t6-batch": {
+      "prBatch": {
+        "journeyIds": ["T1", "T2", "T3", "T4", "T5", "T6"],
+        "requires": ["T1", "T2", "T3", "T4", "T5"],
+        "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
+      },
+      "specs": [
+        "tests/e2e/mvp-journeys/t1.spec.ts",
+        "tests/e2e/mvp-journeys/t2.spec.ts",
+        "tests/e2e/mvp-journeys/t3.spec.ts",
+        "tests/e2e/mvp-journeys/t4.spec.ts",
+        "tests/e2e/mvp-journeys/t5.spec.ts",
+        "tests/e2e/mvp-journeys/t6.spec.ts"
+      ],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CTR_REVIEWER"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SOLUTION_ENGINEER"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true,
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["ctr.submit", 0, "ctr.approve", 0],
+            ["quote.create-approval", 0, "quote.approve", 0],
+            ["quote.approve", 0, "quote.issue", 0],
+            ["credit.evaluate", 0, "credit.approve", 0]
+          ]
+        },
+        {
+          "id": "T2",
+          "steps": [
+            {
+              "id": "order-line.allocate",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
+              "id": "purchase.receive-partial",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.close-short",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "purchase.receive-closed-line",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
+            },
+            {
+              "id": "purchase.create-replenishment",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.receive-remainder",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "work-order.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.consume-frozen-bom",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "roll.create",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T3",
+          "steps": [
+            {
+              "id": "cost.calculate-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "cost.reject-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "cost.revise-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "work-order.reject-close-current-rejected",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "cost.approve-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "work-order.close-after-approved",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "quality.inspection.open",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.isolate-roll",
+              "outcomes": ["rejected", "rejected"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.inspection.reinspect",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.release-rolls",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "quality.reject-wrong-source",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["cost.calculate-v1", 0, "cost.reject-v1", 0],
+            ["cost.revise-v2", 0, "cost.approve-v2", 0]
+          ]
+        },
+        {
+          "id": "T4",
+          "steps": [
+            {
+              "id": "ar.seed-competing-invoices",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_AR_ACCOUNTANT", "KT_AR_ACCOUNTANT"]
+            },
+            {
+              "id": "payment.block-cross-currency",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-fifo-first",
+              "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": [
+                "KT_CASHIER",
+                "KT_RECONCILIATION_ACCOUNTANT",
+                "KT_RECONCILIATION_ACCOUNTANT"
+              ]
+            },
+            {
+              "id": "shipment.block-unallocated-cash",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "cash.allocate-target-order",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-shipment-balance",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "shipment.release-prepayment",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "shipment.release-credit-sale",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T5",
+          "steps": [
+            {
+              "id": "shipment.request-roll",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHIPMENT_REQUESTER",
+                "KT_SHIPMENT_REQUESTER",
+                "KT_SHIPMENT_REQUESTER"
+              ]
+            },
+            {
+              "id": "shipment.read-list-detail-page",
+              "outcomes": ["observed", "observed", "observed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.release-request",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.reject-terminal-release-replay",
+              "outcomes": ["rejected", "rejected", "rejected"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.create-issue",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.create-issue-competitor",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "shipment.reject-concurrent-overissue",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "warehouse.cancel-losing-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "warehouse.post-issue",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.post-credit-7-issue",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.fund-seven-unit-race",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "assertions": [
+                "race_source_invoice_paid_in_full",
+                "race_source_signed_shipment_gate_satisfied",
+                "race_source_signed_shipment_paid_amount"
+              ]
+            },
+            {
+              "id": "shipment.confirm-same-7-roll-concurrency",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "errorCode": "CONFLICT",
+              "requiredAssertionNames": [
+                "losing_confirmation_error_code",
+                "losing_confirmation_conflicts_with_posted_quantity",
+                "competing_request_has_an_eligible_payment_stage",
+                "concurrent_confirmation_consumes_one_seven_unit_roll",
+                "losing_confirmation_has_no_downstream_writes",
+                "order_line_source_quantity_is_ten"
+              ]
+            },
+            {
+              "id": "shipment.allocate-4-2-4",
+              "outcomes": ["rolled-back", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ],
+              "errorCode": "INTERNAL_ERROR"
+            },
+            {
+              "id": "shipment.block-isolated-roll",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.plan.create-shipment-reinspection",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_PLAN_ENGINEER"]
+            },
+            {
+              "id": "quality.reinspection.open",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.sample",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "shipment.block-posted-roll-quality",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "quality.reinspection.result",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "shipment.dispatch",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.reject-incomplete-pod",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_LOGISTICS_COORDINATOR"]
+            },
+            {
+              "id": "shipment.pod",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_LOGISTICS_COORDINATOR",
+                "KT_LOGISTICS_COORDINATOR",
+                "KT_LOGISTICS_COORDINATOR"
+              ]
+            },
+            {
+              "id": "return.receive-original-roll",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "returned_quantity_enters_new_quarantine_lot",
+                "returned_quantity_is_exactly_two"
+              ]
+            },
+            {
+              "id": "shipment.reject-implicit-replenishment",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T6",
+          "steps": [
+            {
+              "id": "commission.prepare-policy-period",
+              "outcomes": ["committed", "committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_COMMISSION_POLICY_ADMIN",
+                "KT_COMMISSION_PAYROLL_APPROVER",
+                "KT_COMMISSION_PAYROLL_APPROVER",
+                "KT_COMMISSION_PAYROLL_APPROVER",
+                "KT_COMMISSION_PAYROLL_APPROVER"
+              ]
+            },
+            {
+              "id": "ar.prepare-control-orders",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "prior_invoices_settled_before_controls",
+                "t4_fifo_control_has_same_customer_currency",
+                "control_orders_share_t1_customer_currency",
+                "control_orders_are_distinct_from_t1",
+                "two_unbilled_orders_of_100"
+              ]
+            },
+            {
+              "id": "ar.create-overdue-fixture",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "ar.apply-credit-note",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "credit_note_amount",
+                "unapplied_credit_note_remains_separate",
+                "overdue_invoice_balance_remains_60",
+                "invoice_net_of_unapplied_credit_is_30"
+              ]
+            },
+            {
+              "id": "collection.reject-credit-note",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_COLLECTION_SPECIALIST"]
+            },
+            {
+              "id": "risk.evaluate-invoice",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_RISK_MANAGER"]
+            },
+            {
+              "id": "ar.clear-fifo-candidate",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "commission.collect-to-49",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": ["collected_ratio_basis_points", "invoice_49_exact_amount"]
+            },
+            {
+              "id": "commission.accrue-at-49",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_case_frozen_below_threshold",
+                "commission_case_links_order_policy_and_beneficiary",
+                "commission_accounting_period_matches_current_month",
+                "collection_threshold_bps"
+              ]
+            },
+            {
+              "id": "commission.reject-below-threshold",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_remains_frozen",
+                "rejected_release_leaves_no_ledger_entry",
+                "rejected_release_leaves_no_success_receipt"
+              ]
+            },
+            {
+              "id": "commission.top-up-to-50",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "threshold_50_percent_exact",
+                "top_up_reconciliation_applies_to_exact_invoice",
+                "commission_beneficiary_unchanged"
+              ]
+            },
+            {
+              "id": "commission.release-at-threshold",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": ["commission_released_at_exact_threshold"]
+            },
+            {
+              "id": "commission.pay",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "payment_ledger_amount_matches_response",
+                "payment_event_month_is_actual_month"
+              ]
+            },
+            {
+              "id": "commission.reject-closed-period",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "closed_attribution_period_remains_closed",
+                "rejected_closed_period_accrual_leaves_no_commission_case"
+              ]
+            },
+            {
+              "id": "commission.request-open-period-supplement",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "supplement_keeps_original_attribution_period",
+                "supplement_names_later_posting_period",
+                "supplement_preserves_source_order_identity"
+              ]
+            },
+            {
+              "id": "commission.approve-open-period-repost",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER", "KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "attribution_month_preserved",
+                "posting_month_is_open",
+                "supplement_is_posted",
+                "approver_is_a_different_employee_from_requester",
+                "supplement_ledger_amount_matches_case_detail",
+                "supplement_accrual_event_month_is_actual_month"
+              ]
+            },
+            {
+              "id": "commission.clawback",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "paid_amount_reversed_by_equal_amount",
+                "clawback_ledger_amount_matches_response",
+                "clawback_event_month_is_actual_month"
+              ]
+            },
+            {
+              "id": "dashboard.reconcile-ledger",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": [
+                "attribution_month_accrued_metric",
+                "event_period_paid_metric",
+                "event_period_clawback_metric"
+              ]
+            }
+          ],
+          "distinctActorSteps": [
+            [
+              "commission.request-open-period-supplement",
+              0,
+              "commission.approve-open-period-repost",
+              0
+            ]
+          ]
+        }
+      ],
+      "roles": [
+        "KT_AR_ACCOUNTANT",
+        "KT_CASHIER",
+        "KT_COLLECTION_SPECIALIST",
+        "KT_COMMISSION_ACCOUNTANT",
+        "KT_COMMISSION_PAYROLL_APPROVER",
+        "KT_COMMISSION_POLICY_ADMIN",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_LEAD_OPERATOR",
+        "KT_LOGISTICS_COORDINATOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_MANAGER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
+        "KT_RECONCILIATION_ACCOUNTANT",
+        "KT_RISK_MANAGER",
+        "KT_SHIPMENT_REQUESTER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
+        "KT_SYSTEM_AUDITOR",
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_MRP_APPROVER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_SALES_POLICY_ADMIN",
+        "KT_EXECUTIVE_VIEWER"
+      ]
+    },
+    "mvp-t7-batch": {
+      "prBatch": {
+        "journeyIds": ["T1", "T2", "T3", "T4", "T5", "T6", "T7"],
+        "requires": ["T1", "T2", "T3", "T4", "T5", "T6"],
+        "runner": "scripts/mvp-journey/run-local-dependency-batch.mjs"
+      },
+      "specs": [
+        "tests/e2e/mvp-journeys/t1.spec.ts",
+        "tests/e2e/mvp-journeys/t2.spec.ts",
+        "tests/e2e/mvp-journeys/t3.spec.ts",
+        "tests/e2e/mvp-journeys/t4.spec.ts",
+        "tests/e2e/mvp-journeys/t5.spec.ts",
+        "tests/e2e/mvp-journeys/t6.spec.ts",
+        "tests/e2e/mvp-journeys/t7.spec.ts"
+      ],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CTR_REVIEWER"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SOLUTION_ENGINEER"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true,
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["ctr.submit", 0, "ctr.approve", 0],
+            ["quote.create-approval", 0, "quote.approve", 0],
+            ["quote.approve", 0, "quote.issue", 0],
+            ["credit.evaluate", 0, "credit.approve", 0]
+          ]
+        },
+        {
+          "id": "T2",
+          "steps": [
+            {
+              "id": "order-line.allocate",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "demand.prepare-sample-bom",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER", "KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "demand.configure-test-policy",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER", "KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.generate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "demand.approve-release",
+              "outcomes": ["committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER",
+                "KT_MRP_APPROVER"
+              ]
+            },
+            {
+              "id": "purchase.receive-partial",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER", "KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.close-short",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "demand.recompute-after-short-close",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_DEMAND_PLANNER"]
+            },
+            {
+              "id": "purchase.receive-closed-line",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"],
+              "errorCode": "CONFLICT"
+            },
+            {
+              "id": "purchase.create-replenishment",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "purchase.receive-remainder",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PROCUREMENT_BUYER"]
+            },
+            {
+              "id": "work-order.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "work-order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_PLANNER"]
+            },
+            {
+              "id": "bom.create-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "bom.publish-v3",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MFG_MASTER_DATA_ENGINEER"]
+            },
+            {
+              "id": "work-order.start",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "work-order.report",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.consume-frozen-bom",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SHOPFLOOR_OPERATOR"]
+            },
+            {
+              "id": "roll.create",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR",
+                "KT_SHOPFLOOR_OPERATOR"
+              ]
+            },
+            {
+              "id": "work-order.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T3",
+          "steps": [
+            {
+              "id": "cost.calculate-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "cost.reject-v1",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "cost.revise-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_ACCOUNTANT"]
+            },
+            {
+              "id": "work-order.reject-close-current-rejected",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "cost.approve-v2",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_MANUFACTURING_COST_APPROVER"]
+            },
+            {
+              "id": "work-order.close-after-approved",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_PRODUCTION_SUPERVISOR"]
+            },
+            {
+              "id": "quality.inspection.open",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR", "KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.isolate-roll",
+              "outcomes": ["rejected", "rejected"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.inspection.reinspect",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.sample-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.result-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.inspection.complete-recheck",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.release-rolls",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "quality.reject-wrong-source",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["cost.calculate-v1", 0, "cost.reject-v1", 0],
+            ["cost.revise-v2", 0, "cost.approve-v2", 0]
+          ]
+        },
+        {
+          "id": "T4",
+          "steps": [
+            {
+              "id": "ar.seed-competing-invoices",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_AR_ACCOUNTANT", "KT_AR_ACCOUNTANT"]
+            },
+            {
+              "id": "payment.block-cross-currency",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-fifo-first",
+              "outcomes": ["committed", "committed", "rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": [
+                "KT_CASHIER",
+                "KT_RECONCILIATION_ACCOUNTANT",
+                "KT_RECONCILIATION_ACCOUNTANT"
+              ]
+            },
+            {
+              "id": "shipment.block-unallocated-cash",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "cash.allocate-target-order",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "cash.allocate-shipment-balance",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "shipment.release-prepayment",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "shipment.release-credit-sale",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "credit_sale_actual_source_order",
+                "credit_sale_request_order",
+                "credit_sale_request_order_line",
+                "credit_sale_request_production_order",
+                "credit_sale_request_roll",
+                "credit_sale_request_lot",
+                "credit_sale_request_quantity",
+                "credit_sale_request_released"
+              ]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T5",
+          "steps": [
+            {
+              "id": "shipment.request-roll",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_SHIPMENT_REQUESTER",
+                "KT_SHIPMENT_REQUESTER",
+                "KT_SHIPMENT_REQUESTER"
+              ]
+            },
+            {
+              "id": "shipment.read-list-detail-page",
+              "outcomes": ["observed", "observed", "observed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.release-request",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.reject-terminal-release-replay",
+              "outcomes": ["rejected", "rejected", "rejected"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.create-issue",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.create-issue-competitor",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "shipment.reject-concurrent-overissue",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "warehouse.cancel-losing-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "warehouse.post-issue",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "warehouse.post-credit-7-issue",
+              "outcomes": ["observed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.fund-seven-unit-race",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "assertions": [
+                "race_source_invoice_paid_in_full",
+                "race_source_signed_shipment_gate_satisfied",
+                "race_source_signed_shipment_paid_amount"
+              ]
+            },
+            {
+              "id": "shipment.confirm-same-7-roll-concurrency",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER", "KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "errorCode": "CONFLICT",
+              "requiredAssertionNames": [
+                "losing_confirmation_error_code",
+                "losing_confirmation_conflicts_with_posted_quantity",
+                "competing_request_has_an_eligible_payment_stage",
+                "concurrent_confirmation_consumes_one_seven_unit_roll",
+                "losing_confirmation_has_no_downstream_writes",
+                "order_line_source_quantity_is_ten"
+              ]
+            },
+            {
+              "id": "shipment.allocate-4-2-4",
+              "outcomes": ["rolled-back", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ],
+              "errorCode": "INTERNAL_ERROR"
+            },
+            {
+              "id": "shipment.block-isolated-roll",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            },
+            {
+              "id": "quality.plan.create-shipment-reinspection",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_PLAN_ENGINEER"]
+            },
+            {
+              "id": "quality.reinspection.open",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.sample",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "shipment.block-posted-roll-quality",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"]
+            },
+            {
+              "id": "quality.reinspection.result",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.complete",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INSPECTOR"]
+            },
+            {
+              "id": "quality.reinspection.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"]
+            },
+            {
+              "id": "shipment.dispatch",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER",
+                "KT_WAREHOUSE_SHIPMENT_RELEASER"
+              ]
+            },
+            {
+              "id": "shipment.reject-incomplete-pod",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_LOGISTICS_COORDINATOR"]
+            },
+            {
+              "id": "shipment.pod",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_LOGISTICS_COORDINATOR",
+                "KT_LOGISTICS_COORDINATOR",
+                "KT_LOGISTICS_COORDINATOR"
+              ]
+            },
+            {
+              "id": "return.receive-original-roll",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_WAREHOUSE_SHIPMENT_RELEASER"],
+              "requiredAssertionNames": [
+                "returned_quantity_enters_new_quarantine_lot",
+                "returned_quantity_is_exactly_two"
+              ]
+            },
+            {
+              "id": "shipment.reject-implicit-replenishment",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_SHIPMENT_REQUESTER"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "T6",
+          "steps": [
+            {
+              "id": "commission.prepare-policy-period",
+              "outcomes": ["committed", "committed", "committed", "committed", "committed"],
+              "actorRoles": [
+                "KT_COMMISSION_POLICY_ADMIN",
+                "KT_COMMISSION_PAYROLL_APPROVER",
+                "KT_COMMISSION_PAYROLL_APPROVER",
+                "KT_COMMISSION_PAYROLL_APPROVER",
+                "KT_COMMISSION_PAYROLL_APPROVER"
+              ]
+            },
+            {
+              "id": "ar.prepare-control-orders",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR", "KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "prior_invoices_settled_before_controls",
+                "t4_fifo_control_has_same_customer_currency",
+                "control_orders_share_t1_customer_currency",
+                "control_orders_are_distinct_from_t1",
+                "two_unbilled_orders_of_100"
+              ]
+            },
+            {
+              "id": "ar.create-overdue-fixture",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "ar.apply-credit-note",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "credit_note_amount",
+                "unapplied_credit_note_remains_separate",
+                "overdue_invoice_balance_remains_60",
+                "invoice_net_of_unapplied_credit_is_30"
+              ]
+            },
+            {
+              "id": "collection.reject-credit-note",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_COLLECTION_SPECIALIST"]
+            },
+            {
+              "id": "risk.evaluate-invoice",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_RISK_MANAGER"]
+            },
+            {
+              "id": "ar.clear-fifo-candidate",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"]
+            },
+            {
+              "id": "commission.collect-to-49",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": ["collected_ratio_basis_points", "invoice_49_exact_amount"]
+            },
+            {
+              "id": "commission.accrue-at-49",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_case_frozen_below_threshold",
+                "commission_case_links_order_policy_and_beneficiary",
+                "commission_accounting_period_matches_current_month",
+                "collection_threshold_bps"
+              ]
+            },
+            {
+              "id": "commission.reject-below-threshold",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "commission_remains_frozen",
+                "rejected_release_leaves_no_ledger_entry",
+                "rejected_release_leaves_no_success_receipt"
+              ]
+            },
+            {
+              "id": "commission.top-up-to-50",
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_AR_ACCOUNTANT", "KT_CASHIER", "KT_RECONCILIATION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "threshold_50_percent_exact",
+                "top_up_reconciliation_applies_to_exact_invoice",
+                "commission_beneficiary_unchanged"
+              ]
+            },
+            {
+              "id": "commission.release-at-threshold",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": ["commission_released_at_exact_threshold"]
+            },
+            {
+              "id": "commission.pay",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "payment_ledger_amount_matches_response",
+                "payment_event_month_is_actual_month"
+              ]
+            },
+            {
+              "id": "commission.reject-closed-period",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "closed_attribution_period_remains_closed",
+                "rejected_closed_period_accrual_leaves_no_commission_case"
+              ]
+            },
+            {
+              "id": "commission.request-open-period-supplement",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "supplement_keeps_original_attribution_period",
+                "supplement_names_later_posting_period",
+                "supplement_preserves_source_order_identity"
+              ]
+            },
+            {
+              "id": "commission.approve-open-period-repost",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_COMMISSION_PAYROLL_APPROVER", "KT_COMMISSION_PAYROLL_APPROVER"],
+              "requiredAssertionNames": [
+                "attribution_month_preserved",
+                "posting_month_is_open",
+                "supplement_is_posted",
+                "approver_is_a_different_employee_from_requester",
+                "supplement_ledger_amount_matches_case_detail",
+                "supplement_accrual_event_month_is_actual_month"
+              ]
+            },
+            {
+              "id": "commission.clawback",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMMISSION_ACCOUNTANT"],
+              "requiredAssertionNames": [
+                "paid_amount_reversed_by_equal_amount",
+                "clawback_ledger_amount_matches_response",
+                "clawback_event_month_is_actual_month"
+              ]
+            },
+            {
+              "id": "dashboard.reconcile-ledger",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": [
+                "attribution_month_accrued_metric",
+                "event_period_paid_metric",
+                "event_period_clawback_metric"
+              ]
+            }
+          ],
+          "distinctActorSteps": [
+            [
+              "commission.request-open-period-supplement",
+              0,
+              "commission.approve-open-period-repost",
+              0
+            ]
+          ]
+        },
+        {
+          "id": "T7",
+          "steps": [
+            {
+              "id": "navigation.open-task",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"],
+              "requiredAssertionNames": ["queue_contains_exact_T1_revision"]
+            },
+            {
+              "id": "handoff.find-receipt",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"],
+              "requiredAssertionNames": [
+                "receipt_targets_exact_T1_quote",
+                "original_creation_audit_receipt_exists"
+              ]
+            },
+            {
+              "id": "quote.approve-source-task",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"],
+              "requiredAssertionNames": ["approved_exact_source_revision", "revision_state"]
+            },
+            {
+              "id": "documents.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "document_uses_t1_quote_customer",
+                "document_uses_t1_quote_revision_subject"
+              ]
+            },
+            {
+              "id": "documents.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "documents.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "documents.queue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "documents.read-queued-receipt",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "receipt_belongs_to_t1_quote_revision",
+                "receipt_status",
+                "readback_matches_saved_queue_receipt",
+                "audit_only_dispatch_projection_absent"
+              ]
+            },
+            {
+              "id": "documents.archive",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "quality.publish-complaint-sla",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": ["published_sla_is_major"]
+            },
+            {
+              "id": "quality.create-complaint",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMPLAINT_REGISTRAR"],
+              "requiredAssertionNames": [
+                "complaint_source_is_delivered_T5_ticket",
+                "complaint_source_customer_matches_quote",
+                "complaint_source_lot_matches_shipped_roll",
+                "complaint_source_inspection_matches_delivered_roll",
+                "complaint_preserves_T5_pod_reference",
+                "complaint_ticket_matches_T5_return_receipt_and_lot",
+                "source_return_is_two_units_in_quarantine"
+              ]
+            },
+            {
+              "id": "quality.triage-complaint",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMPLAINT_COORDINATOR"],
+              "requiredAssertionNames": ["complaint_assigned_to_investigator"]
+            },
+            {
+              "id": "quality.investigate-complaint",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COMPLAINT_COORDINATOR"],
+              "requiredAssertionNames": [
+                "complaint_entered_investigation",
+                "assigned_investigator_remains_responsible",
+                "coordinator_and_assignee_are_distinct"
+              ]
+            },
+            {
+              "id": "quality.create-ncr",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_belongs_to_complaint"]
+            },
+            {
+              "id": "quality.contain-ncr",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_contained"]
+            },
+            {
+              "id": "quality.confirm-root-cause",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_INVESTIGATOR"],
+              "requiredAssertionNames": ["ncr_root_cause_confirmed"]
+            },
+            {
+              "id": "quality.approve-ncr-disposition",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": ["ncr_disposition_approved"]
+            },
+            {
+              "id": "quality.create-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": [
+                "capa_owner_is_assigned",
+                "capa_copies_confirmed_ncr_root_cause"
+              ]
+            },
+            {
+              "id": "quality.link-capa",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["complaint_detail_links_real_NCR_and_CAPA"]
+            },
+            {
+              "id": "quality.add-capa-action",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["action_created_on_capa"]
+            },
+            {
+              "id": "quality.complete-capa-action",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["all_actions_ready_for_verification"]
+            },
+            {
+              "id": "quality.verify-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_VERIFIER"],
+              "requiredAssertionNames": ["capa_effectiveness_passed"]
+            },
+            {
+              "id": "quality.close-capa",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CAPA_OWNER"],
+              "requiredAssertionNames": ["capa_archived_after_verification"]
+            },
+            {
+              "id": "quality.close-complaint-chain",
+              "outcomes": ["committed", "committed"],
+              "actorRoles": ["KT_QUALITY_MANAGER", "KT_QUALITY_MANAGER"],
+              "requiredAssertionNames": [
+                "all_quality_cases_archived",
+                "separate_verifier_on_original_inspected_roll"
+              ]
+            },
+            {
+              "id": "directory.search-page",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_IAM_ADMIN"],
+              "requiredAssertionNames": [
+                "directory_next_page_uses_server_cursor",
+                "directory_search_resets_previous_cursor",
+                "searched_login_is_exact_synthetic_auditor"
+              ]
+            },
+            {
+              "id": "authorization.revoke",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_IAM_ADMIN", "KT_SYSTEM_AUDITOR"],
+              "requiredAssertionNames": [
+                "revoked_role_assignment_count",
+                "peer_assignments_for_same_role_are_unchanged",
+                "unaffected_employee_still_reads",
+                "revoked_reader_error_code",
+                "revoked_subject_is_distinct"
+              ]
+            },
+            {
+              "id": "session.logout",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_EXECUTIVE_VIEWER"],
+              "requiredAssertionNames": ["login_form_restored", "server_session_revoked"]
+            }
+          ],
+          "distinctActorSteps": [
+            ["handoff.find-receipt", 0, "quote.approve-source-task", 0],
+            ["documents.submit", 0, "documents.approve", 0],
+            ["quality.triage-complaint", 0, "quality.create-ncr", 0],
+            ["quality.create-ncr", 0, "quality.approve-ncr-disposition", 0],
+            ["quality.approve-ncr-disposition", 0, "quality.create-capa", 0],
+            ["quality.complete-capa-action", 0, "quality.verify-capa", 0],
+            ["quality.verify-capa", 0, "quality.close-capa", 0],
+            ["quality.create-complaint", 0, "quality.close-complaint-chain", 1],
+            ["quality.publish-complaint-sla", 0, "quality.create-complaint", 0]
+          ]
+        }
+      ],
+      "roles": [
+        "KT_AR_ACCOUNTANT",
+        "KT_CAPA_OWNER",
+        "KT_CAPA_VERIFIER",
+        "KT_CASHIER",
+        "KT_COLLECTION_SPECIALIST",
+        "KT_COMMISSION_ACCOUNTANT",
+        "KT_COMMISSION_PAYROLL_APPROVER",
+        "KT_COMMISSION_POLICY_ADMIN",
+        "KT_COMPLAINT_COORDINATOR",
+        "KT_COMPLAINT_REGISTRAR",
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_EXECUTIVE_VIEWER",
+        "KT_IAM_ADMIN",
+        "KT_LEAD_OPERATOR",
+        "KT_LOGISTICS_COORDINATOR",
+        "KT_MANUFACTURING_COST_ACCOUNTANT",
+        "KT_MANUFACTURING_COST_APPROVER",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_PRODUCTION_SUPERVISOR",
+        "KT_QUALITY_INSPECTOR",
+        "KT_QUALITY_INVESTIGATOR",
+        "KT_QUALITY_MANAGER",
+        "KT_QUALITY_PLAN_ENGINEER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
+        "KT_RECONCILIATION_ACCOUNTANT",
+        "KT_RISK_MANAGER",
+        "KT_SHIPMENT_REQUESTER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
+        "KT_SYSTEM_AUDITOR",
+        "KT_WAREHOUSE_SHIPMENT_RELEASER",
+        "KT_MRP_APPROVER",
+        "KT_INVENTORY_CONTROLLER",
+        "KT_SALES_POLICY_ADMIN"
+      ]
+    }
+  }
+}

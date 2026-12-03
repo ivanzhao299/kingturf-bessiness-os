@@ -351,15 +351,19 @@ test('real report CLI exits 1 for a reached route with an erroneous drawer; clea
   }
 });
 
-test('OPEN state chips remain covered as filters and real 查看 keeps stable row identity', () => {
+test('discovers filters and stable detail drawers separately from native forms', () => {
   const saved = globalThis.document;
   const buttons = [];
   const group = { querySelectorAll: () => buttons };
-  const make = (id, label, pressed, rowId) => ({
+  const make = (id, label, pressed, rowId, formDialog = false) => ({
     tagName: 'BUTTON',
     textContent: label,
     getBoundingClientRect: () => ({ width: 100, height: 20 }),
-    getAttribute: (key) => (key === 'data-testid' ? id : key === 'aria-pressed' ? pressed : null),
+    getAttribute: (key) => {
+      if (key === 'data-testid') return id;
+      if (key === 'aria-pressed') return pressed;
+      return key === 'data-form-dialog-trigger' && formDialog ? 'true' : null;
+    },
     hasAttribute: (key) => key === 'aria-pressed' && pressed !== null,
     closest: (key) =>
       key === '.fin-filters' ? group : rowId ? { getAttribute: () => rowId } : null,
@@ -368,6 +372,7 @@ test('OPEN state chips remain covered as filters and real 查看 keeps stable ro
     make('kt-payment-filter-all', '全部', 'true', null),
     make('kt-payment-filter-open', '待核销', 'false', null),
     make('kt-payment-open', '查看', null, 'stable-payment-id'),
+    make('kt-commission-period-open', '开启佣金期间', null, null, true),
   );
   const root = {
     getBoundingClientRect: () => ({ width: 100, height: 100 }),

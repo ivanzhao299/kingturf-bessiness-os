@@ -93,7 +93,6 @@ function createLeadRow(
             options: [
               { value: 'QUALIFIED', label: '已确认' },
               { value: 'DISQUALIFIED', label: '无效线索' },
-              { value: 'CONVERTED', label: '已转化' },
             ],
           },
           { name: 'reason', label: '变更原因', type: 'textarea', required: true },

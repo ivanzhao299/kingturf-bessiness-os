@@ -26,7 +26,7 @@ import {
 import type { RfqListFilter } from '../../procurement-repositories.ts';
 import type { FastifyRouteGroupApp, FastifyRouteScope } from './registry.ts';
 import type { ApiDependencies } from '../../app.ts';
-import type { PermissionKey } from '@kingturf/types';
+import type { JsonObject, JsonValue, PermissionKey } from '@kingturf/types';
 
 export type { RfqListFilter };
 
@@ -34,6 +34,7 @@ export type { RfqListFilter };
 export type PurchaseOrderRepository = Pick<
   NonNullable<ApiDependencies['procurement']>,
   | 'listPurchaseOrders'
+  | 'listPurchaseProposalSources'
   | 'findPurchaseOrder'
   | 'withMrpOrigins'
   | 'createPurchaseOrder'
@@ -65,6 +66,37 @@ const listQuerySchema = z.object({
 const listResponseSchema = z.object({
   items: z.array(PURCHASE_ORDER_ROW_SCHEMA),
 });
+const proposalSourceQuerySchema = z.object({ q: z.string().trim().max(80).optional() });
+const proposalSourceSchema = z.object({
+  id: z.uuid(),
+  number: z.string(),
+  itemVersionId: z.uuid(),
+  sku: z.string(),
+  itemName: z.string(),
+  quantity: z.string(),
+  unitCode: z.string(),
+  requiredAt: z.string(),
+});
+const proposalSourceResponseSchema = z.object({
+  items: z.array(proposalSourceSchema),
+  hasMore: z.boolean(),
+});
+
+const redactMrpAllocations = (items: readonly JsonObject[]): JsonObject[] =>
+  items.map((item) => {
+    if (!Array.isArray(item.lines)) return item;
+    const lines: JsonValue[] = item.lines.map((value: unknown): JsonValue => {
+      if (typeof value !== 'object' || value === null || Array.isArray(value))
+        return value as JsonValue;
+      const line = { ...value } as Record<string, JsonValue>;
+      delete line.mrpAllocations;
+      return line;
+    });
+    return {
+      ...item,
+      lines,
+    };
+  });
 const notFoundSchema = z.object({
   error: z.object({ code: z.string(), message: z.string(), correlationId: z.string() }),
 });
@@ -138,12 +170,11 @@ export function registerPurchaseOrderRoutes(
     items: readonly import('@kingturf/types').JsonObject[],
   ) => {
     const grant = scope.authorization.permissions.get('mrp:read');
-    if (
-      items.length === 0 ||
-      grant?.fields !== null ||
-      (!grant.scopes.includes('COMPANY') && !grant.scopes.includes('GROUP'))
-    )
-      return items;
+    const mayReadLineage =
+      grant?.fields === null &&
+      (grant.scopes.includes('COMPANY') || grant.scopes.includes('GROUP'));
+    if (items.length === 0) return items;
+    if (!mayReadLineage) return redactMrpAllocations(items);
     return repo.withMrpOrigins(items, {
       actor: scope.authorization.actor,
       scopes: grant.scopes,
@@ -173,6 +204,27 @@ export function registerPurchaseOrderRoutes(
           ),
         ),
       };
+    },
+  );
+
+  // Source picker for purchase-order creators; this is not an MRP read surface.
+  // The DTO is a fixed, non-sensitive allowlist and the query itself is tenant scoped.
+  app.get(
+    '/api/v1/purchase-orders/proposal-sources',
+    {
+      config: { rateLimit: { max: 60, timeWindow: 60_000 } },
+      schema: {
+        querystring: proposalSourceQuerySchema,
+        response: { 200: proposalSourceResponseSchema },
+      },
+    },
+    async (request) => {
+      const repo = requireRepository();
+      const grant = authorizeQuery(scope.authorization, 'procurement:manage', ['mrpProposalId']);
+      return repo.listPurchaseProposalSources(
+        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+        request.query.q,
+      );
     },
   );
 

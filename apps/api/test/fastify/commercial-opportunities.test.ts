@@ -55,6 +55,29 @@ afterEach(() => {
 });
 
 describe('GET /api/v1/opportunities fastify bridge track', () => {
+  it('passes explicit server search and exposes page totals plus a separately computed summary', async () => {
+    const page: OpportunityPage = {
+      items: [opportunity],
+      nextCursor: null,
+      total: 61,
+      summary: { active: 20, overdue: 3, closingSoon: 4, customerMissing: 2 },
+    };
+    const response = await dispatchFastifyRouteGroup(
+      requestFor({ limit: '50', q: 'school' }),
+      scopeFor(['id', 'name'], page),
+    );
+    expect(repositoryCalls[0]?.[3]).toEqual({
+      limit: 50,
+      query: 'school',
+      searchName: true,
+    });
+    expect(response?.body).toEqual({
+      items: [{ id: opportunity.id, name: opportunity.name }],
+      total: 61,
+      summary: { active: 20, overdue: 3, closingSoon: 4, customerMissing: 2 },
+    });
+  });
+
   it('default request returns { items } only — key parity with the legacy body', async () => {
     const response = await dispatchFastifyRouteGroup(
       requestFor(),

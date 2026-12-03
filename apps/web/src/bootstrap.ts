@@ -122,7 +122,7 @@ import { logoutBrowserSession } from './browser-logout';
 import { appendDocumentLibrary } from './shared/document-library';
 import { appendContextualDocuments, keepDocumentsLast } from './shared/contextual-documents';
 import type { CommercialPermission } from './commercial/permissions';
-import { isCommercialPermission } from './commercial/permissions';
+import { canOpenQualityWorkspace, isCommercialPermission } from './commercial/permissions';
 export { isCommercialPermission } from './commercial/permissions';
 import { appendOrder360Content } from './commercial/order360-view';
 import { appendWorkspaceReadiness } from './commercial/workspace-readiness';
@@ -168,7 +168,8 @@ export function visibleAppRoutes(permissions: ReadonlySet<string>): ReadonlySet<
   addWhen('credit-review', ['credit:']);
   addWhen('contracts', ['contract:']);
   addWhen('sales-orders', ['sales-order:']);
-  addWhen('order-360', ['order-360:']);
+  if (permissions.has('sales-order:read') && permissions.has('order-360:read'))
+    routes.add('order-360');
   addWhen('receivables', ['ar:']);
   addWhen('collections', ['collection:', 'legal-case:', 'debt-evidence:']);
   addWhen('payments', ['bank-payment:', 'reconciliation:']);
@@ -182,15 +183,7 @@ export function visibleAppRoutes(permissions: ReadonlySet<string>): ReadonlySet<
   for (const route of procurementSubRoutes(permissions)) routes.add(route);
   addWhen('material-planning', ['mrp:', 'mrp-policy:']);
   addWhen('production-orders', ['production:', 'manufacturing-cost:']);
-  addWhen('quality-inspection', [
-    'quality:',
-    'quality-plan:',
-    'traceability:',
-    'complaint:',
-    'complaint-sla:',
-    'ncr:',
-    'capa:',
-  ]);
+  if (canOpenQualityWorkspace(permissions)) routes.add('quality-inspection');
   addWhen('shipments', ['shipment:']);
   // B1 治理子路由化：概览保留，子路由按 surface 可见性并集注册。
   for (const route of withUiKitRoute(governanceRoutes(permissions), permissions)) routes.add(route);
@@ -252,8 +245,7 @@ export function roleWorkspaceProfile(permissions: ReadonlySet<string>): RoleWork
     ])
   )
     domains.push('供应链与生产');
-  if (hasPermissionPrefix(permissions, ['quality:', 'quality-plan:', 'traceability:']))
-    domains.push('质量与追溯');
+  if (canOpenQualityWorkspace(permissions)) domains.push('质量与追溯');
   if (hasPermissionPrefix(permissions, ['shipment:'])) domains.push('仓储与物流');
   if (visibleGovernanceSurfaces(permissions).length > 0) domains.push('系统治理');
   if (domains.length === 0)
@@ -321,6 +313,8 @@ export function visibleCommercialSections(permissions: ReadonlySet<CommercialPer
       permissions.has('inventory:move'),
     mrp: permissions.has('mrp:read') || permissions.has('mrp-policy:read'),
     production: permissions.has('production:read'),
+    quality: canOpenQualityWorkspace(permissions),
+    shipment: permissions.has('shipment:read') || permissions.has('shipment:request'),
   } as const;
 }
 
@@ -378,7 +372,6 @@ export function commercialWorkspaceStructure(
   const statusMessage = controller?.loading ? '正在加载业务数据…' : (controller?.message ?? '');
   status.textContent = statusMessage.startsWith('已加载') ? '' : statusMessage;
   if (!existingWorkspace) workspace.append(status);
-  let riskPolicyControls: HTMLElement | null = null;
   const permissions = controller?.permissions ?? new Set<CommercialPermission>();
   const assemblyContext = { workspace, status, controller, permissions };
   appendWorkspaceReadiness(assemblyContext, {
@@ -469,18 +462,11 @@ export function commercialWorkspaceStructure(
       el('h2', '', '订单全链路与证据时间线'),
       el('p', '', '订单关联业务与证据记录'),
     );
-    /* Risk policy controls are rendered in the dedicated risk workbench below. */
-    const riskPolicies = controller.views.get('/api/v1/risk-policies') ?? [];
-    const riskOrders = controller.views.get('/api/v1/sales-orders') ?? [];
-    riskPolicyControls = el('div', 'risk-policy-controls');
     appendOrder360Content(
       { workspace, status, controller, permissions, ports: fulfillmentViewPorts },
       panel,
       heading,
       copy,
-      riskPolicies,
-      riskOrders,
-      riskPolicyControls,
     );
   }
   const financeRiskViewPorts = {
@@ -494,7 +480,7 @@ export function commercialWorkspaceStructure(
     commissionNextAction,
     riskRuleLabel,
   };
-  appendWorkspaceFinance(assemblyContext, financeRiskViewPorts, riskPolicyControls, appRoutes);
+  appendWorkspaceFinance(assemblyContext, financeRiskViewPorts, appRoutes);
   const operationsViewPorts = {
     recordValue,
     recordText,
@@ -659,6 +645,8 @@ export async function mountWorkspace(
     'customer-360:read',
     'lead:read',
     'lead:create',
+    'lead:convert',
+    'lead-website-inquiry:read',
     'lead-pool:read',
     'lead-pool:claim',
     'lead-pool:release',
@@ -674,10 +662,11 @@ export async function mountWorkspace(
   const allPermissions = new Set(session.permissions);
   const controller = new CrmController(permissions, createFetchCrmApi(context));
   const commercialPermissions = new Set(session.permissions.filter(isCommercialPermission));
+  const commercialApi = () => createFetchCommercialApi(context);
   const commercialController = Object.values(visibleCommercialSections(commercialPermissions)).some(
     Boolean,
   )
-    ? new CommercialController(createFetchCommercialApi(context), commercialPermissions)
+    ? new CommercialController(commercialApi(), commercialPermissions, session.employeeId)
     : null;
   const governanceController =
     visibleGovernanceSurfaces(allPermissions).length > 0

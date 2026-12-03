@@ -4,6 +4,7 @@ import type { Database, SqlClient } from '@kingturf/database';
 import type { DataScope, JsonObject } from '@kingturf/types';
 import { recordScopeSql } from './scope-sql.ts';
 import { writeAuditOutbox as recordEvidence } from './audit-outbox.ts';
+import { PostgresCommissionPeriodRepository } from './commission-period-repositories.ts';
 
 type Db = SqlClient & Pick<Database, 'transaction'>;
 type Context = Readonly<{
@@ -14,7 +15,6 @@ type Context = Readonly<{
 type CommissionState = 'ACCRUED' | 'FROZEN' | 'RELEASED' | 'PAID' | 'CLAWED_BACK' | 'CANCELLED';
 const hash = (value: unknown) => createHash('sha256').update(canonicalize(value)).digest('hex');
 const json = (value: unknown) => value as JsonObject;
-
 async function findAccrualReplay(
   tx: SqlClient,
   context: Context,
@@ -33,8 +33,363 @@ async function findAccrualReplay(
   ).rows[0]?.item;
 }
 
-export class PostgresCommissionRepository {
-  public constructor(private readonly db: Db) {}
+type CommissionAccrualInput = Readonly<{
+  salesOrderId: string;
+  beneficiaryEmployeeId: string;
+  policyVersionId: string;
+  accountingPeriod: string;
+  supplementAdjustmentId?: string;
+}>;
+type CommissionBeneficiaryCursor = Readonly<{ query: string; displayName: string; id: string }>;
+const commissionBeneficiaryUuid =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const commissionBeneficiaryCursor = (value: string | undefined, query: string) => {
+  if (value === undefined) return null;
+  try {
+    const cursor: unknown = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+    if (
+      typeof cursor === 'object' &&
+      cursor !== null &&
+      'query' in cursor &&
+      cursor.query === query &&
+      'displayName' in cursor &&
+      typeof cursor.displayName === 'string' &&
+      'id' in cursor &&
+      typeof cursor.id === 'string' &&
+      commissionBeneficiaryUuid.test(cursor.id)
+    )
+      return cursor as CommissionBeneficiaryCursor;
+  } catch {
+    // Invalid cursor input is returned as a validation error below.
+  }
+  throw new DomainError('invalid_request', 'Invalid commission beneficiary cursor');
+};
+const encodeCommissionBeneficiaryCursor = (cursor: CommissionBeneficiaryCursor) =>
+  Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+type CommissionAccrualBasis = Readonly<{
+  currency: string;
+  eligible_revenue: string;
+  margin_amount: string;
+  margin_basis_points: number;
+  collected_amount: string;
+  collection_basis_points: number;
+  base_rate_basis_points: number;
+  minimum_margin_basis_points: number;
+  release_collection_basis_points: number;
+  commission_amount: string;
+}>;
+
+async function resolveCommissionPostingPeriod(
+  tx: SqlClient,
+  input: CommissionAccrualInput,
+  context: Context,
+): Promise<string> {
+  let postingPeriod = input.accountingPeriod;
+  if (input.supplementAdjustmentId) {
+    const supplement = (
+      await tx.query<{
+        sales_order_id: string;
+        beneficiary_employee_id: string;
+        policy_version_id: string;
+        attribution_period: string;
+        posting_period: string;
+        state: string;
+        approved_by: string | null;
+      }>(
+        `SELECT sales_order_id,beneficiary_employee_id,policy_version_id,attribution_period,
+         posting_period,state,approved_by FROM commission_supplement_adjustments
+       WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+        [context.actor.companyId, input.supplementAdjustmentId],
+      )
+    ).rows[0];
+    if (
+      supplement?.state !== 'APPROVED' ||
+      supplement.sales_order_id !== input.salesOrderId ||
+      supplement.beneficiary_employee_id !== input.beneficiaryEmployeeId ||
+      supplement.policy_version_id !== input.policyVersionId ||
+      supplement.attribution_period !== input.accountingPeriod
+    )
+      throw new DomainError(
+        'conflict',
+        'Approved commission supplement does not match this accrual',
+      );
+    postingPeriod = supplement.posting_period;
+  }
+  const periods = (
+    await tx.query<{ period: string; state: string }>(
+      `SELECT period,state FROM commission_accounting_periods WHERE tenant_id=$1
+       AND period=ANY($2::text[]) ORDER BY period FOR UPDATE`,
+      [context.actor.companyId, [...new Set([input.accountingPeriod, postingPeriod])]],
+    )
+  ).rows;
+  const periodStates = new Map(periods.map((period) => [period.period, period.state]));
+  if (input.supplementAdjustmentId) {
+    if (!periodStates.has(input.accountingPeriod) || !periodStates.has(postingPeriod))
+      throw new DomainError('not_found', 'Commission period not found');
+    if (
+      periodStates.get(input.accountingPeriod) !== 'CLOSED' ||
+      periodStates.get(postingPeriod) !== 'OPEN'
+    )
+      throw new DomainError('conflict', 'Supplement periods are no longer eligible for posting');
+  } else if (!periodStates.has(input.accountingPeriod)) {
+    throw new DomainError('not_found', 'Commission period not found');
+  } else if (periodStates.get(input.accountingPeriod) !== 'OPEN') {
+    throw new DomainError('conflict', 'Commission attribution period is not open');
+  }
+  return postingPeriod;
+}
+
+async function loadCommissionAccrualBasis(
+  tx: SqlClient,
+  input: CommissionAccrualInput,
+  context: Context,
+): Promise<CommissionAccrualBasis> {
+  const secured = recordScopeSql(context.scopes, context.anchors, context.actor, 'cu', 5);
+  const basis = (
+    await tx.query<{
+      currency: string;
+      eligible_revenue: string;
+      margin_amount: string;
+      margin_basis_points: number;
+      collected_amount: string;
+      collection_basis_points: number;
+      base_rate_basis_points: number;
+      minimum_margin_basis_points: number;
+      release_collection_basis_points: number;
+      commission_amount: string;
+    }>(
+      `SELECT o.currency,o.total::text AS eligible_revenue,qr.margin::text AS margin_amount,
+       qr.margin_basis_points,least(o.total,coalesce(collected.amount,0))::text AS collected_amount,
+       trunc(least(o.total,coalesce(collected.amount,0))/o.total*10000)::integer AS collection_basis_points,
+       pv.base_rate_basis_points,pv.minimum_margin_basis_points,pv.release_collection_basis_points,
+       trunc(o.total*pv.base_rate_basis_points/10000,6)::text AS commission_amount
+     FROM sales_orders o
+     JOIN customers cu ON cu.id=o.customer_id AND cu.tenant_id=o.tenant_id
+     JOIN quote_revisions qr ON qr.id=o.quote_revision_id AND qr.tenant_id=o.tenant_id
+     JOIN commission_policy_versions pv ON pv.id=$3 AND pv.tenant_id=o.tenant_id
+       AND pv.status='PUBLISHED' AND pv.effective_at<=now()
+     LEFT JOIN LATERAL(
+       SELECT sum(a.amount) amount FROM allocation_entries a
+       JOIN ar_open_items oi ON oi.id=a.ar_open_item_id AND oi.tenant_id=a.tenant_id
+       JOIN ar_documents d ON d.id=oi.ar_document_id AND d.tenant_id=oi.tenant_id
+       WHERE a.tenant_id=o.tenant_id AND d.sales_order_id=o.id
+     ) collected ON true
+     WHERE o.id=$1 AND o.tenant_id=$2 AND EXISTS(
+       SELECT 1 FROM employees e WHERE e.id=$4 AND e.company_id=o.tenant_id AND e.active AND e.deleted_at IS NULL
+     ) AND ${secured.sql}`,
+      [
+        input.salesOrderId,
+        context.actor.companyId,
+        input.policyVersionId,
+        input.beneficiaryEmployeeId,
+        ...secured.values,
+      ],
+    )
+  ).rows[0];
+  if (!basis) throw new DomainError('not_found', 'Eligible sales order or policy not found');
+  return basis;
+}
+
+async function persistCommissionAccrual(
+  tx: SqlClient,
+  input: CommissionAccrualInput,
+  key: string,
+  context: Context,
+  correlationId: string,
+  postingPeriod: string,
+  basis: CommissionAccrualBasis,
+): Promise<JsonObject> {
+  const canonical = {
+    ...input,
+    currency: basis.currency,
+    eligibleRevenue: basis.eligible_revenue,
+    marginAmount: basis.margin_amount,
+    marginBasisPoints: basis.margin_basis_points,
+    collectedAmount: basis.collected_amount,
+    collectionBasisPoints: basis.collection_basis_points,
+    baseRateBasisPoints: basis.base_rate_basis_points,
+    minimumMarginBasisPoints: basis.minimum_margin_basis_points,
+    releaseCollectionBasisPoints: basis.release_collection_basis_points,
+    postingPeriod,
+  };
+  const trace = [
+    {
+      rule: 'minimum-margin',
+      matched: basis.margin_basis_points >= basis.minimum_margin_basis_points,
+      actual: basis.margin_basis_points,
+      threshold: basis.minimum_margin_basis_points,
+    },
+    {
+      rule: 'collection-release',
+      matched: basis.collection_basis_points >= basis.release_collection_basis_points,
+      actual: basis.collection_basis_points,
+      threshold: basis.release_collection_basis_points,
+    },
+    {
+      rule: 'commission-rate',
+      basisPoints: basis.base_rate_basis_points,
+      formula: 'trunc(eligible revenue × rate / 10000, 6)',
+    },
+  ];
+  const row = (
+    await tx.query<{ id: string }>(
+      `INSERT INTO commission_cases(tenant_id,sales_order_id,beneficiary_employee_id,policy_version_id,accounting_period,currency,eligible_revenue,margin_amount,margin_basis_points,collected_amount,collection_basis_points,commission_amount,canonical_input,calculation_trace,canonical_hash,actor_id,correlation_id,idempotency_key,posting_period,supplement_adjustment_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+      [
+        context.actor.companyId,
+        input.salesOrderId,
+        input.beneficiaryEmployeeId,
+        input.policyVersionId,
+        input.accountingPeriod,
+        basis.currency,
+        basis.eligible_revenue,
+        basis.margin_amount,
+        basis.margin_basis_points,
+        basis.collected_amount,
+        basis.collection_basis_points,
+        basis.commission_amount,
+        canonical,
+        JSON.stringify(trace),
+        hash(canonical),
+        context.actor.employeeId,
+        correlationId,
+        key,
+        postingPeriod,
+        input.supplementAdjustmentId ?? null,
+      ],
+    )
+  ).rows[0];
+  if (!row) throw new Error('Commission accrual insert returned no row');
+  const accrued = {
+    state: 'ACCRUED',
+    amount: basis.commission_amount,
+    reason: '按固定政策版本完成服务器计提',
+    input: canonical,
+    trace,
+  };
+  await tx.query(
+    `INSERT INTO commission_ledger_entries(tenant_id,commission_case_id,sequence,state,amount,reason,evidence,canonical_hash,actor_id,correlation_id,idempotency_key)
+   VALUES($1,$2,1,'ACCRUED',$3,$4,$5,$6,$7,$8,$9)`,
+    [
+      context.actor.companyId,
+      row.id,
+      basis.commission_amount,
+      accrued.reason,
+      accrued,
+      hash(accrued),
+      context.actor.employeeId,
+      correlationId,
+      `${key}:accrued`,
+    ],
+  );
+  const releaseReady =
+    basis.margin_basis_points >= basis.minimum_margin_basis_points &&
+    basis.collection_basis_points >= basis.release_collection_basis_points;
+  const control = {
+    state: releaseReady ? 'RELEASED' : 'FROZEN',
+    amount: '0',
+    reason: releaseReady
+      ? '毛利与回款条件满足，计提自动释放'
+      : basis.margin_basis_points < basis.minimum_margin_basis_points
+        ? '实际毛利率低于佣金政策门槛'
+        : '回款比例尚未达到佣金释放门槛',
+    collectionBasisPoints: basis.collection_basis_points,
+  };
+  await tx.query(
+    `INSERT INTO commission_ledger_entries(tenant_id,commission_case_id,sequence,state,amount,reason,evidence,canonical_hash,actor_id,correlation_id,idempotency_key)
+   VALUES($1,$2,2,$3,0,$4,$5,$6,$7,$8,$9)`,
+    [
+      context.actor.companyId,
+      row.id,
+      control.state,
+      control.reason,
+      control,
+      hash(control),
+      context.actor.employeeId,
+      correlationId,
+      `${key}:control`,
+    ],
+  );
+  const result = json({
+    id: row.id,
+    effectiveState: control.state,
+    commissionAmount: basis.commission_amount,
+    ...canonical,
+    calculationTrace: trace,
+  });
+  await recordEvidence(
+    tx,
+    'commission.accrued',
+    'commission',
+    row.id,
+    2,
+    context.actor,
+    correlationId,
+    result,
+  );
+  if (input.supplementAdjustmentId) {
+    const posted = await tx.query(
+      `UPDATE commission_supplement_adjustments SET state='POSTED',posted_case_id=$3,posted_at=now()
+     WHERE tenant_id=$1 AND id=$2 AND state='APPROVED'`,
+      [context.actor.companyId, input.supplementAdjustmentId, row.id],
+    );
+    if (!posted.rowCount)
+      throw new DomainError('conflict', 'Commission supplement was already posted');
+  }
+  return result;
+}
+
+export class PostgresCommissionRepository extends PostgresCommissionPeriodRepository {
+  public constructor(db: Db) {
+    super(db);
+  }
+
+  public async listBeneficiaryOptions(
+    context: Context,
+    input: Readonly<{ query: string; cursor?: string; limit: number }>,
+  ) {
+    if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
+      return { items: [], nextCursor: null, hasMore: false };
+    const cursor = commissionBeneficiaryCursor(input.cursor, input.query);
+    const rows = await this.db.query<{
+      id: string;
+      employee_number: string;
+      display_name: string;
+    }>(
+      `SELECT e.id,e.employee_number,e.display_name
+       FROM employees e
+       WHERE e.company_id=$1 AND e.active AND e.deleted_at IS NULL
+         AND ($2='' OR strpos(lower(e.display_name),lower($2))>0 OR strpos(lower(e.employee_number),lower($2))>0)
+         AND ($3::text IS NULL OR (e.display_name,e.id)>($3::text,$4::uuid))
+       ORDER BY e.display_name,e.id LIMIT $5`,
+      [
+        context.actor.companyId,
+        input.query,
+        cursor?.displayName ?? null,
+        cursor?.id ?? null,
+        input.limit + 1,
+      ],
+    );
+    const hasMore = rows.rows.length > input.limit;
+    const items = rows.rows.slice(0, input.limit).map((row) => ({
+      id: row.id,
+      employeeNumber: row.employee_number,
+      displayName: row.display_name,
+    }));
+    const last = items.at(-1);
+    return {
+      items,
+      nextCursor:
+        hasMore && last
+          ? encodeCommissionBeneficiaryCursor({
+              query: input.query,
+              displayName: last.displayName,
+              id: last.id,
+            })
+          : null,
+      hasMore,
+    };
+  }
 
   public async listPolicies(context: Context) {
     if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP')) return [];
@@ -256,186 +611,23 @@ export class PostgresCommissionRepository {
       beneficiaryEmployeeId: string;
       policyVersionId: string;
       accountingPeriod: string;
+      supplementAdjustmentId?: string;
     },
     key: string,
     context: Context,
     correlationId: string,
   ) {
     return this.db.transaction(async (tx) => {
+      if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/u.test(input.accountingPeriod))
+        throw new DomainError('invalid_request', 'Commission period must use YYYY-MM');
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
         `${context.actor.companyId}:${key}:commission-accrue`,
       ]);
       const replay = await findAccrualReplay(tx, context, key);
       if (replay) return replay;
-      const secured = recordScopeSql(context.scopes, context.anchors, context.actor, 'cu', 5);
-      const basis = (
-        await tx.query<{
-          currency: string;
-          eligible_revenue: string;
-          margin_amount: string;
-          margin_basis_points: number;
-          collected_amount: string;
-          collection_basis_points: number;
-          base_rate_basis_points: number;
-          minimum_margin_basis_points: number;
-          release_collection_basis_points: number;
-          commission_amount: string;
-        }>(
-          `SELECT o.currency,o.total::text AS eligible_revenue,qr.margin::text AS margin_amount,
-             qr.margin_basis_points,least(o.total,coalesce(collected.amount,0))::text AS collected_amount,
-             trunc(least(o.total,coalesce(collected.amount,0))/o.total*10000)::integer AS collection_basis_points,
-             pv.base_rate_basis_points,pv.minimum_margin_basis_points,pv.release_collection_basis_points,
-             trunc(o.total*pv.base_rate_basis_points/10000,6)::text AS commission_amount
-           FROM sales_orders o
-           JOIN customers cu ON cu.id=o.customer_id AND cu.tenant_id=o.tenant_id
-           JOIN quote_revisions qr ON qr.id=o.quote_revision_id AND qr.tenant_id=o.tenant_id
-           JOIN commission_policy_versions pv ON pv.id=$3 AND pv.tenant_id=o.tenant_id
-             AND pv.status='PUBLISHED' AND pv.effective_at<=now()
-           LEFT JOIN LATERAL(
-             SELECT sum(a.amount) amount FROM allocation_entries a
-             JOIN ar_open_items oi ON oi.id=a.ar_open_item_id AND oi.tenant_id=a.tenant_id
-             JOIN ar_documents d ON d.id=oi.ar_document_id AND d.tenant_id=oi.tenant_id
-             WHERE a.tenant_id=o.tenant_id AND d.sales_order_id=o.id
-           ) collected ON true
-           WHERE o.id=$1 AND o.tenant_id=$2 AND EXISTS(
-             SELECT 1 FROM employees e WHERE e.id=$4 AND e.company_id=o.tenant_id AND e.active AND e.deleted_at IS NULL
-           ) AND ${secured.sql}`,
-          [
-            input.salesOrderId,
-            context.actor.companyId,
-            input.policyVersionId,
-            input.beneficiaryEmployeeId,
-            ...secured.values,
-          ],
-        )
-      ).rows[0];
-      if (!basis) throw new DomainError('not_found', 'Eligible sales order or policy not found');
-      const canonical = {
-        ...input,
-        currency: basis.currency,
-        eligibleRevenue: basis.eligible_revenue,
-        marginAmount: basis.margin_amount,
-        marginBasisPoints: basis.margin_basis_points,
-        collectedAmount: basis.collected_amount,
-        collectionBasisPoints: basis.collection_basis_points,
-        baseRateBasisPoints: basis.base_rate_basis_points,
-        minimumMarginBasisPoints: basis.minimum_margin_basis_points,
-        releaseCollectionBasisPoints: basis.release_collection_basis_points,
-      };
-      const trace = [
-        {
-          rule: 'minimum-margin',
-          matched: basis.margin_basis_points >= basis.minimum_margin_basis_points,
-          actual: basis.margin_basis_points,
-          threshold: basis.minimum_margin_basis_points,
-        },
-        {
-          rule: 'collection-release',
-          matched: basis.collection_basis_points >= basis.release_collection_basis_points,
-          actual: basis.collection_basis_points,
-          threshold: basis.release_collection_basis_points,
-        },
-        {
-          rule: 'commission-rate',
-          basisPoints: basis.base_rate_basis_points,
-          formula: 'trunc(eligible revenue × rate / 10000, 6)',
-        },
-      ];
-      const row = (
-        await tx.query<{ id: string }>(
-          `INSERT INTO commission_cases(tenant_id,sales_order_id,beneficiary_employee_id,policy_version_id,accounting_period,currency,eligible_revenue,margin_amount,margin_basis_points,collected_amount,collection_basis_points,commission_amount,canonical_input,calculation_trace,canonical_hash,actor_id,correlation_id,idempotency_key)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
-          [
-            context.actor.companyId,
-            input.salesOrderId,
-            input.beneficiaryEmployeeId,
-            input.policyVersionId,
-            input.accountingPeriod,
-            basis.currency,
-            basis.eligible_revenue,
-            basis.margin_amount,
-            basis.margin_basis_points,
-            basis.collected_amount,
-            basis.collection_basis_points,
-            basis.commission_amount,
-            canonical,
-            JSON.stringify(trace),
-            hash(canonical),
-            context.actor.employeeId,
-            correlationId,
-            key,
-          ],
-        )
-      ).rows[0];
-      if (!row) throw new Error('Commission accrual insert returned no row');
-      const accrued = {
-        state: 'ACCRUED',
-        amount: basis.commission_amount,
-        reason: '按固定政策版本完成服务器计提',
-        input: canonical,
-        trace,
-      };
-      await tx.query(
-        `INSERT INTO commission_ledger_entries(tenant_id,commission_case_id,sequence,state,amount,reason,evidence,canonical_hash,actor_id,correlation_id,idempotency_key)
-         VALUES($1,$2,1,'ACCRUED',$3,$4,$5,$6,$7,$8,$9)`,
-        [
-          context.actor.companyId,
-          row.id,
-          basis.commission_amount,
-          accrued.reason,
-          accrued,
-          hash(accrued),
-          context.actor.employeeId,
-          correlationId,
-          `${key}:accrued`,
-        ],
-      );
-      const releaseReady =
-        basis.margin_basis_points >= basis.minimum_margin_basis_points &&
-        basis.collection_basis_points >= basis.release_collection_basis_points;
-      const control = {
-        state: releaseReady ? 'RELEASED' : 'FROZEN',
-        amount: '0',
-        reason: releaseReady
-          ? '毛利与回款条件满足，计提自动释放'
-          : basis.margin_basis_points < basis.minimum_margin_basis_points
-            ? '实际毛利率低于佣金政策门槛'
-            : '回款比例尚未达到佣金释放门槛',
-        collectionBasisPoints: basis.collection_basis_points,
-      };
-      await tx.query(
-        `INSERT INTO commission_ledger_entries(tenant_id,commission_case_id,sequence,state,amount,reason,evidence,canonical_hash,actor_id,correlation_id,idempotency_key)
-         VALUES($1,$2,2,$3,0,$4,$5,$6,$7,$8,$9)`,
-        [
-          context.actor.companyId,
-          row.id,
-          control.state,
-          control.reason,
-          control,
-          hash(control),
-          context.actor.employeeId,
-          correlationId,
-          `${key}:control`,
-        ],
-      );
-      const result = json({
-        id: row.id,
-        effectiveState: control.state,
-        commissionAmount: basis.commission_amount,
-        ...canonical,
-        calculationTrace: trace,
-      });
-      await recordEvidence(
-        tx,
-        'commission.accrued',
-        'commission',
-        row.id,
-        2,
-        context.actor,
-        correlationId,
-        result,
-      );
-      return result;
+      const postingPeriod = await resolveCommissionPostingPeriod(tx, input, context);
+      const basis = await loadCommissionAccrualBasis(tx, input, context);
+      return persistCommissionAccrual(tx, input, key, context, correlationId, postingPeriod, basis);
     });
   }
 

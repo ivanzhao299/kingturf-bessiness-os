@@ -11,6 +11,10 @@ const record = (value: JsonObject[string] | undefined): JsonObject => {
     throw new Error('Expected dashboard object');
   return value as JsonObject;
 };
+const requiredId = (value: JsonObject): string => {
+  if (typeof value.id !== 'string') throw new Error('Expected dashboard fixture id');
+  return value.id;
+};
 const values = (result: JsonObject) =>
   Object.fromEntries(
     Object.entries(record(result.metrics)).map(([key, metric]) => [key, record(metric).value]),
@@ -20,24 +24,32 @@ const allZero = {
   bookedRevenue: 0,
   grossMargin: 0,
   cashCollected: 0,
+  invoiceOutstanding: 0,
+  unappliedCredit: 0,
   openReceivable: 0,
   overdueReceivable: 0,
   releasedOrders: 0,
   activeRisks: 0,
   criticalRisks: 0,
   commissionAccrued: 0,
+  commissionPaid: 0,
+  commissionClawedBack: 0,
 };
 const expected = {
   weightedForecast: 570000,
   bookedRevenue: 950000,
   grossMargin: 250000,
   cashCollected: 100000,
+  invoiceOutstanding: 850000,
+  unappliedCredit: 0,
   openReceivable: 850000,
   overdueReceivable: 850000,
   releasedOrders: 1,
   activeRisks: 1,
   criticalRisks: 0,
   commissionAccrued: 28500,
+  commissionPaid: 0,
+  commissionClawedBack: 0,
 };
 const input = { from: '2000-01-01T00:00:00Z', to: '2100-01-01T00:00:00Z', currency: 'CNY' };
 
@@ -74,12 +86,12 @@ describe('dashboard repository real PostgreSQL contracts', () => {
           value: 950000,
           unit: 'CNY',
           source: 'sales_orders',
-          basis: 'released order date',
+          basis: 'orders created in period',
         },
         grossMargin: {
           value: 250000,
           source: 'quote_revisions',
-          basis: 'pinned issued quote margin',
+          basis: 'period order pinned quote margin (estimate)',
         },
         cashCollected: {
           value: 100000,
@@ -89,7 +101,7 @@ describe('dashboard repository real PostgreSQL contracts', () => {
         openReceivable: {
           value: 850000,
           source: 'ar_open_item_balances',
-          basis: 'as-of open-item balance',
+          basis: 'current invoice balance minus unapplied credit',
         },
         releasedOrders: { value: 1, unit: 'orders' },
         activeRisks: { value: 1, unit: 'cases' },
@@ -100,7 +112,6 @@ describe('dashboard repository real PostgreSQL contracts', () => {
             id: graph.orderId,
             orderNumber: 'AUTH-ORDER',
             total: 950000,
-            margin: 250000,
             status: 'RELEASED',
           },
         ],
@@ -135,7 +146,27 @@ describe('dashboard repository real PostgreSQL contracts', () => {
     }
   });
 
-  it('preserves the existing currency and from/as-of asymmetries without rewriting SQL', async () => {
+  it('intersects each source grant with the dashboard grant', async () => {
+    const { context } = state();
+    const result = await repository.get(input, {
+      ...context,
+      sources: {
+        'sales-order:read': { scopes: [], anchors: [] },
+        'ar:read': { scopes: ['COMPANY'], anchors: [] },
+      },
+    });
+    expect(values(result)).toMatchObject({
+      bookedRevenue: 0,
+      releasedOrders: 0,
+      invoiceOutstanding: 850000,
+      unappliedCredit: 0,
+      openReceivable: 850000,
+      overdueReceivable: 850000,
+    });
+    expect(result.drilldowns).toMatchObject({ orders: [], overdue: [{ remaining: 850000 }] });
+  });
+
+  it('keeps current balances and risks separate from selected period activity', async () => {
     const { context } = state();
     // Risk has no currency predicate in the current query; financial metrics do.
     const usd = await repository.get({ ...input, currency: 'USD' }, context);
@@ -147,6 +178,7 @@ describe('dashboard repository real PostgreSQL contracts', () => {
     const future = await repository.get({ ...input, from: '2099-01-01T00:00:00Z' }, context);
     expect(values(future)).toEqual({
       ...allZero,
+      invoiceOutstanding: 850000,
       openReceivable: 850000,
       overdueReceivable: 850000,
       activeRisks: 1,
@@ -155,7 +187,13 @@ describe('dashboard repository real PostgreSQL contracts', () => {
       drilldowns: { orders: [], overdue: [{ remaining: 850000 }], risks: [{ severity: 'HIGH' }] },
     });
     expect(values(await repository.get({ ...input, to: '2001-01-01T00:00:00Z' }, context))).toEqual(
-      allZero,
+      {
+        ...allZero,
+        invoiceOutstanding: 850000,
+        openReceivable: 850000,
+        overdueReceivable: 850000,
+        activeRisks: 1,
+      },
     );
   });
 
@@ -192,6 +230,52 @@ describe('dashboard repository real PostgreSQL contracts', () => {
     ).toMatchObject({ cashCollected: 0 });
   });
 
+  it('does not count cash allocated to an unapplied credit note', async () => {
+    const { context, db, graph } = state();
+    const qtc = new (await import('../src/qtc-repositories.js')).PostgresQuoteToCashRepository(db);
+    const correlationId = randomUUID();
+    const credit = await qtc.postAr(
+      {
+        customerId: graph.customerId,
+        salesOrderId: null,
+        documentNumber: `CN-DASH-${randomUUID()}`,
+        documentType: 'CREDIT_NOTE',
+        currency: 'CNY',
+        amount: '30.000000',
+        dueAt: '2026-01-01T00:00:00.000Z',
+      },
+      randomUUID(),
+      context,
+      correlationId,
+    );
+    const payment = await qtc.intakePayment(
+      {
+        customerId: graph.customerId,
+        currency: 'CNY',
+        amount: '30.000000',
+        receivedAt: '2026-01-02T00:00:00.000Z',
+        bankReference: `BANK-DASH-${randomUUID()}`,
+        rawPayload: { source: 'DASHBOARD_CREDIT_ALLOCATION_TEST' },
+      },
+      randomUUID(),
+      context,
+      correlationId,
+    );
+    await db.query(
+      `INSERT INTO allocation_entries(tenant_id,reconciliation_run_id,bank_payment_id,ar_open_item_id,currency,amount,allocation_order,canonical_hash,actor_id,correlation_id,idempotency_key)
+       VALUES($1,NULL,$2,$3,'CNY',30.000000,1,repeat('a',64),$4,$5,$6)`,
+      [
+        context.actor.companyId,
+        payment.id,
+        credit.id,
+        context.actor.employeeId,
+        correlationId,
+        randomUUID(),
+      ],
+    );
+    expect(values(await repository.get(input, context))).toMatchObject({ cashCollected: 100000 });
+  });
+
   it('projects latest task closure and pinned accrual without performing new writes', async () => {
     const { context, db } = state();
     const task = (await db.query<{ id: string }>('SELECT id FROM risk_tasks')).rows[0];
@@ -213,10 +297,196 @@ describe('dashboard repository real PostgreSQL contracts', () => {
     );
     const before = await writes();
     const result = await repository.get(input, context);
-    expect(values(result)).toEqual({ ...expected, activeRisks: 0 });
-    expect(result).toMatchObject({ drilldowns: { risks: [{ state: 'CLOSED', score: 60 }] } });
+    expect(values(result)).toEqual({ ...expected, activeRisks: 0, commissionAccrued: 0 });
+    expect(result).toMatchObject({ drilldowns: { risks: [] } });
     expect(await writes()).toEqual(before);
   });
+
+  it('reports commission accrual by attribution month and payment/clawback by ledger event date', async () => {
+    const { context, db, graph } = state();
+    const commissions = new PostgresCommissionRepository(db);
+    const policy = await commissions.createPolicy(
+      {
+        code: 'DASH-COMMISSION-EVENTS',
+        name: 'Dashboard event period test',
+        applicability: { currency: 'CNY', channel: 'DIRECT' },
+        baseRateBasisPoints: 300,
+        minimumMarginBasisPoints: 2000,
+        releaseCollectionBasisPoints: 0,
+        effectiveAt: '2026-01-01T00:00:00Z',
+        rules: [],
+        publish: true,
+      },
+      context,
+      randomUUID(),
+    );
+    const accrued = await commissions.accrue(
+      {
+        salesOrderId: graph.orderId,
+        beneficiaryEmployeeId: context.actor.employeeId,
+        policyVersionId: requiredId(policy),
+        accountingPeriod: '2026-08',
+      },
+      randomUUID(),
+      context,
+      randomUUID(),
+    );
+    const caseId = requiredId(accrued);
+    await commissions.transition(
+      caseId,
+      { state: 'PAID', reason: 'dashboard event test payment', externalReference: 'SYNTHETIC-PAY' },
+      randomUUID(),
+      context,
+      randomUUID(),
+    );
+    await commissions.transition(
+      caseId,
+      {
+        state: 'CLAWED_BACK',
+        reason: 'dashboard event test clawback',
+        externalReference: 'SYNTHETIC-CLAWBACK',
+      },
+      randomUUID(),
+      context,
+      randomUUID(),
+    );
+
+    const monthResult = await repository.get(
+      { from: '2026-08-01T00:00:00Z', to: '2026-09-01T00:00:00Z', currency: 'CNY' },
+      context,
+    );
+    expect(record(record(monthResult.metrics).commissionAccrued)).toMatchObject({ value: 57000 });
+    expect(record(record(monthResult.metrics).commissionPaid)).toMatchObject({ value: 0 });
+    const today = (
+      await db.query<{ from_at: string; to_at: string }>(
+        `SELECT to_char(date_trunc('day',now() AT TIME ZONE 'UTC'),'YYYY-MM-DD"T"HH24:MI:SS"Z"') from_at,
+         to_char(date_trunc('day',now() AT TIME ZONE 'UTC')+interval '1 day','YYYY-MM-DD"T"HH24:MI:SS"Z"') to_at`,
+      )
+    ).rows[0];
+    if (!today) throw new Error('Current UTC interval missing');
+    const events = await repository.get(
+      {
+        from: new Date(today.from_at).toISOString(),
+        to: new Date(today.to_at).toISOString(),
+        currency: 'CNY',
+      },
+      context,
+    );
+    expect(record(record(events.metrics).commissionAccrued)).toMatchObject({ value: 0 });
+    expect(record(record(events.metrics).commissionPaid)).toMatchObject({ value: 28500 });
+    expect(record(record(events.metrics).commissionClawedBack)).toMatchObject({ value: 28500 });
+  });
+
+  it('keeps a January supplement attributed to January, a February payment and a March clawback on separate reports', async () => {
+    const { context, db, graph, reviewerEmployee } = state();
+    const reviewer = { ...context, actor: { ...context.actor, employeeId: reviewerEmployee } };
+    const commissions = new PostgresCommissionRepository(db);
+    await commissions.openPeriod('2027-01', reviewer, randomUUID());
+    await commissions.closePeriod('2027-01', reviewer, randomUUID());
+    await commissions.openPeriod('2027-02', reviewer, randomUUID());
+    const policy = await commissions.createPolicy(
+      {
+        code: 'DASH-COMMISSION-CROSS-YEAR',
+        name: 'Cross-year supplement',
+        applicability: { currency: 'CNY', channel: 'DIRECT' },
+        baseRateBasisPoints: 300,
+        minimumMarginBasisPoints: 2000,
+        releaseCollectionBasisPoints: 0,
+        effectiveAt: '2026-01-01T00:00:00Z',
+        rules: [],
+        publish: true,
+      },
+      context,
+      randomUUID(),
+    );
+    const source = {
+      salesOrderId: graph.orderId,
+      beneficiaryEmployeeId: context.actor.employeeId,
+      policyVersionId: requiredId(policy),
+    };
+    const accrual = { ...source, accountingPeriod: '2027-01' };
+    await expect(
+      commissions.accrue(accrual, randomUUID(), context, randomUUID()),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    const supplement = await commissions.requestSupplement(
+      {
+        ...source,
+        attributionPeriod: '2027-01',
+        postingPeriod: '2027-02',
+        reason: '发现上月漏计',
+      },
+      randomUUID(),
+      context,
+      randomUUID(),
+    );
+    const supplementId = requiredId(supplement);
+    await commissions.approveSupplement(supplementId, reviewer, randomUUID());
+    const accrued = await commissions.accrue(
+      { ...accrual, supplementAdjustmentId: supplementId },
+      randomUUID(),
+      reviewer,
+      randomUUID(),
+    );
+    const caseId = requiredId(accrued);
+    expect(accrued).toMatchObject({ accountingPeriod: '2027-01', postingPeriod: '2027-02' });
+
+    // Set the event clock only in the disposable schema. The real repository writes each
+    // immutable ledger event using the table default, with no backdating input on the command.
+    await db.query(
+      "ALTER TABLE commission_ledger_entries ALTER COLUMN occurred_at SET DEFAULT TIMESTAMPTZ '2027-02-28 23:59:59+00'",
+    );
+    await commissions.transition(
+      caseId,
+      { state: 'PAID', reason: 'February synthetic payment', externalReference: 'FEB-PAYMENT' },
+      randomUUID(),
+      reviewer,
+      randomUUID(),
+    );
+    await db.query(
+      "ALTER TABLE commission_ledger_entries ALTER COLUMN occurred_at SET DEFAULT TIMESTAMPTZ '2027-03-01 00:00:00+00'",
+    );
+    await commissions.transition(
+      caseId,
+      {
+        state: 'CLAWED_BACK',
+        reason: 'March synthetic recovery',
+        externalReference: 'MAR-CLAWBACK',
+      },
+      randomUUID(),
+      reviewer,
+      randomUUID(),
+    );
+    const month = async (from: string, to: string) =>
+      values(await repository.get({ from, to, currency: 'CNY' }, context));
+    expect(await month('2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z')).toMatchObject({
+      commissionAccrued: 28500,
+      commissionPaid: 0,
+      commissionClawedBack: 0,
+    });
+    expect(await month('2027-02-01T00:00:00Z', '2027-03-01T00:00:00Z')).toMatchObject({
+      commissionAccrued: 0,
+      commissionPaid: 28500,
+      commissionClawedBack: 0,
+    });
+    expect(await month('2027-03-01T00:00:00Z', '2027-04-01T00:00:00Z')).toMatchObject({
+      commissionAccrued: 0,
+      commissionPaid: 0,
+      commissionClawedBack: 28500,
+    });
+    expect(
+      await db.query(
+        `SELECT state,external_reference FROM commission_ledger_entries
+         WHERE tenant_id=$1 AND commission_case_id=$2 AND state IN('PAID','CLAWED_BACK') ORDER BY sequence`,
+        [context.actor.companyId, caseId],
+      ),
+    ).toMatchObject({
+      rows: [
+        { state: 'PAID', external_reference: 'FEB-PAYMENT' },
+        { state: 'CLAWED_BACK', external_reference: 'MAR-CLAWBACK' },
+      ],
+    });
+  });
+
   it('SEC008: filters every aggregate and drilldown through valid explicit organization anchors', async () => {
     const { context, otherContext, db, teamId } = state();
     const anchored = {

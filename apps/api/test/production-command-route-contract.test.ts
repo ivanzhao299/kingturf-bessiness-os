@@ -5,6 +5,8 @@ import type { DataScope, JsonObject, PermissionKey } from '@kingturf/types';
 import { buildApp, type ApiDependencies, type ApiRequest } from '../src/app.js';
 
 type Production = NonNullable<ApiDependencies['production']>;
+// The legacy dispatcher must also project JSON returned by earlier repository implementations.
+type LegacyTransition = (...args: Parameters<Production['transition']>) => Promise<JsonObject>;
 type Grant = NonNullable<ReturnType<AuthorizationContext['permissions']['get']>>;
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const correlationId = '33333333-3333-4333-8333-333333333333';
@@ -53,7 +55,7 @@ function fixture(
     scopeAnchors: new Map(routes.map((route) => [route.cap, anchors])),
   };
   const get = vi.spyOn(permissions, 'get');
-  const transition = vi.fn<Production['transition']>().mockResolvedValue(row);
+  const transition = vi.fn<LegacyTransition>().mockResolvedValue(row);
   const production = { transition };
   const authenticate = vi.fn().mockResolvedValue(context);
   const app = buildApp({
@@ -455,9 +457,7 @@ describe('old production five-command contracts', () => {
         ' captured method still runs on original receiver after body getter replaces it',
       async () => {
         const f = fixture();
-        const replacement = vi
-          .fn<Production['transition']>()
-          .mockResolvedValue({ id: 'replacement' });
+        const replacement = vi.fn<LegacyTransition>().mockResolvedValue({ id: 'replacement' });
         const body = Object.defineProperty(valid(), 'reason', {
           enumerable: true,
           get: () => {

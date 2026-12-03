@@ -1,3 +1,4 @@
+import { DomainError } from '@kingturf/domain';
 import type { AuthorizationContext } from '@kingturf/domain';
 import type { PermissionKey } from '@kingturf/types';
 import type { ApiDependencies } from '../app.ts';
@@ -50,6 +51,7 @@ export function qualityInspectionOpenRoutes(context: Context): readonly RouteDef
           'sourceType',
           'sourceId',
           'sampleSize',
+          'purpose',
         ]);
         const grant = context.authorizeQuery(
           context.authorization,
@@ -58,6 +60,8 @@ export function qualityInspectionOpenRoutes(context: Context): readonly RouteDef
         );
         const repository = context.repository();
         const openInspection = repository.openInspection;
+        if (body.purpose !== undefined && body.purpose !== 'REINSPECTION')
+          throw new DomainError('invalid_request', 'purpose must be REINSPECTION when supplied');
         const input: Input = {
           inspectionNumber: context.parsers.stableCode(
             context.parsers.string(body.inspectionNumber, 'inspectionNumber'),
@@ -69,6 +73,7 @@ export function qualityInspectionOpenRoutes(context: Context): readonly RouteDef
           ),
           sourceId: context.parsers.uuid(body.sourceId, 'sourceId'),
           sampleSize: context.parsers.decimal(body.sampleSize, 'sampleSize'),
+          ...(body.purpose === 'REINSPECTION' ? { purpose: 'REINSPECTION' as const } : {}),
         };
         const scopeContext: ScopeContext = {
           actor: context.authorization.actor,

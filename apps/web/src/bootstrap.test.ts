@@ -1016,8 +1016,9 @@ it.each([
   ['销售报价员', ['quote:prepare'], ['overview', 'quotes']],
   ['应收会计', ['ar:read'], ['overview', 'receivables']],
   ['生产报工员', ['production:report'], ['overview', 'production-orders']],
-  ['质量检验员', ['quality:inspect'], ['overview', 'quality-inspection']],
-  ['客诉协调员', ['complaint:triage'], ['overview', 'quality-inspection']],
+  ['质量检验员', ['quality:read', 'quality:inspect'], ['overview', 'quality-inspection']],
+  ['客诉协调员', ['complaint:read', 'complaint:triage'], ['overview', 'quality-inspection']],
+  ['整改工作者', ['capa:read'], ['overview', 'quality-inspection']],
   ['仓库调拨员', ['inventory:move'], ['overview', 'procurement']],
   ['物流跟踪员', ['shipment:track'], ['overview', 'shipments']],
   ['权限管理员', ['authorization:manage'], ['overview', 'governance']],
@@ -1423,6 +1424,13 @@ class RenderedElement {
       ].join(' ');
     },
     contains: (token: string): boolean => this.className.split(/\s+/u).includes(token),
+    toggle: (token: string, force?: boolean): boolean => {
+      const present = this.className.split(/\s+/u).includes(token);
+      const next = force ?? !present;
+      if (next && !present) this.classList.add(token);
+      if (!next && present) this.classList.remove(token);
+      return next;
+    },
     remove: (...tokens: string[]): void => {
       this.className = this.className
         .split(/\s+/u)
@@ -1829,6 +1837,37 @@ describe('web bootstrap', () => {
     expect(visibleCommercialSections(new Set(['inventory:move'])).procurement).toBe(true);
   });
 
+  it('exposes the shipment workspace to shipment requesters and readers', () => {
+    expect(visibleCommercialSections(new Set(['shipment:request'])).shipment).toBe(true);
+    expect(visibleCommercialSections(new Set(['shipment:read'])).shipment).toBe(true);
+    expect(visibleCommercialSections(new Set(['shipment:approve-exception'])).shipment).toBe(false);
+  });
+
+  it('initializes the quality workspace for standalone quality, complaints and CAPA readers', () => {
+    for (const permission of [
+      'quality-plan:read',
+      'quality:read',
+      'traceability:read',
+      'complaint:read',
+      'capa:read',
+    ] as const) {
+      expect(visibleCommercialSections(new Set([permission])).quality).toBe(true);
+      expect(visibleAppRoutes(new Set([permission])).has('quality-inspection')).toBe(true);
+      expect(roleWorkspaceProfile(new Set([permission])).domains).toEqual(['质量与追溯']);
+    }
+    for (const permission of ['quality:inspect', 'complaint:assign', 'capa:manage'] as const) {
+      expect(visibleCommercialSections(new Set([permission])).quality).toBe(false);
+      expect(visibleAppRoutes(new Set([permission])).has('quality-inspection')).toBe(false);
+    }
+  });
+
+  it('only offers the order evidence page when the session can read the order and its evidence', () => {
+    expect(visibleAppRoutes(new Set(['order-360:read', 'risk:read'])).has('order-360')).toBe(false);
+    expect(visibleAppRoutes(new Set(['order-360:read', 'sales-order:read'])).has('order-360')).toBe(
+      true,
+    );
+  });
+
   it('loads and renders preset cost matrices for a matrix-read-only role', async () => {
     const api = {
       listOpportunities: vi.fn().mockResolvedValue([]),
@@ -2036,6 +2075,8 @@ describe('web bootstrap', () => {
       procurement: false,
       mrp: false,
       production: false,
+      quality: false,
+      shipment: false,
     });
     const workspace = commercialWorkspaceStructure('mobile', true) as unknown as RenderedElement;
     expect(workspace.className).toContain('mobile');
@@ -2977,6 +3018,7 @@ describe('web bootstrap', () => {
         '/api/v1/inventory-locations',
         { code: 'RAW-A01', name: '原料一区', locationType: 'STORAGE' },
         'POST',
+        undefined,
       ],
     ]);
     expect(api.list.mock.calls).toEqual([['/api/v1/inventory-locations']]);

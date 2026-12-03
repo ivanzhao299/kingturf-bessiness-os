@@ -15,6 +15,7 @@ import {
   type ItemVersionChoice,
 } from './console-choices';
 import type { PurchaseOrderConsolePorts } from './po-ports';
+import { loadPurchaseProposalSources } from './po-sources';
 
 export function appendPurchaseOrderConsole(
   context: OperationsViewContext,
@@ -57,6 +58,7 @@ export function appendPurchaseOrderConsole(
       await controller.submit(path, payload, method);
       return null;
     },
+    listPurchaseProposalSources: (query) => loadPurchaseProposalSources(controller.api.get, query),
     uploadContractDocument: async (businessType, subjectType, subjectId, file) => {
       const uploaded = await controller.api.uploadContractDocument?.(
         businessType,

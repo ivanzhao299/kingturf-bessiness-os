@@ -76,12 +76,31 @@ const matrix: readonly (readonly [AppRoute, readonly string[]])[] = [
   ['quotes', ['quotes', 'ctrs', 'technical-solutions', 'cost-evaluations', 'sales-policies']],
   ['credit-review', ['credit-limits', 'credit-decisions', 'quotes', 'opportunities']],
   ['contracts', ['contracts', 'contract-documents', 'quotes', 'opportunities']],
-  ['sales-orders', ['sales-orders', 'quotes', 'credit-decisions', 'contracts', 'opportunities']],
+  [
+    'sales-orders',
+    [
+      'sales-orders',
+      'sales-order-release-options',
+      'quotes',
+      'credit-decisions',
+      'contracts',
+      'opportunities',
+    ],
+  ],
   ['order-360', ['sales-orders', 'risk-policies']],
   ['receivables', ['ar-open-items', 'sales-orders', 'bank-payments', 'collection-cases']],
   ['collections', ['collection-cases', 'ar-open-items']],
   ['payments', ['bank-payments', 'reconciliation-runs']],
-  ['commissions', ['commissions', 'commission-policies', 'sales-orders']],
+  [
+    'commissions',
+    [
+      'commissions',
+      'commission-policies',
+      'commission-periods',
+      'commission-supplements',
+      'sales-orders',
+    ],
+  ],
   ['business-risks', ['risk-evaluations', 'risk-policies', 'sales-orders']],
   ['manufacturing-master', ['manufacturing-items', 'manufacturing-boms', 'manufacturing-routings']],
   // MFG-3B：制造主数据子路由各自只拉所用控制台的数据源（均为 manufacturing-master 概览闭包
@@ -135,6 +154,10 @@ const matrix: readonly (readonly [AppRoute, readonly string[]])[] = [
       'lot-traceability',
       'complaints',
       'complaint-sla-policies',
+      'capa-work',
+      'complaint-source-options',
+      'complaint-customer-options',
+      'complaint-assignment-options',
     ],
   ],
   ['shipments', ['shipment-releases', 'sales-orders', 'production-orders', 'lot-traceability']],
@@ -150,11 +173,53 @@ it.each(matrix)(
 
 it('keeps overview full-domain dependencies and never promotes missing read permissions', () => {
   const { controller } = setup(allPermissions);
-  expect(commercialRoutePlan(controller, 'overview').paths).toHaveLength(45);
+  const overview = commercialRoutePlan(controller, 'overview').paths;
+  expect(overview).toHaveLength(52);
+  expect(overview).toEqual(
+    expect.arrayContaining([
+      path('sales-order-release-options'),
+      path('commission-periods'),
+      path('commission-supplements'),
+    ]),
+  );
+  expect(
+    commercialRoutePlan(setup(['sales-order:read']).controller, 'sales-orders').paths,
+  ).not.toContain(path('sales-order-release-options'));
   expect(commercialRoutePlan(setup(['quote:read']).controller, 'quotes').paths).toEqual([
     path('quotes'),
   ]);
   expect(commercialRoutePlan(controller, 'customers').paths).toEqual([]);
+});
+
+it('keeps commission source reads independently permission-gated', () => {
+  const commissionsReader = setup(['commission:read']).controller;
+  expect(commercialRoutePlan(commissionsReader, 'commissions').paths.sort()).toEqual(
+    [path('commissions'), path('commission-periods'), path('commission-supplements')].sort(),
+  );
+  expect(commercialRoutePlan(commissionsReader, 'commissions').paths).not.toContain(
+    path('commission-policies'),
+  );
+  expect(commercialRoutePlan(commissionsReader, 'commissions').paths).not.toContain(
+    path('sales-orders'),
+  );
+
+  const policyAndSalesReader = setup([
+    'commission:read',
+    'commission-policy:read',
+    'sales-order:read',
+  ]).controller;
+  expect(commercialRoutePlan(policyAndSalesReader, 'commissions').paths.sort()).toEqual(
+    [
+      path('commissions'),
+      path('commission-policies'),
+      path('commission-periods'),
+      path('commission-supplements'),
+      path('sales-orders'),
+    ].sort(),
+  );
+  expect(commercialRoutePlan(setup(['commission:accrue']).controller, 'commissions').paths).toEqual(
+    [],
+  );
 });
 
 // PROC-2：采购子路由的数据闭包——概览闭包的子集、不越权、深链只拉所需、概览加载后即就绪。

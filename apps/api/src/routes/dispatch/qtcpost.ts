@@ -1,4 +1,4 @@
-import { addDecimal, normalizeDecimal } from '@kingturf/domain';
+import { addDecimal, DomainError, normalizeDecimal } from '@kingturf/domain';
 import type { PermissionKey } from '@kingturf/types';
 import {
   allow,
@@ -95,21 +95,23 @@ function* qtcPostPart1(
       ),
     );
   }
-  if (request.pathname === '/api/v1/contracts') {
+  const contractPlan = /^\/api\/v1\/contracts\/([0-9a-f-]+)\/payment-plan$/u.exec(request.pathname);
+  if (request.pathname === '/api/v1/contracts' || contractPlan) {
     yield routeReply(
       dispatchRoutes(
         qtcContractCreateRoutes({
           repository: () =>
             dependencies.quoteToCash as Pick<
               NonNullable<ApiDependencies['quoteToCash']>,
-              'createContract'
+              'createContract' | 'addContractPaymentPlan'
             >,
+          ...(contractPlan ? { rawId: contractPlan[1] } : {}),
           body,
           authorization: context,
           authorizeScope: ctx,
           mutationDto,
           correlationId,
-          parsers: { allow, uuid, string, jsonObject, idempotency },
+          parsers: { allow, uuid, string, jsonObject, array, objectBody, decimal, idempotency },
         }),
         request,
       ),
@@ -221,21 +223,34 @@ function* qtcPostPart2(
       ),
     );
   }
-  if (request.pathname === '/api/v1/reconciliation-runs') {
+  if (
+    request.pathname === '/api/v1/reconciliation-runs' ||
+    request.pathname === '/api/v1/reconciliation-previews'
+  ) {
     yield routeReply(
       dispatchRoutes(
         qtcReconciliationRunRoutes({
           repository: () =>
             dependencies.quoteToCash as Pick<
               NonNullable<ApiDependencies['quoteToCash']>,
-              'reconcile'
+              'reconcile' | 'previewReconciliation'
             >,
           body,
           authorization: context,
           authorizeScope: ctx,
           mutationDto,
           correlationId,
-          parsers: { allow, uuid, idempotency },
+          parsers: {
+            allow,
+            uuid,
+            idempotency,
+            fingerprint: (value) => {
+              const parsed = string(value, 'previewFingerprint');
+              if (!/^[a-f0-9]{64}$/u.test(parsed))
+                throw new DomainError('invalid_request', 'previewFingerprint is invalid');
+              return parsed;
+            },
+          },
         }),
         request,
       ),

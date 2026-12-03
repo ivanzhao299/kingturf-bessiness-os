@@ -52,6 +52,22 @@ export class PostgresRiskRepository {
       )
     ).rows.map((r) => r.item);
   }
+  public async listEvaluationOrderOptions(context: Context, query: string, limit: number) {
+    const parameters = [context.actor.companyId, query, limit + 1] as const;
+    const scope = recordScopeSql(context.scopes, context.anchors, context.actor, 'c', 4);
+    const { rows } = await this.db.query<{ id: string; orderNumber: string }>(
+      `SELECT o.id,o.order_number AS "orderNumber"
+       FROM sales_orders o
+       JOIN customers c ON c.tenant_id=o.tenant_id AND c.id=o.customer_id
+       JOIN quote_revisions qr ON qr.tenant_id=o.tenant_id AND qr.id=o.quote_revision_id
+       JOIN effective_credit_decisions cd ON cd.tenant_id=o.tenant_id AND cd.id=o.credit_decision_id
+       WHERE o.tenant_id=$1 AND ($2='' OR strpos(lower(o.order_number),lower($2))>0)
+         AND ${scope.sql}
+       ORDER BY o.order_number,o.id LIMIT $3`,
+      [...parameters, ...scope.values],
+    );
+    return { items: rows.slice(0, limit), hasMore: rows.length > limit };
+  }
   public async canReadResult(kind: 'evaluation' | 'task', id: string, context: Context) {
     const secured = recordScopeSql(context.scopes, context.anchors, context.actor, 'c', 4);
     const result = await this.db.query<{ visible: boolean }>(

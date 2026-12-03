@@ -18,6 +18,8 @@ import {
   runWalk,
   runWriteSmoke,
   seedDemoData,
+  seedMvpJourneyData,
+  cleanupMvpJourneyData,
   tearDown,
 } from './stack.mjs';
 
@@ -125,7 +127,12 @@ async function main(argv, signal) {
         passthrough.length > 0 ? passthrough : [DEFAULT_SPEC],
       );
     } finally {
-      await tearDown(context, { ...running, keepDatabase: flags.has('keep-database') });
+      try {
+        if (process.env.E2E_LOCAL_MVP_JOURNEYS === '1')
+          await cleanupMvpJourneyData(context, { ...running, secrets: knownSecrets() });
+      } finally {
+        await tearDown(context, { ...running, keepDatabase: flags.has('keep-database') });
+      }
     }
     return code ?? 1;
   }
@@ -148,18 +155,25 @@ async function main(argv, signal) {
   await assertStackRunning(context, running);
   if (command === 'seed') {
     await seedDemoData(context, credentials, running);
+    if (process.env.E2E_LOCAL_MVP_JOURNEYS === '1')
+      await seedMvpJourneyData(context, { ...running, secrets: knownSecrets(credentials) });
     console.log(`seeded P1 demo data into ${state.database}`);
     return 0;
   }
   if (command === 'e2e')
-    return (
-      (await runPlaywright(
-        context,
-        credentials,
-        running,
-        rest.length > 0 ? rest : [DEFAULT_SPEC],
-      )) ?? 1
-    );
+    try {
+      return (
+        (await runPlaywright(
+          context,
+          credentials,
+          running,
+          rest.length > 0 ? rest : [DEFAULT_SPEC],
+        )) ?? 1
+      );
+    } finally {
+      if (process.env.E2E_LOCAL_MVP_JOURNEYS === '1')
+        await cleanupMvpJourneyData(context, { ...running, secrets: knownSecrets() });
+    }
   if (command === 'write-smoke') return (await runWriteSmoke(context, running, rest)) ?? 1;
   return (await runWalk(context, running, rest)) ?? 1;
 }

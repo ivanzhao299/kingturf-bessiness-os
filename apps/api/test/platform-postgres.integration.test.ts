@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Database, migrate } from '@kingturf/database';
 import {
+  EmployeeObjectInstanceResolver,
+  PostgresRegistryObjectAccessAuthorizer,
+} from '../src/foundation-object-access.js';
+import { PostgresEmployeeRepository } from '../src/repositories.js';
+import {
   PostgresAuditRepository,
   PostgresMasterDataRepository,
   PostgresNumberRepository,
@@ -413,7 +418,23 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
   });
 
   it('runs an idempotent workflow with assignment, SoD, transitions, and immutable history', async () => {
-    const repo = new PostgresWorkflowRepository(db);
+    const objectDefinitionId = randomUUID();
+    const objectVersionId = randomUUID();
+    await db.query(
+      "INSERT INTO business_object_definitions(id,tenant_id,code,name,created_by) VALUES($1,$2,'EMPLOYEE','Employee',$3)",
+      [objectDefinitionId, company, requester],
+    );
+    await db.query(
+      "INSERT INTO business_object_versions(id,tenant_id,definition_id,version,status,schema,created_by,published_at) VALUES($1,$2,$3,1,'PUBLISHED','{}'::jsonb,$4,now())",
+      [objectVersionId, company, objectDefinitionId, requester],
+    );
+    const objectAccess = new PostgresRegistryObjectAccessAuthorizer(
+      db,
+      new Map([
+        ['employee', new EmployeeObjectInstanceResolver(new PostgresEmployeeRepository(db))],
+      ]),
+    );
+    const repo = new PostgresWorkflowRepository(db, undefined, objectAccess);
     const definition = (await repo.create({ code: 'GENERIC_FLOW', spec }, actor, randomUUID())) as {
       id: string;
     };
@@ -422,27 +443,33 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
       expect.objectContaining({ id: definition.id, code: 'GENERIC_FLOW' }),
     ]);
     expect((await repo.list(otherCompany)).items).toEqual([]);
-    const subject = randomUUID(),
+    const subject = approver,
       started = (await repo.start(
         definition.id,
-        'generic-subject',
+        'employee',
         subject,
         'start-key',
         actor,
         randomUUID(),
+        ['COMPANY'],
       )) as { id: string };
     expect(
       (
-        (await repo.start(
-          definition.id,
-          'generic-subject',
-          randomUUID(),
-          'start-key',
-          actor,
-          randomUUID(),
-        )) as { id: string }
+        (await repo.start(definition.id, 'employee', subject, 'start-key', actor, randomUUID(), [
+          'COMPANY',
+        ])) as { id: string }
       ).id,
     ).toBe(started.id);
+    await expect(
+      repo.start(definition.id, 'unregistered', subject, 'unknown-type', actor, randomUUID(), [
+        'COMPANY',
+      ]),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      repo.start(definition.id, 'employee', approver, 'out-of-scope', actor, randomUUID(), [
+        'SELF',
+      ]),
+    ).rejects.toMatchObject({ code: 'not_found' });
     const task = (await repo.listTasks(approverActor)).items[0] as { id: string } | undefined;
     expect(task).toBeTruthy();
     if (!task) throw new Error('Expected workflow task');
@@ -466,7 +493,7 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
       ),
     ).rejects.toThrow(/immutable/u);
     await expect(
-      repo.decide(task.id, 'approve', null, 'bad', 1, actor, randomUUID()),
+      repo.decide(task.id, 'approve', null, 'bad', 1, actor, randomUUID(), ['COMPANY']),
     ).rejects.toThrow();
     const decision = (await repo.decide(
       task.id,
@@ -476,6 +503,7 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
       1,
       approverActor,
       randomUUID(),
+      ['COMPANY'],
     )) as { id: string };
     expect(
       (
@@ -487,11 +515,14 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
           1,
           approverActor,
           randomUUID(),
+          ['COMPANY'],
         )) as { id: string }
       ).id,
     ).toBe(decision.id);
     await expect(
-      repo.decide(task.id, 'approve', 'changed', 'decision-key', 1, approverActor, randomUUID()),
+      repo.decide(task.id, 'approve', 'changed', 'decision-key', 1, approverActor, randomUUID(), [
+        'COMPANY',
+      ]),
     ).rejects.toThrow();
     expect(
       (

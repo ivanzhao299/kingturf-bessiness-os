@@ -19,6 +19,7 @@ import {
 import type { ApiDependencies } from '../../app.ts';
 import { authorizeQuery } from '../../policy.ts';
 import { businessDocumentActivityRoutes } from '../business-document-activity.ts';
+import { businessDocumentArchiveRoutes } from '../business-document-archive.ts';
 import { businessDocumentBindingRoutes } from '../business-document-bindings.ts';
 import { businessDocumentConnectorRoutes } from '../business-document-connector.ts';
 import { businessDocumentCreateRoutes } from '../business-document-create.ts';
@@ -141,10 +142,45 @@ function* documentsPart1(scope: RouteDispatchContext): RouteAttempts {
           repository: () =>
             dependencies.businessDocuments as Pick<
               NonNullable<ApiDependencies['businessDocuments']>,
-              'listConnectors' | 'activityLog' | 'list' | 'referenceData' | 'get'
-            >,
+              'list'
+            > &
+              Partial<Pick<NonNullable<ApiDependencies['businessDocuments']>, 'listPage'>>,
           authorization: context,
           grant,
+        }),
+        request,
+      ),
+    );
+  }
+  if (
+    (request.pathname === '/api/v1/business-documents/archived' && request.method === 'GET') ||
+    (/^\/api\/v1\/business-documents\/[0-9a-f-]+\/archive$/u.test(request.pathname) &&
+      request.method === 'POST')
+  ) {
+    const grant = authorizeQuery(
+      context,
+      request.method === 'GET' ? 'business-document:read' : 'business-document:manage',
+    );
+    if (!dependencies.businessDocumentArchive) {
+      yield directReply(
+        error(
+          503,
+          'internal_error',
+          'Business document archive repository unavailable',
+          correlationId,
+        ),
+      );
+      return;
+    }
+    const businessDocumentArchive = dependencies.businessDocumentArchive;
+    yield routeReply(
+      dispatchRoutes(
+        businessDocumentArchiveRoutes({
+          repository: () => businessDocumentArchive,
+          authorization: context,
+          scopes: grant.scopes,
+          correlationId,
+          parsers: { objectBody, allow, string, uuid, version },
         }),
         request,
       ),

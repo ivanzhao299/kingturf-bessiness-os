@@ -29,15 +29,13 @@ const cases: readonly Case[] = [
       capaNumber: 'CAPA-1',
       ownerId: 'employee-1',
       targetAt: '2026-10-20T12:00',
-      rootCause: 'fixed root cause',
       evidenceReference: 'CREATE-EVIDENCE',
     },
     payload: {
       capaNumber: 'CAPA-1',
       ownerId: 'employee-1',
-      targetAt: '2026-10-20T12:00',
+      targetAt: new Date('2026-10-20T12:00').toISOString(),
       riskLevel: 'HIGH',
-      rootCauseSnapshot: { conclusion: 'fixed root cause' },
       complaintExpectedVersion: 7,
       evidence: { reference: 'CREATE-EVIDENCE' },
       idempotencyKey: 'CMP-FIXED-COMMAND-KEY',
@@ -57,7 +55,7 @@ const cases: readonly Case[] = [
       actionType: 'PREVENTIVE',
       description: 'fixed measure',
       ownerId: 'employee-2',
-      dueAt: '2026-10-21T12:00',
+      dueAt: new Date('2026-10-21T12:00').toISOString(),
       expectedVersion: 8,
       idempotencyKey: 'CMP-FIXED-COMMAND-KEY',
     },
@@ -81,7 +79,7 @@ const cases: readonly Case[] = [
     values: {
       standard: 'fixed standard',
       sampleScope: 'fixed scope',
-      observationUntil: '2026-10-23T12:00',
+      observationUntil: '2026-10-17T10:00',
       result: 'PASSED',
       evidenceReference: 'VERIFY-EVIDENCE',
     },
@@ -89,7 +87,7 @@ const cases: readonly Case[] = [
       verifiedAt: '2026-10-17T12:34:56.000Z',
       standard: 'fixed standard',
       sampleScope: 'fixed scope',
-      observationUntil: '2026-10-23T12:00',
+      observationUntil: new Date('2026-10-17T10:00').toISOString(),
       result: 'PASSED',
       evidence: { reference: 'VERIFY-EVIDENCE' },
       expectedVersion: 11,
@@ -139,8 +137,14 @@ describe('CAPA forms preserve concurrency versions and immutable evidence payloa
         ).toEqual(['PASSED', 'FAILED']);
       const write = async () => {
         model.open(form);
+        const submittedBeforeConfirmation = f.submit.mock.calls.length;
         const pending = model.write(entry.values);
-        void model.confirmation.peek()?.run();
+        if (form.confirm) {
+          const confirmation = model.confirmation.peek();
+          expect(confirmation?.confirmLabel).toBe(form.submitLabel);
+          expect(f.submit).toHaveBeenCalledTimes(submittedBeforeConfirmation);
+          void confirmation?.run();
+        }
         await pending;
       };
       let complete: () => void = () => {

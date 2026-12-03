@@ -425,6 +425,21 @@ describe('信用审查：信用决定以客户与报价编号标识', () => {
     expect(title).toBe('信用决定详情 · Acme Turf · 报价 Q-KT-P1-DEMO · 第 2 版');
   });
 
+  it('信用审批员无 quote:read 时，决定行仍提供最小报价编号与版本用于检索', async () => {
+    const linkedDecision = decision({
+      ...pending,
+      quoteNumber: 'T1-A-LINKED',
+      quoteRevision: 3,
+    });
+    const host = mount(portsFor([linkedDecision], [], { issuedQuotes: [] }));
+    expect(rows(host)[0]?.textContent).toContain('报价 T1-A-LINKED · 第 3 版');
+    const search = element(host.querySelector('[data-testid="kt-credit-search"]'));
+    search.value = 'T1-A-LINKED';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(rows(host)).toHaveLength(1);
+  });
+
   it('检索：按报价编号或客户名称能搜到；按报价版本 ID 仍能搜到', async () => {
     const other = decision({
       id: 'decision-2',

@@ -75,6 +75,7 @@ export function openForm(
   options: Readonly<{ className?: string }> = {},
 ): void {
   const dialog = el('dialog', `form-dialog ${options.className ?? ''}`.trim());
+  dialog.setAttribute('aria-label', title);
   const form = el('form', 'entity-form');
   form.setAttribute('method', 'dialog');
   const heading = el('div', 'dialog-heading');

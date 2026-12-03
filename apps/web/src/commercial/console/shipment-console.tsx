@@ -4,10 +4,10 @@ import { render } from 'preact';
 import type { ProductionOrderHostContext } from './production-order-host';
 import { ConsoleConfirmDialog } from './console-confirm';
 import { ConsoleNotice } from './console-notice';
-import { perView } from './console-choices';
+import type { Choice } from './console-choices';
 import { FocusAnchor } from './focus-anchor';
 import { finDetailUrl, finReadPage } from './fin-host-kit';
-import { finRecord, finText, type FinRow } from './fin-kit';
+import { finRecord, finRows, finText, type FinRow } from './fin-kit';
 import { createOpsList, OpsLedger, opsColumn } from './ops-ledger';
 import { createOpsWriter, OpsInlineForm } from './ops-form';
 import { reloadSelectedDetail, syncSelected } from './selected-sync';
@@ -19,6 +19,11 @@ const states: Readonly<Partial<Record<string, string>>> = {
   READY: '待放行',
   APPROVED: '例外已批准',
   RELEASED: '已放行',
+  CONFIRMED: '待发车',
+  DISPATCHED: '已发车',
+  IN_TRANSIT: '运输中',
+  DELIVERED: '已签收',
+  CANCELLED: '已取消',
   REJECTED: '已驳回',
 } as const;
 const idOf = (row: FinRow) => finText(row, 'id');
@@ -28,49 +33,148 @@ const labelOf = (row: FinRow) => states[stateOf(row)] ?? '—';
 
 function createShipmentModel(context: ProductionOrderHostContext) {
   const { controller } = context;
+  const canReadShipments = context.permissions.has('shipment:read');
   const read = controller.api.get;
   const list = createOpsList((query) => finReadPage(read, shipmentPath, query), {
     summary: 'true',
   });
   const selected = signal<FinRow | null>(null);
   const detailLoading = signal(false);
+  const requestSource = signal({
+    open: false,
+    rows: [] as readonly FinRow[],
+    cursor: null as string | null,
+    query: '',
+    selectedKey: '',
+    loading: false,
+    error: '',
+  });
+  const issueLocationChoices = signal<readonly Choice[]>([]);
+  const returnLocationChoices = signal<readonly Choice[]>([]);
+  const returnPutawayLocationChoices = signal<readonly Choice[]>([]);
+  let sourceRequest = 0;
   const selection = () => ({
     selected,
     rows: list.rows.peek(),
     idOf,
     loadDetail: async (id: string) => (read ? await read(finDetailUrl(shipmentPath, id)) : null),
   });
+  const loadIssueLocations = async (releaseRequestId: string) => {
+    if (!read || !context.permissions.has('warehouse:issue')) return;
+    try {
+      const response = finRecord(
+        await read(
+          `/api/v1/warehouse-issue-locations?releaseRequestId=${encodeURIComponent(releaseRequestId)}`,
+        ),
+      );
+      issueLocationChoices.value = finRows(response.items).map((row) => ({
+        value: idOf(row),
+        label: `${finText(row, 'code')} · ${finText(row, 'name')} · 可用 ${finText(row, 'availableQuantity')}`,
+      }));
+    } catch {
+      issueLocationChoices.value = [];
+    }
+  };
+  const loadReturnLocations = async () => {
+    if (!read || !context.permissions.has('shipment:return')) return;
+    const selectedId = idOf(selected.peek() ?? {});
+    const shipments = finRows(selected.peek()?.shipments);
+    const canReceive = shipments.some((shipment) =>
+      ['DISPATCHED', 'IN_TRANSIT', 'DELIVERED'].includes(stateOf(shipment)),
+    );
+    const canPutaway = shipments.some((shipment) =>
+      finRows(shipment.returns).some((receipt) => stateOf(receipt) === 'RECEIVED'),
+    );
+    const [quarantine, storage] = await Promise.allSettled([
+      canReceive ? read('/api/v1/shipment-return-locations') : undefined,
+      canPutaway ? read('/api/v1/shipment-return-putaway-locations') : undefined,
+    ]);
+    if (idOf(selected.peek() ?? {}) !== selectedId) return;
+    const choices = (result: PromiseSettledResult<unknown>) =>
+      finRows(finRecord(result.status === 'fulfilled' ? result.value : undefined).items).map(
+        (row) => ({
+          value: idOf(row),
+          label: `${finText(row, 'code')} · ${finText(row, 'name')}`,
+        }),
+      );
+    returnLocationChoices.value = choices(quarantine);
+    returnPutawayLocationChoices.value = choices(storage);
+  };
   const writer = createOpsWriter(
     (path, body) => controller.submit(path, body),
     async () => {
+      if (!canReadShipments) return;
       const [, related] = await Promise.allSettled([list.reload(), controller.load()]);
+      const selectedId = idOf(selected.peek() ?? {});
+      if (selectedId) await loadIssueLocations(selectedId);
       const current = selection();
       if (current.rows.some((row) => idOf(row) === idOf(selected.peek() ?? {})))
         syncSelected(current);
       await reloadSelectedDetail(current);
+      await loadReturnLocations();
       if (related.status === 'rejected') throw related.reason;
     },
   );
-  const orderChoices = (path: string) =>
-    perView(controller.views, path, (rows) =>
-      rows.map((row) => ({ value: idOf(row), label: finText(row, 'orderNumber', 'order_number') })),
-    );
-  const sales = orderChoices('/api/v1/sales-orders');
-  const production = orderChoices('/api/v1/production-orders');
-  const lots = perView(controller.views, '/api/v1/lot-traceability', (rows) =>
-    rows
-      .filter((row) => row.qualityStatus === 'RELEASED')
-      .map((row) => ({
-        value: finText(row, 'lotId', 'id'),
-        label: `${finText(row, 'lotNumber')} · ${finText(row, 'sku')}`,
-      })),
-  );
-  const hasRequestSources = () =>
-    sales().length > 0 &&
-    production().length > 0 &&
-    (controller.views.get('/api/v1/lot-traceability')?.length ?? 0) > 0;
-  const newRequest = () => {
-    writer.open(shipmentRequest(sales(), production(), lots()));
+  const loadSources = async (query = '', cursor?: string | null, append = false) => {
+    if (!read) return;
+    const request = ++sourceRequest;
+    requestSource.value = { ...requestSource.peek(), loading: true, error: '', query };
+    const params = new URLSearchParams({ limit: '25' });
+    if (query.trim()) params.set('query', query.trim());
+    if (cursor) params.set('cursor', cursor);
+    try {
+      const response = finRecord(await read(`/api/v1/shipment-request-sources?${params}`));
+      if (request !== sourceRequest) return;
+      requestSource.value = {
+        ...requestSource.peek(),
+        rows: append
+          ? [...requestSource.peek().rows, ...finRows(response.items)]
+          : finRows(response.items),
+        cursor: typeof response.nextCursor === 'string' ? response.nextCursor : null,
+        query,
+        selectedKey: append ? requestSource.peek().selectedKey : '',
+        loading: false,
+        error: '',
+      };
+    } catch (error) {
+      if (request !== sourceRequest) return;
+      requestSource.value = {
+        ...requestSource.peek(),
+        loading: false,
+        error: error instanceof Error ? error.message : '可履约来源加载失败，请重试。',
+      };
+    }
+  };
+  const openRequestPicker = async () => {
+    requestSource.value = {
+      open: true,
+      rows: [],
+      cursor: null,
+      query: '',
+      selectedKey: '',
+      loading: false,
+      error: '',
+    };
+    await loadSources();
+  };
+  const selectSource = (key: string) => {
+    requestSource.value = { ...requestSource.peek(), selectedKey: key };
+  };
+  const loadMoreSources = () => {
+    const current = requestSource.peek();
+    if (current.cursor) void loadSources(current.query, current.cursor, true);
+  };
+  const openRequestForm = () => {
+    const source = requestSource
+      .peek()
+      .rows.find(
+        (row) =>
+          `${finText(row, 'salesOrderLineId')}:${finText(row, 'productionRollId')}` ===
+          requestSource.peek().selectedKey,
+      );
+    if (!source) return;
+    writer.open(shipmentRequest(source));
+    requestSource.value = { ...requestSource.peek(), open: false };
   };
   const close = () => {
     if (writer.busy.peek()) return;
@@ -84,9 +188,27 @@ function createShipmentModel(context: ProductionOrderHostContext) {
     selected.value = row;
     detailLoading.value = true;
     await reloadSelectedDetail(selection());
+    if (idOf(selected.peek() ?? {}) === idOf(row)) await loadIssueLocations(idOf(row));
+    await loadReturnLocations();
     if (idOf(selected.peek() ?? {}) === idOf(row)) detailLoading.value = false;
   };
-  return { list, selected, detailLoading, writer, hasRequestSources, newRequest, close, open };
+  return {
+    list,
+    selected,
+    detailLoading,
+    writer,
+    requestSource,
+    openRequestPicker,
+    loadSources,
+    selectSource,
+    loadMoreSources,
+    openRequestForm,
+    locationChoices: () => issueLocationChoices.peek(),
+    returnLocationChoices: () => returnLocationChoices.value,
+    returnPutawayLocationChoices: () => returnPutawayLocationChoices.value,
+    close,
+    open,
+  };
 }
 
 type Model = ReturnType<typeof createShipmentModel>;
@@ -185,7 +307,13 @@ function ShipmentDrawer({
       {row ? <ShipmentDetail row={row} context={context} close={model.close} /> : null}
       {row && !form && !model.detailLoading.value ? (
         <div class="fin-filters">
-          {shipmentForms(row, context.permissions).map((action) => (
+          {shipmentForms(
+            row,
+            context.permissions,
+            model.locationChoices(),
+            model.returnLocationChoices(),
+            model.returnPutawayLocationChoices(),
+          ).map((action) => (
             <button
               key={action.label}
               type="button"
@@ -199,6 +327,17 @@ function ShipmentDrawer({
           ))}
         </div>
       ) : null}
+      {row &&
+      stateOf(row) === 'RELEASED' &&
+      context.permissions.has('warehouse:issue') &&
+      model.locationChoices().length === 0 &&
+      !finRows(row.warehouseIssues).some(
+        (issue) => issue.state === 'DRAFT' || issue.state === 'POSTED',
+      ) ? (
+        <p role="status">
+          没有可用整卷库存库位，或放行/付款/质量/有效成本条件已变化。请刷新来源与库存后重试。
+        </p>
+      ) : null}
       {model.detailLoading.value ? <p role="status">正在加载详情…</p> : null}
       <OpsInlineForm model={writer} />
       <FocusAnchor token={`${form?.title ?? ''}|${stateOf(row ?? {})}|${writer.notice.value}`} />
@@ -208,39 +347,109 @@ function ShipmentDrawer({
 
 export function mountShipmentConsole(host: HTMLElement, context: ProductionOrderHostContext) {
   const model = createShipmentModel(context);
+  const canReadShipments = context.permissions.has('shipment:read');
   const columns = shipmentColumns(model.open);
   const Page = () => (
     <div class="commercial-console-page fin-page">
       <PageHeader
         title="发货放行与物流签收"
         actions={
-          context.permissions.has('shipment:request') && model.hasRequestSources() ? (
+          context.permissions.has('shipment:request') ? (
             <button
               class="primary"
               type="button"
               data-testid="kt-shipment-create"
-              onClick={model.newRequest}
+              onClick={() => void model.openRequestPicker()}
             >
               ＋ 发起发货门禁检查
             </button>
           ) : undefined
         }
       />
+      {model.requestSource.value.open ? (
+        <section class="console-panel" aria-label="发货履约来源选择">
+          <h2>选择订单行与已放行成品卷</h2>
+          {model.requestSource.value.error ? (
+            <p role="alert">{model.requestSource.value.error}</p>
+          ) : null}
+          <label>
+            搜索订单、行描述、工单或卷号
+            <input
+              type="search"
+              value={model.requestSource.value.query}
+              onInput={(event) => void model.loadSources(event.currentTarget.value)}
+            />
+          </label>
+          {model.requestSource.value.rows.length ? (
+            <label>
+              可履约来源
+              <select
+                value={model.requestSource.value.selectedKey}
+                onChange={(event) => {
+                  model.selectSource(event.currentTarget.value);
+                }}
+              >
+                <option value="">请选择订单行与生产卷</option>
+                {model.requestSource.value.rows.map((source) => {
+                  const key = `${finText(source, 'salesOrderLineId')}:${finText(source, 'productionRollId')}`;
+                  return (
+                    <option key={key} value={key}>
+                      {finText(source, 'salesOrderNumber')} · {finText(source, 'lineDescription')} ·{' '}
+                      {finText(source, 'rollNumber')} / {finText(source, 'lotNumber')} ·{' '}
+                      {finText(source, 'quantity')} {finText(source, 'baseUnitCode')}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+          ) : (
+            <p>
+              {model.requestSource.value.loading
+                ? '正在查找可履约来源…'
+                : '没有通过订单、质量、成本和付款门禁的可履约来源。'}
+            </p>
+          )}
+          {model.requestSource.value.cursor ? (
+            <button type="button" class="secondary compact" onClick={model.loadMoreSources}>
+              加载更多来源
+            </button>
+          ) : null}
+          <button
+            type="button"
+            class="primary compact"
+            disabled={!model.requestSource.value.selectedKey || model.requestSource.value.loading}
+            onClick={model.openRequestForm}
+          >
+            继续填写放行申请
+          </button>
+          <button
+            type="button"
+            class="secondary compact"
+            onClick={() => {
+              model.requestSource.value = { ...model.requestSource.value, open: false };
+            }}
+          >
+            取消
+          </button>
+        </section>
+      ) : null}
       {model.selected.value || model.writer.form.value ? null : (
         <ConsoleNotice message={model.writer.notice.value} />
       )}
-      <ShipmentSummary model={model} />
-      <OpsLedger
-        prefix="kt-shipment"
-        label="发货放行"
-        states={states}
-        columns={columns}
-        model={model.list}
-      />
-      <ShipmentDrawer model={model} context={context} />
+      {canReadShipments ? <ShipmentSummary model={model} /> : null}
+      {canReadShipments ? (
+        <OpsLedger
+          prefix="kt-shipment"
+          label="发货放行"
+          states={states}
+          columns={columns}
+          model={model.list}
+        />
+      ) : null}
+      {canReadShipments ? <ShipmentDrawer model={model} context={context} /> : null}
       <ConsoleConfirmDialog pending={model.writer.confirmation} />
     </div>
   );
   render(<Page />, host);
-  void model.list.reload();
+  if (canReadShipments) void model.list.reload();
 }

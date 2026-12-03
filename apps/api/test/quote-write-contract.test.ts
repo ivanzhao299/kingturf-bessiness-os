@@ -1,12 +1,16 @@
 // Fixed inline expectations on 05046d2, before quote creation/revision extraction.
-import { describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
 import type { PermissionKey } from '@kingturf/types';
 import { buildApp, type ApiDependencies } from '../src/app.js';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const correlationId = '33333333-3333-4333-8333-333333333333';
-const actor = { companyId: 'tenant', employeeId: 'actor' };
+let actor: AuthorizationContext['actor'];
+beforeEach(() => {
+  actor = { companyId: 'tenant', employeeId: randomUUID() };
+});
 const anchors = [{ scope: 'TEAM', organizationId: id }] as const;
 type Grant = NonNullable<ReturnType<AuthorizationContext['permissions']['get']>>;
 const grant: Grant = { scopes: ['TEAM'], fields: null };
@@ -74,6 +78,7 @@ function fixture(
     ['quote:create', grant],
     ['quote:update', grant],
     ['quote:read', grant],
+    ['sales-policy:read', grant],
   ],
   available = true,
 ) {
@@ -84,6 +89,7 @@ function fixture(
   };
   const repository = {
     createQuote: vi.fn().mockResolvedValue(result),
+    evaluateQuotePolicy: vi.fn().mockResolvedValue({ id, passed: true }),
     listCommercialView: vi.fn().mockResolvedValue([result]),
     // U3-COM-3：quotes 集合 GET 经生产桥走 listQuotePage。
     listQuotePage: vi.fn().mockResolvedValue({ items: [result], nextCursor: null }),
@@ -139,6 +145,38 @@ const noCalls = (f: ReturnType<typeof fixture>) => {
 };
 
 describe('inline quote creation and full revision contracts', () => {
+  it('allows quote:create policy preflight without granting generic sales-policy:evaluate', async () => {
+    const f = fixture([
+      ['quote:create', grant],
+      ['sales-policy:read', grant],
+    ]);
+    expect(
+      await f.dispatch(
+        '/api/v1/quotes/policy-evaluation',
+        {
+          policyVersionId: id,
+          costDecisionId: id,
+          discount: '1.25',
+          lines: [{ quantity: '2', unitPrice: '10' }],
+        },
+        { key: 'quote-policy-1' },
+      ),
+    ).toEqual(response(201, { id, passed: true }));
+    expect(f.repository.evaluateQuotePolicy).toHaveBeenCalledWith(
+      {
+        policyVersionId: id,
+        costDecisionId: id,
+        discount: '1.25',
+        lines: [{ quantity: '2', unitPrice: '10' }],
+        idempotencyKey: 'quote-policy-1',
+      },
+      actor,
+      ['TEAM'],
+      anchors,
+      correlationId,
+    );
+    expect(f.authenticate).toHaveBeenCalledOnce();
+  });
   it.each(operations)(
     '$path preserves createQuote receiver/exact input/anchors/correlation/201 and ignores query/header',
     async (op) => {

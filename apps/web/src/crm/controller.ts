@@ -7,6 +7,7 @@ import type {
   Customer360,
   CustomerInput,
   LeadInput,
+  LeadWebsiteInquiry,
 } from './types';
 import { creditSummaryFromLedgers, type CustomerCreditSummary } from './crm-ux';
 
@@ -19,7 +20,8 @@ export function visibleCrmSections(permissions: ReadonlySet<CrmPermission>) {
     leads:
       permissions.has('lead:read') ||
       permissions.has('lead-pool:read') ||
-      permissions.has('lead:create'),
+      permissions.has('lead:create') ||
+      permissions.has('lead:convert'),
     leadClaim: permissions.has('lead-pool:read') && permissions.has('lead-pool:claim'),
   } as const;
 }
@@ -35,6 +37,9 @@ const mergeLeads = (pool: readonly Lead[], leads: readonly Lead[]): readonly Lea
 export class CrmController {
   public employees: readonly Employee[] = [];
   public customers: readonly Customer[] = [];
+  public customerNextCursor: string | null = null;
+  public customerTotal = 0;
+  public customerSummary = { total: 0, active: 0, newThisMonth: 0 };
   public pool: readonly Lead[] = [];
   public leads: readonly Lead[] = [];
   public selected: Customer360 | null = null;
@@ -58,7 +63,20 @@ export class CrmController {
   public async load(): Promise<void> {
     const sections = visibleCrmSections(this.permissions);
     const [customers, leads, employees] = await Promise.all([
-      sections.customers ? this.api.listCustomers() : Promise.resolve([]),
+      sections.customers
+        ? this.api.listCustomerPage
+          ? this.api.listCustomerPage('', undefined, undefined, 100).then((page) => {
+              this.customerNextCursor = page.nextCursor;
+              this.customerTotal = page.summary.total;
+              this.customerSummary = page.summary;
+              return page.items;
+            })
+          : this.api.listCustomers().then((items) => {
+              this.customerNextCursor = null;
+              this.customerTotal = items.length;
+              return items;
+            })
+        : Promise.resolve([]),
       this.loadLeads(),
       this.permissions.has('employee:read') ? this.api.listEmployees() : Promise.resolve([]),
     ]);
@@ -121,10 +139,29 @@ export class CrmController {
       if (sequence === this.customerSelectionSequence) throw failure;
     }
   }
+  public async listCustomerPage(query: string, cursor?: string, status?: string, limit = 50) {
+    if (!this.api.listCustomerPage)
+      return {
+        items: await this.api.listCustomers(),
+        nextCursor: null,
+        summary: { total: this.customers.length, active: 0, newThisMonth: 0 },
+      };
+    return this.api.listCustomerPage(query, cursor, status, limit);
+  }
   public async createCustomer(input: CustomerInput): Promise<void> {
     if (!this.permissions.has('customer:create')) return;
     await this.api.createCustomer(input);
-    this.customers = await this.api.listCustomers();
+    if (this.api.listCustomerPage) {
+      const page = await this.api.listCustomerPage('', undefined, undefined, 100);
+      this.customers = page.items;
+      this.customerNextCursor = page.nextCursor;
+      this.customerSummary = page.summary;
+      this.customerTotal = page.summary.total;
+    } else {
+      this.customers = await this.api.listCustomers();
+      this.customerNextCursor = null;
+      this.customerTotal = this.customers.length;
+    }
   }
   public async createContact(
     customerId: string,
@@ -166,6 +203,28 @@ export class CrmController {
     await this.api.createLead(input);
     this.leads = await this.loadLeads();
   }
+  public async listLeadConversionCustomers(
+    leadId: string,
+    query: string,
+  ): Promise<readonly Readonly<{ id: string; customerNumber: string; name: string }>[]> {
+    if (!this.api.listLeadConversionCustomers) return [];
+    return this.api.listLeadConversionCustomers(leadId, query);
+  }
+  public async convertLead(
+    lead: Lead,
+    input: Parameters<NonNullable<CrmApi['convertLead']>>[1],
+    idempotencyKey: string,
+  ): Promise<Awaited<ReturnType<NonNullable<CrmApi['convertLead']>>>> {
+    if (!this.api.convertLead) throw new Error('线索转化暂不可用');
+    const result = await this.api.convertLead(lead, input, idempotencyKey);
+    this.leads = await this.loadLeads();
+    return result;
+  }
+  public async websiteLeadInquiry(leadId: string): Promise<LeadWebsiteInquiry | null> {
+    if (!this.api.websiteLeadInquiry) return null;
+    return this.api.websiteLeadInquiry(leadId);
+  }
+
   public async claim(lead: Lead): Promise<void> {
     if (!visibleCrmSections(this.permissions).leadClaim) return;
     await this.api.claimLead(lead);

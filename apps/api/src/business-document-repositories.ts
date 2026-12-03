@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalize, DomainError, type Actor } from '@kingturf/domain';
 import type { Database } from '@kingturf/database';
 import type { DataScope, JsonObject } from '@kingturf/types';
+import { PostgresBusinessDocumentListRepository } from './business-document-list-repositories.ts';
 import {
   writeBusinessDocumentBindingsAudit,
   writeBusinessDocumentCreateAudit,
@@ -25,7 +26,11 @@ const companyWide = (context: Context) =>
   context.scopes.includes('COMPANY') || context.scopes.includes('GROUP');
 
 export class PostgresBusinessDocumentRepository {
-  public constructor(private readonly db: Database) {}
+  private readonly lists: PostgresBusinessDocumentListRepository;
+
+  public constructor(private readonly db: Database) {
+    this.lists = new PostgresBusinessDocumentListRepository(db);
+  }
 
   public async list(route: string | undefined, context: Context) {
     const values: unknown[] = [context.actor.companyId];
@@ -63,6 +68,14 @@ export class PostgresBusinessDocumentRepository {
     ).rows.map((row) => row.item);
   }
 
+  public listPage(
+    route: string | undefined,
+    context: Context,
+    filter: Readonly<{ limit: number; cursor?: string; query?: string; searchTitle: boolean }>,
+  ) {
+    return this.lists.listPage(route, context, filter);
+  }
+
   public async get(id: string, context: Context) {
     const row = (
       await this.db.query<{ item: JsonObject }>(
@@ -92,6 +105,11 @@ export class PostgresBusinessDocumentRepository {
             'requestedBy',t.requested_by,'createdAt',t.created_at) ORDER BY t.created_at DESC)
             FROM business_document_translations t
             WHERE t.tenant_id=d.tenant_id AND t.document_id=d.id),'[]'::jsonb),
+          'deliveryReceipts',coalesce((SELECT jsonb_agg(jsonb_build_object(
+            'receiptId',x.id,'documentVersion',x.document_version,'channel',x.channel,
+            'status',x.status,'requestedAt',x.requested_at,'deliveredAt',x.delivered_at)
+            ORDER BY x.requested_at DESC) FROM business_document_dispatches x
+            WHERE x.tenant_id=d.tenant_id AND x.document_id=d.id),'[]'::jsonb),
           'dispatches',coalesce((SELECT jsonb_agg(jsonb_build_object(
             'id',x.id,'documentVersion',x.document_version,'translationId',x.translation_id,
             'channel',x.channel,'recipientName',x.recipient_name,

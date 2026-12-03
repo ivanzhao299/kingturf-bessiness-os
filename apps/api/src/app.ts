@@ -5,6 +5,7 @@ import {
   type AuthorizationRepository,
   type EmployeeRepository,
   type OperationalLogger,
+  type ObjectAccessAuthorizer,
   type OrganizationRepository,
   type Telemetry,
 } from '@kingturf/domain';
@@ -26,8 +27,10 @@ import {
 } from './app-values.ts';
 import { completeApplication } from './application-completion.ts';
 import type { PostgresBusinessDocumentRepository } from './business-document-repositories.ts';
+import type { PostgresBusinessDocumentArchiveRepository } from './business-document-archive-repositories.ts';
 import type { PostgresCollectionRepository } from './collection-repositories.ts';
 import type { PostgresCommercialRepository } from './commercial-repositories.ts';
+import type { PostgresQuoteApprovalTaskRepository } from './quote-approval-task-repositories.ts';
 import type { PostgresCommissionRepository } from './commission-repositories.ts';
 import type { PostgresComplaintRepository } from './complaint-repositories.ts';
 import type { PostgresContractDocumentRepository } from './contract-document-repositories.ts';
@@ -86,6 +89,7 @@ export type ApiDependencies = Readonly<{
   numbers?: PostgresNumberRepository;
   rules?: PostgresRuleRepository;
   workflows?: PostgresWorkflowRepository;
+  objectAccess?: ObjectAccessAuthorizer;
   notifications?: PostgresNotificationRepository;
   attachments?: PostgresAttachmentRepository;
   events?: PostgresEventRepository;
@@ -93,6 +97,7 @@ export type ApiDependencies = Readonly<{
   tenantSettings?: import('./tenant-settings-repositories.ts').PostgresTenantSettingsRepository;
   crm?: PostgresCrmRepository;
   commercial?: PostgresCommercialRepository;
+  quoteApprovalTasks?: PostgresQuoteApprovalTaskRepository;
   quoteToCash?: PostgresQuoteToCashRepository;
   commissions?: PostgresCommissionRepository;
   order360?: PostgresOrder360Repository;
@@ -108,6 +113,7 @@ export type ApiDependencies = Readonly<{
   collections?: PostgresCollectionRepository;
   complaints?: PostgresComplaintRepository;
   businessDocuments?: PostgresBusinessDocumentRepository;
+  businessDocumentArchive?: PostgresBusinessDocumentArchiveRepository;
   contractDocuments?: PostgresContractDocumentRepository;
   websiteLeads?: PostgresWebsiteLeadIngestor;
   readiness?: () => Promise<boolean>;

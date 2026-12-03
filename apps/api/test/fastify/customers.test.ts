@@ -206,3 +206,41 @@ describe('customers fastify bridge track: duplicate customer number / name (TD-W
     expect(response?.statusCode).toBe(503);
   });
 });
+
+describe('customers keyset list contract', () => {
+  it('uses explicit keyset pages and limits search to fields visible to the caller', async () => {
+    const listCustomerPage = vi.fn().mockResolvedValue({
+      items: [customer],
+      nextCursor: null,
+      summary: { total: 1, active: 0, newThisMonth: 1 },
+    });
+    const response = await dispatchFastifyRouteGroup(
+      {
+        method: 'GET',
+        pathname: '/api/v1/customers',
+        query: { limit: '25', q: 'Synthetic' },
+      },
+      {
+        ...scopeFor(vi.fn(), {
+          'customer:read': { scopes: ['COMPANY'], fields: ['name'] },
+        }),
+        dependencies: {
+          crm: { listCustomers: vi.fn(), listCustomerPage },
+          commercial: { listOpportunityPage: vi.fn() },
+        } as unknown as ApiDependencies,
+      },
+    );
+    expect(response?.statusCode).toBe(200);
+    expect(listCustomerPage).toHaveBeenCalledWith(actor, ['COMPANY'], [], {
+      limit: 25,
+      query: 'Synthetic',
+      searchName: true,
+      searchNumber: false,
+    });
+    expect(response?.body).toEqual({
+      items: [{ id: customer.id, name: customer.name }],
+      nextCursor: null,
+      summary: { total: 1, active: 0, newThisMonth: 1 },
+    });
+  });
+});

@@ -40,6 +40,9 @@ describe('CRM domain invariants', () => {
       assertLeadTransition('POOL', 'CLAIMED');
     }).not.toThrow();
     expect(() => {
+      assertLeadTransition('CLAIMED', 'CONVERTED');
+    }).not.toThrow();
+    expect(() => {
       assertLeadTransition('CONVERTED', 'POOL');
     }).toThrow(/Illegal lead/u);
     expect(() => {

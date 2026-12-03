@@ -479,6 +479,10 @@ export const ProductionOrderDetailDrawer = ({ state }: DetailProps) => {
   const requirements = Array.isArray(detail?.materialRequirements)
     ? records(detail.materialRequirements)
     : null;
+  const bomVersion =
+    detail?.bomVersion !== null && typeof detail?.bomVersion === 'object'
+      ? (detail.bomVersion as Record<string, unknown>)
+      : null;
   return (
     <DetailDrawer
       title={`工单详情 · ${text(row, 'orderNumber', 'order_number')}`}
@@ -525,6 +529,39 @@ export const ProductionOrderDetailDrawer = ({ state }: DetailProps) => {
         </p>
       ) : null}
       <ProgressSection progress={progressOf(detail ?? row)} steps={stepsOf(detail, row)} />
+      {detail?.salesOrderAllocations === undefined ? null : (
+        <Section title="销售订单来源" testId="kt-wo-sales-order-allocations">
+          <ItemList
+            empty="该工单没有关联销售订单行"
+            items={records(detail.salesOrderAllocations).map((allocation, index) => ({
+              key: textOf(allocation.salesOrderLineId) || String(index),
+              body: (
+                <>
+                  <strong>{textOf(allocation.orderNumber) || '销售订单'}</strong>
+                  <span>{` · 行 ${String(quantityOf(allocation.lineNumber))}`}</span>
+                  {textOf(allocation.description) ? (
+                    <span>{` · ${textOf(allocation.description)}`}</span>
+                  ) : null}
+                  <span>{` · ${formatQuantity(quantityOf(allocation.baseQuantity))} ${textOf(allocation.baseUnitCode)}`}</span>
+                </>
+              ),
+            }))}
+            itemTestId="kt-wo-sales-order-allocation"
+          />
+        </Section>
+      )}
+      {state.permissions.has('bom:read') && bomVersion !== null ? (
+        <Section title="工单 BOM 依据" testId="kt-wo-bom-version">
+          {bomVersion.id ? (
+            <p class="po-muted">
+              {bomVersion.frozen === true ? '已冻结' : '历史动态口径'}
+              {` · BOM v${String(bomVersion.version)} · 生效 ${String(bomVersion.effectiveAt).slice(0, 10)}`}
+            </p>
+          ) : (
+            <p class="po-muted">该工单没有可用的 BOM 版本</p>
+          )}
+        </Section>
+      ) : null}
       {requirements === null ? null : <RequirementSection requirements={requirements} />}
       <Section title="物料台账" testId="kt-wo-ledger-section">
         <ItemList

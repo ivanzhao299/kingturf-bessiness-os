@@ -30,6 +30,11 @@ const reads = [
   { path: '/api/v1/contracts', capability: 'contract:read', view: 'contracts' },
   { path: '/api/v1/sales-orders', capability: 'sales-order:read', view: 'orders' },
   {
+    path: '/api/v1/sales-order-release-options',
+    capability: 'sales-order:create',
+    view: 'order-release-options',
+  },
+  {
     path: '/api/v1/reconciliation-runs',
     capability: 'reconciliation:read',
     view: 'reconciliation',

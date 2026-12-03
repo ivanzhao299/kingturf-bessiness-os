@@ -2,15 +2,34 @@ import { el } from '../dom';
 import { openForm } from '../shared/forms';
 import type { FinanceRiskViewContext } from './finance-risk-view-ports';
 
+async function refreshAfterCommissionWrite(context: FinanceRiskViewContext): Promise<void> {
+  try {
+    if (context.refreshCommission) {
+      if (!(await context.refreshCommission())) return;
+      context.status.textContent = '佣金数据已更新';
+      return;
+    }
+    await context.controller.load();
+    context.status.textContent = context.controller.message;
+  } catch (error) {
+    if (context.isCommissionPageActive?.() === false) return;
+    const reason = error instanceof Error ? error.message : '请重新进入本页面';
+    context.status.textContent = `已提交，刷新失败：${reason}`;
+  }
+}
+
 export function appendCommissionHeading(
   context: FinanceRiskViewContext,
   heading: HTMLElement,
   copy: HTMLElement,
 ): void {
-  const { workspace, status, controller, permissions } = context;
+  const { workspace, controller, permissions } = context;
   if (permissions.has('commission-policy:manage')) {
     const createPolicy = el('button', 'secondary', '新建佣金政策');
+    createPolicy.setAttribute('data-testid', 'kt-commission-policy-create');
+    createPolicy.setAttribute('data-commission-focus-id', 'commission-policy-create');
     createPolicy.addEventListener('click', () => {
+      context.rememberCommissionFocus?.('commission-policy-create');
       openForm(
         workspace,
         '新建并发布佣金政策',
@@ -45,8 +64,7 @@ export function appendCommissionHeading(
             ],
             publish: true,
           });
-          await controller.load();
-          status.textContent = controller.message;
+          await refreshAfterCommissionWrite(context);
         },
       );
     });
@@ -59,7 +77,7 @@ export function createCommissionPolicyCard(
   policy: Record<string, unknown>,
   percent: (value: string) => string,
 ): HTMLElement {
-  const { workspace, status, controller, permissions } = context;
+  const { workspace, controller, permissions } = context;
   const { recordText, textValue, businessStateLabel } = context.ports;
   const policyCard = el('div', 'commission-policy-card');
   policyCard.append(
@@ -71,7 +89,11 @@ export function createCommissionPolicyCard(
   );
   if (permissions.has('commission-policy:manage') && policy.status === 'PUBLISHED') {
     const revise = el('button', 'secondary', '创建新版本');
+    const focusId = `commission-policy-revise-${textValue(policy.policyId, 'policyId')}`;
+    revise.setAttribute('data-commission-focus-id', focusId);
+    revise.setAttribute('data-testid', `kt-${focusId}`);
     revise.addEventListener('click', () => {
+      context.rememberCommissionFocus?.(focusId);
       openForm(
         workspace,
         '创建佣金政策新版本',
@@ -108,8 +130,7 @@ export function createCommissionPolicyCard(
               ],
             },
           );
-          await controller.load();
-          status.textContent = controller.message;
+          await refreshAfterCommissionWrite(context);
         },
       );
     });
@@ -117,12 +138,22 @@ export function createCommissionPolicyCard(
   }
   if (permissions.has('commission-policy:manage') && policy.status === 'DRAFT') {
     const publish = el('button', 'primary', '发布此版本');
+    const focusId = `commission-policy-publish-${textValue(policy.id, '')}`;
+    publish.setAttribute('data-commission-focus-id', focusId);
+    publish.setAttribute('data-testid', `kt-${focusId}`);
     publish.addEventListener('click', () => {
+      if (publish.disabled) return;
+      publish.disabled = true;
+      context.rememberCommissionFocus?.(focusId);
       void controller
         .submit(`/api/v1/commission-policy-versions/${textValue(policy.id, '')}/publish`, {})
         .then(async () => {
-          await controller.load();
-          status.textContent = controller.message;
+          await refreshAfterCommissionWrite(context);
+        })
+        .catch((error: unknown) => {
+          publish.disabled = false;
+          if (context.isCommissionPageActive?.() === false) return;
+          context.status.textContent = error instanceof Error ? error.message : '发布佣金政策失败';
         });
     });
     policyCard.append(publish);

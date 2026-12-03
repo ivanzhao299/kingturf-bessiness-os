@@ -47,9 +47,20 @@ export function appendOpportunityConsole(
   permissions: ReadonlySet<string>,
   salesViewPorts: SalesViewPorts,
 ): void {
+  const loadPage = controller.loadOpportunityPage?.bind(controller);
   const ports: OpportunityListPorts = {
     permissions,
     initialOpportunities: controller.opportunities,
+    ...(controller.opportunityNextCursor === undefined
+      ? {}
+      : { initialNextCursor: controller.opportunityNextCursor }),
+    ...(controller.opportunityTotal === undefined
+      ? {}
+      : { initialTotal: controller.opportunityTotal }),
+    ...(controller.opportunitySummary === undefined
+      ? {}
+      : { initialSummary: controller.opportunitySummary }),
+    ...(loadPage === undefined ? {} : { loadPage }),
     customers: controller.customers,
     today: new Date().toISOString().slice(0, 10),
     displayMoney: salesViewPorts.displayMoney,
@@ -61,6 +72,16 @@ export function appendOpportunityConsole(
     },
     transitionOpportunity: async (opportunity, status, reason) => {
       await controller.transitionOpportunity(opportunity, status, reason);
+      return controller.opportunities;
+    },
+    linkLegacyCustomer: async (opportunity, customerId, reason) => {
+      if (!Number.isInteger(opportunity.version)) throw new Error('商机版本信息不可用');
+      await controller.submit(
+        `/api/v1/opportunities/${encodeURIComponent(opportunity.id)}/customer-link`,
+        { customerId, reason, expectedVersion: opportunity.version },
+        'PATCH',
+      );
+      await controller.load();
       return controller.opportunities;
     },
     refresh: async () => {
@@ -115,6 +136,7 @@ export function appendQuoteConsole(
   permissions: ReadonlySet<string>,
   pricingViewPorts: PricingViewPorts,
 ): void {
+  const getQuoteApprovalTasks = controller.api.get;
   const initialSnapshot = (): QuoteSnapshot => ({
     quotes: controller.views.get('/api/v1/quotes') ?? [],
     costs: controller.views.get('/api/v1/cost-evaluations') ?? [],
@@ -148,7 +170,41 @@ export function appendQuoteConsole(
       await controller.load();
       return initialSnapshot();
     },
+    ...(controller.api.get
+      ? {
+          loadQuotePreparationCtrs: async (opportunityId: string) => {
+            const response = await controller.api.get?.(
+              `/api/v1/opportunities/${encodeURIComponent(opportunityId)}/quote-preparation-ctrs`,
+            );
+            const record = pricingViewPorts.recordValue(response);
+            return Array.isArray(record.items)
+              ? record.items.map((item) => pricingViewPorts.recordValue(item))
+              : [];
+          },
+        }
+      : {}),
+    ...(getQuoteApprovalTasks
+      ? {
+          loadApprovalTasks: async (input: Readonly<{ query?: string; cursor?: string }>) => {
+            const query = new URLSearchParams({ limit: '20' });
+            if (input.query?.trim()) query.set('q', input.query.trim());
+            if (input.cursor) query.set('cursor', input.cursor);
+            const response = await getQuoteApprovalTasks(
+              `/api/v1/quote-approval-tasks?${query.toString()}`,
+            );
+            const record = pricingViewPorts.recordValue(response);
+            return {
+              items: Array.isArray(record.items)
+                ? record.items.map((item) => pricingViewPorts.recordValue(item))
+                : [],
+              nextCursor: typeof record.nextCursor === 'string' ? record.nextCursor : null,
+              total: typeof record.total === 'number' ? record.total : 0,
+            };
+          },
+        }
+      : {}),
   };
+  controller.preferredQuoteCostDecisionId = '';
   workspace.append(createConsoleHost('quotes', 'kt-commercial-quotes', { kind: 'quotes', ports }));
 }
 
@@ -173,6 +229,18 @@ export function appendCostMatrixConsole(
       controller.views.get('/api/v1/manufacturing-items') ?? [],
       pricingViewPorts.textValue,
     ),
+    costModelVersions: (controller.views.get('/api/v1/cost-models') ?? [])
+      .filter((item) => item.status === 'PUBLISHED' && typeof item.id === 'string')
+      .map((item) => ({
+        value: String(item.id),
+        label: `${pricingViewPorts.textValue(item.code, '成本模型')} · 第 ${pricingViewPorts.textValue(item.version, '1')} 版 · ${pricingViewPorts.textValue(item.currency, 'CNY')}`,
+      })),
+    approvedSolutions: (controller.views.get('/api/v1/technical-solutions') ?? [])
+      .filter((item) => item.status === 'FINAL' && typeof item.id === 'string')
+      .map((item) => ({
+        value: String(item.id),
+        label: `${pricingViewPorts.textValue(item.code, '技术方案')} · 第 ${pricingViewPorts.textValue(item.revision, '1')} 版`,
+      })),
     roleGuidance: (rolePermissions) => pricingViewPorts.costMatrixRoleGuidance(rolePermissions),
     textValue: (value, fallback = '') => pricingViewPorts.textValue(value, fallback),
     recordValue: (value) => pricingViewPorts.recordValue(value),
@@ -192,7 +260,8 @@ export function appendCostMatrixConsole(
       await controller.submit(path, payload, method);
       return controller.revisionState;
     },
-    navigateToQuotes: () => {
+    navigateToQuotes: (costDecisionId) => {
+      controller.preferredQuoteCostDecisionId = costDecisionId;
       setAppRoute('quotes');
     },
     refresh: async () => {
@@ -379,6 +448,10 @@ export function appendLeadConsole(workspace: HTMLElement, controller: CrmControl
       await controller.load();
       return controller.leads;
     },
+    searchConversionCustomers: (leadId, query) =>
+      controller.listLeadConversionCustomers(leadId, query),
+    convertLead: (lead, input, key) => controller.convertLead(lead as Lead, input, key),
+    websiteLeadInquiry: (leadId) => controller.websiteLeadInquiry(leadId),
   };
   workspace.append(createConsoleHost('leads', 'kt-commercial-leads', { kind: 'leads', ports }));
 }
@@ -403,6 +476,8 @@ export function appendCustomerConsole(content: HTMLElement, controller: CrmContr
   const ports: CustomerConsolePorts = {
     permissions: controller.permissions,
     initialCustomers: controller.customers,
+    initialNextCursor: controller.customerNextCursor,
+    initialSummary: controller.customerSummary,
     opportunities: [],
     // TD-CRM-006：信用概要经既有信用端点直连；仅 credit:read 才注入端口（无权限不请求、不显示）。
     ...creditPortFor(controller.permissions, controller),
@@ -446,6 +521,7 @@ export function appendCustomerConsole(content: HTMLElement, controller: CrmContr
       await controller.load();
       return controller.customers;
     },
+    loadPage: (query, cursor, status) => controller.listCustomerPage(query, cursor, status),
   };
   content.append(
     createConsoleHost('customers', 'kt-commercial-customers', {

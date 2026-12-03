@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals';
+import { createQualityInspectionPicker } from './quality-inspection-picker';
 import { DetailDrawer, PageHeader, SummaryCards, type DataTableColumn } from '@kingturf/ui';
 import { render } from 'preact';
 import { registerRelatedRecord } from '../related-record';
@@ -20,6 +21,8 @@ import {
   complaintTransition,
 } from './complaint-forms';
 import { complaintClosure } from './complaint-closure';
+import { CapaWorkDetail } from './quality-capa-work-detail';
+import { capaAction } from './complaint-capa-forms';
 import {
   ComplaintDetail,
   LotDetail,
@@ -28,13 +31,7 @@ import {
   slaRemaining,
   type QualityView,
 } from './quality-detail';
-import {
-  inspectionForms,
-  newQualityInspection,
-  newQualityPlan,
-  publishQualityPlan,
-  qualityPaths,
-} from './quality-forms';
+import { inspectionForms, newQualityPlan, publishQualityPlan, qualityPaths } from './quality-forms';
 
 const tables = {
   plans: { title: '检验计划', capability: 'quality-plan:read', number: ['code'] },
@@ -49,6 +46,7 @@ const tables = {
     number: ['complaintNumber', 'complaint_number'],
   },
   lots: { title: '批次追溯', capability: 'traceability:read', number: ['lotNumber', 'lot_number'] },
+  capa: { title: 'CAPA 整改工作', capability: 'capa:read', number: ['ncrNumber', 'ncr_number'] },
 } as const;
 const details = {
   plans: QualityPlanDetail,
@@ -57,25 +55,38 @@ const details = {
   lots: LotDetail,
 };
 const idOf = (row: FinRow) => finText(row, 'id', 'lotId');
-const viewKeys: readonly QualityView[] = ['plans', 'inspections', 'complaints', 'lots'];
+const viewKeys: readonly QualityView[] = ['plans', 'inspections', 'complaints', 'lots', 'capa'];
+const capaWorkRow = (value: FinRow): FinRow => {
+  const ncr = finRecord(value.ncr);
+  return { ...value, ncr: { ...ncr, capa: value.capa ?? ncr.capa ?? null } };
+};
 
 function createQualityModel(context: OperationsViewContext) {
   const { controller, permissions, ports } = context;
   const read = controller.api.get;
-  const visible = viewKeys.filter((view) => permissions.has(tables[view].capability));
+  const visible = viewKeys.filter(
+    (view) =>
+      permissions.has(tables[view].capability) ||
+      (view === 'inspections' && permissions.has('quality:inspect')),
+  );
   const active = signal<QualityView>(
     visible.includes('inspections') ? 'inspections' : (visible[0] ?? 'plans'),
   );
   const selected = signal<FinRow | null>(null);
   const detailLoading = signal(false);
   const picked = signal<ReadonlyMap<string, FinRow>>(new Map());
+  const complaintAssignees = () =>
+    controller.views.get('/api/v1/complaint-assignment-options') ?? [];
   const canBatch = () =>
     permissions.has('complaint:triage') &&
     permissions.has('complaint:assign') &&
-    controller.employees.length > 0;
+    complaintAssignees().length > 0;
   const model = (view: QualityView) =>
     createOpsList(
-      (query) => finReadPage(read, qualityPaths[view], query),
+      async (query) => {
+        const page = await finReadPage(read, qualityPaths[view], query);
+        return view === 'capa' ? { ...page, items: page.items.map(capaWorkRow) } : page;
+      },
       view === 'inspections' || view === 'lots' ? { summary: 'true' } : {},
     );
   const lists = {
@@ -83,30 +94,20 @@ function createQualityModel(context: OperationsViewContext) {
     inspections: model('inspections'),
     complaints: model('complaints'),
     lots: model('lots'),
+    capa: model('capa'),
   };
   const itemChoices = perView(controller.views, ITEM_VERSIONS_PATH, (rows) =>
     itemVersionChoicesOf(rows, ports.recordText),
-  );
-  const planChoices = perView(controller.views, qualityPaths.plans, (rows) =>
-    rows
-      .filter((row) => row.status === 'PUBLISHED')
-      .map((row) => ({
-        value: idOf(row),
-        label: `${finText(row, 'code')} · ${finText(row, 'name')}`,
-      })),
-  );
-  const lotChoices = perView(controller.views, qualityPaths.lots, (rows) =>
-    rows.map((row) => ({
-      value: idOf(row),
-      label: `${finText(row, 'lotNumber', 'lot_number')} · ${finText(row, 'sku')}`,
-    })),
   );
   const selection = () => ({
     selected,
     rows: lists[active.peek()].rows.peek(),
     idOf,
-    loadDetail: async (id: string) =>
-      read ? await read(finDetailUrl(qualityPaths[active.peek()], id)) : null,
+    loadDetail: async (id: string) => {
+      if (!read) return null;
+      const detail = await read(finDetailUrl(qualityPaths[active.peek()], id));
+      return active.peek() === 'capa' ? capaWorkRow(finRecord(detail)) : detail;
+    },
   });
   const reload = async () => {
     await Promise.all(visible.map((view) => lists[view].reload()));
@@ -130,6 +131,7 @@ function createQualityModel(context: OperationsViewContext) {
       if (refresh.status === 'rejected') throw refresh.reason;
     },
   );
+  const picker = createQualityInspectionPicker(read);
   const close = () => {
     if (writer.busy.peek()) return;
     selected.value = null;
@@ -145,12 +147,11 @@ function createQualityModel(context: OperationsViewContext) {
     if (idOf(selected.peek() ?? {}) === idOf(row)) detailLoading.value = false;
   };
   return {
+    ...picker,
     active,
     visible,
     lists,
     itemChoices,
-    planChoices,
-    lotChoices,
     writer,
     selected,
     detailLoading,
@@ -164,6 +165,31 @@ function createQualityModel(context: OperationsViewContext) {
 
 type Model = ReturnType<typeof createQualityModel>;
 
+function InspectionPlanPicker({ model }: Readonly<{ model: Model }>) {
+  const source = model.inspectionSource.value;
+  if (!source.selectedRollId) return <p>先选择成品卷，再选择其物料版本对应的已发布计划。</p>;
+  if (source.plans.length === 0)
+    return <p>{source.loading ? '正在查找检验计划…' : '该成品卷没有匹配的有效计划。'}</p>;
+  return (
+    <label>
+      检验计划
+      <select
+        value={source.selectedPlanId}
+        onChange={(event) => {
+          model.selectInspectionPlan(event.currentTarget.value);
+        }}
+      >
+        <option value="">请选择匹配计划</option>
+        {source.plans.map((plan) => (
+          <option key={idOf(plan)} value={idOf(plan)}>
+            {finText(plan, 'code')} · {finText(plan, 'name')}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function rowForms(
   context: OperationsViewContext,
   view: QualityView,
@@ -172,6 +198,22 @@ function rowForms(
   const { controller, permissions } = context;
   const id = idOf(row);
   if (!id || view === 'lots') return [];
+  if (view === 'capa') {
+    const complaint = finRecord(row.complaint);
+    const ncr = finRecord(row.ncr);
+    const capa = finRecord(ncr.capa);
+    const actions = finRows(capa.actions);
+    if (
+      finText(capa, 'state') === 'ACTIONS_IN_PROGRESS' &&
+      actions.length > 0 &&
+      actions.every((action) => Boolean(finRecord(action.completion).id)) &&
+      permissions.has('capa:manage')
+    ) {
+      return [capaAction(context, finText(capa, 'id'), Number(capa.version ?? 0))];
+    }
+    const form = complaintClosure(context, complaint, { ncr: row.ncr });
+    return form ? [form] : [];
+  }
   if (view === 'plans')
     return row.status === 'DRAFT' && permissions.has('quality-plan:manage')
       ? [publishQualityPlan(id)]
@@ -197,7 +239,11 @@ function rowForms(
         '确认责任人已接单，并填写启动调查的依据。',
       ),
     ];
-  if (state === 'INVESTIGATING' && permissions.has('ncr:manage') && controller.employees.length)
+  if (
+    state === 'INVESTIGATING' &&
+    permissions.has('ncr:manage') &&
+    (controller.employees.length > 0 || context.currentEmployeeId)
+  )
     return [complaintNcr(context, row, id)];
   const closure = ['NCR_OPEN', 'CAPA_ACTIVE', 'VERIFIED'].includes(state)
     ? complaintClosure(context, row, row)
@@ -212,6 +258,15 @@ function stateLabels(
   if (view === 'complaints') return context.ports.COMPLAINT_STATE_LABELS;
   if (view === 'plans') return { DRAFT: '草稿', PUBLISHED: '已发布' };
   if (view === 'lots') return { QUARANTINE: '待检隔离', RELEASED: '已放行', REJECTED: '已拒收' };
+  if (view === 'capa')
+    return {
+      PENDING_CAPA: '待建立整改',
+      OPEN: '待制定措施',
+      ACTIONS_IN_PROGRESS: '整改进行中',
+      READY_FOR_VERIFICATION: '待效果验证',
+      VERIFIED: '已验证',
+      CLOSED: '已归档',
+    };
   return {
     OPEN: '待抽样',
     SAMPLED: '检验进行中',
@@ -226,6 +281,7 @@ const statusFields = {
   inspections: ['state'],
   complaints: ['state'],
   lots: ['qualityStatus', 'quality_status'],
+  capa: ['state'],
 } as const;
 const supportColumns: Readonly<Record<QualityView, readonly DataTableColumn<FinRow>[]>> = {
   plans: [opsColumn('名称', 'name'), opsColumn('物料', 'sku'), opsColumn('版本', 'version')],
@@ -235,6 +291,7 @@ const supportColumns: Readonly<Record<QualityView, readonly DataTableColumn<FinR
   ],
   complaints: [opsColumn('客户', 'customerName', 'customer_name')],
   lots: [opsColumn('物料', 'sku'), opsColumn('名称', 'itemName', 'item_name')],
+  capa: [],
 };
 
 function qualityColumns(
@@ -246,6 +303,62 @@ function qualityColumns(
   const prefix = `kt-qi-${view}`;
   const label = stateLabels(context, view);
   const status = (row: FinRow) => finText(row, ...statusFields[view]);
+  if (view === 'capa') {
+    return [
+      {
+        ...opsColumn('整改编号', 'ncrNumber', 'ncr_number'),
+        render: (row) => finText(row, 'ncrNumber', 'ncr_number') || '—',
+      },
+      {
+        key: 'capaNumber',
+        header: '整改单号',
+        render: (row) =>
+          finText(finRecord(finRecord(row.ncr).capa), 'capaNumber', 'capa_number') ||
+          (status(row) === 'PENDING_CAPA' ? '待建立' : '—'),
+      },
+      opsColumn('风险等级', 'severity'),
+      {
+        key: 'ownerId',
+        header: '责任人',
+        render: (row) => finText(finRecord(finRecord(row.ncr).capa), 'ownerId', 'owner_id') || '—',
+      },
+      {
+        key: 'targetAt',
+        header: '目标日期',
+        render: (row) =>
+          finText(row, 'targetAt', 'target_at') ||
+          finText(finRecord(finRecord(row.ncr).capa), 'targetAt', 'target_at') ||
+          '—',
+      },
+      {
+        key: 'status',
+        header: '状态',
+        sortable: true,
+        field: status,
+        render: (row) => (
+          <span class={`console-chip state-${status(row).toLowerCase()}`}>
+            {label[status(row)] ?? ports.businessStateLabel(status(row))}
+          </span>
+        ),
+      },
+      {
+        key: 'action',
+        header: '操作',
+        render: (row) => (
+          <button
+            type="button"
+            class="secondary compact"
+            data-testid="kt-qi-capa-open"
+            onClick={() => {
+              void state.open(row);
+            }}
+          >
+            查看整改
+          </button>
+        ),
+      },
+    ];
+  }
   const columns: DataTableColumn<FinRow>[] = [
     {
       ...opsColumn('编号', ...tables[view].number),
@@ -364,22 +477,39 @@ function topForms(
   context: OperationsViewContext,
   model: Model,
   view: QualityView,
-): readonly { label: string; form: () => OpsForm; disabled?: boolean }[] {
+): readonly {
+  label: string;
+  form?: () => OpsForm;
+  onClick?: () => void | Promise<void>;
+  disabled?: boolean;
+}[] {
   const { controller, permissions } = context;
   if (view === 'plans' && permissions.has('quality-plan:manage'))
     return [{ label: '＋ 创建检验计划', form: () => newQualityPlan(model.itemChoices()) }];
-  if (view === 'inspections' && permissions.has('quality:inspect'))
+  if (view === 'inspections' && permissions.has('quality:inspect')) {
     return [
       {
         label: '＋ 开立检验',
-        form: () => newQualityInspection(model.planChoices(), model.lotChoices()),
+        onClick: () => model.openInspectionPicker(),
+      },
+      {
+        label: '＋ 开立发运复检',
+        onClick: () => model.openInspectionPicker('REINSPECTION'),
       },
     ];
+  }
   if (view !== 'complaints') return [];
   const forms = [];
   const policies = () => controller.views.get(qualityPaths.sla) ?? [];
-  if (permissions.has('complaint:create') && policies().length && controller.customers.length)
-    forms.push({ label: '＋ 登记投诉', form: () => complaintCreate(context, policies()) });
+  const complaintCustomers = () => controller.views.get('/api/v1/complaint-customer-options') ?? [];
+  const shipmentSources = () => controller.views.get('/api/v1/complaint-source-options') ?? [];
+  const complaintAssignees = () =>
+    controller.views.get('/api/v1/complaint-assignment-options') ?? [];
+  if (permissions.has('complaint:create') && policies().length && complaintCustomers().length)
+    forms.push({
+      label: '＋ 登记投诉',
+      form: () => complaintCreate(context, policies(), complaintCustomers(), shipmentSources()),
+    });
   if (permissions.has('complaint-sla:manage'))
     forms.push({ label: '发布处理时限', form: complaintSla });
   if (model.canBatch())
@@ -387,7 +517,7 @@ function topForms(
       label: model.picked.value.size
         ? `批量分派（${String(model.picked.value.size)}）`
         : '批量分派',
-      form: () => complaintBatch(context, model.picked.peek()),
+      form: () => complaintBatch(context, model.picked.peek(), complaintAssignees()),
       disabled: model.picked.value.size === 0,
     });
   return forms;
@@ -442,7 +572,7 @@ function QualityDrawer({
   const title = row
     ? finText(row, ...tables[view].number) || tables[view].title
     : (form?.title ?? '');
-  const Detail = details[view];
+  const Detail = view === 'capa' ? CapaWorkDetail : details[view];
   const labels = stateLabels(context, view);
   const label = (value: string) => labels[value] ?? context.ports.businessStateLabel(value);
   return (
@@ -451,7 +581,11 @@ function QualityDrawer({
       onClose={model.close}
       footer={<ConsoleNotice message={writer.notice.value} />}
     >
-      {row ? <Detail row={row} label={label} /> : null}
+      {row ? (
+        <div data-testid={view === 'capa' ? 'kt-qi-capa-detail' : undefined}>
+          <Detail row={row} label={label} />
+        </div>
+      ) : null}
       {row && !form && !model.detailLoading.value ? (
         <div class="console-row-actions">
           {rowForms(context, view, row).map((action) => (
@@ -486,7 +620,7 @@ export function mountQualityConsole(host: HTMLElement, context: OperationsViewCo
         {model.selected.value || model.writer.form.value ? null : (
           <ConsoleNotice message={model.writer.notice.value} />
         )}
-        <QualityOverview model={model} />
+        {view !== 'capa' ? <QualityOverview model={model} /> : null}
         <nav aria-label="质量台账" class="console-filters fin-filters">
           {model.visible.map((key) => (
             <button
@@ -512,13 +646,114 @@ export function mountQualityConsole(host: HTMLElement, context: OperationsViewCo
               class="primary compact"
               disabled={action.disabled}
               onClick={() => {
-                model.writer.open(action.form());
+                if (action.onClick) void action.onClick();
+                else if (action.form) model.writer.open(action.form());
               }}
             >
               {action.label}
             </button>
           ))}
         </div>
+        {view === 'inspections' && model.inspectionSource.value.open ? (
+          <section class="console-panel" aria-label="开立检验来源选择">
+            <h2>选择待检成品卷与检验计划</h2>
+            {model.inspectionSource.value.error ? (
+              <p role="alert">{model.inspectionSource.value.error}</p>
+            ) : null}
+            <label>
+              搜索成品卷
+              <input
+                type="search"
+                value={model.inspectionSource.value.rollQuery}
+                onInput={(event) => {
+                  model.searchInspectionRolls(event.currentTarget.value);
+                }}
+              />
+            </label>
+            {model.inspectionSource.value.rolls.length ? (
+              <label>
+                待检成品卷或退货批次
+                <select
+                  value={model.inspectionSource.value.selectedRollId}
+                  onChange={(event) => void model.selectInspectionRoll(event.currentTarget.value)}
+                >
+                  <option value="">请选择成品卷</option>
+                  {model.inspectionSource.value.rolls.map((roll) => (
+                    <option
+                      key={finText(roll, 'rollId', 'id')}
+                      value={finText(roll, 'rollId', 'id')}
+                    >
+                      {finText(roll, 'rollNumber', 'returnNumber', 'roll_number')} ·{' '}
+                      {finText(roll, 'lotNumber', 'lot_number')} · {finText(roll, 'sku')}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p>
+                {model.inspectionSource.value.loading
+                  ? '正在查找待检来源…'
+                  : '没有可检验的隔离成品卷或退货批次。'}
+              </p>
+            )}
+            {model.inspectionSource.value.rollCursor ||
+            model.inspectionSource.value.returnCursor ? (
+              <button
+                type="button"
+                class="secondary compact"
+                onClick={model.loadMoreInspectionRolls}
+              >
+                加载更多待检来源
+              </button>
+            ) : null}
+            <label>
+              搜索匹配计划
+              <input
+                type="search"
+                value={model.inspectionSource.value.planQuery}
+                disabled={!model.inspectionSource.value.selectedRollId}
+                onInput={(event) => {
+                  model.searchInspectionPlans(event.currentTarget.value);
+                }}
+              />
+            </label>
+            <InspectionPlanPicker model={model} />
+            {model.inspectionSource.value.planCursor ? (
+              <button
+                type="button"
+                class="secondary compact"
+                onClick={model.loadMoreInspectionPlans}
+              >
+                加载更多计划
+              </button>
+            ) : null}
+            <button
+              type="button"
+              class="primary compact"
+              disabled={
+                !model.inspectionSource.value.selectedRollId ||
+                !model.inspectionSource.value.selectedPlanId ||
+                model.inspectionSource.value.loading
+              }
+              onClick={() => {
+                model.openInspectionForm((form) => {
+                  model.writer.open(form);
+                });
+              }}
+            >
+              继续填写检验单
+            </button>
+            <button
+              type="button"
+              class="secondary compact"
+              onClick={() => {
+                model.inspectionSource.value = { ...model.inspectionSource.value, open: false };
+              }}
+            >
+              取消
+            </button>
+          </section>
+        ) : null}
         <OpsLedger
           key={view}
           prefix={`kt-qi-${view}`}

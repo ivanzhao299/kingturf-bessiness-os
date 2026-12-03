@@ -11,6 +11,7 @@ const actor = { employeeId: 'actor', companyId: 'tenant' };
 const anchors = [{ scope: 'TEAM', organizationId: otherId }] as const;
 const collectionPath = '/api/v1/opportunities',
   itemPath = `${collectionPath}/${id}`,
+  customerLinkPath = `${itemPath}/customer-link`,
   badPath = `${collectionPath}/bad`;
 // U3-COM-2：集合 GET 经生产桥走 listOpportunityPage——夹具改为 DTO 形状
 // （value 为 {amount,currency}；未知键如 secret 经 looseObject 透传保持 legacy 语义）。
@@ -28,6 +29,7 @@ const methods = [
   'findOpportunity',
   'createOpportunity',
   'updateOpportunity',
+  'linkLegacyOpportunityCustomer',
   'transitionOpportunity',
 ] as const;
 type Method = (typeof methods)[number];
@@ -81,6 +83,9 @@ function fixture(permissions = defaultPermissions, available = true) {
       headers: {
         authorization: session ? 'Bearer fixture' : '',
         'x-correlation-id': correlationId,
+        ...(pathname.endsWith('/customer-link')
+          ? { 'idempotency-key': 'legacy-opportunity-link-1' }
+          : {}),
       },
     });
   return { context, repository, authenticate, dispatch };
@@ -268,6 +273,24 @@ describe('opportunity inline reads', () => {
 });
 
 describe('opportunity inline successful writes', () => {
+  it('links a legacy lead opportunity through the explicit customer-link command', async () => {
+    const f = fixture();
+    const body = {
+      customerId: otherId,
+      reason: 'Repair a historical lead-only opportunity before credit review',
+      expectedVersion: 4,
+    };
+    expect(await f.dispatch('PATCH', customerLinkPath, body)).toEqual(response(200, result));
+    expect(f.repository.linkLegacyOpportunityCustomer).toHaveBeenCalledExactlyOnceWith(
+      id,
+      { ...body, idempotencyKey: 'legacy-opportunity-link-1' },
+      actor,
+      ['COMPANY'],
+      anchors,
+      correlationId,
+    );
+    expect(f.repository.updateOpportunity).not.toHaveBeenCalled();
+  });
   it('creates with null references, zero probability and string-only close date', async () => {
     const f = fixture();
     expect(await f.dispatch('POST', collectionPath, createBody)).toEqual(response(201, result));

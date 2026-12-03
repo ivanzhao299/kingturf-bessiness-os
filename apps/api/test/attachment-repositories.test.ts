@@ -33,6 +33,8 @@ describe('attachment repository lifecycle order', () => {
     const events: string[] = [];
     const txQuery = vi.fn(async (sql: string) => {
       events.push(sql);
+      if (sql.startsWith('SELECT a.*,b.object_type,b.object_id'))
+        return { rows: [{ ...baseRow, object_type: null, object_id: null }], rowCount: 1 };
       if (sql.startsWith("UPDATE attachments SET state='UPLOADING'"))
         return {
           rows: [{ ...baseRow, state: 'UPLOADING', opaque_key: `ab/${attachmentId}` }],
@@ -63,17 +65,18 @@ describe('attachment repository lifecycle order', () => {
     expect(result.id).toBe(attachmentId);
     expect(
       events.findIndex((item) => item.startsWith("UPDATE attachments SET state='UPLOADING'")),
-    ).toBe(0);
-    expect(events.indexOf('storage:put')).toBe(2);
-    expect(
+    ).toBeLessThan(events.indexOf('storage:put'));
+    expect(events.indexOf('storage:put')).toBeLessThan(
       events.findIndex((item) => item.startsWith("UPDATE attachments SET state='AVAILABLE'")),
-    ).toBe(3);
+    );
   });
 
   it('resets after storage failure without deleting an unpersisted object', async () => {
     const events: string[] = [];
     const txQuery = vi.fn(async (sql: string) => {
       events.push(sql);
+      if (sql.startsWith('SELECT a.*,b.object_type,b.object_id'))
+        return { rows: [{ ...baseRow, object_type: null, object_id: null }], rowCount: 1 };
       if (sql.startsWith("UPDATE attachments SET state='UPLOADING'"))
         return { rows: [{ ...baseRow, state: 'UPLOADING' }], rowCount: 1 };
       return { rows: [], rowCount: 1 };

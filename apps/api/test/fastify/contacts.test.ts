@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
 import type { ApiRequest } from '../../src/api-types.ts';
 import type { ApiDependencies } from '../../src/app.ts';
@@ -99,6 +100,22 @@ describe('contacts fastify bridge track', () => {
       error: { code: 'rate_limited', correlationId: scope.correlationId },
     });
     expect(repositoryCalls.filter((call) => call.method === 'listContacts')).toHaveLength(120);
+  });
+
+  it('shares the same contact quota across list and detail routes', async () => {
+    const scope = scopeFor();
+    (scope.authorization.actor as { employeeId: string }).employeeId =
+      `contact-shared-rate-${randomUUID()}`;
+    const list = requestFor();
+    const detail = requestFor({
+      pathname:
+        '/api/v1/customers/22222222-2222-4222-8222-222222222222/contacts/33333333-3333-4333-8333-333333333333',
+    });
+    for (let attempt = 0; attempt < 119; attempt++)
+      expect((await dispatchFastifyRouteGroup(list, scope))?.statusCode).toBe(200);
+    expect((await dispatchFastifyRouteGroup(detail, scope))?.statusCode).toBe(200);
+    expect((await dispatchFastifyRouteGroup(detail, scope))?.statusCode).toBe(429);
+    expect(repositoryCalls).toHaveLength(120);
   });
 
   it('sensitive 门关闭（字段裁剪）时行不含 email/phone', async () => {

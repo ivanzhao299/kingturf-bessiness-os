@@ -42,14 +42,24 @@ import { registerManufacturingRoutingRoutes } from './manufacturing-routings.ts'
 import { registerManufacturingVersionRoutes } from './manufacturing-versions.ts';
 import { registerProductionOrderRoutes } from './production-orders.ts';
 import { registerProductionOrderExecutionRoutes } from './production-order-execution.ts';
+import { registerProductionCostPolicyMaterialOptionsRoutes } from './production-cost-policy-material-options.ts';
 import { registerMrpReadRoutes, registerMrpWriteRoutes } from './mrp.ts';
+import { registerMrpReplanRoutes } from './mrp-replans.ts';
+import { registerMrpScheduleChangeRoutes } from './mrp-schedule-changes.ts';
 import { registerArOpenItemRoutes } from './ar-open-items.ts';
 import { registerBankPaymentRoutes } from './bank-payments.ts';
 import { registerCollectionCaseRoutes } from './collection-cases.ts';
 import { registerQualityRoutes } from './quality.ts';
 import { registerComplaintRoutes } from './complaints.ts';
 import { registerShipmentRoutes } from './shipments.ts';
+import { registerCommissionBeneficiaryOptionRoutes } from './commission-beneficiary-options.ts';
+import { registerRiskEvaluationOrderRoutes } from './risk-evaluation-orders.ts';
 import { ContactRateLimitStore } from '../../middleware/contact-rate-limit-store.ts';
+import {
+  writeRateLimitForRoute,
+  writeRateLimitGroup,
+  writeRateLimitRequestKeyGenerator,
+} from '../../middleware/write-rate-limit.ts';
 
 export type FastifyRouteScope = Readonly<{
   authorization: AuthorizationContext;
@@ -60,6 +70,8 @@ export type FastifyRouteScope = Readonly<{
 // 认领清单：与 buildRouteGroupApp 内插件注册一一对应（单一来源）；
 // 不在清单内的请求直接返回 null 落回 legacy 轨。
 const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegExp])[] = [
+  ['GET', /^\/api\/v1\/commission-beneficiary-options$/u],
+  ['GET', /^\/api\/v1\/risk-evaluation-order-options$/u],
   ['GET', /^\/api\/v1\/opportunities$/u],
   ['GET', /^\/api\/v1\/technical-solutions$/u],
   ['GET', /^\/api\/v1\/technical-solutions\/[0-9a-f-]+$/u],
@@ -67,6 +79,7 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['GET', /^\/api\/v1\/quotes$/u],
   ['GET', /^\/api\/v1\/quotes\/[0-9a-f-]+$/u],
   ['POST', /^\/api\/v1\/quotes$/u],
+  ['POST', /^\/api\/v1\/quotes\/policy-evaluation$/u],
   ['PUT', /^\/api\/v1\/quotes\/[0-9a-f-]+$/u],
   ['GET', /^\/api\/v1\/cost-matrix-summaries$/u],
   ['GET', /^\/api\/v1\/cost-matrices$/u],
@@ -112,6 +125,7 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['POST', /^\/api\/v1\/procurement-rfqs$/u],
   ['PUT', /^\/api\/v1\/procurement-rfqs\/[0-9a-f-]+\/state$/u],
   ['GET', /^\/api\/v1\/purchase-orders$/u],
+  ['GET', /^\/api\/v1\/purchase-orders\/proposal-sources$/u],
   ['GET', /^\/api\/v1\/purchase-orders\/[0-9a-f-]+$/u],
   ['POST', /^\/api\/v1\/purchase-orders$/u],
   ['PUT', /^\/api\/v1\/purchase-orders\/[0-9a-f-]+\/state$/u],
@@ -146,6 +160,7 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['POST', /^\/api\/v1\/production-orders\/[0-9a-f-]+\/operation-reports$/u],
   ['POST', /^\/api\/v1\/production-orders\/[0-9a-f-]+\/finished-rolls$/u],
   ['POST', /^\/api\/v1\/production-orders\/[0-9a-f-]+\/materials$/u],
+  ['GET', /^\/api\/v1\/production-cost-policy-material-options$/u],
   ['GET', /^\/api\/v1\/mrp-policies$/u],
   ['GET', /^\/api\/v1\/mrp-demands$/u],
   ['GET', /^\/api\/v1\/mrp-runs$/u],
@@ -155,6 +170,11 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['POST', /^\/api\/v1\/mrp-demands$/u],
   ['POST', /^\/api\/v1\/mrp-runs$/u],
   ['POST', /^\/api\/v1\/mrp-proposals\/[0-9a-f-]+\/(approve|reject|release|cancel)$/u],
+  ['POST', /^\/api\/v1\/mrp-runs\/[0-9a-f-]+\/replans$/u],
+  ['GET', /^\/api\/v1\/mrp-runs\/[0-9a-f-]+\/replans$/u],
+  ['GET', /^\/api\/v1\/mrp-runs\/[0-9a-f-]+\/schedule-changes$/u],
+  ['POST', /^\/api\/v1\/mrp-runs\/[0-9a-f-]+\/schedule-changes$/u],
+  ['POST', /^\/api\/v1\/mrp-runs\/[0-9a-f-]+\/schedule-changes\/[0-9a-f-]+\/approve$/u],
   ['GET', /^\/api\/v1\/ar-open-items$/u],
   ['GET', /^\/api\/v1\/ar-open-items\/[0-9a-f-]+$/u],
   ['POST', /^\/api\/v1\/ar-open-items$/u],
@@ -163,6 +183,7 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['POST', /^\/api\/v1\/bank-payments$/u],
   ['GET', /^\/api\/v1\/reconciliation-runs$/u],
   ['GET', /^\/api\/v1\/reconciliation-runs\/[0-9a-f-]+$/u],
+  ['POST', /^\/api\/v1\/reconciliation-previews$/u],
   ['POST', /^\/api\/v1\/reconciliation-runs$/u],
   ['GET', /^\/api\/v1\/collection-cases$/u],
   ['GET', /^\/api\/v1\/collection-cases\/[0-9a-f-]+$/u],
@@ -171,12 +192,15 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['POST', /^\/api\/v1\/collection-promises\/[0-9a-f-]+\/break$/u],
   ['POST', /^\/api\/v1\/legal-handoffs\/[0-9a-f-]+\/(?:accept|evidence-packages)$/u],
   ['GET', /^\/api\/v1\/(?:quality-plans|quality-inspections|lot-traceability)(?:\/[0-9a-f-]+)?$/u],
+  ['GET', /^\/api\/v1\/quality-inspection-sources$/u],
   ['POST', /^\/api\/v1\/quality-plans(?:\/[0-9a-f-]+\/publish)?$/u],
   [
     'POST',
     /^\/api\/v1\/quality-inspections(?:\/[0-9a-f-]+\/(?:sample|complete|cancel|results|release|reject))?$/u,
   ],
   ['GET', /^\/api\/v1\/(?:complaints(?:\/[0-9a-f-]+)?|complaint-sla-policies)$/u],
+  ['GET', /^\/api\/v1\/capa-work(?:\/[0-9a-f-]+)?$/u],
+  ['GET', /^\/api\/v1\/complaint-assignment-options$/u],
   [
     'POST',
     /^\/api\/v1\/(?:complaints(?:\/batch-triage|\/[0-9a-f-]+\/(?:triage|investigate|reject|close|ncrs))?|complaint-sla-policies)$/u,
@@ -185,6 +209,15 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['POST', /^\/api\/v1\/capas\/[0-9a-f-]+\/(?:actions|verify|close)$/u],
   ['POST', /^\/api\/v1\/capa-actions\/[0-9a-f-]+\/complete$/u],
   ['GET', /^\/api\/v1\/shipment-releases(?:\/[0-9a-f-]+)?$/u],
+  ['GET', /^\/api\/v1\/shipment-request-sources$/u],
+  ['GET', /^\/api\/v1\/warehouse-issue-locations$/u],
+  ['GET', /^\/api\/v1\/shipment-return-(?:locations|putaway-locations|sources)$/u],
+  ['POST', /^\/api\/v1\/warehouse-issues$/u],
+  ['POST', /^\/api\/v1\/warehouse-issues\/[0-9a-f-]+\/post$/u],
+  ['POST', /^\/api\/v1\/warehouse-issues\/[0-9a-f-]+\/cancel$/u],
+  ['POST', /^\/api\/v1\/shipment-releases\/[0-9a-f-]+\/shipments$/u],
+  ['POST', /^\/api\/v1\/shipments\/[0-9a-f-]+\/(?:dispatch|cancel|returns)$/u],
+  ['POST', /^\/api\/v1\/shipment-returns\/[0-9a-f-]+\/disposition$/u],
   [
     'POST',
     /^\/api\/v1\/shipment-releases(?:\/[0-9a-f-]+\/(?:approve-exception|reject-exception|release|dispatch))?$/u,
@@ -247,16 +280,28 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
   });
   app
     .register(rateLimit, {
-      global: false,
+      // Fastify has one bridge instance per request. The shared store keeps counters
+      // across those short-lived instances; writes are bucketed by authenticated actor
+      // and bounded business operation. Explicit route limits (contacts/short-close)
+      // inherit the same actor key while retaining their own quota.
+      global: true,
       hook: 'preHandler',
-      max: 120,
+      max: (request) =>
+        writeRateLimitForRoute(
+          request.routeOptions.url ?? request.url.split('?')[0] ?? request.url,
+        ),
       timeWindow: 60_000,
-      keyGenerator: () =>
-        `${scope.authorization.actor.companyId}:${scope.authorization.actor.employeeId}`,
+      keyGenerator: writeRateLimitRequestKeyGenerator(scope.authorization.actor),
+      allowList: (request) =>
+        request.routeOptions.config.rateLimit == null &&
+        ['GET', 'HEAD', 'OPTIONS'].includes(request.method),
       store: ContactRateLimitStore,
-      errorResponseBuilder: (_request, context) => ({
+      errorResponseBuilder: (request, context) => ({
         statusCode: context.statusCode,
-        message: 'Too many contact requests',
+        message:
+          writeRateLimitGroup(request.routeOptions.url ?? request.url) === 'customer-contacts'
+            ? 'Too many contact requests'
+            : 'Too many requests for this operation',
       }),
     })
     .after((error) => {
@@ -284,14 +329,19 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
       registerManufacturingVersionRoutes(app, scope);
       registerProductionOrderRoutes(app, scope);
       registerProductionOrderExecutionRoutes(app, scope);
+      registerProductionCostPolicyMaterialOptionsRoutes(app, scope);
       registerMrpReadRoutes(app, scope);
       registerMrpWriteRoutes(app, scope);
+      registerMrpReplanRoutes(app, scope);
+      registerMrpScheduleChangeRoutes(app, scope);
       registerArOpenItemRoutes(app, scope);
       registerBankPaymentRoutes(app, scope);
       registerCollectionCaseRoutes(app, scope);
       registerQualityRoutes(app, scope);
       registerComplaintRoutes(app, scope);
       registerShipmentRoutes(app, scope);
+      registerCommissionBeneficiaryOptionRoutes(app, scope);
+      registerRiskEvaluationOrderRoutes(app, scope);
     });
   return app;
 };

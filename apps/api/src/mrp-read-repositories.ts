@@ -9,8 +9,13 @@
 import { DomainError, type Actor, type ScopeAnchor } from '@kingturf/domain';
 import type { Database, SqlClient } from '@kingturf/database';
 import type { DataScope, JsonObject } from '@kingturf/types';
+import { readPurchaseOrderExecutionSummary } from './mrp-purchase-order-summary.ts';
 
 type Db = SqlClient & Pick<Database, 'transaction'>;
+type RunBomEvidence = {
+  bomEdges: JsonObject[];
+  bomEvidence: 'FROZEN' | 'LEGACY_RECONSTRUCTED';
+};
 type Context = Readonly<{
   actor: Actor;
   scopes: readonly DataScope[];
@@ -261,10 +266,13 @@ export class PostgresMrpReadRepository {
     const asOf = root.as_of;
     if (typeof asOf !== 'string') throw new Error('MRP run basis date missing');
     const calculations = await this.calculationsOf(scope);
-    const proposals = await this.proposalsOf(context, { runId });
+    const proposalPage = await this.proposalsOf(context, { runId });
+    const proposals = parts.orderSources
+      ? await this.proposalSourcesOf(scope, proposalPage.items)
+      : proposalPage.items;
     const snapshots = await this.demandSnapshotsOf(scope, parts.orderSources);
     const [bom, inventory, receipts, executions, purchaseOrders] = await Promise.all([
-      parts.bom ? this.bomEdgesOf(scope, asOf) : Promise.resolve(null),
+      parts.bom ? this.bomEvidenceOf(scope, asOf) : Promise.resolve(null),
       parts.inventory ? this.inventoryOffsetsOf(scope) : Promise.resolve(null),
       parts.receipts ? this.scheduledReceiptsOf(scope) : Promise.resolve(null),
       parts.executions ? this.executionsOf(scope) : Promise.resolve(null),
@@ -273,14 +281,45 @@ export class PostgresMrpReadRepository {
     return {
       ...root,
       calculations,
-      proposals: proposals.items,
+      proposals,
       demandSnapshots: snapshots,
-      ...(bom === null ? {} : { bomEdges: bom }),
+      ...bom,
       ...(inventory === null ? {} : { inventoryOffsets: inventory }),
       ...(receipts === null ? {} : { scheduledReceipts: receipts }),
       ...(executions === null ? {} : { executions }),
       ...(purchaseOrders === null ? {} : { purchaseOrders }),
     };
+  }
+
+  // 销售来源逐行追溯只在 sales-order:read 授权时查询并返回。
+  private async proposalSourcesOf(
+    scope: readonly unknown[],
+    proposals: readonly JsonObject[],
+  ): Promise<readonly JsonObject[]> {
+    if (proposals.length === 0) return proposals;
+    const ids = proposals.flatMap((proposal) =>
+      typeof proposal.id === 'string' ? [proposal.id] : [],
+    );
+    const rows = await this.db.query<{ proposal_id: string; item: JsonObject }>(
+      `SELECT a.proposal_id,jsonb_build_object('salesOrderId',o.id,'orderNumber',o.order_number,'salesOrderLineId',l.id,'lineNumber',l.line_number,'description',l.description,'baseQuantity',a.allocated_quantity,'baseUnitCode',a.proposal_unit_code,'trace',a.trace) item
+       FROM mrp_proposal_line_allocations a
+       JOIN sales_order_lines l ON l.id=a.sales_order_line_id AND l.tenant_id=a.tenant_id
+       JOIN sales_orders o ON o.id=l.sales_order_id AND o.tenant_id=l.tenant_id
+       WHERE a.tenant_id=$1 AND a.proposal_id=ANY($2::uuid[])
+       ORDER BY a.proposal_id,o.order_number,l.line_number,l.id`,
+      [scope[0], ids],
+    );
+    const byProposal = new Map<string, JsonObject[]>();
+    for (const row of rows.rows) {
+      const list = byProposal.get(row.proposal_id) ?? [];
+      list.push(row.item);
+      byProposal.set(row.proposal_id, list);
+    }
+    return proposals.map((proposal) => ({
+      ...proposal,
+      salesOrderAllocations:
+        byProposal.get(typeof proposal.id === 'string' ? proposal.id : '') ?? [],
+    }));
   }
 
   // 计算行：与 legacy 批次行里 calculations[] 的元素同一投影（SKU 与名称）。
@@ -343,9 +382,30 @@ export class PostgresMrpReadRepository {
     return (await this.db.query<{ item: JsonObject }>(sql, scope)).rows.map((row) => row.item);
   }
 
-  // BOM 展开行：与本批次计算同一规则（需求快照物料为根，逐层取基准日已生效的最新已发布 BOM
-  // 版本，环处截断，深度上限 20）。批次不保存 BOM 快照，这里按当前已发布版本还原。
-  private async bomEdgesOf(scope: readonly unknown[], asOf: string): Promise<JsonObject[]> {
+  // BOM 展开行：新批次使用计算时保存的不可变目录；迁移前批次继续按 asOf 还原。
+  private async bomEvidenceOf(scope: readonly unknown[], asOf: string): Promise<RunBomEvidence> {
+    const snapshot = (
+      await this.db.query<{
+        snapshot_hash: string;
+        computed_hash: string;
+      }>(
+        `SELECT snapshot_hash,encode(sha256(convert_to(bom_versions::text,'UTF8')),'hex') computed_hash
+         FROM mrp_run_bom_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2`,
+        scope,
+      )
+    ).rows[0];
+    if (snapshot) {
+      if (snapshot.snapshot_hash !== snapshot.computed_hash)
+        throw new Error('MRP BOM snapshot hash mismatch');
+      return { bomEdges: await this.frozenBomEdgesOf(scope), bomEvidence: 'FROZEN' };
+    }
+    return {
+      bomEdges: await this.legacyBomEdgesOf(scope, asOf),
+      bomEvidence: 'LEGACY_RECONSTRUCTED',
+    };
+  }
+
+  private async legacyBomEdgesOf(scope: readonly unknown[], asOf: string): Promise<JsonObject[]> {
     return (
       await this.db.query<{ item: JsonObject }>(
         `WITH RECURSIVE exploded(item_version_id,path,depth) AS (
@@ -367,6 +427,38 @@ export class PostgresMrpReadRepository {
         JOIN manufacturing_item_versions cv ON cv.id=x.component_item_version_id AND cv.tenant_id=$1 JOIN manufacturing_items ci ON ci.id=cv.item_id AND ci.tenant_id=cv.tenant_id
         ORDER BY pi.sku,x.line_number`,
         [...scope, asOf],
+      )
+    ).rows.map((row) => row.item);
+  }
+
+  private async frozenBomEdgesOf(scope: readonly unknown[]): Promise<JsonObject[]> {
+    return (
+      await this.db.query<{ item: JsonObject }>(
+        `WITH RECURSIVE input_bom_versions AS (
+          SELECT b.id,b.bom_id,b.product_item_version_id,b.output_quantity,b.effective_at,b.version,b.lines
+          FROM mrp_run_bom_snapshots s
+          CROSS JOIN LATERAL jsonb_to_recordset(s.bom_versions) AS b(id uuid,bom_id uuid,product_item_version_id uuid,output_quantity numeric,effective_at timestamptz,version integer,lines jsonb)
+          WHERE s.tenant_id=$1 AND s.mrp_run_id=$2
+        ), exploded(item_version_id,path,depth) AS (
+          SELECT d.item_version_id,ARRAY[d.item_version_id],0 FROM mrp_demand_snapshots d WHERE d.tenant_id=$1 AND d.mrp_run_id=$2
+          UNION ALL
+          SELECT l.component_item_version_id,e.path||l.component_item_version_id,e.depth+1
+          FROM exploded e JOIN LATERAL(SELECT v.id,v.lines FROM input_bom_versions v WHERE v.product_item_version_id=e.item_version_id ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
+          JOIN LATERAL jsonb_to_recordset(b.lines) AS l(component_item_version_id uuid) ON true
+          WHERE e.depth<20 AND NOT l.component_item_version_id=ANY(e.path)
+        ), edges AS (
+          SELECT DISTINCT e.item_version_id,b.id bom_version_id,b.bom_id,b.output_quantity,l.line_number,l.component_item_version_id,l.quantity,l.scrap_basis_points
+          FROM exploded e JOIN LATERAL(SELECT v.id,v.bom_id,v.output_quantity,v.lines FROM input_bom_versions v WHERE v.product_item_version_id=e.item_version_id ORDER BY v.effective_at DESC,v.version DESC LIMIT 1)b ON true
+          JOIN LATERAL jsonb_to_recordset(b.lines) AS l(line_number integer,component_item_version_id uuid,quantity numeric,scrap_basis_points integer) ON true
+        )
+        SELECT jsonb_build_object('parentItemVersionId',x.item_version_id,'parentSku',pi.sku,'parentItemName',pi.name,'bomVersionId',x.bom_version_id,'bomCode',bm.code,'outputQuantity',x.output_quantity,
+          'lineNumber',x.line_number,'componentItemVersionId',x.component_item_version_id,'componentSku',ci.sku,'componentItemName',ci.name,'componentItemType',ci.item_type,'componentBaseUnitCode',ci.base_unit_code,
+          'quantity',x.quantity,'scrapBasisPoints',x.scrap_basis_points) item
+        FROM edges x JOIN manufacturing_item_versions pv ON pv.id=x.item_version_id AND pv.tenant_id=$1 JOIN manufacturing_items pi ON pi.id=pv.item_id AND pi.tenant_id=pv.tenant_id
+        JOIN manufacturing_boms bm ON bm.id=x.bom_id AND bm.tenant_id=$1
+        JOIN manufacturing_item_versions cv ON cv.id=x.component_item_version_id AND cv.tenant_id=$1 JOIN manufacturing_items ci ON ci.id=cv.item_id AND ci.tenant_id=cv.tenant_id
+        ORDER BY pi.sku,x.line_number`,
+        scope,
       )
     ).rows.map((row) => row.item);
   }
@@ -404,16 +496,9 @@ export class PostgresMrpReadRepository {
     ).rows.map((row) => row.item);
   }
 
-  // TD-MFG-013：由本批次采购建议建立的采购单（加性只读，procurement:read 门控）。
+  // TD-MFG-013：MRP 计划员仅看建议关联的执行摘要和逐行分配；不带供应商、客户或采购价格。
   private async purchaseOrdersOf(scope: readonly unknown[]): Promise<JsonObject[]> {
-    return (
-      await this.db.query<{ item: JsonObject }>(
-        `SELECT jsonb_build_object('proposalId',p.mrp_proposal_id,'orderId',p.id,'poNumber',p.po_number,'status',p.status) item
-       FROM purchase_orders p JOIN mrp_proposals m ON m.id=p.mrp_proposal_id AND m.tenant_id=p.tenant_id
-       WHERE p.tenant_id=$1 AND m.mrp_run_id=$2 ORDER BY p.created_at,p.id`,
-        scope,
-      )
-    ).rows.map((row) => row.item);
+    return readPurchaseOrderExecutionSummary(this.db, scope);
   }
 
   // 执行工单：引用了本批次建议的生产工单及其当前状态。

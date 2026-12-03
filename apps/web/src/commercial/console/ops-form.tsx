@@ -86,7 +86,12 @@ export const OpsInlineForm = ({ model }: Readonly<{ model: OpsWriter }>) => {
   if (!form) return null;
   return (
     <div key={form.title}>
-      <FormSection {...form} error={model.error.value} onSubmit={model.write} />
+      <FormSection
+        {...form}
+        externalConfirmation={Boolean(form.confirm)}
+        error={model.error.value}
+        onSubmit={model.write}
+      />
       <button
         type="button"
         class="secondary compact"

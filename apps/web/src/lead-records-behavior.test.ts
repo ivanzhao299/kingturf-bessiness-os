@@ -207,7 +207,6 @@ describe('lead list real render and callback contracts', () => {
         expect(opened.fields[0]?.options?.map((item) => item.value)).toEqual([
           'QUALIFIED',
           'DISQUALIFIED',
-          'CONVERTED',
         ]);
       if (label === '分配')
         expect(opened.fields[0]).toMatchObject({ name: 'assigneeId', label: '负责人编号' });

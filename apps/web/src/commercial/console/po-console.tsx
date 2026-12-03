@@ -54,6 +54,7 @@ type PoPageState = Readonly<{
   detailLoading: boolean;
   activeForm: PoFormKind;
   activeDocumentForm: Readonly<{ documentId: string; kind: DocumentFormKind }> | null;
+  activeShortCloseLineId: string | null;
   permissions: ReadonlySet<string>;
   ports: PurchaseOrderConsolePorts;
   // TD-WF-014②：等待确认的不可逆动作（签发 / 取消订单）；null 表示没有确认框。
@@ -76,6 +77,12 @@ type PoPageState = Readonly<{
   runDocumentAction: (
     documentId: string,
     kind: DocumentFormKind,
+    values: Readonly<Record<string, string>>,
+  ) => Promise<void>;
+  openShortClose: (lineId: string) => void;
+  closeShortClose: () => void;
+  runShortClose: (
+    line: Readonly<Record<string, unknown>>,
     values: Readonly<Record<string, string>>,
   ) => Promise<void>;
   shownCount: number;
@@ -469,13 +476,21 @@ export function PurchaseOrderConsolePage(ports: PurchaseOrderConsolePorts) {
     activeDocumentForm: signal<Readonly<{ documentId: string; kind: DocumentFormKind }> | null>(
       null,
     ),
+    activeShortCloseLineId: signal<string | null>(null),
     shownCount: signal(20),
     confirm: createConfirm(),
     notice: signal(''),
   };
 
-  const { closeForm, runRefresh, runCreate, runState, runUpload, runDocumentAction } =
-    createPurchaseOrderActions(ports, bundle);
+  const {
+    closeForm,
+    runRefresh,
+    runCreate,
+    runState,
+    runShortClose,
+    runUpload,
+    runDocumentAction,
+  } = createPurchaseOrderActions(ports, bundle);
 
   const state = (): PoPageState => ({
     orders: bundle.orders.value,
@@ -489,6 +504,7 @@ export function PurchaseOrderConsolePage(ports: PurchaseOrderConsolePorts) {
     detailLoading: bundle.detailLoading.value,
     activeForm: bundle.activeForm.value,
     activeDocumentForm: bundle.activeDocumentForm.value,
+    activeShortCloseLineId: bundle.activeShortCloseLineId.value,
     permissions: ports.permissions,
     ports,
     confirm: bundle.confirm,
@@ -498,6 +514,7 @@ export function PurchaseOrderConsolePage(ports: PurchaseOrderConsolePorts) {
       bundle.selected.value = row;
       bundle.activeForm.value = null;
       bundle.activeDocumentForm.value = null;
+      bundle.activeShortCloseLineId.value = null;
       bundle.submitError.value = '';
       bundle.notice.value = '';
       if (!row) return;
@@ -527,6 +544,14 @@ export function PurchaseOrderConsolePage(ports: PurchaseOrderConsolePorts) {
     closeDocumentForm: () => {
       bundle.activeDocumentForm.value = null;
     },
+    openShortClose: (lineId) => {
+      bundle.activeShortCloseLineId.value = lineId;
+      bundle.submitError.value = '';
+    },
+    closeShortClose: () => {
+      bundle.activeShortCloseLineId.value = null;
+      bundle.submitError.value = '';
+    },
     setStatusFilter: (next) => {
       bundle.statusFilter.value = next;
     },
@@ -540,6 +565,7 @@ export function PurchaseOrderConsolePage(ports: PurchaseOrderConsolePorts) {
     runRefresh,
     runCreate,
     runState,
+    runShortClose,
     runUpload,
     runDocumentAction,
   });

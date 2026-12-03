@@ -71,6 +71,11 @@ const decisionQuoteRevisionId = (ports: CreditConsolePorts, decision: CreditRow)
 // 两样都解析不到（没有报价 / 客户的读权限，或清单里找不到）才退回 ID 片段。
 export const decisionQuoteLabel = (ports: CreditConsolePorts, decision: CreditRow): string => {
   const revisionId = decisionQuoteRevisionId(ports, decision);
+  const linkedQuoteNumber = ports.recordText(decision, 'quoteNumber', 'quote_number');
+  if (linkedQuoteNumber !== '') {
+    const linkedRevision = ports.recordText(decision, 'quoteRevision', 'quote_revision');
+    return `报价 ${linkedQuoteNumber}${linkedRevision === '' ? '' : ` · 第 ${linkedRevision} 版`}`;
+  }
   const quote = ports.issuedQuotes.find((item) => ports.textValue(item.id, '') === revisionId);
   const number = quote ? ports.textValue(quote.quoteNumber, '') : '';
   if (number === '') return '';

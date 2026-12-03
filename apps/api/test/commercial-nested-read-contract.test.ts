@@ -48,6 +48,12 @@ function fixture(
   const repository = {
     listCtrs: vi.fn().mockResolvedValue([ctrItem]),
     listTechnicalSolutions: vi.fn().mockResolvedValue([solutionItem]),
+    listCommercialView: vi.fn().mockResolvedValue([]),
+    listQuotePreparationCtrs: vi
+      .fn()
+      .mockResolvedValue([
+        { id: 'approved-ctr-version', opportunityId: id, version: 2, status: 'APPROVED' },
+      ]),
   };
   const authenticate = vi.fn().mockResolvedValue(context);
   const app = buildApp({
@@ -98,7 +104,33 @@ const missing = error(404, 'not_found', 'Route not found');
 const noCalls = (f: ReturnType<typeof fixture>) => {
   expect(f.repository.listCtrs).not.toHaveBeenCalled();
   expect(f.repository.listTechnicalSolutions).not.toHaveBeenCalled();
+  expect(f.repository.listQuotePreparationCtrs).not.toHaveBeenCalled();
 };
+
+describe('quote preparation CTR projection', () => {
+  const suffix = 'quote-preparation-ctrs';
+  it('exposes only approved version identity to the technical solution reader', async () => {
+    const f = fixture([['technical-solution:read', grant]]);
+    expect(await f.dispatch(suffix)).toEqual(
+      response(200, {
+        items: [{ id: 'approved-ctr-version', opportunityId: id, version: 2, status: 'APPROVED' }],
+      }),
+    );
+    expect(f.repository.listQuotePreparationCtrs).toHaveBeenCalledExactlyOnceWith(
+      id,
+      actor,
+      ['TEAM'],
+      anchors,
+    );
+    expect(f.repository.listCtrs).not.toHaveBeenCalled();
+    expect(f.repository.listCommercialView).not.toHaveBeenCalled();
+  });
+  it('denies without technical-solution:read and does not query the projection', async () => {
+    const f = fixture([['ctr:read', grant]]);
+    expect(await f.dispatch(suffix)).toEqual(denied);
+    noCalls(f);
+  });
+});
 
 describe.each(cases)('inline nested GET $suffix contracts', (c) => {
   it('preserves exact actor/scopes/anchors, receiver and projected items without cross-calling', async () => {

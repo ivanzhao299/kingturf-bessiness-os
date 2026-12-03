@@ -141,7 +141,9 @@ for (const width of [1440, 390]) {
       ['settings', 'system'],
       ['events', 'system'],
     ] as const) {
-      const page = await browser.newPage({ baseURL: process.env.KINGTURF_BASE_URL });
+      const baseURL = process.env.KINGTURF_BASE_URL;
+      if (!baseURL) throw new Error('KINGTURF_BASE_URL is required');
+      const page = await browser.newPage({ baseURL });
       await enter(page, width, role);
       await page.goto('/#/governance/' + old);
       await expect(page).toHaveURL(new RegExp('#/governance/' + role + '$'));

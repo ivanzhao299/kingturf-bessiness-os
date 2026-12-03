@@ -534,7 +534,7 @@ describe('mrp fastify bridge track: run detail', () => {
       inventory: false,
       receipts: false,
       executions: false,
-      purchaseOrders: false,
+      purchaseOrders: true,
     });
     calls.length = 0;
     const partial = await dispatchFastifyRouteGroup(
@@ -855,12 +855,13 @@ describe('mrp fastify bridge track: guard rejections', () => {
   });
 
   it('未列入的拒绝保持 500：固定信封、不回显数据库原文、留诊断日志', async () => {
+    const unlistedMessage = 'fixture MRP transition detail must stay private';
     const unlisted: readonly (readonly [PgError, string])[] = [
       [trigger('some guard message nobody listed'), 'nobody listed'],
       [trigger('proposal event sequence must be contiguous'), 'contiguous'],
       // P0001 但没有提示文字：无从给用户看，不映射。
-      [Object.assign(new Error('x'), { code: 'P0001', message: '' }), 'x'],
-      [Object.assign(new Error('x'), { code: 'P0001' }), 'x'],
+      [Object.assign(new Error(unlistedMessage), { code: 'P0001', message: '' }), unlistedMessage],
+      [Object.assign(new Error(unlistedMessage), { code: 'P0001' }), unlistedMessage],
       // 其它 SQLSTATE（唯一约束 / CHECK 约束）与普通异常不在守卫白名单口径内。
       [
         Object.assign(new Error('duplicate key value violates unique constraint'), {
@@ -900,6 +901,7 @@ describe('mrp fastify bridge track: guard rejections', () => {
         pathname: decisionRequest().pathname,
       });
       expect(entry.error.code).toBe(cause.code);
+      expect(entry.error).not.toHaveProperty('message');
       expect(JSON.stringify(entry)).not.toContain(secret);
     }
   });

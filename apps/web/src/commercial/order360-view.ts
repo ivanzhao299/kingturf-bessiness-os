@@ -1,10 +1,5 @@
 import { el } from '../dom';
 import type { FulfillmentViewContext } from './fulfillment-view-ports';
-import {
-  createRiskPolicyButton,
-  createOrderRiskPolicyCard,
-  appendOrderRiskEvaluation,
-} from './order360-risk-controls';
 import { createOrderEvidence } from './order360-evidence';
 
 export function appendOrder360Content(
@@ -12,26 +7,12 @@ export function appendOrder360Content(
   panel: HTMLElement,
   heading: HTMLElement,
   copy: HTMLElement,
-  riskPolicies: readonly Record<string, unknown>[],
-  riskOrders: readonly Record<string, unknown>[],
-  riskPolicyControls: HTMLElement,
 ): void {
-  const { workspace, controller, permissions } = context;
+  panel.setAttribute('data-testid', 'kt-order360-page');
+  const { workspace, controller } = context;
   const { recordText, displayMoney, businessStateLabel } = context.ports;
-  const riskPercent = (value: string) => String(Number(value) / 100);
-  if (permissions.has('risk-policy:manage')) {
-    const create = createRiskPolicyButton(context);
-    heading.append(copy);
-    riskPolicyControls.append(create);
-  } else heading.append(copy);
+  heading.append(copy);
   panel.append(heading);
-  const policyStrip = el('div', 'version-strip risk-policy-strip');
-  for (const policy of riskPolicies) {
-    const policyCard = createOrderRiskPolicyCard(context, policy, riskPercent);
-    policyStrip.append(policyCard);
-  }
-  riskPolicyControls.append(policyStrip);
-  appendOrderRiskEvaluation(context, riskOrders, riskPolicies, riskPolicyControls);
   const list = el('div', 'order-360-list');
   const renderOrderEvidence = (aggregate: Record<string, unknown>) =>
     createOrderEvidence(context, aggregate);

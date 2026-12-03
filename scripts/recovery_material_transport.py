@@ -419,11 +419,13 @@ def validate_material(control, root, plan_file):
     return approval
 
 
-def prepare_material(control, control_sha, candidate_root, candidate, bundle):
+def prepare_material(control, control_sha, candidate_root, candidate, bundle, *, require_compatible_recovery=False):
     control = Path(control).absolute()
     control_identity(control, control_sha)
     selected = approved_selection(control, candidate, control_sha)
     if selected is None:
+        require(not require_compatible_recovery,
+                'compatible recovery approval/report for this exact candidate is required')
         return {'mode': 'legacy'}
     require(candidate != control_sha, 'approval control C must be later than business candidate B')
     git(control, 'merge-base', '--is-ancestor', candidate, control_sha)
@@ -497,12 +499,15 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--api-digest')
     parser.add_argument('--web-digest')
+    parser.add_argument('--require-compatible-recovery', action='store_true',
+                        help='fail closed when fixed control C has no approved compatible R material for B')
     args = parser.parse_args()
     try:
         if args.action == 'export':
             result = export_material(args.source_root, args.control_root, args.control_sha, args.candidate_sha, args.api_digest, args.web_digest, args.output)
         else:
-            result = prepare_material(args.control_root, args.control_sha, args.source_root, args.candidate_sha, args.output)
+            result = prepare_material(args.control_root, args.control_sha, args.source_root, args.candidate_sha, args.output,
+                                     require_compatible_recovery=args.require_compatible_recovery)
         print(json.dumps(result, sort_keys=True))
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
         print('GATE_FAILED:recovery_transport: '+str(error), file=sys.stderr)

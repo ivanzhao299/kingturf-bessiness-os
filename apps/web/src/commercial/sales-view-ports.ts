@@ -4,6 +4,30 @@ import type { Opportunity } from './types';
 // Structural type only: every view receives the original controller object, not a copy.
 export type SalesViewController = {
   opportunities: readonly Opportunity[];
+  opportunityNextCursor?: string | null;
+  opportunityTotal?: number;
+  opportunitySummary?: Readonly<{
+    active: number;
+    overdue: number;
+    closingSoon: number;
+    customerMissing: number;
+  }>;
+  loadOpportunityPage?: (
+    query: string,
+    cursor?: string,
+  ) => Promise<
+    Readonly<{
+      items: readonly Opportunity[];
+      nextCursor: string | null;
+      total: number;
+      summary: Readonly<{
+        active: number;
+        overdue: number;
+        closingSoon: number;
+        customerMissing: number;
+      }>;
+    }>
+  >;
   customers: readonly Customer[];
   views: ReadonlyMap<string, readonly Record<string, unknown>[]>;
   message: string;

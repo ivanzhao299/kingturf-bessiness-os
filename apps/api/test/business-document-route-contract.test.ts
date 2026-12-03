@@ -272,7 +272,10 @@ function fixture() {
     method: row.method,
     pathname: row.path,
     body: bodyFor(row),
-    query: { route: ' unparsed route ', documentId: id, actorId: other, limit: '2' },
+    query:
+      row.kind === 'list'
+        ? { route: ' unparsed route ', documentId: id, actorId: other }
+        : { route: ' unparsed route ', documentId: id, actorId: other, limit: '2' },
     headers: {
       authorization: 'Bearer synthetic-unit-session',
       'x-correlation-id': correlationId,
@@ -475,7 +478,8 @@ describe('old business-document buildApp HTTP contract', () => {
       );
     });
     it(
-      row.label + ': field allowlists are enforced only for detail response projection',
+      row.label +
+        ': detail projections are field-limited and opaque non-array list results stay raw',
       async () => {
         const f = fixture();
         for (const cap of capabilities) f.permissions.set(cap, { fields: [], scopes: f.scopes });
@@ -1272,7 +1276,7 @@ describe('business-document route-specific old parser and priority edges', () =>
     );
     expect(f.calls.referenceData).not.toHaveBeenCalled();
   });
-  it('detail applies read field allowlists to nested versions, translations, review events, and dispatches', async () => {
+  it('detail applies read field allowlists to nested versions, translations, review events, and delivery receipts', async () => {
     const row = rowFor('detail'),
       f = fixture();
     f.permissions.set('business-document:read', {
@@ -1281,6 +1285,7 @@ describe('business-document route-specific old parser and priority edges', () =>
         'versions.content',
         'translations.targetLocale',
         'reviewEvents.action',
+        'deliveryReceipts.status',
         'dispatches.channel',
       ],
       scopes: f.scopes,
@@ -1295,6 +1300,9 @@ describe('business-document route-specific old parser and priority edges', () =>
       ],
       translations: [{ id: 'translation-1', targetLocale: 'en-US', content: { body: 'secret' } }],
       reviewEvents: [{ id: 'review-1', action: 'APPROVED', reason: 'secret reason' }],
+      deliveryReceipts: [
+        { receiptId: 'receipt-1', status: 'QUEUED', channel: 'EMAIL', recipientAddress: 'secret' },
+      ],
       dispatches: [{ id: 'dispatch-1', channel: 'EMAIL', recipientMasked: 'b***r' }],
     });
     const response = await f.app.dispatch(f.request(row));
@@ -1305,6 +1313,7 @@ describe('business-document route-specific old parser and priority edges', () =>
       versions: [{ id: 'version-1', content: { body: 'visible' } }],
       translations: [{ id: 'translation-1', targetLocale: 'en-US' }],
       reviewEvents: [{ id: 'review-1', action: 'APPROVED' }],
+      deliveryReceipts: [{ status: 'QUEUED' }],
       dispatches: [{ id: 'dispatch-1', channel: 'EMAIL' }],
     });
   });

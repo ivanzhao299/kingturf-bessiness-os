@@ -1,0 +1,40 @@
+.dashboard-period-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--kt-space-3);
+  margin: var(--kt-space-4) 0;
+}
+
+.dashboard-period-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kt-space-1);
+  min-width: 130px;
+}
+
+.dashboard-period-controls input,
+.dashboard-period-controls select {
+  min-height: 40px;
+}
+
+.dashboard-query-status {
+  min-height: 1.5em;
+  margin: 0;
+}
+
+.dashboard-period-note {
+  margin: 0 0 var(--kt-space-4);
+}
+
+.dashboard-sources dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kt-space-2);
+}
+
+@media (max-width: 639px) {
+  .dashboard-period-controls label {
+    flex: 1 1 100%;
+  }
+}

@@ -60,6 +60,36 @@ describe('risk repository real PostgreSQL contracts', () => {
     fixture = undefined;
   });
 
+  it('looks up eligible order identities within the evaluation scope', async () => {
+    const { context, otherContext, reviewerEmployee, graph, db } = state();
+    const { rows } = await db.query<{ order_number: string }>(
+      'SELECT order_number FROM sales_orders WHERE id=$1 AND tenant_id=$2',
+      [graph.orderId, context.actor.companyId],
+    );
+    const number = rows[0]?.order_number;
+    if (!number) throw new Error('Fixture order number missing');
+    const empty = { items: [], hasMore: false };
+    await expect(
+      repository.listEvaluationOrderOptions({ ...context, scopes: ['SELF'] }, number, 25),
+    ).resolves.toEqual({
+      items: [{ id: graph.orderId, orderNumber: number }],
+      hasMore: false,
+    });
+    await expect(
+      repository.listEvaluationOrderOptions(
+        { ...context, actor: { ...context.actor, employeeId: reviewerEmployee }, scopes: ['SELF'] },
+        number,
+        25,
+      ),
+    ).resolves.toEqual(empty);
+    await expect(repository.listEvaluationOrderOptions(otherContext, number, 25)).resolves.toEqual(
+      empty,
+    );
+    await expect(repository.listEvaluationOrderOptions(context, number + '%', 25)).resolves.toEqual(
+      empty,
+    );
+  });
+
   it('creates versioned policies with audit-only evidence and immutable publication', async () => {
     const { context, otherContext, db } = state();
     const created = randomUUID(),

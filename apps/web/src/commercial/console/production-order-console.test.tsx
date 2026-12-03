@@ -7,6 +7,7 @@ import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
 import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
 import { ProductionOrderConsolePage } from './production-order-console';
+import { transitionIdempotencyKey } from './production-order-keys';
 import type {
   ProductionOrderConsolePorts,
   ProductionOrderPage,
@@ -349,6 +350,33 @@ describe('U3-MFG-4 工单控制台：默认视图与 e2e 文案契约', () => {
 });
 
 describe('U3-MFG-4 工单控制台：详情抽屉', () => {
+  it('按销售订单读取权限展示逐行工单来源及基本单位数量', async () => {
+    const loadDetail = vi.fn().mockResolvedValue(
+      detailRow({
+        salesOrderAllocations: [
+          {
+            salesOrderId: 'so-1',
+            orderNumber: 'SO-KT-2026-001',
+            salesOrderLineId: 'line-1',
+            lineNumber: 2,
+            description: '50mm 景观草',
+            baseQuantity: 125.5,
+            baseUnitCode: 'M2',
+          },
+        ],
+      }),
+    );
+    const host = mount(portsFor([order({ state: 'IN_PROGRESS' })], [], { loadDetail }));
+    byTestId(host, 'kt-wo-open').click();
+    await flush();
+    await flush();
+    const section = byTestId(host, 'kt-wo-sales-order-allocations');
+    expect(section.textContent).toContain('SO-KT-2026-001');
+    expect(section.textContent).toContain('行 2');
+    expect(section.textContent).toContain('50mm 景观草');
+    expect(section.textContent).toContain('125.5 M2');
+  });
+
   it('打开详情读 additive 接口；步骤视图按序、完成态、物料分配徽章、报工时间线与轨迹', async () => {
     const row = order({ state: 'IN_PROGRESS' });
     const loadDetail = vi.fn().mockResolvedValue(detailRow());
@@ -501,6 +529,45 @@ describe('U3-MFG-4 工单控制台：载荷 oracle', () => {
     expect(host.querySelector('[data-testid="console-notice"]')?.textContent).toBe(
       '工单 WO-KT-2026-001 已下达',
     );
+  });
+
+  it('长证据流转使用稳定短幂等键重试，同时保留原工单和证据载荷', async () => {
+    const orderNumber = 'WO-T2-T2-PROCUREMENT-20261202Q-DESKTOP';
+    const evidence = `T2-RELEASE-${'A'.repeat(80)}`;
+    const submit = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValue(null);
+    const host = mount(
+      portsFor([order({ order_number: orderNumber })], ['production:plan'], {
+        submit,
+        refresh: vi
+          .fn()
+          .mockResolvedValue([order({ order_number: orderNumber, state: 'RELEASED' })]),
+      }),
+    );
+    at(host.querySelectorAll('[data-testid="kt-wo-next-action"]')).click();
+    await flush();
+    const form = drawerOf(host);
+    await type(form, 'reason', '核对 MRP 排产后下达');
+    await type(form, 'evidenceReference', evidence);
+
+    await submitDrawer(host);
+    await flush();
+    expect(form.querySelector('[role="alert"]')?.textContent).toContain('temporary failure');
+
+    await submitDrawer(host);
+    await flush();
+    expect(submit).toHaveBeenCalledTimes(2);
+    const firstBody = submit.mock.calls[0]?.[1] as Record<string, unknown>;
+    const secondBody = submit.mock.calls[1]?.[1] as Record<string, unknown>;
+    expect(firstBody.evidence).toEqual({ reference: evidence });
+    expect(secondBody.evidence).toEqual({ reference: evidence });
+    expect(firstBody.idempotencyKey).toBe(secondBody.idempotencyKey);
+    expect(firstBody.idempotencyKey).toBe(
+      transitionIdempotencyKey('wo-1', orderNumber, 'release', evidence),
+    );
+    expect(firstBody.idempotencyKey).toMatch(/^[A-Z][A-Z0-9_-]{0,63}$/u);
   });
 
   // MFG5-3：五个表单抽屉（新建 / 流转 / 报工 / 领退料 / 成品卷入库）接 FormSection 的 error 与 failureMessage。

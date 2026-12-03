@@ -33,6 +33,7 @@ import {
 import { StructuredTelemetry } from './runtime-telemetry.ts';
 import { PostgresCrmRepository } from './crm-repositories.ts';
 import { PostgresCommercialRepository } from './commercial-repositories.ts';
+import { PostgresQuoteApprovalTaskRepository } from './quote-approval-task-repositories.ts';
 import { PostgresQuoteToCashRepository } from './qtc-repositories.ts';
 import { PostgresCommissionRepository } from './commission-repositories.ts';
 import { PostgresOrder360Repository } from './order-360-repositories.ts';
@@ -40,7 +41,7 @@ import { PostgresRiskRepository } from './risk-repositories.ts';
 import { PostgresDashboardRepository } from './dashboard-repositories.ts';
 import { PostgresManufacturingRepository } from './manufacturing-repositories.ts';
 import { PostgresProcurementRepository } from './procurement-repositories.ts';
-import { PostgresMrpRepository } from './mrp-repositories.ts';
+import { PostgresMrpScheduleChangeRepository } from './mrp-schedule-change-repositories.ts';
 import { PostgresProductionRepository } from './production-repositories.ts';
 import { PostgresProductionCostRepository } from './production-cost-repositories.ts';
 import { PostgresQualityRepository } from './quality-repositories.ts';
@@ -48,11 +49,24 @@ import { PostgresShipmentRepository } from './shipment-repositories.ts';
 import { PostgresCollectionRepository } from './collection-repositories.ts';
 import { PostgresComplaintRepository } from './complaint-repositories.ts';
 import { PostgresBusinessDocumentRepository } from './business-document-repositories.ts';
+import { PostgresBusinessDocumentArchiveRepository } from './business-document-archive-repositories.ts';
 import { PostgresContractDocumentRepository } from './contract-document-repositories.ts';
 import { PostgresWebsiteLeadIngestor } from './website-lead-ingest.ts';
 
 const config = parseEnvironment(process.env);
-const database = new Database(config.databaseUrl);
+const database = new Database(config.databaseUrl, (error) => {
+  const code =
+    'code' in error && typeof error.code === 'string' && /^[A-Z0-9_]{1,32}$/u.test(error.code)
+      ? error.code
+      : 'unknown';
+  process.stdout.write(
+    `${JSON.stringify({
+      level: 'error',
+      event: 'database.pool.idle_client_error',
+      code,
+    })}\n`,
+  );
+});
 if (config.nodeEnv === 'production') await assertMigrationsCurrent(database);
 else await migrate(database);
 const securityStore = new PostgresSecurityStore(database);
@@ -83,7 +97,8 @@ const application = buildApp(
     tenantSettings: new PostgresTenantSettingsRepository(database),
     numbers: new PostgresNumberRepository(database),
     rules: new PostgresRuleRepository(database),
-    workflows: new PostgresWorkflowRepository(database),
+    workflows: new PostgresWorkflowRepository(database, undefined, objectAccess),
+    objectAccess,
     notifications: new PostgresNotificationRepository(database),
     attachments: new PostgresAttachmentRepository(
       database,
@@ -94,6 +109,7 @@ const application = buildApp(
     businessObjects: new PostgresBusinessObjectRepository(database),
     crm: new PostgresCrmRepository(database),
     commercial: new PostgresCommercialRepository(database),
+    quoteApprovalTasks: new PostgresQuoteApprovalTaskRepository(database),
     quoteToCash: new PostgresQuoteToCashRepository(database),
     commissions: new PostgresCommissionRepository(database),
     order360: new PostgresOrder360Repository(database),
@@ -101,7 +117,7 @@ const application = buildApp(
     dashboard: new PostgresDashboardRepository(database),
     manufacturing: new PostgresManufacturingRepository(database),
     procurement: new PostgresProcurementRepository(database),
-    mrp: new PostgresMrpRepository(database),
+    mrp: new PostgresMrpScheduleChangeRepository(database),
     production: new PostgresProductionRepository(database),
     productionCosts: new PostgresProductionCostRepository(database),
     quality: new PostgresQualityRepository(database),
@@ -109,6 +125,7 @@ const application = buildApp(
     collections: new PostgresCollectionRepository(database),
     complaints: new PostgresComplaintRepository(database),
     businessDocuments: new PostgresBusinessDocumentRepository(database),
+    businessDocumentArchive: new PostgresBusinessDocumentArchiveRepository(database),
     contractDocuments: new PostgresContractDocumentRepository(database),
     ...(config.websiteLeadIngestSecret
       ? {

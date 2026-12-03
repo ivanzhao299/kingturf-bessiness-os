@@ -1,0 +1,80 @@
+-- A posted warehouse issue pins the physical roll, whose production order is immutable.
+CREATE OR REPLACE FUNCTION validate_shipment() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE release_state shipment_release_state; previous shipment_state; expected integer;
+BEGIN
+  IF TG_TABLE_NAME='shipments' THEN
+    SELECT state INTO release_state FROM shipment_release_effective_states
+      WHERE tenant_id=NEW.tenant_id AND release_request_id=NEW.release_request_id;
+    IF release_state<>'RELEASED' THEN RAISE EXCEPTION 'shipment requires released gate'; END IF;
+  ELSE
+    PERFORM pg_advisory_xact_lock(hashtextextended(NEW.tenant_id::text||NEW.shipment_id::text,0));
+    SELECT state,sequence+1 INTO previous,expected FROM shipment_events
+      WHERE tenant_id=NEW.tenant_id AND shipment_id=NEW.shipment_id ORDER BY sequence DESC LIMIT 1 FOR UPDATE;
+    IF previous IS NULL THEN
+      IF NEW.sequence<>1 OR NOT (NEW.state::text='CONFIRMED' OR
+        (NEW.state='DISPATCHED' AND EXISTS (SELECT 1 FROM shipments sh WHERE sh.tenant_id=NEW.tenant_id AND sh.id=NEW.shipment_id AND sh.warehouse_issue_id IS NULL)))
+      THEN RAISE EXCEPTION 'new shipment ledger must begin at CONFIRMED'; END IF;
+    ELSE
+      IF NEW.sequence<>expected THEN RAISE EXCEPTION 'shipment event sequence must be contiguous'; END IF;
+      IF previous::text='CONFIRMED' AND NEW.state::text NOT IN('DISPATCHED','CANCELLED') THEN RAISE EXCEPTION 'confirmed shipment can only dispatch or cancel'; END IF;
+      IF previous='DISPATCHED' AND NEW.state NOT IN('IN_TRANSIT','DELIVERED') THEN RAISE EXCEPTION 'invalid shipment transition'; END IF;
+      IF previous='IN_TRANSIT' AND NEW.state<>'DELIVERED' THEN RAISE EXCEPTION 'in-transit shipment can only be delivered'; END IF;
+      IF previous='DELIVERED' OR previous::text='CANCELLED' THEN RAISE EXCEPTION 'terminal shipment is immutable'; END IF;
+    END IF;
+    IF NEW.state='DISPATCHED' THEN
+      IF NOT (NEW.evidence ? 'paymentGate') THEN RAISE EXCEPTION 'dispatch requires payment gate evidence'; END IF;
+      DECLARE current_gate jsonb; line_gate jsonb; order_key uuid; lot_key uuid;
+              line_key uuid; production_key uuid; roll_key uuid; quantity_key numeric;
+              issue_key uuid; quality_state text;
+      BEGIN
+        SELECT r.sales_order_id,wi.lot_id,r.sales_order_line_id,r.production_order_id,
+               r.production_roll_id,r.requested_quantity,wi.id
+          INTO order_key,lot_key,line_key,production_key,roll_key,quantity_key,issue_key
+          FROM shipments sh
+          JOIN shipment_release_requests r ON r.tenant_id=sh.tenant_id AND r.id=sh.release_request_id
+          JOIN warehouse_issues wi ON wi.tenant_id=sh.tenant_id AND wi.id=sh.warehouse_issue_id
+          JOIN warehouse_issue_effective_states wis ON wis.tenant_id=wi.tenant_id
+            AND wis.warehouse_issue_id=wi.id AND wis.state='POSTED'
+          JOIN production_rolls pr ON pr.tenant_id=wi.tenant_id AND pr.id=wi.production_roll_id
+            AND pr.lot_id=wi.lot_id AND pr.production_order_id=r.production_order_id
+          WHERE sh.tenant_id=NEW.tenant_id AND sh.id=NEW.shipment_id
+            AND r.sales_order_line_id=wi.sales_order_line_id
+            AND r.production_roll_id=wi.production_roll_id
+            AND r.finished_lot_id=wi.lot_id AND r.requested_quantity=wi.quantity
+            AND EXISTS (SELECT 1 FROM inventory_movements m
+              WHERE m.tenant_id=wi.tenant_id AND m.source_type='WAREHOUSE_ISSUE'
+                AND m.source_id=wi.id AND m.lot_id=wi.lot_id
+                AND m.location_id=wi.location_id AND m.quantity_delta=-wi.quantity
+                AND m.movement_type='ISSUE');
+        IF order_key IS NULL THEN RAISE EXCEPTION 'shipment dispatch source assignment changed'; END IF;
+        PERFORM 1 FROM sales_orders WHERE tenant_id=NEW.tenant_id AND id=order_key FOR UPDATE;
+        PERFORM 1 FROM sales_order_lines WHERE tenant_id=NEW.tenant_id AND id=line_key FOR UPDATE;
+        PERFORM 1 FROM production_orders WHERE tenant_id=NEW.tenant_id AND id=production_key FOR UPDATE;
+        PERFORM 1 FROM production_rolls WHERE tenant_id=NEW.tenant_id AND id=roll_key FOR UPDATE;
+        PERFORM pg_advisory_xact_lock(hashtextextended(NEW.tenant_id::text||lot_key::text,0));
+        line_gate:=shipment_line_gates(NEW.tenant_id,order_key,line_key,production_key,roll_key,lot_key,quantity_key);
+        IF line_gate->>'contractOk' IS DISTINCT FROM 'true'
+        THEN RAISE EXCEPTION 'shipment dispatch contract gate failed'; END IF;
+        IF line_gate->>'productionOk' IS DISTINCT FROM 'true'
+        THEN RAISE EXCEPTION 'shipment dispatch production gate failed'; END IF;
+        IF line_gate->>'costOk' IS DISTINCT FROM 'true'
+        THEN RAISE EXCEPTION 'shipment dispatch cost gate failed'; END IF;
+        IF line_gate->>'lineOk' IS DISTINCT FROM 'true' OR line_gate->>'quantityOk' IS DISTINCT FROM 'true'
+        THEN RAISE EXCEPTION 'shipment dispatch sales line gate failed'; END IF;
+        SELECT shipment_payment_gate(NEW.tenant_id,order_key,'SHIPMENT') INTO current_gate;
+        IF (current_gate->>'eligible')::boolean IS DISTINCT FROM true OR NEW.evidence->'paymentGate' IS DISTINCT FROM current_gate
+        THEN RAISE EXCEPTION 'shipment payment gate changed before dispatch'; END IF;
+        IF line_gate->>'creditOk' IS DISTINCT FROM 'true'
+        THEN RAISE EXCEPTION 'shipment credit decision is not approved or current'; END IF;
+        IF line_gate->>'overdueOk' IS DISTINCT FROM 'true'
+        THEN RAISE EXCEPTION 'shipment has overdue receivable'; END IF;
+        SELECT quality_status INTO quality_state FROM inventory_lot_effective_quality
+          WHERE tenant_id=NEW.tenant_id AND lot_id=lot_key;
+        IF quality_state IS DISTINCT FROM 'RELEASED' THEN RAISE EXCEPTION 'shipment roll quality is not released'; END IF;
+      END;
+    END IF;
+    IF NEW.state='DELIVERED' AND NOT (NEW.evidence ? 'receiverName' AND NEW.evidence ? 'receivedAt' AND NEW.evidence ? 'proofReference')
+    THEN RAISE EXCEPTION 'delivery requires receiver, timestamp, and proof reference'; END IF;
+  END IF;
+  RETURN NEW;
+END $$;

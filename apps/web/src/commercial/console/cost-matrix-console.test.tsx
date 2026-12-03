@@ -54,6 +54,8 @@ const portsFor = (
   },
   initialPage: { items: [matrixRow], total: 1, page: 1, pageSize: 20 },
   itemVersions: [{ value: 'item-v1', label: '物料 · 草丝 · 第 1 版' }],
+  costModelVersions: [{ value: 'model-v1', label: '标准成本 · 第 1 版 · CNY' }],
+  approvedSolutions: [{ value: 'solution-1', label: '已定稿方案 · 第 1 版' }],
   roleGuidance: () => '成本测算指引',
   textValue: (value, fallback = '') =>
     typeof value === 'string' || typeof value === 'number' ? String(value) : fallback,
@@ -184,7 +186,12 @@ describe('U3-COM-4 成本矩阵控制台', () => {
     await flush();
     expect(ports.submit).toHaveBeenCalledExactlyOnceWith(
       '/api/v1/cost-matrices/matrix-1/factors',
-      expect.objectContaining({ factorCode: 'BACKING', factorName: '底布' }),
+      expect.objectContaining({
+        factorCode: 'BACKING',
+        factorName: '底布',
+        sortOrder: 0,
+        adjustable: true,
+      }),
     );
   });
 
@@ -435,11 +442,33 @@ describe('U3-COM-4 成本矩阵控制台', () => {
       element(host.querySelector('[data-testid="kt-matrix-quote-decision"]')).click();
       await flush();
       await flush();
-      expect(ports.navigateToQuotes).toHaveBeenCalledTimes(1);
+      expect(ports.submit).toHaveBeenCalledWith(
+        '/api/v1/cost-matrix-calculations/calc-1/quote-cost-decision',
+        { technicalSolutionRevisionId: 'solution-1', modelVersionId: 'model-v1' },
+      );
+      expect(ports.navigateToQuotes).toHaveBeenCalledWith('decision-1');
       expect(noticeOf(host)).toEqual({
         text: '已生成报价成本决策，请到「销售报价」选用',
         inDrawer: true,
       });
+    });
+
+    it('没有已发布成本模型版本时阻止生成报价成本决策并给出修复指引', async () => {
+      const host = await openDetail(portsFor(['cost:evaluate'], { costModelVersions: [] }));
+      const button = element(host.querySelector('[data-testid="kt-matrix-quote-decision"]'));
+      expect(button.getAttribute('disabled')).not.toBeNull();
+      expect(
+        host.querySelector('[data-testid="kt-matrix-cost-model-empty"]')?.textContent,
+      ).toContain('联系成本模型管理员发布');
+    });
+
+    it('没有已定稿方案时禁止报价成本交接并说明先完成定稿', async () => {
+      const host = await openDetail(portsFor(['cost:evaluate'], { approvedSolutions: [] }));
+      const button = element(host.querySelector('[data-testid="kt-matrix-quote-decision"]'));
+      expect(button.getAttribute('disabled')).not.toBeNull();
+      expect(host.querySelector('[data-testid="kt-matrix-solution-empty"]')?.textContent).toContain(
+        '先完成技术方案定稿',
+      );
     });
   });
 });

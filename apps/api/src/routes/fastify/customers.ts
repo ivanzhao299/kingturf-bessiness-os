@@ -20,7 +20,15 @@ import type { PermissionKey } from '@kingturf/types';
 export type CustomerRepository = Pick<
   NonNullable<ApiDependencies['crm']>,
   'listCustomers' | 'findCustomer' | 'createCustomer' | 'customer360'
->;
+> &
+  Partial<Pick<NonNullable<ApiDependencies['crm']>, 'listCustomerPage'>>;
+
+const customerListQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.uuid().optional(),
+  q: z.string().trim().max(200).optional(),
+  status: z.enum(['PROSPECT', 'ACTIVE', 'INACTIVE', 'ARCHIVED']).optional(),
+});
 
 const CUSTOMER_ROW_SCHEMA = z
   .looseObject({
@@ -60,7 +68,8 @@ function mutation(
 ): Record<string, unknown> {
   const read = authorization.permissions.get(readCapability);
   if (!read) return permitted(value, ['version']);
-  return permitted(value, read.fields);
+  const result = permitted(value, read.fields);
+  return typeof value.receiptId === 'string' ? { ...result, receiptId: value.receiptId } : result;
 }
 
 function permitted(row: Record<string, unknown>, fields: readonly string[] | null) {
@@ -84,20 +93,59 @@ export function registerCustomerRoutes(app: FastifyRouteGroupApp, scope: Fastify
 
   // GET 列表：视图轨迁移（无 cursor——legacy 即全量 100 封顶；strict 键对齐）。
   // legacy 契约：CRM 依赖缺失 503 先于权限校验（CRM matcher 门）。
-  app.get('/api/v1/customers', async () => {
-    const repo = requireRepository();
-    const grant = authorizeQuery(scope.authorization, 'customer:read');
-    const items = await repo.listCustomers(scope.authorization.actor, grant.scopes, grant.anchors);
-    return {
-      items: items.map((item) =>
-        permittedDto(
-          normalizeTimestamps(item as unknown as Record<string, unknown>),
-          readFields ?? null,
+  app.get(
+    '/api/v1/customers',
+    {
+      schema: { querystring: customerListQuerySchema },
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+    },
+    async (request) => {
+      const repo = requireRepository();
+      const grant = authorizeQuery(scope.authorization, 'customer:read');
+      const query = request.query;
+      // An unparameterized request retains the legacy 100-row payload exactly. The
+      // console opts into keyset pages explicitly and may safely search only visible fields.
+      const page =
+        query.cursor !== undefined ||
+        query.q !== undefined ||
+        query.status !== undefined ||
+        query.limit !== undefined;
+
+      let result;
+      if (page) {
+        if (repo.listCustomerPage === undefined)
+          throw Object.assign(new Error('Customer paging unavailable'), { statusCode: 503 });
+        result = await repo.listCustomerPage(
+          scope.authorization.actor,
+          grant.scopes,
+          grant.anchors,
+          {
+            limit: query.limit ?? 50,
+            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+            ...(query.q === undefined ? {} : { query: query.q }),
+            searchName: readFields === null || readFields?.includes('name') === true,
+            searchNumber: readFields === null || readFields?.includes('customerNumber') === true,
+            ...(query.status === undefined ? {} : { status: query.status }),
+          },
+        );
+      } else {
+        result = {
+          items: await repo.listCustomers(scope.authorization.actor, grant.scopes, grant.anchors),
+          nextCursor: null,
+        };
+      }
+      return {
+        items: result.items.map((item) =>
+          permittedDto(
+            normalizeTimestamps(item as unknown as Record<string, unknown>),
+            readFields ?? null,
+          ),
         ),
-      ),
-      nextCursor: null,
-    };
-  });
+        nextCursor: result.nextCursor,
+        ...('summary' in result ? { summary: result.summary } : {}),
+      };
+    },
+  );
 
   // GET 详情（基本信息）：customer:read + 字段裁剪同读轨；404 信封含 correlationId。
   app.get(

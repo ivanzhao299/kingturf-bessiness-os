@@ -197,7 +197,8 @@ export function pickTriggers(route) {
     for (const element of root.querySelectorAll(
       '[data-testid*="-open"], [data-testid*="open-"], button, [role="button"], tbody a',
     )) {
-      if (!visible(element)) continue;
+      if (!visible(element) || element.getAttribute('data-form-dialog-trigger') === 'true')
+        continue;
       const trigger = describe(element);
       const looksOpener =
         /-open$/u.test(trigger.testId) ||

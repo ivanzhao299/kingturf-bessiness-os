@@ -247,6 +247,59 @@ describe('MFG-5 shop floor writes against real PostgreSQL', () => {
     await fixture?.close();
   });
 
+  it('returns one 201 and one 409 for concurrent Fastify transitions with distinct keys', async () => {
+    const created = await repository.create(
+      {
+        orderNumber: 'WO-MFG5-RACE',
+        itemVersionId: identifier(finished),
+        routingVersionId: identifier(routing),
+        plannedQuantity: '1',
+        plannedStartAt: '2026-08-13',
+        plannedDueAt: '2026-08-20',
+        sourceReference: 'MFG5-RACE-SOURCE',
+      },
+      context(),
+      randomUUID(),
+    );
+    await repository.transition(
+      identifier(created),
+      'RELEASED',
+      { reason: 'Race setup', evidence: {}, idempotencyKey: 'WO-MFG5-RACE-RELEASE' },
+      context(),
+      randomUUID(),
+    );
+    const orderId = identifier(created);
+    const request = (key: string): ApiRequest => ({
+      method: 'PUT',
+      pathname: `/api/v1/production-orders/${orderId}/state`,
+      body: {
+        action: 'start',
+        reason: 'Start race',
+        evidence: { run: 'parallel-transition' },
+        idempotencyKey: key,
+      },
+    });
+    const correlations = [randomUUID(), randomUUID()];
+    const responses = await Promise.all([
+      send(request('WO-MFG5-RACE-START-A'), allAccess(), correlations[0]),
+      send(request('WO-MFG5-RACE-START-B'), allAccess(), correlations[1]),
+    ]);
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([201, 409]);
+    for (const [index, correlation] of correlations.entries()) {
+      const receipt = await written(correlation);
+      expect(receipt).toEqual(
+        responses[index]?.statusCode === 201
+          ? { movements: 0, audit: 1, outbox: 1 }
+          : { movements: 0, audit: 0, outbox: 0 },
+      );
+    }
+    const stateEvents = await state().db.query<{ count: number }>(
+      "SELECT count(*)::int count FROM production_order_events WHERE tenant_id=$1 AND production_order_id=$2 AND state='IN_PROGRESS'",
+      [state().company, orderId],
+    );
+    expect(stateEvents.rows).toEqual([{ count: 1 }]);
+  });
+
   describe('TD-MFG-010: issuing a batch outside the order BOM', () => {
     it('refuses a non-component batch with a business conflict before anything is written (non-BOM raw material and the finished good itself)', async () => {
       const before = await reload();

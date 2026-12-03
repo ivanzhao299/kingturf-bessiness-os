@@ -12,7 +12,8 @@ const correlationId = '33333333-3333-4333-8333-333333333333';
 const actor = { companyId: 'qtc-contract-mock', employeeId: id };
 const nested = { keep: true };
 const path = '/api/v1/reconciliation-runs';
-const keys = ['paymentId'] as const;
+const previewFingerprint = 'a'.repeat(64);
+const keys = ['paymentId', 'previewFingerprint'] as const;
 const uuidKeys = ['paymentId'] as const;
 const allocations = [{ openItemId: other, amount: '3.000000', order: 1 }];
 const returned: JsonObject = {
@@ -40,6 +41,8 @@ function fixture(
       'reconciliation:run',
       { scopes, fields: options.writeFields === undefined ? null : options.writeFields },
     ],
+    ['bank-payment:read', { scopes, fields: null }],
+    ['ar:read', { scopes, fields: null }],
   ]);
   if (options.denied) permissions.delete('reconciliation:run');
   if (options.read !== null)
@@ -47,7 +50,11 @@ function fixture(
   const context: AuthorizationContext = {
     actor,
     permissions,
-    scopeAnchors: new Map([['reconciliation:run', anchors]]),
+    scopeAnchors: new Map([
+      ['reconciliation:run', anchors],
+      ['bank-payment:read', anchors],
+      ['ar:read', anchors],
+    ]),
   };
   const get = vi.spyOn(permissions, 'get');
   const reconcile = vi.fn<Method>().mockResolvedValue(returned);
@@ -76,7 +83,7 @@ function fixture(
     ...(options.available === false ? {} : { quoteToCash: repository as unknown as Qtc }),
   };
   const app = buildApp(dependencies);
-  const body: Record<string, unknown> = { paymentId: id };
+  const body: Record<string, unknown> = { paymentId: id, previewFingerprint };
   const headers: Record<string, string | undefined> = {
     authorization: 'Bearer fixture',
     'x-correlation-id': correlationId,
@@ -129,6 +136,7 @@ const error = (statusCode: number, code: string, message: string) =>
 const invalid = (message: string) => error(400, 'invalid_request', message);
 const missing = error(404, 'not_found', 'Route not found');
 const denied = error(403, 'forbidden', 'Permission denied');
+const fieldDenied = error(403, 'forbidden', 'Field permission denied');
 describe('old one QTC reconciliation POST', () => {
   it('four args/receiver/input keys/ref/fresh scope/201 raw M/no manufactured version', async () => {
     const f = fixture();
@@ -139,9 +147,15 @@ describe('old one QTC reconciliation POST', () => {
     expect(a.body).toBe(returned);
     const args = f.reconcile.mock.calls[0];
     expect(args).toEqual([
-      { paymentId: id },
+      { paymentId: id, previewFingerprint },
       ' raw key ',
-      { actor, scopes: f.scopes, anchors: f.anchors },
+      {
+        actor,
+        scopes: f.scopes,
+        anchors: f.anchors,
+        paymentRead: { actor, scopes: f.scopes, anchors: f.anchors },
+        arRead: { actor, scopes: f.scopes, anchors: f.anchors },
+      },
       correlationId,
     ]);
     expect(args).toHaveLength(4);
@@ -149,17 +163,37 @@ describe('old one QTC reconciliation POST', () => {
     expect(Object.keys(args?.[0] ?? {})).toEqual(keys);
     expect(args?.[0]).not.toBe(f.body);
     expect(args?.[0]).not.toBe(f.reconcile.mock.calls[1]?.[0]);
-    expect(Object.keys(args?.[2] ?? {})).toEqual(['actor', 'scopes', 'anchors']);
+    expect(Object.keys(args?.[2] ?? {})).toEqual([
+      'actor',
+      'scopes',
+      'anchors',
+      'paymentRead',
+      'arRead',
+    ]);
     expect(args?.[2].actor).toBe(actor);
     expect(args?.[2].scopes).toBe(f.scopes);
     expect(args?.[2].anchors).toBe(f.anchors);
+    expect(args?.[2].paymentRead).toEqual({ actor, scopes: f.scopes, anchors: f.anchors });
+    expect(args?.[2].arRead).toEqual({ actor, scopes: f.scopes, anchors: f.anchors });
     expect(args?.[2]).not.toBe(f.reconcile.mock.calls[1]?.[2]);
     expect(f.get.mock.calls).toEqual([
       ['reconciliation:run'],
       ['reconciliation:run'],
+      ['bank-payment:read'],
+      ['bank-payment:read'],
+      ['ar:read'],
+      ['ar:read'],
+      ['bank-payment:read'],
+      ['ar:read'],
       ['reconciliation:read'],
       ['reconciliation:run'],
       ['reconciliation:run'],
+      ['bank-payment:read'],
+      ['bank-payment:read'],
+      ['ar:read'],
+      ['ar:read'],
+      ['bank-payment:read'],
+      ['ar:read'],
       ['reconciliation:read'],
     ]);
     expect(Object.hasOwn(a.body as object, 'version')).toBe(false);
@@ -291,9 +325,9 @@ describe('old one QTC reconciliation POST', () => {
       return value;
     });
     Object.defineProperty(f.body, key, { enumerable: true, configurable: true, get: getter });
-    expect((await f.dispatch()).statusCode).toBe(201);
+    expect(await f.dispatch()).toEqual(fieldDenied);
     expect(getter).toHaveBeenCalledOnce();
-    expect(f.reconcile.mock.calls[0]?.[0]).toMatchObject({ [key]: value });
+    expect(f.reconcile).not.toHaveBeenCalled();
   });
   it('trace globalspread/auth→allow keys→method→paymentId→ctx keys→permission→actor→call→late M', async () => {
     const f = fixture(),
@@ -350,6 +384,16 @@ describe('old one QTC reconciliation POST', () => {
       'reconciliation:run',
       'reconciliation:run',
       'actor',
+      'keys',
+      'bank-payment:read',
+      'bank-payment:read',
+      'actor',
+      'keys',
+      'ar:read',
+      'ar:read',
+      'actor',
+      'bank-payment:read',
+      'ar:read',
       'call',
       'reconciliation:read',
     ]);
@@ -735,7 +779,7 @@ describe('old one QTC reconciliation POST', () => {
     ),
   )('UUID version $version variant $variant old acceptance surface', async ({ value }) => {
     const f = fixture();
-    expect((await f.dispatch({ body: { paymentId: value } })).statusCode).toBe(201);
-    expect(f.reconcile.mock.calls[0]?.[0]).toEqual({ paymentId: value });
+    expect((await f.dispatch({ body: { ...f.body, paymentId: value } })).statusCode).toBe(201);
+    expect(f.reconcile.mock.calls[0]?.[0]).toEqual({ paymentId: value, previewFingerprint });
   });
 });

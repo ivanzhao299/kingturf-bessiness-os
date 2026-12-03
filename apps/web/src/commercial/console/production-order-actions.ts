@@ -21,6 +21,7 @@ import type {
   ProductionOrderPageQuery,
   ProductionOrderRow,
 } from './production-order-ports';
+import { transitionIdempotencyKey } from './production-order-keys';
 import { failureMessage } from '../../shared/api-error-message';
 
 export type ProductionOrderBundle = Readonly<{
@@ -308,7 +309,7 @@ export function createProductionOrderMutations(
           action,
           reason,
           evidence: { reference: evidenceReference },
-          idempotencyKey: `${orderNumber}-${action.toUpperCase()}-${evidenceReference}`,
+          idempotencyKey: transitionIdempotencyKey(orderId, orderNumber, action, evidenceReference),
         },
         'PUT',
       );

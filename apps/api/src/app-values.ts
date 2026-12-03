@@ -1,3 +1,4 @@
+import { withCommandReceipt } from './routes/command-receipt.ts';
 import { companyReadAllowed } from './aggregate-authorization.ts';
 
 import { randomUUID } from 'node:crypto';
@@ -34,7 +35,10 @@ export const mutationDto = <T extends Record<string, unknown>>(
   readCapability: PermissionKey,
 ): Partial<T> => {
   const read = context.permissions.get(readCapability);
-  return read ? permittedDto(value, read.fields) : permittedDto(value, ['version']);
+  const visible = read ? permittedDto(value, read.fields) : permittedDto(value, ['version']);
+  if (visible === value) return visible;
+  const receipt: unknown = Object.getOwnPropertyDescriptor(value, 'receiptId')?.value;
+  return withCommandReceipt(visible, typeof receipt === 'string' ? receipt : undefined);
 };
 
 // A legal write capability does not widen the independent legal read scope of its response.

@@ -166,6 +166,7 @@ const portsFor = (
   businessStateLabel: (value, fallback = '') =>
     typeof value === 'string' && value.length > 0 ? value : fallback,
   submit: vi.fn().mockResolvedValue(null),
+  listPurchaseProposalSources: vi.fn().mockResolvedValue({ items: [], hasMore: false }),
   uploadContractDocument: vi.fn().mockResolvedValue({}),
   loadDetail: vi.fn().mockResolvedValue(null),
   refresh: vi.fn().mockResolvedValue({
@@ -236,6 +237,89 @@ afterEach(() => {
 });
 
 describe('U3-PROC-3 采购单控制台', () => {
+  it('procurement-only buyer searches and selects a released source without entering its UUID', async () => {
+    const source = {
+      id: '88888888-8888-4888-8888-888888888888',
+      number: 'MRP-KT-2026-001',
+      itemVersionId: '66666666-6666-4666-8666-666666666666',
+      sku: 'RM-YARN',
+      itemName: '草纱',
+      quantity: '125.000000',
+      unitCode: 'KG',
+      requiredAt: '2026-12-10',
+    } as const;
+    const search = vi.fn().mockResolvedValue({ items: [source], hasMore: true });
+    const submit = vi.fn().mockResolvedValue(null);
+    const ports = portsFor([], ['procurement:manage'], {
+      listPurchaseProposalSources: search,
+      submit,
+    });
+    const host = mount(ports);
+    await act(async () => {
+      element(host.querySelector('[data-testid="kt-po-create"]')).click();
+      await flush();
+      await flush();
+    });
+
+    expect(ports.permissions.has('mrp:read')).toBe(false);
+    expect(search).toHaveBeenCalledWith('');
+    const query = element(host.querySelector('[data-testid="kt-po-source-search"]'));
+    await act(async () => {
+      query.value = 'MRP-KT-2026';
+      query.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+    });
+    await act(async () => {
+      element(host.querySelector('[data-testid="kt-po-source-search-submit"]')).click();
+      await flush();
+    });
+    expect(search).toHaveBeenLastCalledWith('MRP-KT-2026');
+    expect(host.textContent).toContain('前 20 条');
+
+    element(host.querySelector(`[data-testid="kt-po-source-option-${source.id}"]`)).click();
+    await flush();
+    expect(
+      element(host.querySelector('[data-testid="kt-po-source-selected"]')).getAttribute(
+        'data-proposal-id',
+      ),
+    ).toBe(source.id);
+    expect(host.textContent).toContain('RM-YARN · 草纱 · 可转 125.000000 KG · 需求 2026-12-10');
+    expect(element(host.querySelector('select[name="itemVersionId"]')).value).toBe(
+      source.itemVersionId,
+    );
+    expect(element(host.querySelector('input[name="quantity"]')).value).toBe(source.quantity);
+    const sourceDate = element(host.querySelector('input[name="requiredAt"]'));
+    expect(sourceDate.value).toBe(source.requiredAt);
+    expect(sourceDate.getAttribute('aria-readonly')).toBe('true');
+
+    await act(async () => {
+      fillField(host, 'poNumber', 'PO-FROM-SOURCE');
+      fillField(host, 'supplierId', 'supplier-1');
+      fillField(host, 'unitPrice', '2');
+      fillField(host, 'quantity', '100');
+      await flush();
+    });
+    await act(async () => {
+      await submitDrawer(host);
+    });
+    expect(submit).toHaveBeenCalledExactlyOnceWith('/api/v1/purchase-orders', {
+      poNumber: 'PO-FROM-SOURCE',
+      supplierId: 'supplier-1',
+      supplierQuoteId: null,
+      currency: 'CNY',
+      issue: true,
+      lines: [
+        {
+          itemVersionId: source.itemVersionId,
+          quantity: '100',
+          unitPrice: '2',
+          requiredAt: source.requiredAt,
+        },
+      ],
+      mrpProposalId: source.id,
+    });
+  });
+
   it('创建采购订单使用 vanilla 同款固定载荷（supplierQuoteId null/CNY/issue:true/含税单价行项）', async () => {
     const ports = portsFor([], ALL_PERMISSIONS);
     const host = mount(ports);
@@ -657,4 +741,77 @@ it('TD-MFG-013 shows the stored source on list and detail, and only links when M
     expect(element(host.querySelector('.detail-drawer')).textContent).toContain('proposal-1');
     render(null, host);
   }
+});
+
+it('renders purchase proposal source sales line, exploded quantity and release history on the PO line', async () => {
+  const source: PurchaseOrderRow = {
+    ...issuedOrder,
+    lines: [
+      {
+        id: 'line-mrp',
+        sku: 'RM-YARN',
+        itemName: '草纱',
+        quantity: '6',
+        receivedQuantity: '0',
+        shortClosedQuantity: '0',
+        openQuantity: '6',
+        mrpAllocations: [
+          {
+            id: 'allocation-1',
+            sourceSalesOrderNumber: 'SO-2026-001',
+            sourceSalesOrderLineNumber: 2,
+            sourceSalesQuantity: '6',
+            sourceSalesUnitCode: 'ROLL',
+            allocated_quantity: '6.000000',
+            released_quantity: '0.000000',
+            active_quantity: '6.000000',
+            proposal_unit_code: 'KG',
+            mrpTrace: { bomPaths: [['bom-1', 'bom-2']] },
+          },
+        ],
+      },
+    ],
+  };
+  const host = await openDetail(portsFor([source]));
+  const lineage = element(host.querySelector('[data-testid="kt-po-mrp-line-sources"]'));
+  expect(lineage.textContent).toContain('SO-2026-001 · 第 2 行');
+  expect(lineage.textContent).toContain('销售需求 6 ROLL');
+  expect(lineage.textContent).toContain('建议分配 6.000000 KG');
+  expect(lineage.textContent).toContain('仍占用 6.000000');
+  expect(lineage.textContent).toContain('BOM 路径 1 条');
+});
+
+it('short-closes only the selected issued line remainder with a reason and refreshes', async () => {
+  const line = {
+    id: 'line-open',
+    sku: 'RM-YARN',
+    itemName: '草纱',
+    quantity: '10',
+    receivedQuantity: '4',
+    shortClosedQuantity: '0',
+    openQuantity: '6',
+  };
+  const source: PurchaseOrderRow = {
+    ...issuedOrder,
+    status: 'PARTIALLY_RECEIVED',
+    lines: [line],
+  };
+  const submit = vi.fn().mockResolvedValue({ closedQuantity: '6' });
+  const refresh = vi.fn().mockResolvedValue({ orders: [source], documents: [] });
+  const host = await openDetail(portsFor([source], ['procurement:manage'], { submit, refresh }));
+  element(host.querySelector('[data-testid="kt-po-short-close-open"]')).click();
+  await flush();
+  expect(host.textContent).toContain('将关闭当前全部未收余量 6');
+  fillField(host, 'reason', '供应商确认该批次无法补交');
+  await submitDrawer(host);
+  expect(submit).not.toHaveBeenCalled();
+  const confirmation = element(host.querySelector('input[data-confirmation="true"]'));
+  confirmation.click();
+  await flush();
+  await submitDrawer(host);
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    '/api/v1/purchase-orders/po-2/lines/line-open/short-close',
+    { reason: '供应商确认该批次无法补交' },
+  );
+  expect(refresh).toHaveBeenCalledTimes(1);
 });

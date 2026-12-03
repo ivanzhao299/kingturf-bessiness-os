@@ -16,6 +16,8 @@ export type CrmPermission =
   | 'lead:lifecycle'
   | 'lead:assign'
   | 'lead:reassign'
+  | 'lead:convert'
+  | 'lead-website-inquiry:read'
   // TD-CRM-006：仅用于判定客户 360 信用概要是否请求既有信用端点（不是 CRM 域的业务权限）。
   | 'credit:read';
 export type Customer = Readonly<{
@@ -34,6 +36,18 @@ export type Lead = Readonly<{
   ownerId?: string | null;
   version?: number;
   createdAt?: string;
+}>;
+export type LeadWebsiteInquiry = Readonly<{
+  externalRef: string;
+  contactName: string;
+  companyName: string | null;
+  contact: string;
+  country: string | null;
+  application: string;
+  projectBrief: string | null;
+  locale: 'zh' | 'en';
+  sourcePage: string | null;
+  receivedAt: string;
 }>;
 export type Employee = Readonly<{
   id: string;
@@ -90,6 +104,18 @@ export type CrmApi = {
   listCreditDecisions?(): Promise<readonly Record<string, unknown>[]>;
   listEmployees(): Promise<readonly Employee[]>;
   listCustomers(): Promise<readonly Customer[]>;
+  listCustomerPage?: (
+    query: string,
+    cursor?: string,
+    status?: string,
+    limit?: number,
+  ) => Promise<
+    Readonly<{
+      items: readonly Customer[];
+      nextCursor: string | null;
+      summary: Readonly<{ total: number; active: number; newThisMonth: number }>;
+    }>
+  >;
   customer360(id: string): Promise<Customer360>;
   createCustomer(input: CustomerInput): Promise<Customer>;
   createContact(
@@ -123,6 +149,26 @@ export type CrmApi = {
   transitionLead(lead: Lead, status: string, reason: string): Promise<Lead>;
   assignLead(lead: Lead, assigneeId: string, reason: string): Promise<Lead>;
   releaseLead(lead: Lead, reason: string): Promise<Lead>;
+  listLeadConversionCustomers?(
+    leadId: string,
+    query: string,
+  ): Promise<readonly Readonly<{ id: string; customerNumber: string; name: string }>[]>;
+  convertLead?(
+    lead: Lead,
+    input: Readonly<{
+      customerId: string;
+      opportunityName: string;
+      value: string;
+      currency: string;
+      probabilityBasisPoints: number;
+      expectedCloseDate: string;
+      reason: string;
+    }>,
+    idempotencyKey: string,
+  ): Promise<
+    Readonly<{ leadId: string; customerId: string; opportunityId: string; status: string }>
+  >;
+  websiteLeadInquiry?(leadId: string): Promise<LeadWebsiteInquiry | null>;
 };
 
 export type { CustomerInput, LeadInput };

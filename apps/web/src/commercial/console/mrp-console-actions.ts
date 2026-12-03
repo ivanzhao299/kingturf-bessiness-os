@@ -27,7 +27,7 @@ import {
   type StateFilter,
 } from './mrp-state';
 
-export type MrpForm = 'policy' | 'demand' | 'run' | 'approve' | 'reject' | 'release';
+export type MrpForm = 'policy' | 'demand' | 'run' | 'replan' | 'approve' | 'reject' | 'release';
 export type MrpDecision = 'approve' | 'reject' | 'release';
 const DECISIONS: readonly MrpDecision[] = ['approve', 'reject', 'release'];
 
@@ -62,6 +62,8 @@ export type MrpBundle = Readonly<{
   // 三个快照页签（批次 / 需求 / 政策）的搜索词与首屏行数（其余经「继续加载」展开）。
   inputSearch: Signal<string>;
   shownCount: Signal<number>;
+  idempotencyKey: Signal<string>;
+  idempotencyReason: Signal<string>;
 }>;
 export const PROPOSAL_PAGE_SIZE = 50;
 export const SNAPSHOT_PAGE_SIZE = 20;
@@ -106,6 +108,7 @@ export type MrpViewState = Readonly<{
   inputSearch: string;
   mayManagePolicy: boolean;
   mayRun: boolean;
+  mayReplan: boolean;
   mayApprove: boolean;
   mayRelease: boolean;
   // 当前账号能不能读这个页签的内容（没有读权限时页签里显示「—」并说明原因）。
@@ -129,6 +132,7 @@ export type MrpViewState = Readonly<{
   runDemand: (values: Readonly<Record<string, string>>) => Promise<void>;
   // 运行计算与建议决定先出确认框：表单提交只负责校验与组织确认内容，请求在确认之后才发。
   runRun: (values: Readonly<Record<string, string>>) => void;
+  runReplan: (values: Readonly<Record<string, string>>) => void;
   runDecision: (values: Readonly<Record<string, string>>) => void;
 }>;
 
@@ -160,6 +164,8 @@ export const createMrpBundle = (initial: MrpSnapshot): MrpBundle => ({
   notice: signal(''),
   inputSearch: signal(''),
   shownCount: signal(SNAPSHOT_PAGE_SIZE),
+  idempotencyKey: signal(''),
+  idempotencyReason: signal(''),
 });
 
 // 行级与抽屉里的「下一步」：待处理 → 批准 / 拒绝（mrp:approve），已审批 → 下达（mrp:release）。
@@ -184,10 +190,12 @@ function createMrpRefresh(
   loadProposals: () => Promise<void>,
   reloadDetail: () => Promise<void>,
 ) {
-  const settleRun = (switchToLatest: boolean): void => {
+  const settleRun = (switchToLatest: boolean, preferredRunId: string): void => {
     const runs = bundle.snapshot.value.runs;
     if (!runs || (!switchToLatest && runs.some((run) => idOf(run) === bundle.runId.value))) return;
-    const runId = latestRunId(bundle.snapshot.value);
+    const runId = runs.some((run) => idOf(run) === preferredRunId)
+      ? preferredRunId
+      : latestRunId(bundle.snapshot.value);
     if (runId === bundle.runId.value) return;
     bundle.proposals.value = [];
     bundle.runId.value = runId;
@@ -195,7 +203,7 @@ function createMrpRefresh(
   const allProposals = (): readonly MrpRow[] =>
     (bundle.snapshot.value.runs ?? []).flatMap((run) => records(run.proposals));
 
-  return async (switchToLatest = false): Promise<void> => {
+  return async (switchToLatest = false, preferredRunId = ''): Promise<void> => {
     if (bundle.refreshing.value || bundle.submitting.value) return;
     bundle.refreshing.value = true;
     bundle.refreshError.value = '';
@@ -204,7 +212,7 @@ function createMrpRefresh(
       try {
         bundle.snapshot.value = await ports.refresh();
         snapshotFresh = true;
-        settleRun(switchToLatest);
+        settleRun(switchToLatest, preferredRunId);
       } catch (error: unknown) {
         bundle.refreshError.value = failureMessage(error, '物料计划刷新失败');
       }
@@ -351,6 +359,8 @@ export function createMrpLoaders(ports: MrpConsolePorts, bundle: MrpBundle) {
       resetFeedback();
       bundle.activeForm.value = form;
       bundle.target.value = target;
+      bundle.idempotencyKey.value = '';
+      bundle.idempotencyReason.value = '';
     },
     // 切换页签时清掉快照页签的搜索词：它只过滤当前页签。
     setTab: (tab: MrpTab): void => {
@@ -410,7 +420,7 @@ export function createMrpMutations(
   ports: MrpConsolePorts,
   bundle: MrpBundle,
   io: Readonly<{
-    sync: (switchToLatest?: boolean) => Promise<void>;
+    sync: (switchToLatest?: boolean, preferredRunId?: string) => Promise<void>;
     actionFailed: (error: unknown, fallback: string) => void;
   }>,
 ) {
@@ -418,6 +428,7 @@ export function createMrpMutations(
     policy: '计划政策保存失败',
     demand: '需求信号登记失败',
     run: '物料需求计算失败',
+    replan: '重新计算失败，请核对批次状态与建议是否已被处理',
     approve: '批准失败',
     reject: '拒绝失败',
     release: '下达失败',
@@ -426,10 +437,14 @@ export function createMrpMutations(
     bundle.activeForm.value = null;
     bundle.target.value = null;
     bundle.submitError.value = '';
+    bundle.idempotencyKey.value = '';
+    bundle.idempotencyReason.value = '';
   };
   const itemLabel = (itemVersionId: string): string =>
     ports.itemVersionChoices.find((choice) => choice.value === itemVersionId)?.label ??
     itemVersionId;
+  const commandKey = (): string =>
+    `MRP-REPLAN-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
   const commit = async (
     form: MrpForm,
     path: string,
@@ -437,22 +452,40 @@ export function createMrpMutations(
     notice: string,
     // 新建了一个计算批次：写后切到最新批次。
     switchToLatest = false,
+    idempotencyKey?: string,
   ): Promise<void> => {
     if (bundle.submitting.value || bundle.activeForm.value !== form) return;
     bundle.submitting.value = true;
     bundle.submitError.value = '';
     bundle.actionError.value = '';
+    let receipt: Readonly<Record<string, unknown>> | null = null;
     try {
-      await ports.submit(path, payload);
+      receipt = await ports.submit(path, payload, undefined, idempotencyKey);
     } catch (error: unknown) {
       io.actionFailed(error, FALLBACK[form]);
       return;
     } finally {
       bundle.submitting.value = false;
     }
+    if (form === 'replan') {
+      bundle.selected.value = null;
+      bundle.detail.value = null;
+      bundle.stateFilter.value = 'ALL';
+      bundle.overrideOnly.value = false;
+      bundle.search.value = '';
+      bundle.appliedQuery.value = '';
+    }
     closeForm();
-    bundle.notice.value = notice;
-    await io.sync(switchToLatest);
+    const replanRun = receipt?.run;
+    const replanRunNumber =
+      typeof replanRun === 'object' && replanRun !== null
+        ? textOf((replanRun as MrpRow).runNumber ?? (replanRun as MrpRow).run_number)
+        : '';
+    bundle.notice.value =
+      form === 'replan' && replanRunNumber !== ''
+        ? `已重新计算，生成新批次 ${replanRunNumber}`
+        : notice;
+    await io.sync(switchToLatest, textOf(receipt?.successorRunId));
   };
 
   return {
@@ -491,6 +524,41 @@ export function createMrpMutations(
           void commit('run', '/api/v1/mrp-runs', payload, `已运行物料需求计算 ${runNumber}`, true),
       };
       askConfirm(bundle.confirm, request);
+    },
+    runReplan: (values: Readonly<Record<string, string>>): void => {
+      const target = bundle.target.value;
+      const runId = target ? idOf(target) : '';
+      const runNumber = target
+        ? rowText(ports.recordText, target, 'runNumber', 'run_number', runId)
+        : '';
+      const reason = values.reason?.trim() ?? '';
+      if (
+        !runId ||
+        reason.length === 0 ||
+        bundle.submitting.value ||
+        bundle.activeForm.value !== 'replan' ||
+        bundle.confirm.value !== null
+      )
+        return;
+      if (bundle.idempotencyReason.value !== reason || bundle.idempotencyKey.value === '') {
+        bundle.idempotencyReason.value = reason;
+        bundle.idempotencyKey.value = commandKey();
+      }
+      askConfirm(bundle.confirm, {
+        title: '重新计算未承诺计划',
+        message: `将取消批次 ${runNumber} 及其待审批建议，并保留历史。新批次基于当前计划输入计算，销售订单的数量、交期和商务条款保持原值。新建议需要重新审批。重编原因为「${reason}」。`,
+        confirmLabel: '确认重新计算',
+        destructive: true,
+        run: () =>
+          void commit(
+            'replan',
+            `/api/v1/mrp-runs/${encodeURIComponent(runId)}/replans`,
+            { reason },
+            `已重新计算计划批次 ${runNumber}`,
+            true,
+            bundle.idempotencyKey.value,
+          ),
+      });
     },
     // 建议决定（批准 / 拒绝 / 下达）：表单核对之后先确认，说明对哪条建议做什么、之后会怎样。
     runDecision: (values: Readonly<Record<string, string>>): void => {

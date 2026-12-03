@@ -118,6 +118,28 @@ export const MrpFormDrawer = ({ state }: Props) => {
         />
       </DetailDrawer>
     );
+  if (state.activeForm === 'replan' && state.target)
+    return (
+      <DetailDrawer title="重新计算未承诺计划" onClose={state.closeForm}>
+        <FormSection
+          title="重新计算未承诺计划"
+          description="用于已计算且所有建议均待审批的批次，也可以重算零建议的批次。重编会取消旧批次并保留历史。新建议需要重新审批。已关联采购单或工单的批次须先由计划人员核对后续执行。"
+          fields={[
+            {
+              name: 'reason',
+              label: '重新计算原因',
+              type: 'textarea',
+              required: true,
+              maxLength: 1000,
+              hint: '说明需要重新读取当前库存、在途或政策的原因（1–1000 字）',
+            },
+          ]}
+          submitLabel="重新计算"
+          error={state.submitError}
+          onSubmit={state.runReplan}
+        />
+      </DetailDrawer>
+    );
   return null;
 };
 

@@ -20,6 +20,9 @@ export type CrmRecordsSource = Readonly<{
 }>;
 export class CommercialController {
   public opportunities: readonly Opportunity[] = [];
+  public opportunityNextCursor: string | null = null;
+  public opportunityTotal = 0;
+  public opportunitySummary = { active: 0, overdue: 0, closingSoon: 0, customerMissing: 0 };
   // WFC-1：客户与员工清单以 CRM 控制器为准——它在新建客户与每次 load() 之后换成新数组。此前 bootstrap
   // 在构建工作台时把当时的数组引用一次性拷贝到这里，之后 CRM 侧换新数组、这里仍是旧的：信用额度的
   // 客户下拉里选不到本会话新建的客户。现在读取时取 CRM 控制器的当前值（followCrmRecords 由 bootstrap
@@ -48,6 +51,7 @@ export class CommercialController {
   public constructor(
     public readonly api: CommercialApi,
     public readonly permissions: ReadonlySet<CommercialPermission> = new Set(),
+    public readonly currentEmployeeId?: string,
   ) {}
   public async load(): Promise<void> {
     const finish = beginCommercialRead(this);
@@ -74,6 +78,16 @@ export class CommercialController {
     } finally {
       endCommercialRead(this, finish);
     }
+  }
+  public async loadOpportunityPage(query: string, cursor?: string, limit = 50) {
+    if (!this.api.listOpportunityPage)
+      return {
+        items: await this.api.listOpportunities(),
+        nextCursor: null,
+        total: this.opportunities.length,
+        summary: this.opportunitySummary,
+      };
+    return this.api.listOpportunityPage(query, cursor, limit);
   }
   public async refreshViews(paths: readonly string[]): Promise<void> {
     const finish = beginCommercialRead(this, false);
@@ -204,10 +218,11 @@ export class CommercialController {
     path: string,
     payload: Record<string, unknown>,
     method: 'POST' | 'PATCH' | 'PUT' = 'POST',
+    idempotencyKey?: string,
   ): Promise<Record<string, unknown>> {
     this.loading = true;
     try {
-      const result = await this.api.submit(path, payload, method);
+      const result = await this.api.submit(path, payload, method, idempotencyKey);
       this.revisionState = result;
       this.message = '已保存；版本与决策引用已由服务器返回';
       if (path === '/api/v1/opportunities') await this.load();

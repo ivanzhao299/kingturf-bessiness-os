@@ -131,6 +131,7 @@ export class PostgresQualityRepository extends PostgresQualityReadRepository {
       sourceType: string;
       sourceId: string;
       sampleSize: string;
+      purpose?: 'INITIAL' | 'REINSPECTION';
     },
     context: Context,
     correlationId: string,
@@ -138,9 +139,42 @@ export class PostgresQualityRepository extends PostgresQualityReadRepository {
     return this.db.transaction(async (tx) => {
       company(context);
       const payload = json(input);
+      if (input.purpose === 'REINSPECTION') {
+        const eligibleShipment = (
+          await tx.query<{ id: string }>(
+            `SELECT sh.id FROM shipments sh
+             JOIN warehouse_issues wi ON wi.tenant_id=sh.tenant_id AND wi.id=sh.warehouse_issue_id
+             JOIN warehouse_issue_effective_states wis ON wis.tenant_id=wi.tenant_id AND wis.warehouse_issue_id=wi.id AND wis.state='POSTED'
+             JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id AND ss.state='CONFIRMED'
+             WHERE sh.tenant_id=$1 AND wi.production_roll_id=$2 AND wi.lot_id=$3
+               AND NOT EXISTS (SELECT 1 FROM shipment_events se WHERE se.tenant_id=sh.tenant_id
+                 AND se.shipment_id=sh.id AND se.state IN ('DISPATCHED','IN_TRANSIT','DELIVERED'))
+             FOR UPDATE OF sh`,
+            [context.actor.companyId, input.sourceId, input.lotId],
+          )
+        ).rows[0];
+        if (!eligibleShipment)
+          throw new DomainError(
+            'conflict',
+            'Reinspection requires a posted issue and confirmed undeparted shipment',
+          );
+      }
       const row = (
         await tx.query<{ id: string }>(
-          `INSERT INTO quality_inspections(tenant_id,inspection_number,inspection_plan_version_id,lot_id,source_type,source_id,sample_size,opened_by,canonical_hash) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE EXISTS(SELECT 1 FROM quality_inspection_plan_versions v JOIN quality_inspection_plans p ON p.tenant_id=v.tenant_id AND p.id=v.inspection_plan_id JOIN inventory_lots l ON l.tenant_id=p.tenant_id AND l.id=$4 AND l.item_version_id=p.item_version_id WHERE v.tenant_id=$1 AND v.id=$3 AND v.status='PUBLISHED') RETURNING id`,
+          `INSERT INTO quality_inspections(tenant_id,inspection_number,inspection_plan_version_id,lot_id,source_type,source_id,sample_size,opened_by,canonical_hash,inspection_purpose) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10 WHERE EXISTS(SELECT 1 FROM quality_inspection_plan_versions v JOIN quality_inspection_plans p ON p.tenant_id=v.tenant_id AND p.id=v.inspection_plan_id JOIN inventory_lots l ON l.tenant_id=p.tenant_id AND l.id=$4 AND l.item_version_id=p.item_version_id WHERE v.tenant_id=$1 AND v.id=$3 AND v.status='PUBLISHED')
+           AND ($5<>'PRODUCTION_ROLL' OR EXISTS(
+             SELECT 1 FROM production_rolls r
+             WHERE r.tenant_id=$1 AND r.id=$6::uuid AND r.lot_id=$4
+               AND r.item_version_id=(SELECT l.item_version_id FROM inventory_lots l WHERE l.tenant_id=$1 AND l.id=$4)
+           )) AND ($10='INITIAL' OR EXISTS(
+             SELECT 1 FROM shipments sh
+             JOIN shipment_release_requests sr ON sr.tenant_id=sh.tenant_id AND sr.id=sh.release_request_id
+             JOIN warehouse_issues wi ON wi.tenant_id=sh.tenant_id AND wi.id=sh.warehouse_issue_id
+             JOIN warehouse_issue_effective_states wis ON wis.tenant_id=wi.tenant_id AND wis.warehouse_issue_id=wi.id AND wis.state='POSTED'
+             JOIN shipment_effective_states ss ON ss.tenant_id=sh.tenant_id AND ss.shipment_id=sh.id AND ss.state='CONFIRMED'
+             WHERE sh.tenant_id=$1 AND wi.production_roll_id=$6::uuid AND wi.lot_id=$4
+               AND NOT EXISTS (SELECT 1 FROM shipment_events se WHERE se.tenant_id=sh.tenant_id AND se.shipment_id=sh.id AND se.state IN ('DISPATCHED','IN_TRANSIT','DELIVERED'))
+           )) RETURNING id`,
           [
             context.actor.companyId,
             input.inspectionNumber,
@@ -151,6 +185,7 @@ export class PostgresQualityRepository extends PostgresQualityReadRepository {
             input.sampleSize,
             context.actor.employeeId,
             hash(payload),
+            input.purpose ?? 'INITIAL',
           ],
         )
       ).rows[0];
@@ -172,18 +207,19 @@ export class PostgresQualityRepository extends PostgresQualityReadRepository {
         ],
       );
       const existing = (
-        await tx.query<{ sequence: number }>(
-          'SELECT sequence FROM inventory_lot_quality_events WHERE tenant_id=$1 AND lot_id=$2 ORDER BY sequence DESC LIMIT 1',
+        await tx.query<{ sequence: number; state: string }>(
+          'SELECT sequence,state FROM inventory_lot_quality_events WHERE tenant_id=$1 AND lot_id=$2 ORDER BY sequence DESC LIMIT 1',
           [context.actor.companyId, input.lotId],
         )
       ).rows[0];
-      if (!existing)
+      if (!existing || (input.purpose === 'REINSPECTION' && existing.state === 'RELEASED'))
         await tx.query(
-          `INSERT INTO inventory_lot_quality_events(tenant_id,lot_id,inspection_id,sequence,state,reason,evidence,actor_id,correlation_id,idempotency_key,canonical_hash) VALUES($1,$2,$3,1,'QUARANTINE','Inspection opened',$4,$5,$6,$7,$8)`,
+          `INSERT INTO inventory_lot_quality_events(tenant_id,lot_id,inspection_id,sequence,state,reason,evidence,actor_id,correlation_id,idempotency_key,canonical_hash) VALUES($1,$2,$3,$4,'QUARANTINE','Inspection opened',$5,$6,$7,$8,$9)`,
           [
             context.actor.companyId,
             input.lotId,
             row.id,
+            (existing?.sequence ?? 0) + 1,
             payload,
             context.actor.employeeId,
             correlationId,

@@ -37,6 +37,7 @@ function fixture() {
       currency: (value) => String(value),
       integer: (value) => Number(value),
       expectedVersion: (value) => Number(value),
+      idempotency: () => 'fixture-idempotency',
     },
   };
   return { context, createOpportunity, authorize, objectBody, unavailable };

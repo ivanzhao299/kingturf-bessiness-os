@@ -166,6 +166,11 @@ function repositoryOrigins({ program, sourceRoot, checker, name }) {
     ?.statements.find(
       (node) => ts.isClassDeclaration(node) && node.name?.text === 'LoginRateLimiter',
     );
+  const objectAccessDeclaration = program
+    .getSourceFile(resolve(sourceRoot, '../../../packages/domain/src/index.ts'))
+    ?.statements.find(
+      (node) => ts.isTypeAliasDeclaration(node) && node.name.text === 'ObjectAccessAuthorizer',
+    );
   // Concrete implementation of domain organization/employee/authorization ports.
   const modules = new Set(['apps/api/src/repositories.ts']);
   for (const property of dependencyType.getProperties()) {
@@ -180,6 +185,14 @@ function repositoryOrigins({ program, sourceRoot, checker, name }) {
         continue;
       throw new Error(
         'Invalid loginRateLimiter infrastructure port: use the LoginRateLimiter declaration from middleware/login-rate-limit.ts.',
+      );
+    }
+    if (property.name === 'objectAccess') {
+      const aliases = type.aliasSymbol?.declarations ?? [];
+      if (objectAccessDeclaration && aliases.length === 1 && aliases[0] === objectAccessDeclaration)
+        continue;
+      throw new Error(
+        'Invalid objectAccess authorization service port: use ObjectAccessAuthorizer from packages/domain/src/index.ts.',
       );
     }
     if (declarations.some((node) => service(name(node.getSourceFile().fileName)))) continue;

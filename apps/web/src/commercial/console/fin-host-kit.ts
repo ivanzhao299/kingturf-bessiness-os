@@ -11,7 +11,15 @@ import type { ConsoleMountPorts } from './mount';
 // 桥轨分页与详情读取需要 controller.api.get——FinanceRiskViewContext 的 controller 最小面不含
 // api（其余 vanilla 视图无需），财务域三个宿主加宽这一项（同 production-order-host）。
 export type FinHostController = FinanceRiskViewContext['controller'] &
-  Readonly<{ api: Readonly<Pick<CommercialApi, 'get'>> }>;
+  Readonly<{
+    api: Readonly<Pick<CommercialApi, 'get' | 'submit'>>;
+    submitReturningRecord: (
+      path: string,
+      payload: Record<string, unknown>,
+      method?: 'POST' | 'PATCH' | 'PUT',
+      idempotencyKey?: string,
+    ) => Promise<Record<string, unknown>>;
+  }>;
 export type FinHostContext = Readonly<{
   workspace: HTMLElement;
   status: HTMLElement;

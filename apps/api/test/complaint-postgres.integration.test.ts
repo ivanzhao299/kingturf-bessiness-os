@@ -126,6 +126,66 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
     );
   }
 
+  it('only offers delivered, owned shipment sources and rejects arbitrary complaint source IDs', async () => {
+    const context = {
+      actor: { companyId: company, employeeId: reporter },
+      scopes: ['COMPANY'] as const,
+      anchors: [],
+    };
+    expect(await repository.listSourceOptions(context)).toEqual([]);
+    const before = await db.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM customer_complaints WHERE tenant_id=$1',
+      [company],
+    );
+    await expect(
+      repository.createComplaint(
+        {
+          complaintNumber: 'CMP-UNKNOWN-SHIPMENT',
+          customerId: customer,
+          shipmentId: randomUUID(),
+          slaPolicyVersionId: policy,
+          channel: 'CUSTOMER_SERVICE',
+          defectCategory: 'OTHER',
+          severity: 'MAJOR',
+          occurredAt: '2026-08-20T08:00:00.000Z',
+          reportedAt: '2026-08-21T08:00:00.000Z',
+          description: 'Unknown shipment must never become a complaint source',
+          customerRequest: 'Check source access',
+          initialSnapshot: { customerReference: 'CMP-UNKNOWN-SHIPMENT' },
+          idempotencyKey: 'complaint-unknown-shipment',
+        },
+        context,
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      repository.createComplaint(
+        {
+          complaintNumber: 'CMP-UNLINKED-LOT',
+          customerId: customer,
+          inventoryLotId: randomUUID(),
+          slaPolicyVersionId: policy,
+          channel: 'CUSTOMER_SERVICE',
+          defectCategory: 'OTHER',
+          severity: 'MAJOR',
+          occurredAt: '2026-08-20T08:00:00.000Z',
+          reportedAt: '2026-08-21T08:00:00.000Z',
+          description: 'Lot IDs require a linked delivered shipment source',
+          customerRequest: 'Check source access',
+          initialSnapshot: { customerReference: 'CMP-UNLINKED-LOT' },
+          idempotencyKey: 'complaint-unlinked-lot',
+        },
+        context,
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
+    const after = await db.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM customer_complaints WHERE tenant_id=$1',
+      [company],
+    );
+    expect(after.rows).toEqual(before.rows);
+  });
+
   it('preserves existing complaint paging and SLA access on the production bridge', async () => {
     const complaint = await createComplaint('CMP-BRIDGE', 'bridge-complaint');
     await addComplaintEvent(complaint, 1, 'REPORTED', reporter, 'bridge-reported');
@@ -283,6 +343,29 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
     await expect(db.query('DELETE FROM ncr_events WHERE ncr_id=$1', [ncr])).rejects.toThrow(
       /immutable/u,
     );
+    const readContext = {
+      actor: { companyId: company, employeeId: owner },
+      scopes: ['COMPANY'] as const,
+      anchors: [],
+    };
+    expect((await repository.listCapaWork({ limit: 100 }, readContext)).items).toEqual([]);
+    expect(await repository.getCapaWork(ncr, readContext)).toBeNull();
+    const pending = await repository.listCapaWork({ limit: 100 }, readContext, readContext);
+    expect(pending.items).toHaveLength(1);
+    expect(pending.items[0]).toMatchObject({
+      id: ncr,
+      ncrNumber: 'NCR-1',
+      state: 'PENDING_CAPA',
+      targetAt: null,
+      complaint: { id: complaint, version: 3, severity: 'MAJOR' },
+      ncr: {
+        id: ncr,
+        state: 'DISPOSITIONED',
+        version: 4,
+        rootCause: { summary: 'tufting setup' },
+      },
+      capa: null,
+    });
   });
 
   it('hides depth-2 sub-team complaints from a TEAM anchor (A1-P1-1)', async () => {
@@ -332,7 +415,6 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
   it('requires completed CAPA actions and an independent verifier', async () => {
     const complaint = await createComplaint('CMP-3', 'complaint-3');
     const ncr = randomUUID(),
-      capa = randomUUID(),
       action = randomUUID();
     await addComplaintEvent(complaint, 1, 'REPORTED', reporter, 'complaint-3-reported');
     await addComplaintEvent(complaint, 2, 'TRIAGED', investigator, 'complaint-3-triaged');
@@ -397,18 +479,98 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
       expect(Number(result.rows[0]?.difference)).toBe(0.000001);
       await tx.query('ROLLBACK TO SAVEPOINT date_boundary');
     });
-    await db.query(
-      `INSERT INTO capa_cases(id,tenant_id,capa_number,ncr_id,owner_id,target_at,risk_level,root_cause_snapshot,created_by,correlation_id,idempotency_key,canonical_hash)
-       VALUES($1,$2,'CAPA-1',$3,$4,statement_timestamp()+interval '30 days','MAJOR','{"cause":"process control"}',$4,$5,'capa-1',$6)`,
-      [capa, company, ncr, owner, randomUUID(), hash],
+    const createInput = {
+      capaNumber: 'CAPA-1',
+      ncrId: ncr,
+      ownerId: owner,
+      targetAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      riskLevel: 'MAJOR' as const,
+      complaintExpectedVersion: 4,
+      evidence: { disposition: 'independent' },
+      idempotencyKey: 'capa-1',
+    };
+    const createContext = {
+      actor: { companyId: company, employeeId: owner },
+      scopes: ['COMPANY'] as const,
+      anchors: [],
+    };
+    await expect(
+      repository.createCapa(
+        createInput,
+        {
+          ...createContext,
+          actor: { companyId: otherCompany, employeeId: outsider },
+        },
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const outsideTeamRequest = randomUUID();
+    await expect(
+      repository.createCapa(
+        createInput,
+        {
+          actor: { companyId: company, employeeId: subOwner },
+          scopes: ['TEAM'],
+          anchors: [{ scope: 'TEAM', organizationId: subSubTeam }],
+        },
+        outsideTeamRequest,
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const wrongSnapshotRequest = randomUUID();
+    await expect(
+      repository.createCapa(
+        { ...createInput, rootCauseSnapshot: { conclusion: 'different cause' } },
+        createContext,
+        wrongSnapshotRequest,
+      ),
+    ).rejects.toThrow(/root cause snapshot must match confirmed NCR evidence/u);
+    const rejectedWrites = await db.query(
+      `SELECT
+         (SELECT count(*)::int FROM capa_cases WHERE tenant_id=$1 AND ncr_id=$2) AS cases,
+         (SELECT count(*)::int FROM capa_events WHERE correlation_id=ANY($3::uuid[])) AS capa_events,
+         (SELECT count(*)::int FROM customer_complaint_events WHERE correlation_id=ANY($3::uuid[])) AS complaint_events,
+         (SELECT count(*)::int FROM audit_events WHERE correlation_id=ANY($3::uuid[])) AS audit_events,
+         (SELECT count(*)::int FROM domain_event_outbox WHERE correlation_id=ANY($3::uuid[])) AS outbox_events`,
+      [company, ncr, [outsideTeamRequest, wrongSnapshotRequest]],
     );
+    expect(rejectedWrites.rows).toEqual([
+      { cases: 0, capa_events: 0, complaint_events: 0, audit_events: 0, outbox_events: 0 },
+    ]);
+    const legacyCreateInput = { ...createInput, rootCauseSnapshot: { cause: 'process control' } };
+    await db.transaction(async (tx) => {
+      // Roll back the legacy-first scenario so the same NCR can also prove omitted-first replay.
+      await tx.query('SAVEPOINT legacy_capa_create');
+      const legacyRepository = new PostgresComplaintRepository({
+        query: tx.query.bind(tx),
+        transaction: async (work) => work(tx),
+      });
+      const legacy = await legacyRepository.createCapa(
+        legacyCreateInput,
+        createContext,
+        randomUUID(),
+      );
+      const replay = await legacyRepository.createCapa(createInput, createContext, randomUUID());
+      expect(typeof legacy.id).toBe('string');
+      expect(replay).toMatchObject({ id: legacy.id, replayed: true });
+      await tx.query('ROLLBACK TO SAVEPOINT legacy_capa_create');
+    });
+    const created = await repository.createCapa(createInput, createContext, randomUUID());
+    const capa = created.id;
+    if (typeof capa !== 'string') throw new Error('Expected CAPA identifier');
+    const snapshot = await db.query(
+      'SELECT root_cause_snapshot FROM capa_cases WHERE tenant_id=$1 AND id=$2',
+      [company, capa],
+    );
+    expect(snapshot.rows).toEqual([{ root_cause_snapshot: { cause: 'process control' } }]);
+    await expect(
+      repository.createCapa(legacyCreateInput, createContext, randomUUID()),
+    ).resolves.toMatchObject({ id: capa, replayed: true });
     const addCapaEvent = (sequence: number, state: string, key: string) =>
       db.query(
         `INSERT INTO capa_events(tenant_id,capa_id,sequence,state,reason,evidence,actor_id,expected_version,correlation_id,idempotency_key,canonical_hash)
          VALUES($1,$2,$3,$4,'CAPA evidence','{}',$5,$6,$7,$8,$9)`,
         [company, capa, sequence, state, owner, sequence - 1, randomUUID(), key, hash],
       );
-    await addCapaEvent(1, 'OPEN', 'capa-open');
     await db.query(
       `INSERT INTO capa_actions(id,tenant_id,capa_id,action_type,description,owner_id,due_at,created_by,correlation_id,idempotency_key,canonical_hash)
        VALUES($1,$2,$3,'CORRECTIVE','Reset tufting process controls',$4,statement_timestamp()+interval '15 days',$4,$5,'capa-action-1',$6)`,
@@ -448,8 +610,53 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
     );
     await verify(verifier, 'verify-independent');
     await expect(verify(verifier, 'verify-independent')).rejects.toThrow(/unique|duplicate/iu);
+    const workContext = {
+      actor: { companyId: company, employeeId: verifier },
+      scopes: ['COMPANY'] as const,
+      anchors: [],
+    };
+    const list = await repository.listCapaWork({ limit: 100 }, workContext);
+    const listed = list.items.find((item) => item.id === ncr);
+    expect(listed?.capa).toMatchObject({
+      id: capa,
+      capaNumber: 'CAPA-1',
+      state: 'READY_FOR_VERIFICATION',
+    });
+    expect(listed?.capa).not.toHaveProperty('actions');
+    expect(listed?.capa).not.toHaveProperty('verifications');
+    expect(listed).not.toHaveProperty('customerName');
+    expect(listed).not.toHaveProperty('description');
+    const detail = await repository.getCapaWork(ncr, workContext);
+    expect(detail?.capa).toMatchObject({ id: capa });
+    const detailCapa = detail?.capa as Record<string, unknown> | undefined;
+    const actions = detailCapa?.actions as Record<string, unknown>[] | undefined;
+    const completion = actions?.[0]?.completion as Record<string, unknown> | null;
+    expect(actions?.[0]).toMatchObject({
+      id: action,
+      description: 'Reset tufting process controls',
+    });
+    expect(completion?.evidenceText).toBe('implemented');
+    expect(typeof completion?.id).toBe('string');
+    expect(detailCapa?.verifications).toMatchObject([
+      { result: 'PASSED', evidenceText: 'CAPA-VERIFY-1' },
+    ]);
+    const bridgeScope = {
+      authorization: {
+        actor: workContext.actor,
+        // Deliberately no complaint:read and no capa:manage.
+        permissions: new Map([['capa:read', { scopes: ['COMPANY'], fields: null }]]),
+      } as unknown as AuthorizationContext,
+      dependencies: { complaints: repository, commercial: {} } as unknown as ApiDependencies,
+      correlationId: randomUUID(),
+    };
+    const detailResponse = await dispatchFastifyRouteGroup(
+      { method: 'GET', pathname: `/api/v1/capa-work/${ncr}` },
+      bridgeScope,
+    );
+    expect(detailResponse?.statusCode).toBe(200);
+    expect(detailResponse?.body).toMatchObject({ id: ncr, capa: { actions: [{ id: action }] } });
+    expect(detailResponse?.body).not.toHaveProperty('customerName');
     await addCapaEvent(4, 'VERIFIED', 'capa-verified');
-    await addComplaintEvent(complaint, 5, 'CAPA_ACTIVE', approver, 'complaint-3-capa-active');
     await addComplaintEvent(complaint, 6, 'VERIFIED', verifier, 'complaint-3-verified');
     await expect(
       addComplaintEvent(complaint, 7, 'CLOSED', approver, 'complaint-3-close-too-early'),
@@ -559,15 +766,18 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
       ).rows[0],
     ).toEqual({ n: 1 });
   });
-  it('submits complaint registration, batch triage and investigation with a stable opaque command key over HTTP', async () => {
+  it('limits investigation state transitions to coordinators while preserving the assigned investigator', async () => {
     const http = await ownedHttpApi({ db, schema });
     try {
-      const user = await http.user(reporter, company);
-      await user.grant(
+      const coordinator = await http.user(reporter, company);
+      await coordinator.grant(
         ['complaint:create', 'complaint:read', 'complaint:triage', 'complaint:assign'],
         ['COMPANY'],
       );
+      const investigatorUser = await http.user(investigator, company);
+      await investigatorUser.grant(['complaint:read', 'ncr:read', 'ncr:manage'], ['COMPANY']);
       const write = async (
+        user: Awaited<ReturnType<typeof http.user>>,
         path: string,
         payload: Record<string, unknown>,
         keyName: 'idempotencyKey' | 'batchKey' = 'idempotencyKey',
@@ -580,7 +790,7 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
         });
         return user.request(path, 'POST', { ...payload, [keyName]: `CMP-${uuid.toUpperCase()}` });
       };
-      const created = await write('/api/v1/complaints', {
+      const created = await write(coordinator, '/api/v1/complaints', {
         complaintNumber: 'CMP-HTTP',
         customerId: customer,
         slaPolicyVersionId: policy,
@@ -596,11 +806,12 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
       expect(created.status).toBe(201);
       const createdRow = (await created.json()) as { id: string; state: string };
       expect(createdRow).toMatchObject({ state: 'REPORTED' });
-      const detail = await user.request(`/api/v1/complaints/${createdRow.id}`);
+      const detail = await coordinator.request(`/api/v1/complaints/${createdRow.id}`);
       expect(detail.status).toBe(200);
       const row = (await detail.json()) as { id: string; version: number; state: string };
       expect(row).toMatchObject({ id: createdRow.id, version: 1, state: 'REPORTED' });
       const assigned = await write(
+        coordinator,
         '/api/v1/complaints/batch-triage',
         {
           items: [
@@ -616,13 +827,55 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
       );
       expect(assigned.status).toBe(200);
       expect(await assigned.json()).toMatchObject({ succeeded: 1 });
-      const updated = await write(`/api/v1/complaints/${row.id}/investigate`, {
+      const afterAssignment = await db.query<{ state: string; assigned_to: string | null }>(
+        'SELECT state,assigned_to FROM customer_complaint_effective_states WHERE tenant_id=$1 AND complaint_id=$2',
+        [company, row.id],
+      );
+      expect(afterAssignment.rows).toEqual([{ state: 'TRIAGED', assigned_to: investigator }]);
+      const investigatorDenied = await investigatorUser.request(
+        `/api/v1/complaints/${row.id}/investigate`,
+        'POST',
+        {
+          expectedVersion: 2,
+          reason: 'The assignee cannot change coordination state without complaint:triage',
+          evidence: { reference: 'E-INVESTIGATOR-DENIED' },
+          idempotencyKey: `CMP-${randomUUID().toUpperCase()}`,
+        },
+      );
+      expect(investigatorDenied.status).toBe(403);
+      expect(await investigatorDenied.json()).toMatchObject({ error: { code: 'forbidden' } });
+      const deniedRequestId = investigatorDenied.headers.get('x-correlation-id');
+      expect(deniedRequestId).toMatch(/^[0-9a-f-]{36}$/iu);
+      const deniedReceipts = await db.query(
+        "SELECT id FROM audit_events WHERE action='complaint.investigating' AND target_id=$1 AND correlation_id=$2 AND outcome='SUCCESS'",
+        [row.id, deniedRequestId],
+      );
+      expect(deniedReceipts.rows).toEqual([]);
+      const unchanged = await db.query<{ state: string; assigned_to: string | null }>(
+        'SELECT state,assigned_to FROM customer_complaint_effective_states WHERE tenant_id=$1 AND complaint_id=$2',
+        [company, row.id],
+      );
+      expect(unchanged.rows).toEqual([{ state: 'TRIAGED', assigned_to: investigator }]);
+      const updated = await write(coordinator, `/api/v1/complaints/${row.id}/investigate`, {
         expectedVersion: 2,
-        reason: 'Investigation started',
-        evidence: { reference: 'E-INVESTIGATE' },
+        reason:
+          'Coordinator follows up the assigned investigator and starts the investigation phase',
+        evidence: { reference: 'E-COORDINATOR-INVESTIGATION-START' },
       });
       expect(updated.status).toBe(201);
       expect(await updated.json()).toMatchObject({ state: 'INVESTIGATING', version: 3 });
+      const coordinatorRequestId = updated.headers.get('x-correlation-id');
+      expect(coordinatorRequestId).toMatch(/^[0-9a-f-]{36}$/iu);
+      const coordinatorReceipt = await db.query<{ id: string }>(
+        "SELECT id FROM audit_events WHERE action='complaint.investigating' AND target_id=$1 AND correlation_id=$2 AND outcome='SUCCESS'",
+        [row.id, coordinatorRequestId],
+      );
+      expect(coordinatorReceipt.rows).toHaveLength(1);
+      const finalState = await db.query<{ state: string; assigned_to: string | null }>(
+        'SELECT state,assigned_to FROM customer_complaint_effective_states WHERE tenant_id=$1 AND complaint_id=$2',
+        [company, row.id],
+      );
+      expect(finalState.rows).toEqual([{ state: 'INVESTIGATING', assigned_to: investigator }]);
     } finally {
       await http.close();
     }

@@ -21,6 +21,7 @@ import {
 import { failureMessage } from '../../shared/api-error-message';
 import { FocusAnchor } from './focus-anchor';
 import { ConsoleNotice } from './console-notice';
+import { CustomerStatsBar } from './customer-console-summary';
 
 // U3-CRM-2（ADR-0014 分域重写）：客户控制台——原 vanilla customer-records 能力面
 // 等价迁移（新建/客户 360 详情/联系人/活动时间线/商机关联/归属历史）。
@@ -51,15 +52,19 @@ type CustomerBundle = Readonly<{
   /** TD-CRM-006：信用概要加载失败的原因（空串 = 无失败）；只显示在信用概要卡内。 */
   creditError: Signal<string>;
   shownCount: Signal<number>;
+  nextCursor: Signal<string | null>;
+  serverSummary: Signal<Readonly<{ total: number; active: number; newThisMonth: number }> | null>;
 }>;
 
-type CustomerPageState = Customer360State &
+export type CustomerPageState = Customer360State &
   Readonly<{
     customers: readonly CustomerRow[];
     stats: CustomerStats;
     /** 高价值客户口径（宿主注入；未注入时不渲染该卡）。 */
     highValue: Readonly<{ label: string; hint: string; count: number }> | null;
     shownCount: number;
+    nextCursor: string | null;
+    canLoadMore: boolean;
     statusFilter: CustomerStatusFilter;
     search: string;
     loadError: string;
@@ -87,7 +92,7 @@ type CustomerPageState = Customer360State &
     setSearch: (next: string) => void;
     runRefresh: () => Promise<void>;
     runCreate: (values: Readonly<Record<string, string>>) => Promise<void>;
-    showMore: () => void;
+    showMore: () => Promise<void>;
   }>;
 
 const columns = (state: CustomerPageState): readonly DataTableColumn<CustomerRow>[] => [
@@ -139,64 +144,15 @@ const columns = (state: CustomerPageState): readonly DataTableColumn<CustomerRow
 ];
 
 const filteredCustomers = (state: CustomerPageState): readonly CustomerRow[] =>
-  state.customers.filter((row) => {
-    if (state.statusFilter !== 'ALL' && row.status !== state.statusFilter) return false;
-    if (state.search === '') return true;
-    const haystack =
-      `${state.ports.textValue(row.name, '')}${state.ports.textValue(row.customerNumber, '')}`.toLowerCase();
-    return haystack.includes(state.search.toLowerCase());
-  });
-
-const percentOf = (part: number, total: number): string =>
-  total === 0 ? '—' : `${String(Math.round((part / total) * 100))}%`;
-
-const StatCard = ({
-  testId,
-  label,
-  value,
-  hint,
-}: Readonly<{ testId: string; label: string; value: string; hint: string }>) => (
-  <div class="crm-stat" data-testid={testId}>
-    <span class="crm-stat-label">{label}</span>
-    <strong class="crm-stat-value">{value}</strong>
-    <span class="crm-stat-hint">{hint}</span>
-  </div>
-);
-
-/** 客户列表顶部统计：基于已加载的可见客户全集；高价值卡仅在宿主给出口径时呈现。 */
-const StatsBar = ({ state }: Readonly<{ state: CustomerPageState }>) => {
-  const { stats } = state;
-  return (
-    <div class="crm-stats" data-testid="kt-customer-stats">
-      <StatCard
-        testId="kt-customer-stat-total"
-        label="客户总数"
-        value={stats.capped ? `${String(stats.total)}+` : String(stats.total)}
-        hint={stats.capped ? '已达单次加载上限' : '当前可见范围'}
-      />
-      <StatCard
-        testId="kt-customer-stat-active"
-        label="活跃客户"
-        value={String(stats.active)}
-        hint={`占可见客户 ${percentOf(stats.active, stats.total)}`}
-      />
-      <StatCard
-        testId="kt-customer-stat-new"
-        label="新增本月"
-        value={String(stats.newThisMonth)}
-        hint="按创建时间统计"
-      />
-      {state.highValue === null ? null : (
-        <StatCard
-          testId="kt-customer-stat-high-value"
-          label={state.highValue.label}
-          value={String(state.highValue.count)}
-          hint={state.highValue.hint}
-        />
-      )}
-    </div>
-  );
-};
+  state.ports.loadPage !== undefined
+    ? state.customers
+    : state.customers.filter((row) => {
+        if (state.statusFilter !== 'ALL' && row.status !== state.statusFilter) return false;
+        if (state.search === '') return true;
+        const haystack =
+          `${state.ports.textValue(row.name, '')}${state.ports.textValue(row.customerNumber, '')}`.toLowerCase();
+        return haystack.includes(state.search.toLowerCase());
+      });
 
 const CustomerDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => {
   const customer = state.selected;
@@ -335,7 +291,7 @@ const CreateDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => (
 
 const CustomerView = (state: CustomerPageState) => {
   const visible = filteredCustomers(state);
-  const shown = visible.slice(0, state.shownCount);
+  const shown = state.ports.loadPage ? visible : visible.slice(0, state.shownCount);
   const mayCreate = state.permissions.has('customer:create');
   const filtered = state.statusFilter !== 'ALL' || state.search !== '';
   return (
@@ -372,7 +328,7 @@ const CustomerView = (state: CustomerPageState) => {
       />
       {/* TD-WF-014①：详情抽屉没开着时，写成功的提示显示在页头下方。 */}
       {state.selected ? null : <ConsoleNotice message={state.notice} />}
-      <StatsBar state={state} />
+      <CustomerStatsBar state={state} />
       <div class="crm-toolbar commercial-console-filters">
         {STATUS_FILTERS.map((option) => (
           <button
@@ -390,6 +346,7 @@ const CustomerView = (state: CustomerPageState) => {
         ))}
         <input
           type="search"
+          maxLength={200}
           placeholder="按名称或编号检索"
           data-testid="kt-customer-search"
           value={state.search}
@@ -411,11 +368,9 @@ const CustomerView = (state: CustomerPageState) => {
         loading={state.loading}
         pagination={{
           loadedCount: shown.length,
-          hasMore: visible.length > shown.length,
-          loading: false,
-          onLoadMore: () => {
-            state.showMore();
-          },
+          hasMore: state.canLoadMore,
+          loading: state.loading,
+          onLoadMore: () => void state.showMore(),
         }}
         {...(state.loadError === '' ? {} : { error: state.loadError })}
         emptyTitle={filtered ? '没有匹配的客户' : '暂无客户'}
@@ -549,6 +504,90 @@ const addContact = async (
   }
 };
 
+const refreshCustomers = async (
+  bundle: CustomerBundle,
+  ports: CustomerConsolePorts,
+  sequenceRef: { current: number },
+): Promise<void> => {
+  const sequence = ++sequenceRef.current;
+  bundle.loading.value = true;
+  try {
+    if (ports.loadPage) {
+      const page = await ports.loadPage(bundle.search.value, undefined, bundle.statusFilter.value);
+      if (sequence !== sequenceRef.current) return;
+      bundle.customers.value = page.items;
+      bundle.nextCursor.value = page.nextCursor;
+      bundle.serverSummary.value = page.summary;
+    } else {
+      bundle.customers.value = await ports.refresh();
+      if (sequence !== sequenceRef.current) return;
+      bundle.nextCursor.value = null;
+    }
+    bundle.loadError.value = '';
+  } catch (error: unknown) {
+    if (sequence === sequenceRef.current) fail(error, bundle, '客户加载失败');
+  } finally {
+    if (sequence === sequenceRef.current) bundle.loading.value = false;
+  }
+};
+
+const createCustomer = async (
+  bundle: CustomerBundle,
+  ports: CustomerConsolePorts,
+  refresh: () => Promise<void>,
+  closeForm: () => void,
+  values: Readonly<Record<string, string>>,
+): Promise<void> => {
+  bundle.loading.value = true;
+  bundle.submitError.value = '';
+  try {
+    await ports.submit('/api/v1/customers', {
+      name: values.name ?? '',
+      customerNumber: values.customerNumber ?? '',
+      ...(values.tags
+        ? {
+            tags: values.tags
+              .split(',')
+              .map((tag) => tag.trim())
+              .filter(Boolean),
+          }
+        : {}),
+    });
+    await refresh();
+    closeForm();
+    bundle.notice.value = `已创建客户 ${values.name ?? ''}`;
+  } catch (error: unknown) {
+    fail(error, bundle, '客户创建失败');
+  } finally {
+    bundle.loading.value = false;
+  }
+};
+
+const loadMoreCustomers = async (
+  bundle: CustomerBundle,
+  ports: CustomerConsolePorts,
+  sequenceRef: { current: number },
+): Promise<void> => {
+  if (!ports.loadPage || bundle.nextCursor.value === null || bundle.loading.value) {
+    bundle.shownCount.value += 20;
+    return;
+  }
+  const sequence = sequenceRef.current;
+  const cursor = bundle.nextCursor.value;
+  bundle.loading.value = true;
+  try {
+    const page = await ports.loadPage(bundle.search.value, cursor, bundle.statusFilter.value);
+    if (sequence !== sequenceRef.current) return;
+    bundle.customers.value = [...bundle.customers.value, ...page.items];
+    bundle.nextCursor.value = page.nextCursor;
+    bundle.serverSummary.value = page.summary;
+  } catch (error: unknown) {
+    if (sequence === sequenceRef.current) fail(error, bundle, '客户加载失败');
+  } finally {
+    if (sequence === sequenceRef.current) bundle.loading.value = false;
+  }
+};
+
 export function CustomerConsolePage(ports: CustomerConsolePorts) {
   const bundle: CustomerBundle = {
     customers: signal<readonly CustomerRow[]>([...ports.initialCustomers]),
@@ -569,6 +608,8 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
     credit: signal<CustomerCreditSummary | null | undefined>(undefined),
     creditError: signal(''),
     shownCount: signal(20),
+    nextCursor: signal(ports.initialNextCursor ?? null),
+    serverSummary: signal(ports.initialSummary ?? null),
   };
   const closeForm = (): void => {
     bundle.activeForm.value = null;
@@ -578,43 +619,11 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
     bundle.submitError.value = '';
   };
 
-  const runRefresh = async (): Promise<void> => {
-    bundle.loading.value = true;
-    try {
-      bundle.customers.value = await ports.refresh();
-      bundle.loadError.value = '';
-    } catch (error: unknown) {
-      fail(error, bundle, '客户加载失败');
-    } finally {
-      bundle.loading.value = false;
-    }
-  };
+  const pageSequence = { current: 0 };
+  const runRefresh = (): Promise<void> => refreshCustomers(bundle, ports, pageSequence);
 
-  const runCreate = async (values: Readonly<Record<string, string>>): Promise<void> => {
-    bundle.loading.value = true;
-    bundle.submitError.value = '';
-    try {
-      await ports.submit('/api/v1/customers', {
-        name: values.name ?? '',
-        customerNumber: values.customerNumber ?? '',
-        ...(values.tags
-          ? {
-              tags: values.tags
-                .split(',')
-                .map((tag) => tag.trim())
-                .filter(Boolean),
-            }
-          : {}),
-      });
-      bundle.customers.value = await ports.refresh();
-      closeForm();
-      bundle.notice.value = `已创建客户 ${values.name ?? ''}`;
-    } catch (error: unknown) {
-      fail(error, bundle, '客户创建失败');
-    } finally {
-      bundle.loading.value = false;
-    }
-  };
+  const runCreate = (values: Readonly<Record<string, string>>): Promise<void> =>
+    createCustomer(bundle, ports, runRefresh, closeForm, values);
 
   const runAddActivity = (values: Readonly<Record<string, string>>): Promise<void> =>
     addActivity(bundle, ports, values);
@@ -629,7 +638,10 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
     const now = ports.now?.() ?? Date.now();
     return {
       customers,
-      stats: customerStatsOf(customers, now),
+      stats:
+        bundle.serverSummary.value === null
+          ? customerStatsOf(customers, now)
+          : { ...bundle.serverSummary.value, capped: false },
       highValue:
         ports.highValue === undefined
           ? null
@@ -639,6 +651,11 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
               count: ports.highValue.count(customers),
             },
       shownCount: bundle.shownCount.value,
+      nextCursor: bundle.nextCursor.value,
+      canLoadMore:
+        ports.loadPage !== undefined
+          ? bundle.nextCursor.value !== null
+          : customers.length > bundle.shownCount.value,
       statusFilter: bundle.statusFilter.value,
       search: bundle.search.value,
       loadError: bundle.loadError.value,
@@ -720,17 +737,26 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
       closeForm,
       setStatusFilter: (next) => {
         bundle.statusFilter.value = next;
+        if (ports.loadPage) {
+          pageSequence.current += 1;
+          void runRefresh();
+        }
       },
       setSearch: (next) => {
         bundle.search.value = next;
+        if (ports.loadPage) {
+          pageSequence.current += 1;
+          globalThis.clearTimeout(searchTimer);
+          searchTimer = globalThis.setTimeout(() => void runRefresh(), 250);
+        }
       },
-      showMore: () => {
-        bundle.shownCount.value = bundle.shownCount.value + 20;
-      },
+      showMore: () => loadMoreCustomers(bundle, ports, pageSequence),
       runRefresh,
       runCreate,
     };
   };
+
+  let searchTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
 
   const Page = () => CustomerView(state());
   return Page;

@@ -11,6 +11,7 @@ import {
 } from './cost-matrix-console-compare';
 import type { MatrixFormKind } from './cost-matrix-console';
 import { failureMessage } from '../../shared/api-error-message';
+import { factorPayload } from '../cost-factor-form';
 
 // G5 拆分：动作工厂独立于状态工厂（每函数 ≤200 行）。
 export type MatrixSignalBundle = Readonly<{
@@ -22,6 +23,8 @@ export type MatrixSignalBundle = Readonly<{
   productFamily: Signal<string>;
   loading: Signal<boolean>;
   selected: Signal<CostMatrixRow | null>;
+  selectedCostModelVersionId: Signal<string>;
+  selectedTechnicalSolutionRevisionId: Signal<string>;
   activeForm: Signal<MatrixFormKind>;
   editingFactor: Signal<CostMatrixRow | null>;
   selectedIds: Signal<ReadonlySet<string>>;
@@ -108,9 +111,10 @@ export const costMatrixActions = (
     bundle.loading.value = true;
     bundle.submitError.value = '';
     try {
-      await ports.submit(`/api/v1/cost-matrices/${ports.textValue(matrix.id, '')}/factors`, {
-        ...values,
-      });
+      await ports.submit(
+        `/api/v1/cost-matrices/${ports.textValue(matrix.id, '')}/factors`,
+        factorPayload(values, true),
+      );
       const fresh = await ports.loadMatrix(ports.textValue(matrix.id, ''));
       if (fresh) bundle.selected.value = fresh;
       bundle.submitError.value = '';
@@ -132,7 +136,7 @@ export const costMatrixActions = (
     try {
       await ports.submit(
         `/api/v1/cost-matrices/${ports.textValue(matrix.id, '')}/factors/${ports.textValue(factor.id, '')}`,
-        { ...values },
+        factorPayload(values, false),
         'PUT',
       );
       const fresh = await ports.loadMatrix(ports.textValue(matrix.id, ''));
@@ -170,6 +174,17 @@ export const costMatrixActions = (
   const runQuoteCostDecision = async () => {
     const matrix = bundle.selected.value;
     if (!matrix) return;
+    if (
+      bundle.selectedCostModelVersionId.value === '' ||
+      bundle.selectedTechnicalSolutionRevisionId.value === ''
+    ) {
+      fail(
+        new Error('请先选择已发布的成本模型版本和已定稿技术方案'),
+        bundle,
+        '报价成本决策创建失败',
+      );
+      return;
+    }
     const calculations = Array.isArray(matrix.calculations) ? matrix.calculations : [];
     const latest = calculations.length > 0 ? ports.recordValue(calculations[0]) : null;
     if (!latest || typeof latest.id !== 'string') return;
@@ -181,17 +196,14 @@ export const costMatrixActions = (
         await ports.submit(
           `/api/v1/cost-matrix-calculations/${ports.textValue(latest.id, '')}/quote-cost-decision`,
           {
-            technicalSolutionRevisionId: ports.textValue(
-              latest.technicalSolutionRevisionId ?? matrix.technicalSolutionRevisionId,
-              '',
-            ),
-            modelVersionId: ports.textValue(latest.modelVersionId ?? matrix.version, ''),
+            technicalSolutionRevisionId: bundle.selectedTechnicalSolutionRevisionId.value,
+            modelVersionId: bundle.selectedCostModelVersionId.value,
           },
         ),
       );
       // 成功后的去向是报价页（那里会预选这个成本决策）；状态行留在本页，回到本页时看得到。
       bundle.notice.value = '已生成报价成本决策，请到「销售报价」选用';
-      if (typeof result.costDecisionId === 'string') ports.navigateToQuotes();
+      if (typeof result.costDecisionId === 'string') ports.navigateToQuotes(result.costDecisionId);
     } catch (error: unknown) {
       fail(error, bundle, '报价成本决策创建失败');
     } finally {

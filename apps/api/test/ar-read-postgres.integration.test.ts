@@ -222,7 +222,14 @@ describe('FIN-1 AR open item page and detail real PostgreSQL contracts', () => {
       context,
       randomUUID(),
     );
-    await repository.reconcile({ paymentId: text(payment, 'id') }, key(), context, randomUUID());
+    const paymentId = text(payment, 'id');
+    const preview = await repository.previewReconciliation(paymentId, context);
+    await repository.reconcile(
+      { paymentId, previewFingerprint: text(preview, 'previewFingerprint') },
+      key(),
+      context,
+      randomUUID(),
+    );
     const cleared = (await repository.list('ar', context)).find((row) => row.id === clearedId);
     if (text(cleared ?? {}, 'remaining_amount') !== '0')
       throw new Error('Cleared sample was not fully allocated');

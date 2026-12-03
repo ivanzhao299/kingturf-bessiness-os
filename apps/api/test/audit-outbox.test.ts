@@ -40,7 +40,7 @@ const actor: Actor = {
 
 describe('writeAuditOutbox', () => {
   it('writes audit then outbox in the caller transaction with preserved argument order', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-1' }], rowCount: 1 });
     await writeAuditOutbox({ query }, 'qtc.created', 'quote', 'id-1', 4, actor, 'corr-1', {
       ok: true,
     });
@@ -159,8 +159,8 @@ describe('writeAuditOutbox', () => {
         ],
       ],
     ]) {
-      const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
-      await (run as (q: ReturnType<typeof vi.fn>) => Promise<void>)(query);
+      const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-2' }], rowCount: 1 });
+      await (run as unknown as (q: ReturnType<typeof vi.fn>) => Promise<unknown>)(query);
       expect(query).toHaveBeenCalledTimes(2);
       expect(query.mock.calls[0]?.[0]).toContain('INSERT INTO audit_events');
       expect(query.mock.calls[0]?.[1]).toEqual(auditValues);
@@ -169,7 +169,7 @@ describe('writeAuditOutbox', () => {
     }
   });
   it('preserves fixed aggregate_version=1 for MRP and procurement', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeFixedVersionOneEvidence(
       { query },
       'mrp.computed',
@@ -214,7 +214,9 @@ describe('writeAuditOutbox', () => {
         'quality-1',
       ],
     ] as const) {
-      const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+      const query = vi
+        .fn()
+        .mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
       await run({ query }, action, id, { actor }, 'corr-next', { ok: true });
       expect(query).toHaveBeenCalledTimes(2);
       expect(query.mock.calls[0]?.[0]).toContain('INSERT INTO audit_events');
@@ -241,7 +243,9 @@ describe('writeAuditOutbox', () => {
     }
   });
   it('preserves collection and contract audit-only parameters', async () => {
-    const collectionQuery = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const collectionQuery = vi
+      .fn()
+      .mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeCollectionAudit(
       { query: collectionQuery },
       'collection.created',
@@ -263,7 +267,9 @@ describe('writeAuditOutbox', () => {
       'corr-c',
       { ok: true },
     ]);
-    const contractQuery = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const contractQuery = vi
+      .fn()
+      .mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeContractAudit(
       { query: contractQuery },
       'contract.created',
@@ -287,7 +293,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves production-cost fixed audit literals', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeProductionCostPolicyAudit({ query }, actor, 'policy-1', 'corr-cost', { amount: 1 });
     expect(query).toHaveBeenCalledTimes(1);
     expect(query.mock.calls[0]?.[0]).toContain('INSERT INTO audit_events');
@@ -303,7 +309,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves shipment release action, target type, and snapshot metadata', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     const snapshot = { failures: [{ code: 'MISSING_GATE' }], checkedAt: '2026-10-12T00:00:00Z' };
     await writeShipmentReleaseAudit({ query }, actor, 'release-1', 'corr-shipment', snapshot);
     expect(query).toHaveBeenCalledTimes(1);
@@ -325,7 +331,9 @@ describe('writeAuditOutbox', () => {
       [writeRiskPolicyRevisedAudit, 'risk-policy.revised'],
       [writeRiskPolicyPublishedAudit, 'risk-policy.published'],
     ] as const) {
-      const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+      const query = vi
+        .fn()
+        .mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
       await run({ query }, actor, 'risk-1', 'corr-risk', { state: action });
       expect(query).toHaveBeenCalledTimes(1);
       expect(query.mock.calls[0]?.[0]).toContain('INSERT INTO audit_events');
@@ -342,7 +350,7 @@ describe('writeAuditOutbox', () => {
     }
   });
   it('preserves website lead fixed audit metadata', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeWebsiteLeadAudit(
       { query },
       actor.employeeId,
@@ -365,7 +373,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves repositories dynamic-outcome and transactional audit shapes', async () => {
-    const db = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const db = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeAuthorizationAudit(
       { query: db },
       {
@@ -381,7 +389,7 @@ describe('writeAuditOutbox', () => {
     );
     expect(db).toHaveBeenCalledTimes(1);
     expect(db.mock.calls[0]?.[1]).toEqual(['a', 'FAILURE', 'e', 'o', 't', 'i', 'c', {}]);
-    const tx = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const tx = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeTransactionalAudit({ query: tx }, 'a2', actor, 't2', 'i2', 'c2', { ok: true });
     expect(tx).toHaveBeenCalledTimes(1);
     expect(tx.mock.calls[0]?.[1]).toEqual([
@@ -396,7 +404,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves business-document.create metadata and parameters', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeBusinessDocumentCreateAudit({ query }, actor, 'doc-1', 'corr-doc', 'TEMPLATE');
     expect(query).toHaveBeenCalledTimes(1);
     expect(query.mock.calls[0]?.[1]).toEqual([
@@ -411,7 +419,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves business-document.bindings-updated metadata and parameters', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     const metadata = { customerId: 'customer-1', subjectId: 'subject-1' };
     await writeBusinessDocumentBindingsAudit({ query }, actor, 'doc-2', 'corr-bind', metadata);
     expect(query).toHaveBeenCalledTimes(1);
@@ -427,7 +435,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves business-document.version-created metadata and parameters', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeBusinessDocumentVersionAudit({ query }, actor, 'doc-3', 'corr-version', 4);
     expect(query).toHaveBeenCalledTimes(1);
     expect(query.mock.calls[0]?.[1]).toEqual([
@@ -442,7 +450,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves business-document.translation-created metadata and parameters', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     const metadata = {
       version: 2,
       targetLocale: 'en',
@@ -469,7 +477,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves business-document.send-requested metadata and parameters', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     const metadata = {
       version: 2,
       channel: 'EMAIL',
@@ -491,7 +499,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves connector targetId subquery and parameter order', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     const metadata = { connector: 'EMAIL', provider: 'RESEND', status: 'READY', version: 2 };
     await writeBusinessDocumentConnectorAudit(
       { query },
@@ -512,7 +520,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves dynamic business-document review action and reason metadata', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     const metadata = { version: 3, reason: 'approved by reviewer' };
     await writeBusinessDocumentReviewAudit(
       { query },
@@ -535,7 +543,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves dynamic business-document activity action and version metadata', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeBusinessDocumentActivityAudit(
       { query },
       actor,
@@ -556,7 +564,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves foundation empty metadata audit parameters', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeFoundationEmptyAudit(
       { query },
       'notification.create',
@@ -577,7 +585,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves foundation domain-event audit parameters', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     const metadata = { eventType: 'delivery.claimed', attempt: 2 };
     await writeFoundationDomainEventAudit(
       { query },
@@ -600,7 +608,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves business-document translation outbox payload and version', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeBusinessDocumentTranslationOutbox(
       { query },
       actor.companyId,
@@ -618,7 +626,7 @@ describe('writeAuditOutbox', () => {
     ]);
   });
   it('preserves business-document dispatch outbox payload and channel', async () => {
-    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-test' }], rowCount: 1 });
     await writeBusinessDocumentDispatchOutbox(
       { query },
       actor.companyId,

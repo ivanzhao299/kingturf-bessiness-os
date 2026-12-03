@@ -4,16 +4,29 @@ import { opsForm } from './ops-form';
 import { complaintCommandKey } from './complaint-forms';
 import type { FormSectionField } from '@kingturf/ui';
 
-type ComplaintContext = Pick<OperationsViewContext, 'controller' | 'ports' | 'permissions'>;
+type ComplaintContext = Pick<
+  OperationsViewContext,
+  'controller' | 'ports' | 'permissions' | 'currentEmployeeId'
+>;
+
+function capaOwnerOptions(context: ComplaintContext) {
+  const options = context.controller.employees.map((employee) => ({
+    value: employee.id,
+    label: employee.displayName ?? employee.employeeNumber ?? '未命名员工',
+  }));
+  const currentEmployeeId = context.currentEmployeeId;
+  if (currentEmployeeId && !options.some((option) => option.value === currentEmployeeId))
+    options.unshift({ value: currentEmployeeId, label: '我（当前登录员工）' });
+  return options;
+}
 
 export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: string) {
   const {
-    controller,
     ports: { recordText, requestId },
   } = context;
   return opsForm(
     '建立纠正预防措施',
-    '指定整改责任人、目标日期和根因快照。',
+    '沿用不合格报告中已确认的根因。请指定整改责任人和目标完成时间。',
     [
       { name: 'capaNumber', label: '整改单号', required: true },
       {
@@ -21,10 +34,7 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
         label: '整改责任人',
         type: 'select',
         required: true,
-        options: controller.employees.map((employee) => ({
-          value: employee.id,
-          label: employee.displayName ?? employee.employeeNumber ?? '未命名员工',
-        })),
+        options: capaOwnerOptions(context),
       },
       {
         name: 'targetAt',
@@ -32,7 +42,6 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
         type: 'datetime-local',
         required: true,
       },
-      { name: 'rootCause', label: '根因摘要', type: 'textarea', required: true },
       { name: 'evidenceReference', label: '处置证据编号', required: true },
     ],
     '确认建立',
@@ -41,9 +50,8 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
       {
         capaNumber: values.capaNumber,
         ownerId: values.ownerId,
-        targetAt: values.targetAt,
+        targetAt: new Date(values.targetAt ?? '').toISOString(),
         riskLevel: recordText(complaint, 'severity', 'severity'),
-        rootCauseSnapshot: { conclusion: values.rootCause },
         complaintExpectedVersion: complaint.version,
         evidence: { reference: values.evidenceReference },
         idempotencyKey: complaintCommandKey(requestId),
@@ -54,7 +62,6 @@ export function capaCreate(context: ComplaintContext, complaint: FinRow, ncrId: 
 
 export function capaAction(context: ComplaintContext, capaId: string, capaVersion: number) {
   const {
-    controller,
     ports: { requestId },
   } = context;
   return opsForm(
@@ -77,10 +84,7 @@ export function capaAction(context: ComplaintContext, capaId: string, capaVersio
         label: '责任人',
         type: 'select',
         required: true,
-        options: controller.employees.map((employee) => ({
-          value: employee.id,
-          label: employee.displayName ?? employee.employeeNumber ?? '未命名员工',
-        })),
+        options: capaOwnerOptions(context),
       },
       { name: 'dueAt', label: '完成期限', type: 'datetime-local', required: true },
     ],
@@ -89,6 +93,7 @@ export function capaAction(context: ComplaintContext, capaId: string, capaVersio
       `/api/v1/capas/${capaId}/actions`,
       {
         ...values,
+        dueAt: new Date(values.dueAt ?? '').toISOString(),
         expectedVersion: capaVersion,
         idempotencyKey: complaintCommandKey(requestId),
       },
@@ -153,7 +158,7 @@ export function capaVerify(
         verifiedAt: new Date().toISOString(),
         standard: values.standard,
         sampleScope: values.sampleScope,
-        observationUntil: values.observationUntil,
+        observationUntil: new Date(values.observationUntil ?? '').toISOString(),
         result: values.result,
         evidence: { reference: values.evidenceReference },
         expectedVersion: capaVersion,

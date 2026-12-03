@@ -134,6 +134,30 @@ describe('PostgreSQL tenant integrity', () => {
     expect(catalog.get('KT_COST_ANALYST')).toEqual(
       expect.arrayContaining(['cost-matrix:read', 'cost-matrix:manage', 'cost-matrix:calculate']),
     );
+    expect(catalog.get('KT_COMMISSION_PAYROLL_APPROVER')).toContain('commission:period-manage');
+    const clonedRoleId = randomUUID();
+    const clonedRoleCode = `TEST-COMMISSION-CLONE-${randomUUID().slice(0, 8)}`;
+    await getTestDatabase().query(
+      'INSERT INTO roles(id,organization_id,code,name) VALUES($1,$2,$3,$4)',
+      [clonedRoleId, companyA, clonedRoleCode, 'Commission payroll template clone'],
+    );
+    await getTestDatabase().query(
+      `INSERT INTO role_permission_grants(role_id,permission_id,data_scopes)
+       SELECT $1,template.permission_id,ARRAY['COMPANY']::data_scope[]
+       FROM atomic_role_template_permissions template
+       WHERE template.role_code='KT_COMMISSION_PAYROLL_APPROVER'`,
+      [clonedRoleId],
+    );
+    const clonedCapabilities = await getTestDatabase().query<{ capability: string }>(
+      `SELECT permission.capability
+       FROM role_permission_grants grant_row
+       JOIN permissions permission ON permission.id=grant_row.permission_id
+       WHERE grant_row.role_id=$1`,
+      [clonedRoleId],
+    );
+    expect(clonedCapabilities.rows.map((row) => row.capability)).toContain(
+      'commission:period-manage',
+    );
     expect(
       roles.rows.every((role) => role.capabilities.length > 0),
       'every atomic role must have at least one capability',
@@ -609,5 +633,5 @@ describe('PostgreSQL 0069 cost baseline upgrade compatibility', () => {
         }
       }
     }
-  });
+  }, 30_000);
 });

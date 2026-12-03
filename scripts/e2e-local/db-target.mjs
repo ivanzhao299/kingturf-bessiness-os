@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 
-const { assertTestDatabaseTarget } = await import(
+const { assertTestDatabaseTarget, assertE2ELocalDatabaseTarget } = await import(
   new URL('../../packages/database/src/index.ts', import.meta.url)
 );
 
@@ -42,6 +42,13 @@ export function assertDedicatedUrl(connectionString) {
     !SHARED_DATABASES.includes(name),
     `refusing shared database ${name}; the harness only writes to a dedicated test database`,
   );
+  return connectionString;
+}
+
+export function assertE2ELocalUrl(connectionString, expectedDatabaseName) {
+  assertE2ELocalDatabaseTarget(connectionString, process.env.NODE_ENV, expectedDatabaseName);
+  const name = databaseName(connectionString);
+  assert(!SHARED_DATABASES.includes(name), `refusing shared database ${name}`);
   return connectionString;
 }
 

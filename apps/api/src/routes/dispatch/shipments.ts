@@ -1,7 +1,6 @@
 import { assertStableCode } from '@kingturf/domain';
 import {
   allow,
-  decimal,
   jsonObject,
   mutationDto,
   objectBody,
@@ -50,24 +49,18 @@ export function* shipmentsAttempts(scope: RouteDispatchContext): RouteAttempts {
       const body = objectBody(request.body);
       allow(body, [
         'requestNumber',
-        'salesOrderId',
-        'productionOrderId',
-        'finishedLotId',
-        'requestedQuantity',
-        'requiredPaymentAmount',
+        'salesOrderLineId',
+        'productionRollId',
         'reason',
         'idempotencyKey',
       ]);
       const grant = authorizeQuery(context, 'shipment:request', Object.keys(body));
       yield projectedReply(
-        dependencies.shipments.request(
+        dependencies.shipments.requestForRoll(
           {
             requestNumber: assertStableCode(string(body.requestNumber, 'requestNumber')),
-            salesOrderId: uuid(body.salesOrderId, 'salesOrderId'),
-            productionOrderId: uuid(body.productionOrderId, 'productionOrderId'),
-            finishedLotId: uuid(body.finishedLotId, 'finishedLotId'),
-            requestedQuantity: decimal(body.requestedQuantity, 'requestedQuantity'),
-            requiredPaymentAmount: decimal(body.requiredPaymentAmount, 'requiredPaymentAmount'),
+            salesOrderLineId: uuid(body.salesOrderLineId, 'salesOrderLineId'),
+            productionRollId: uuid(body.productionRollId, 'productionRollId'),
             reason: string(body.reason, 'reason'),
             idempotencyKey: assertStableCode(string(body.idempotencyKey, 'idempotencyKey')),
           },

@@ -55,6 +55,8 @@ const portsFor = (overrides: Partial<CostMatrixConsolePorts> = {}): CostMatrixCo
     sort: 'ATTENTION',
   },
   initialPage: { items: [matrixRow], total: 1, page: 1, pageSize: 20 },
+  costModelVersions: [{ value: 'model-v1', label: '成本模型 V1' }],
+  approvedSolutions: [{ value: 'solution-1', label: '已定稿方案 TS-1' }],
   itemVersions: [],
   roleGuidance: () => '成本测算指引',
   textValue: (value, fallback = '') =>
@@ -98,7 +100,7 @@ describe('U3-COM-4 报价成本决策 handoff（控制台迁移后）', () => {
       '/api/v1/cost-matrix-calculations/calc-1/quote-cost-decision',
       { technicalSolutionRevisionId: 'solution-1', modelVersionId: 'model-v1' },
     );
-    expect(ports.navigateToQuotes).toHaveBeenCalledTimes(1);
+    expect(ports.navigateToQuotes).toHaveBeenCalledWith('decision-1');
   });
 
   it('重算动作沿 legacy calculate 端点（pricingMode 载荷）', async () => {

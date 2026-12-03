@@ -19,7 +19,14 @@ const complaintGuardHints = {
 };
 
 export function registerComplaintRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope) {
-  for (const path of [complaints, `${complaints}/:id`, sla]) {
+  for (const path of [
+    complaints,
+    `${complaints}/:id`,
+    sla,
+    '/api/v1/capa-work',
+    '/api/v1/capa-work/:ncrId',
+    '/api/v1/complaint-assignment-options',
+  ]) {
     app.get(path, async (request) => {
       const result = await runLegacyAttempts(scope, legacyRequest(request), complaintsAttempts);
       return result.body;

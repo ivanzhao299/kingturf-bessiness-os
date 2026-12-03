@@ -1,8 +1,16 @@
 import { createHash } from 'node:crypto';
-import { canonicalize, DomainError, type Actor, type ScopeAnchor } from '@kingturf/domain';
+import {
+  addDecimal,
+  canonicalize,
+  DomainError,
+  normalizeDecimal,
+  type Actor,
+  type ScopeAnchor,
+} from '@kingturf/domain';
 import type { Database, SqlClient } from '@kingturf/database';
 import type { DataScope, JsonObject } from '@kingturf/types';
 import { writeProductionNextVersionEvidence as evidence } from './audit-outbox.ts';
+import { guardRejection } from './pg-rejections.ts';
 import {
   PostgresProductionReadRepository,
   PRODUCTION_ORDER_PROJECTION,
@@ -16,10 +24,47 @@ type Context = Readonly<{
 }>;
 const hash = (value: unknown) => createHash('sha256').update(canonicalize(value)).digest('hex');
 const json = (value: unknown) => value as JsonObject;
+const decimalMinor = (value: string): bigint => {
+  const normalized = normalizeDecimal(value);
+  const negative = normalized.startsWith('-');
+  const [whole = '0', fraction = ''] = (negative ? normalized.slice(1) : normalized).split('.');
+  const amount = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, '0'));
+  return negative ? -amount : amount;
+};
+const decimalFromMinor = (value: bigint): string => {
+  const negative = value < 0n;
+  const amount = negative ? -value : value;
+  const fraction = String(amount % 1_000_000n)
+    .padStart(6, '0')
+    .replace(/0+$/u, '');
+  return `${negative ? '-' : ''}${String(amount / 1_000_000n)}${fraction ? `.${fraction}` : ''}`;
+};
 const company = (context: Context) => {
   if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
     throw new DomainError('forbidden', 'Production execution requires company scope');
 };
+const APPROVED_COST_REQUIRED = '工单最新成本版本尚未批准，暂不能关闭工单';
+export const CLOSE_COST_REJECTIONS = {
+  'production order close requires approved actual manufacturing cost': APPROVED_COST_REQUIRED,
+  'production order close requires approved current actual manufacturing cost':
+    APPROVED_COST_REQUIRED,
+} as const;
+
+const TRANSITION_CONFLICTS = {
+  ...CLOSE_COST_REJECTIONS,
+  'production order event sequence must be contiguous':
+    'Production order changed before the transition was applied',
+  'draft production order can only be released or cancelled':
+    'Production order changed before the transition was applied',
+  'released production order can only start or cancel':
+    'Production order changed before the transition was applied',
+  'active production order can only complete or cancel':
+    'Production order changed before the transition was applied',
+  'completed production order can only close':
+    'Production order changed before the transition was applied',
+  'closed production order is immutable':
+    'Production order changed before the transition was applied',
+} as const;
 
 // U3-MFG-4：写路径（create/transition/transactMaterial/reportOperation/createOutput）
 // 与 legacy list——投影常量与 additive 只读方法（listProductionOrderPage/
@@ -61,8 +106,13 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
       const payload = json(input);
       const order = (
         await tx.query<{ id: string }>(
-          `INSERT INTO production_orders(tenant_id,order_number,item_version_id,routing_version_id,mrp_proposal_id,planned_quantity,planned_start_at,planned_due_at,source_reference,created_by,canonical_hash)
-        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11 WHERE EXISTS(SELECT 1 FROM manufacturing_routing_versions r WHERE r.tenant_id=$1 AND r.id=$4 AND r.product_item_version_id=$3 AND r.status='PUBLISHED') RETURNING id`,
+          `INSERT INTO production_orders(tenant_id,order_number,item_version_id,routing_version_id,bom_version_id,mrp_proposal_id,planned_quantity,planned_start_at,planned_due_at,source_reference,created_by,canonical_hash)
+        SELECT $1,$2,$3,$4,(
+          SELECT b.id FROM manufacturing_bom_versions b
+          WHERE b.tenant_id=$1 AND b.product_item_version_id=$3 AND b.status='PUBLISHED' AND b.effective_at<=now()
+          ORDER BY b.effective_at DESC,b.published_at DESC,b.version DESC,b.id LIMIT 1
+        ),$5,$6,$7,$8,$9,$10,$11
+        WHERE EXISTS(SELECT 1 FROM manufacturing_routing_versions r WHERE r.tenant_id=$1 AND r.id=$4 AND r.product_item_version_id=$3 AND r.status='PUBLISHED') RETURNING id`,
           [
             context.actor.companyId,
             input.orderNumber,
@@ -91,6 +141,77 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
       );
       if (!operations.rowCount)
         throw new DomainError('conflict', 'Production order requires routing operations');
+      if (input.mrpProposalId) {
+        const proposal = (
+          await tx.query<{
+            quantity: string;
+            item_version_id: string;
+            proposal_type: string;
+            state: string;
+            reserved_quantity: string;
+          }>(
+            `SELECT p.quantity::text,p.item_version_id,p.proposal_type,s.state,
+              coalesce((SELECT sum(o.planned_quantity) FROM production_orders o JOIN production_order_effective_states os ON os.production_order_id=o.id AND os.tenant_id=o.tenant_id WHERE o.tenant_id=p.tenant_id AND o.mrp_proposal_id=p.id AND os.state<>'CANCELLED'),0)::text reserved_quantity
+             FROM mrp_proposals p JOIN mrp_proposal_effective_states s ON s.proposal_id=p.id AND s.tenant_id=p.tenant_id
+             WHERE p.id=$1 AND p.tenant_id=$2 FOR UPDATE OF p`,
+            [input.mrpProposalId, context.actor.companyId],
+          )
+        ).rows[0];
+        if (
+          proposal?.proposal_type !== 'PRODUCTION' ||
+          proposal.state !== 'RELEASED' ||
+          proposal.item_version_id !== input.itemVersionId
+        )
+          throw new DomainError(
+            'conflict',
+            'Production order requires a released matching production proposal',
+          );
+        if (
+          decimalMinor(proposal.reserved_quantity) + decimalMinor(input.plannedQuantity) >
+          decimalMinor(proposal.quantity)
+        )
+          throw new DomainError(
+            'conflict',
+            'Production order exceeds unallocated MRP proposal quantity',
+          );
+        const sources = await tx.query<{
+          sales_order_line_id: string;
+          allocated_quantity: string;
+          remaining_quantity: string;
+          base_unit_code: string;
+        }>(
+          `SELECT a.sales_order_line_id,a.allocated_quantity::text,l.base_unit_code,
+             greatest(0,a.allocated_quantity-coalesce((SELECT sum(x.base_quantity) FROM production_order_line_allocations x JOIN production_orders xo ON xo.id=x.production_order_id AND xo.tenant_id=x.tenant_id JOIN production_order_effective_states xs ON xs.production_order_id=xo.id AND xs.tenant_id=xo.tenant_id WHERE x.tenant_id=a.tenant_id AND x.sales_order_line_id=a.sales_order_line_id AND xo.mrp_proposal_id=a.proposal_id AND xs.state<>'CANCELLED'),0))::text remaining_quantity
+           FROM mrp_proposal_line_allocations a JOIN sales_order_lines l ON l.id=a.sales_order_line_id AND l.tenant_id=a.tenant_id
+           WHERE a.tenant_id=$1 AND a.proposal_id=$2 AND l.item_version_id=$3 AND l.base_unit_code=(SELECT i.base_unit_code FROM manufacturing_item_versions v JOIN manufacturing_items i ON i.id=v.item_id AND i.tenant_id=v.tenant_id WHERE v.id=$3 AND v.tenant_id=$1)
+           ORDER BY l.line_number,l.id FOR UPDATE OF l`,
+          [context.actor.companyId, input.mrpProposalId, input.itemVersionId],
+        );
+        let remaining = decimalMinor(input.plannedQuantity);
+        for (const source of sources.rows) {
+          const available = decimalMinor(source.remaining_quantity);
+          const reserved = remaining < available ? remaining : available;
+          if (reserved <= 0n) continue;
+          const quantity = decimalFromMinor(reserved);
+          await tx.query(
+            `INSERT INTO production_order_line_allocations(tenant_id,production_order_id,sales_order_line_id,base_quantity,base_unit_code,canonical_hash)
+             VALUES($1,$2,$3,$4,$5,$6)`,
+            [
+              context.actor.companyId,
+              order.id,
+              source.sales_order_line_id,
+              quantity,
+              source.base_unit_code,
+              hash({
+                productionOrderId: order.id,
+                salesOrderLineId: source.sales_order_line_id,
+                quantity,
+              }),
+            ],
+          );
+          remaining = decimalMinor(addDecimal(decimalFromMinor(remaining), `-${quantity}`));
+        }
+      }
       await tx.query(
         `INSERT INTO production_order_events(tenant_id,production_order_id,sequence,state,reason,evidence,actor_id,correlation_id,idempotency_key,canonical_hash) VALUES($1,$2,1,'DRAFT','Production order created',$3,$4,$5,$6,$7)`,
         [
@@ -123,6 +244,48 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
+      const tenantId = context.actor.companyId;
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        `production-order-transition:${tenantId}:${input.idempotencyKey}`,
+      ]);
+      const previous = (
+        await tx.query<{
+          id: string;
+          production_order_id: string;
+          state: string;
+          sequence: number;
+          reason: string;
+          evidence: JsonObject;
+          actor_id: string;
+          idempotency_key: string;
+        }>(
+          `SELECT id,production_order_id,state,sequence,reason,evidence,actor_id,idempotency_key
+           FROM production_order_events WHERE tenant_id=$1 AND idempotency_key=$2`,
+          [tenantId, input.idempotencyKey],
+        )
+      ).rows[0];
+      if (previous) {
+        if (
+          previous.production_order_id !== id ||
+          previous.state !== state ||
+          previous.reason !== input.reason ||
+          canonicalize(previous.evidence) !== canonicalize(input.evidence) ||
+          previous.actor_id !== context.actor.employeeId
+        )
+          throw new DomainError(
+            'conflict',
+            'Idempotency key is bound to another production transition',
+          );
+        return {
+          id,
+          state,
+          sequence: previous.sequence,
+          reason: previous.reason,
+          evidence: previous.evidence,
+          idempotencyKey: previous.idempotency_key,
+          receiptId: previous.id,
+        };
+      }
       const current = (
         await tx.query<{ sequence: number }>(
           `SELECT sequence FROM production_order_effective_states WHERE tenant_id=$1 AND production_order_id=$2`,
@@ -131,21 +294,31 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
       ).rows[0];
       if (!current) throw new DomainError('not_found', 'Production order not found');
       const payload = json({ id, state, sequence: current.sequence + 1, ...input });
-      await tx.query(
-        `INSERT INTO production_order_events(tenant_id,production_order_id,sequence,state,reason,evidence,actor_id,correlation_id,idempotency_key,canonical_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [
-          context.actor.companyId,
-          id,
-          current.sequence + 1,
-          state,
-          input.reason,
-          input.evidence,
-          context.actor.employeeId,
-          correlationId,
-          input.idempotencyKey,
-          hash(payload),
-        ],
-      );
+      let event: { id: string } | undefined;
+      try {
+        event = (
+          await tx.query<{ id: string }>(
+            `INSERT INTO production_order_events(tenant_id,production_order_id,sequence,state,reason,evidence,actor_id,correlation_id,idempotency_key,canonical_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+            [
+              context.actor.companyId,
+              id,
+              current.sequence + 1,
+              state,
+              input.reason,
+              input.evidence,
+              context.actor.employeeId,
+              correlationId,
+              input.idempotencyKey,
+              hash(payload),
+            ],
+          )
+        ).rows[0];
+      } catch (error: unknown) {
+        const conflict = guardRejection(error, TRANSITION_CONFLICTS);
+        if (conflict !== null) throw new DomainError('conflict', conflict);
+        throw error;
+      }
+      if (!event) throw new Error('Production order event insert failed');
       await evidence(
         tx,
         `production-order.${state.toLowerCase()}`,
@@ -154,13 +327,13 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
         correlationId,
         payload,
       );
-      return payload;
+      return { ...payload, receiptId: event.id };
     });
   }
 
-  // TD-MFG-010（MFG-5）：领料前置校验——批次物料必须属于工单 BOM。判定与迁移 0072 触发器
-  // validate_production_execution_entry 里的 bom_component 同一口径（工单成品版本的任一已发布
-  // BOM 版本，其行组件含该物料版本）；此前只有触发器把关，抛出的 P0001 到接口是 500，现在回
+  // TD-MFG-010（MFG-5）：领料前置校验——批次物料必须属于工单 BOM。判定与迁移 0086 触发器
+  // validate_production_execution_entry 里的 bom_component 同一口径（旧工单沿用已发布版本并集，
+  // 新工单按冻结版本）；此前只有触发器把关，抛出的 P0001 到接口是 500，现在回
   // 带业务提示的 409。只接管触发器因 BOM 原因拒绝的这一种情形，其余一律维持原有路径：
   // - 退料由触发器按累计领用量把关（BOM 改版后退回此前领出的旧组件仍是合法写入）；
   // - 工单在本租户内不存在、跨租户、或尚未放行 / 已完成时不做判断——触发器先查工单状态，
@@ -179,7 +352,8 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
         EXISTS(SELECT 1 FROM production_orders o
         JOIN manufacturing_bom_versions b ON b.tenant_id=o.tenant_id AND b.product_item_version_id=o.item_version_id AND b.status='PUBLISHED'
         JOIN manufacturing_bom_lines l ON l.tenant_id=b.tenant_id AND l.bom_version_id=b.id
-        WHERE o.tenant_id=$1 AND o.id=$2 AND l.component_item_version_id=$3) component`,
+        WHERE o.tenant_id=$1 AND o.id=$2 AND (o.bom_version_id IS NULL OR b.id=o.bom_version_id)
+          AND l.component_item_version_id=$3) component`,
         [companyId, orderId, itemVersionId],
       )
     ).rows[0];
@@ -313,6 +487,7 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
       itemVersionId: string;
       rollNumber: string;
       lotNumber: string;
+      salesOrderLineId?: string;
       locationId: string;
       quantity: string;
       manufacturedAt: string;
@@ -324,6 +499,58 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
       company(context);
       const rollId = (await tx.query<{ id: string }>('SELECT gen_random_uuid() id')).rows[0]?.id;
       if (!rollId) throw new Error('Finished roll identifier generation failed');
+      const allocation = input.salesOrderLineId
+        ? (
+            await tx.query<{
+              sales_order_line_id: string;
+              base_quantity: string;
+              base_unit_code: string;
+            }>(
+              `SELECT a.sales_order_line_id,a.base_quantity::text,a.base_unit_code
+           FROM production_order_line_allocations a
+           JOIN sales_order_lines l ON l.tenant_id=a.tenant_id AND l.id=a.sales_order_line_id
+          WHERE a.tenant_id=$1 AND a.production_order_id=$2 AND a.sales_order_line_id=$3
+            AND l.item_version_id=$4 AND l.line_kind='PRODUCT'
+          FOR UPDATE OF l,a`,
+              [context.actor.companyId, id, input.salesOrderLineId, input.itemVersionId],
+            )
+          ).rows[0]
+        : undefined;
+      const hasOrderAllocations =
+        (
+          await tx.query<{ exists: boolean }>(
+            'SELECT EXISTS(SELECT 1 FROM production_order_line_allocations WHERE tenant_id=$1 AND production_order_id=$2) exists',
+            [context.actor.companyId, id],
+          )
+        ).rows[0]?.exists === true;
+      if (hasOrderAllocations && !input.salesOrderLineId)
+        throw new DomainError(
+          'invalid_request',
+          'Select the sales order line for this finished roll',
+        );
+      if (input.salesOrderLineId && !allocation)
+        throw new DomainError(
+          'conflict',
+          'Finished roll requires an allocated sales order line for this work order',
+        );
+      const fits = allocation
+        ? (
+            await tx.query<{ fits: boolean }>(
+              `SELECT $4::numeric <= least(
+           l.base_quantity-coalesce((SELECT sum(x.allocated_quantity) FROM production_roll_line_allocations x WHERE x.tenant_id=a.tenant_id AND x.sales_order_line_id=a.sales_order_line_id),0),
+           a.base_quantity-coalesce((SELECT sum(x.allocated_quantity) FROM production_roll_line_allocations x WHERE x.tenant_id=a.tenant_id AND x.production_order_id=a.production_order_id AND x.sales_order_line_id=a.sales_order_line_id),0)
+         ) fits
+           FROM production_order_line_allocations a JOIN sales_order_lines l ON l.tenant_id=a.tenant_id AND l.id=a.sales_order_line_id
+          WHERE a.tenant_id=$1 AND a.production_order_id=$2 AND a.sales_order_line_id=$3`,
+              [context.actor.companyId, id, input.salesOrderLineId, input.quantity],
+            )
+          ).rows[0]?.fits
+        : true;
+      if (!fits)
+        throw new DomainError(
+          'conflict',
+          'Finished roll exceeds remaining quantity on the selected sales order line',
+        );
       const lot = (
         await tx.query<{ id: string }>(
           `INSERT INTO inventory_lots(tenant_id,lot_number,item_version_id,manufactured_at,quality_status)
@@ -366,10 +593,31 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
           hash({ id, rollId, lotId: lot.id, movementId: movement.id, ...input }),
         ],
       );
+      if (allocation)
+        await tx.query(
+          `INSERT INTO production_roll_line_allocations(tenant_id,production_roll_id,production_order_id,sales_order_line_id,allocated_quantity,base_unit_code,canonical_hash)
+         VALUES($1,$2,$3,$4,$5,$6,$7)`,
+          [
+            context.actor.companyId,
+            rollId,
+            id,
+            allocation.sales_order_line_id,
+            input.quantity,
+            allocation.base_unit_code,
+            hash({
+              productionOrderId: id,
+              productionRollId: rollId,
+              salesOrderLineId: allocation.sales_order_line_id,
+              quantity: input.quantity,
+              baseUnitCode: allocation.base_unit_code,
+            }),
+          ],
+        );
       const result = json({
         id: rollId,
         productionOrderId: id,
         lotId: lot.id,
+        ...(allocation ? { salesOrderLineId: allocation.sales_order_line_id } : {}),
         inventoryMovementId: movement.id,
         qualityStatus: 'QUARANTINE',
         ...input,

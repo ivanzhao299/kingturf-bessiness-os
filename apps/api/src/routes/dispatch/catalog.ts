@@ -53,6 +53,7 @@ import {
 import {
   workflowRuntimeDecisionRoutes,
   workflowRuntimeStartRoutes,
+  workflowRuntimeTaskHistoryRoutes,
   workflowRuntimeTaskListRoutes,
 } from '../workflow-runtime.ts';
 import {
@@ -551,7 +552,7 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
   }
   const workflowStart = /^\/api\/v1\/workflows\/([0-9a-f-]+)\/instances$/u.exec(request.pathname);
   if (workflowStart && request.method === 'POST') {
-    authorizeQuery(context, 'workflow:start');
+    const grant = authorizeQuery(context, 'workflow:start');
     if (!dependencies.workflows) {
       yield directReply(
         error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
@@ -563,6 +564,8 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
         workflowRuntimeStartRoutes({
           repository: dependencies.workflows,
           actor: context.actor,
+          scopes: grant.scopes,
+          anchors: grant.anchors,
           correlationId,
           parsers: { objectBody, allow, uuid, string },
           missingKey: (): never => {
@@ -591,9 +594,31 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
       ),
     );
   }
+  const taskHistory = /^\/api\/v1\/workflow-tasks\/([0-9a-f-]+)\/history$/u.exec(request.pathname);
+  if (taskHistory && request.method === 'GET') {
+    const grant = authorizeQuery(context, 'workflow:decide');
+    if (!dependencies.workflows) {
+      yield directReply(
+        error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
+      );
+      return;
+    }
+    yield routeReply(
+      dispatchRoutes(
+        workflowRuntimeTaskHistoryRoutes({
+          repository: dependencies.workflows,
+          actor: context.actor,
+          scopes: grant.scopes,
+          anchors: grant.anchors,
+          parsers: { uuid },
+        }),
+        request,
+      ),
+    );
+  }
   const decide = /^\/api\/v1\/workflow-tasks\/([0-9a-f-]+)\/decisions$/u.exec(request.pathname);
   if (decide && request.method === 'POST') {
-    authorizeQuery(context, 'workflow:decide');
+    const grant = authorizeQuery(context, 'workflow:decide');
     if (!dependencies.workflows) {
       yield directReply(
         error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
@@ -605,6 +630,8 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
         workflowRuntimeDecisionRoutes({
           repository: dependencies.workflows,
           actor: context.actor,
+          scopes: grant.scopes,
+          anchors: grant.anchors,
           correlationId,
           parsers: { objectBody, allow, uuid, string, version },
           missingKey: (): never => {

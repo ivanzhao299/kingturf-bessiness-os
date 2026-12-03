@@ -331,7 +331,7 @@ describe('production-orders fastify bridge track', () => {
     expect(calls).toEqual([
       {
         method: 'findProductionOrder',
-        args: [orderId, scopeContext, { materialRequirements: true }],
+        args: [orderId, scopeContext, { materialRequirements: true, salesOrderAllocations: false }],
       },
     ]);
     const missing = await dispatchFastifyRouteGroup(
@@ -373,7 +373,10 @@ describe('production-orders fastify bridge track', () => {
       read,
     );
     expect(response?.statusCode).toBe(200);
-    expect(calls[0]?.args[2]).toEqual({ materialRequirements: false });
+    expect(calls[0]?.args[2]).toEqual({
+      materialRequirements: false,
+      salesOrderAllocations: false,
+    });
   });
 
   it('GET 详情字段裁剪：未授权聚合键随顶层 allowlist 一并裁掉', async () => {
@@ -547,6 +550,41 @@ describe('production-orders fastify bridge track', () => {
     );
     expect(denied?.statusCode).toBe(403);
     expect(calls).toEqual([]);
+  });
+
+  it.each([
+    'production order close requires approved actual manufacturing cost',
+    'production order close requires approved current actual manufacturing cost',
+  ])('PUT close maps the approved-cost trigger rejection to 409: %s', async (message) => {
+    const transition = vi.fn().mockRejectedValue({
+      code: 'P0001',
+      message,
+    });
+    const response = await dispatchFastifyRouteGroup(
+      requestFor({
+        method: 'PUT',
+        pathname: `/api/v1/production-orders/${orderId}/state`,
+        body: { action: 'close', ...transitionBody },
+      }),
+      scopeFor(repository({ transition })),
+    );
+    expect(response?.statusCode).toBe(409);
+    expect(errorOf(response)).toEqual({
+      code: 'conflict',
+      message: '工单最新成本版本尚未批准，暂不能关闭工单',
+      correlationId: 'corr-1',
+    });
+    expect(transition).toHaveBeenCalledExactlyOnceWith(
+      orderId,
+      'CLOSED',
+      {
+        reason: '已核对排产',
+        evidence: { reference: 'EV-1' },
+        idempotencyKey: 'WO-KT-2026-001-RELEASE-EV-1',
+      },
+      scopeContext,
+      'corr-1',
+    );
   });
 
   it('PUT state 按动作取能力键：start 要 production:report，release 只要 production:plan', async () => {
