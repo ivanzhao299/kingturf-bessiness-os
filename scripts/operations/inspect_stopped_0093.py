@@ -85,13 +85,16 @@ def main():
     fence = json.loads(ordinary_file(ROOT, '.release-migration-evidence/write_fence.json').read_bytes())
     require(fence['api_release_sha'] == marker and fence['method'] == 'controlled_old_api_shutdown'
             and fence['api_service_state'] == 'stopped', 'recorded write fence differs from the stopped incident')
-    status = docker('inspect', '--format', '{{.State.Status}}', 'kingturf-erp-production-api-1')
-    require(status == 'exited', 'old production API is not stopped')
-    flags = [line for line in ordinary_file(ROOT, '.env.production').read_text().splitlines()
-             if line.startswith('KINGTURF_WRITE_FENCE=')]
-    require(flags == ['KINGTURF_WRITE_FENCE=enabled'], 'production write fence is not enabled')
+    status = docker('inspect', '--format',
+                    '{{.State.Status}} {{.State.Restarting}}'
+                    '{{range .Config.Env}}{{if eq . "KINGTURF_WRITE_FENCE=enabled"}} enabled{{end}}'
+                    '{{if eq . "KINGTURF_RELEASE_SHA=' + LEGACY_RELEASE + '"}} legacy{{end}}{{end}}',
+                    'kingturf-erp-production-api-1')
+    require(status.split()[:2] == ['exited', 'false'], 'old production API is not stopped')
+    require(sorted(status.split()[2:]) == ['enabled', 'legacy'],
+            'stopped production API does not have the original release and enabled write fence')
     print(json.dumps({'verdict': 'PASS', 'source_run': STOPPED_RUN, 'registry': registry,
-                      'legacy_release': marker, 'api_state': status, 'write_fence': 'enabled',
+                      'legacy_release': marker, 'api_state': 'exited', 'write_fence': 'enabled',
                       'joint_backup': checked_backup(ROOT)}, sort_keys=True))
 
 

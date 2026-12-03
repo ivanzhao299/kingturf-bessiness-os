@@ -36,7 +36,7 @@ jobs:
           cp infra/ssh/production_known_hosts "$path"
           chmod 600 "$path"
           host="$PROD_SSH_HOST"
-          if [ "$PROD_SSH_PORT" != 22 ]; then host="[$host:$PROD_SSH_PORT]"; fi
+          if [ "$PROD_SSH_PORT" != 22 ]; then host="[$host]:$PROD_SSH_PORT"; fi
           ssh-keygen -F "$host" -f "$path" > /dev/null
           printf 'SSH_KNOWN_HOSTS_FILE=%s\n' "$path" >> "$GITHUB_ENV"
       - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
