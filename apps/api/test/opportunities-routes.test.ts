@@ -43,8 +43,8 @@ function fixture() {
   return { context, createOpportunity, authorize, objectBody, unavailable };
 }
 const body = (name: string) => ({
-  customerId: null,
-  leadId: null,
+  customerId: name === 'first' ? '11111111-1111-4111-8111-111111111111' : null,
+  leadId: name === 'second' ? '22222222-2222-4222-8222-222222222222' : null,
   name,
   value: '1',
   currency: 'CNY',
