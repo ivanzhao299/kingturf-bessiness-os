@@ -1,7 +1,8 @@
 name: Release KingTurf Production
 
 # D1 single-pipeline release (UI foundation program §9.2; TD-REL-008).
-# Digests and acceptance evidence always originate within this run.
+# This run verifies the exact release image pair. Incident recovery reuses the
+# original candidate images from the approved compatibility rehearsal.
 # All gating scripts (validate_release.mjs, prepare_release_bundle.sh,
 # smoke_release_images.sh, apply_migrations.py, release_orchestrator.py,
 # recover_application_images.sh, application_release.py) are reused.
@@ -73,6 +74,7 @@ jobs:
     env:
       RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
       RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+      RESUME_STOPPED_RUN: ${{ inputs.resume_stopped_run }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -89,6 +91,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push API image
+        if: inputs.resume_stopped_run == ''
         id: api
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -97,6 +100,7 @@ jobs:
           push: true
           tags: ghcr.io/ivanzhao299/kingturf-erp-api:${{ needs.validate.outputs.commit_sha }}
       - name: Build and push Web image
+        if: inputs.resume_stopped_run == ''
         id: web
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -105,6 +109,7 @@ jobs:
           push: true
           tags: ghcr.io/ivanzhao299/kingturf-erp-web:${{ needs.validate.outputs.commit_sha }}
       - name: Cross-check pushed tags resolve to the emitted digests
+        if: inputs.resume_stopped_run == ''
         run: |
           set -euo pipefail
           for image in api web; do
@@ -118,18 +123,36 @@ jobs:
           RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
       - name: Emit immutable digests
         id: digests
+        env:
+          BUILT_API: ${{ steps.api.outputs.digest }}
+          BUILT_WEB: ${{ steps.web.outputs.digest }}
         run: |
           set -euo pipefail
-          test -n '${{ steps.api.outputs.digest }}'
-          test -n '${{ steps.web.outputs.digest }}'
+          api="$BUILT_API"
+          web="$BUILT_WEB"
+          if [[ -n "$RESUME_STOPPED_RUN" ]]; then
+            approved=$(python3 -I scripts/recovery_material_transport.py candidate-digests \
+              --control-root "$GITHUB_WORKSPACE" --control-sha "$RELEASE_CONTROL_SHA" \
+              --candidate-sha "$RELEASE_SHA")
+            verified=$(python3 -c 'import json,sys; x=json.load(sys.stdin); print(x["api_digest"], x["web_digest"])' <<< "$approved")
+            read -r api web <<< "$verified"
+            for image in api web; do
+              case "$image" in api) digest="$api";; web) digest="$web";; esac
+              repo="ghcr.io/ivanzhao299/kingturf-erp-$image"
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+              test "sha256:$(docker buildx imagetools inspect --raw "$repo@$digest" | sha256sum | cut -d ' ' -f 1)" = "$digest"
+              test "sha256:$(docker buildx imagetools inspect --raw "$repo:$RELEASE_SHA" | sha256sum | cut -d ' ' -f 1)" = "$digest"
+            done
+          fi
+          [[ "$api" =~ ^sha256:[0-9a-f]{64}$ && "$web" =~ ^sha256:[0-9a-f]{64}$ ]]
           {
-            echo "api_digest=${{ steps.api.outputs.digest }}"
-            echo "web_digest=${{ steps.web.outputs.digest }}"
+            echo "api_digest=$api"
+            echo "web_digest=$web"
           } >> "$GITHUB_OUTPUT"
           {
-            printf '## Release image digests (%s)\n' '${{ needs.validate.outputs.commit_sha }}'
-            printf -- '- API: `%s`\n' '${{ steps.api.outputs.digest }}'
-            printf -- '- Web: `%s`\n' '${{ steps.web.outputs.digest }}'
+            printf '## Release image digests (%s)\n' "$RELEASE_SHA"
+            printf -- '- API: `%s`\n' "$api"
+            printf -- '- Web: `%s`\n' "$web"
           } >> "$GITHUB_STEP_SUMMARY"
 
   verify:
@@ -293,15 +316,19 @@ jobs:
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
           PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+          RESUME_STOPPED_RUN: ${{ inputs.resume_stopped_run }}
         run: |
           set -euo pipefail
           API_IMAGE_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_id"])' "$RUNNER_TEMP/release-rehearsals/api-image.json")"
+          exact=()
+          if [[ -n "$RESUME_STOPPED_RUN" ]]; then exact+=(--require-recovery-candidate-digests); fi
           python3 -I .release-control/scripts/operations/bind_candidate_rehearsals.py \
             --evidence-dir "$RUNNER_TEMP/release-rehearsals" \
             --recovery-dir "$RUNNER_TEMP/recovery-bundle/compatible-recovery" \
             --candidate-sha "$RELEASE_SHA" --control-sha "$CONTROL_SHA" \
             --run-id "$GITHUB_RUN_ID" --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
             --api-image-id "$API_IMAGE_ID" --prefix-sha "$PREFIX_SHA" \
+            "${exact[@]}" \
             --output "$RUNNER_TEMP/release-rehearsals/release-binding.json"
           python3 - "$RUNNER_TEMP/release-rehearsals/release-binding.json" >> "$GITHUB_OUTPUT" <<'PYTHON'
           import hashlib,json,pathlib,sys
@@ -610,12 +637,15 @@ jobs:
           printf '%s  %s\n' "$WEB_STATIC_MANIFEST_SHA256" \
             "$RUNNER_TEMP/verified-candidate-rehearsals/web-static-manifest.json" | sha256sum -c -
           API_IMAGE_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_id"])' "$RUNNER_TEMP/verified-candidate-rehearsals/api-image.json")"
+          exact=()
+          if [[ -n "$RESUME_STOPPED_RUN" ]]; then exact+=(--require-recovery-candidate-digests); fi
           python3 -I scripts/operations/bind_candidate_rehearsals.py \
             --evidence-dir "$RUNNER_TEMP/verified-candidate-rehearsals" \
             --recovery-dir "$RUNNER_TEMP/approved-bundle/extracted/compatible-recovery" \
             --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" \
             --run-id "$GITHUB_RUN_ID" --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
             --api-image-id "$API_IMAGE_ID" --prefix-sha "$PREFIX_SHA" \
+            "${exact[@]}" \
             --output "$RUNNER_TEMP/recomputed-candidate-binding.json"
           cmp "$RUNNER_TEMP/recomputed-candidate-binding.json" \
             "$RUNNER_TEMP/verified-candidate-rehearsals/release-binding.json"

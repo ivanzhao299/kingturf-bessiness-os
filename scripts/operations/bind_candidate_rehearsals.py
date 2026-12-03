@@ -144,6 +144,9 @@ def bind(args: argparse.Namespace) -> dict:
             or recovery_report.get('bindings') != report_binding
             or digest(recovery_report_path) != 'sha256:' + str(recovery_binding.get('report_sha256', ''))):
         raise ValueError('compatible_recovery_R_is_not_bound_to_candidate_B')
+    if args.require_recovery_candidate_digests and recovery_report.get('candidate_publication') != {
+            'api_digest': args.api_digest, 'web_digest': args.web_digest}:
+        raise ValueError('compatible_recovery_report_candidate_image_digest_mismatch')
 
     runtime_binding = read_json(runtime / 'runtime-binding.json')
     source_binding = read_json(runtime / 'image-source-binding.json')
@@ -230,6 +233,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--web-digest', required=True)
     parser.add_argument('--api-image-id', required=True)
     parser.add_argument('--prefix-sha', required=True)
+    parser.add_argument('--require-recovery-candidate-digests', action='store_true')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
     try:

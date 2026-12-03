@@ -169,6 +169,23 @@ class RecoveryTransportTest(unittest.TestCase):
         self.bundle.mkdir()
         self.calls = []
 
+    def test_approved_candidate_digest_selection_checks_pinned_report_bytes(self):
+        report = json.loads((self.selection/'report.json').read_bytes())
+        report.update(candidate_release_sha=self.candidate, candidate_publication={
+            'api_digest': 'sha256:' + '1' * 64, 'web_digest': 'sha256:' + '2' * 64})
+        (self.selection/'report.json').write_text(json.dumps(report))
+        approval = json.loads((self.selection/'approval.json').read_bytes())
+        approval['compatible_recovery']['report_sha256'] = tm.digest(self.selection/'report.json')
+        (self.selection/'approval.json').write_text(json.dumps(approval))
+        control = commit(self.repo, 'pin exact B rollout digests')
+        local_git(self.repo, 'update-ref', 'refs/remotes/origin/main', control)
+        result = tm.approved_candidate_digests(self.repo, control, self.candidate)
+        self.assertEqual(result, report['candidate_publication'])
+        report['candidate_publication']['web_digest'] = 'sha256:' + '0' * 64
+        (self.selection/'report.json').write_text(json.dumps(report))
+        with self.assertRaisesRegex(RuntimeError, 'fixed'):
+            tm.approved_candidate_digests(self.repo, control, self.candidate)
+
     def gh_command(self, argv, **kwargs):
         self.calls.append(argv)
         if argv[:2] == ['gh', 'api']:
@@ -856,7 +873,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
     def test_inputs_permissions_job_graph_and_production_approval_lock_stay_fixed(self):
         contracts = {
             'release-images.yml': ('5e0b2f229fee0c57c2cbab75adb7b04bcd384dd6c218119ec08a831ad6609bc7', [('publish', None)]),
-            'release.yml': ('563c62f15c526fa5be6a5f8e703a38498ab2d33bd9f93998b59ad3850e08ca17', [('validate', None), ('build', 'validate'), ('verify', '[validate, build]'), ('m4-viewport', '[validate, build]'), ('m4-report', '[validate, build, verify, m4-viewport]'), ('deploy', '[validate, build, verify, m4-viewport, m4-report]'), ('post', '[validate, build, verify, m4-report, deploy]')]),
+            'release.yml': ('850c64d80a78223605af7dafe3d02776511ef28bfc5cc0d0857ea237bf75ae8a', [('validate', None), ('build', 'validate'), ('verify', '[validate, build]'), ('m4-viewport', '[validate, build]'), ('m4-report', '[validate, build, verify, m4-viewport]'), ('deploy', '[validate, build, verify, m4-viewport, m4-report]'), ('post', '[validate, build, verify, m4-report, deploy]')]),
             'recover-application-images.yml': ('d9964a1daf3c8ee14644f13b8aa239f7716f2a47598af21c2eee0cceeb3cbd7c', [('validate', None), ('verify', 'validate'), ('deploy', '[validate, verify]')]),
             'release-rollback.yml': ('08194512bbc712db0e3ca8e26b2db5875bdb8e7bd231288c345b76a0c8b2aee0', [('validate', None), ('restore', 'validate'), ('deploy', '[validate, restore]')]),
         }

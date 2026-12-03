@@ -40,6 +40,7 @@ class CandidateRehearsalBindingTest(unittest.TestCase):
             web_digest='sha256:' + '2' * 64,
             api_image_id=self.image_id,
             prefix_sha=self.prefix,
+            require_recovery_candidate_digests=False,
             output=self.root / 'release-binding.json',
         )
         self.write('api-image.json', {
@@ -175,6 +176,19 @@ class CandidateRehearsalBindingTest(unittest.TestCase):
         self.assertEqual(report['migrationPrefix']['candidateMigrationCount'], 96)
         self.assertTrue(report['runtime']['databaseDownAlertedAndRecovered'])
         self.assertGreater(len(report['evidenceSha256']), 1)
+
+    def test_stopped_resume_reuses_both_exact_images_from_recovery_report(self):
+        self.args.require_recovery_candidate_digests = True
+        with self.assertRaisesRegex(ValueError, 'candidate_image_digest_mismatch'):
+            binding.bind(self.args)
+        publication = {'api_digest': self.args.api_digest, 'web_digest': self.args.web_digest}
+        self.write_recovery(self.recovery_approval, dict(self.recovery_report, candidate_publication=publication))
+        self.assertEqual(binding.bind(self.args)['verdict'], 'PASS')
+        for image in ('api_digest', 'web_digest'):
+            substituted = dict(publication, **{image: 'sha256:' + '0' * 64})
+            self.write_recovery(self.recovery_approval, dict(self.recovery_report, candidate_publication=substituted))
+            with self.assertRaisesRegex(ValueError, 'candidate_image_digest_mismatch'):
+                binding.bind(self.args)
 
     def test_rejects_wrong_candidate_or_legacy_in_otherwise_bound_reports(self):
         correct = self.recovery_approval['compatible_recovery']
