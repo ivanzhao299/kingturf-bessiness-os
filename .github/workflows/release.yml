@@ -717,6 +717,13 @@ jobs:
           printf '%s\n' "$REGISTRY_SQL" | ssh -o BatchMode=yes -o UserKnownHostsFile="$SSH_KNOWN_HOSTS_FILE" -o KexAlgorithms=curve25519-sha256 -p "$PROD_SSH_PORT" "$PROD_SSH_USER@$PROD_SSH_HOST" \
             'docker exec -i kingturf-erp-production-postgres-1 sh -c "exec psql -X -qAt -v ON_ERROR_STOP=1 --username=\"\$POSTGRES_USER\" --dbname=\"\$POSTGRES_DB\""' \
             > "$RUNNER_TEMP/registry.json"
+      - name: Read the running production version (read-only)
+        if: inputs.resume_stopped_run == ''
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o UserKnownHostsFile="$SSH_KNOWN_HOSTS_FILE" -o KexAlgorithms=curve25519-sha256 -p "$PROD_SSH_PORT" "$PROD_SSH_USER@$PROD_SSH_HOST" \
+            'marker=$(cat /data/kingturf-erp/.release-sha) && printf "%s\n" "$marker" && curl --fail --silent --show-error --max-time 10 http://127.0.0.1:4332/version' \
+            > "$RUNNER_TEMP/production-version.txt"
       - name: Plan (read-only) against the candidate manifest
         id: plan
         run: |
@@ -734,8 +741,15 @@ jobs:
           actual=json.load(open(temp+'/registry.json'))
           isolated=json.load(open(temp+'/verified-candidate-rehearsals/migration/source-manifest.json'))
           expected=[{'name': row['path'], 'checksum': row['sha256']} for row in isolated['prefix']]
+          approval=json.load(open(temp+'/approved-bundle/extracted/compatible-recovery/migration-recovery-approval.json'))
+          assert pending==sorted(approval['approved_suffix']), 'production suffix differs from the approved suffix'
           if not os.environ['RESUME_STOPPED_RUN']:
+              with open(temp+'/production-version.txt') as live:
+                  marker=live.readline().strip()
+                  version=json.load(live)['sha']
+              assert marker==version==approval['compatible_recovery']['legacy_business_sha'], 'running production version or marker differs from the approved L'
               assert actual==expected, 'registered production prefix differs from the rehearsed L prefix'
+              print('verified_legacy_version=%s' % version)
           assert all(re.fullmatch(r'[0-9]{4}_[a-z0-9_]+\.sql', name) for name in pending)
           expected_after=len(plan['manifest'])
           source_run=os.environ['RESUME_STOPPED_RUN']

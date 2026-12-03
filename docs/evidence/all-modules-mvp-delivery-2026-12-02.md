@@ -149,3 +149,14 @@ P1 在 `9bdf9e01` 的生产 Web 构建首跑为 9/11。驾驶舱修订按当前�
 M4 增加上线静态字节回执。发布验证从 transport 已核验的 Web OCI 导出清单，绑定候选、控制提交、运行编号与 OCI 摘要。部署锁内先验清单摘要，切换后从独立 runner 比对公网根页、入口和静态资源的身份表示字节，最终回执复核精确路径集合及两份 SHA-256。本地用上次正式发布 `69d8115` 已保存的镜像提取原件复演，当前公网 48 个路径逐字节一致，清单摘要为 `dbfa7b5475b957a81d47527f5f494c079aa0f8f185947787589facbaed49d3bb`。本机 Docker 重新从回环临时 registry 导入该旧 OCI 时失败，因此这轮实测覆盖清单内容及公网校验，正式候选的 OCI 提取仍由发布工作流实跑。
 
 定向验证：`recovery_material_transport_test.py` 34/34、`release_pipeline_workflow_test.py` 5/5、`compatible_application_recovery_test.py` 9/9。后者的容器、HTTP、备份部分使用替身；这些通过数不能代表本轮已取得真实 B→R 实际镜像演练。当前没有最终 B/R 的提交摘要、OCI digest 和经批准实测回执，因此本记录不登记真实恢复通过、部署批准或生产发布。实际隔离演练的输入与收口步骤由主协调在候选 B 和兼容 R 固定后执行：R 真实迁移 CLI 在专用空库升级；以 B 真实镜像注入启动失败；在相同迁移态启动 R，做登录、授权读写与幂等重放；按报告契约核 `schema_migrations`（含 `applied_at`）和迁移状态文件前后不变。要求任何素材缺失、身份错绑、数据库不隔离或未完成账目核对都 fail closed。
+
+## C1/C2 正式上线授权（2026-12-04，新加坡时间）
+
+项目负责人审查发布材料后批准：
+
+> 发布材料审查通过，我授权本次将 C1/C2 正式候选 `591cdb33` 发布到生产，迁移后缀为空。后继 main 两项 CI 通过后启动正式 release.yml，在生产锁内复核实际版本和 102 条迁移登记，前置不符就停下报告。上线后核对实际镜像、版本、健康、就绪和 Web 字节，记录本次授权及最终发布回执。
+
+- 正式候选 B 为 `591cdb3328e76c61af613c4af7ac9aa6234101b9`。正式工件编号 `15762891078`，API OCI `sha256:b03281b5ded245bf9262d83a275e188062beef2f1d37d51e9d77513c0ded5cdc`，Web OCI `sha256:02403a88d9974b4d0e6d4eade32ca0a9e78d5f0838116d5202c8f1e596096291`。[候选镜像出件](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47179742727)
+- 后继控制修正 `26fcc26aa6e8937184bcb1dfaccb80722865c52d` 的 main 检查均成功。[quality](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47184778354/job/144533592175) · [Required merged-tree quality and journey summary](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47184778354/job/144550568586)
+- 预期生产 L 为 `1c0b89f20fc6037eaac7b0ef565a3ef836c4a647`。锁内本机标记和活服务版本须与 L 一致，生产登记须与隔离演练的 102 条记录逐名、逐校验和相同，且待迁移列表须与批准的空后缀一致。
+- 兼容恢复 R 为 `7a3dffde4c9dd4e3ac4eaac146c0997c273ad160`。T1–T7 双视口用同一对 B 镜像完成 14 项、294 步、762 条断言。J04 双视口 64 步，M0 共 8 步。正式 B/R 隔离恢复包括 B 启动失败、R 写闸接管、解闸后的实际认证写入及登记前后一致，原件 SHA-256 为 `09fbc6c36bb69f7c5691d6e5cfff6b11d6cce9721f26013e1d6e117604f6d7bc`。[正式审批绑定](../../release-materials/compatible-recovery/591cdb3328e76c61af613c4af7ac9aa6234101b9/approval.json) · [恢复镜像出件](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47049574732)

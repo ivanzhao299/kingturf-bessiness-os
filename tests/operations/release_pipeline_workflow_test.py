@@ -1,4 +1,8 @@
+import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -288,6 +292,65 @@ class ReleasePipelineContract(unittest.TestCase):
         self.assertIn('candidateRehearsalSha256', post_run)
         post_env = '\n'.join(str(step.get('env', {})) for step in post['steps'])
         self.assertIn('CANDIDATE_REHEARSAL_SHA256', post_env)
+
+    def test_production_plan_stops_before_writes_for_unapproved_live_state(self):
+        import yaml
+
+        deploy = yaml.safe_load(RELEASE.read_text())['jobs']['deploy']
+        steps = deploy['steps']
+        names = [step.get('name', '') for step in steps]
+        version_read = names.index('Read the running production version (read-only)')
+        plan = names.index('Plan (read-only) against the candidate manifest')
+        self.assertEqual(deploy['concurrency']['group'], 'kingturf-erp-production')
+        self.assertLess(names.index('Read production migration registry (read-only)'), version_read)
+        self.assertLess(version_read, plan)
+        self.assertLess(plan, names.index('Stage control and candidate migrations on the host'))
+        self.assertLess(plan, names.index('Transfer and recover application only'))
+        self.assertEqual(steps[version_read]['if'], "inputs.resume_stopped_run == ''")
+        self.assertIn('/data/kingturf-erp/.release-sha', steps[version_read]['run'])
+        self.assertIn('http://127.0.0.1:4332/version', steps[version_read]['run'])
+
+        source_sha = '1' * 40
+        drift_sha = '2' * 40
+        registered = {'name': '0001_first.sql', 'checksum': 'a' * 64}
+        with tempfile.TemporaryDirectory() as temporary:
+            scratch = Path(temporary)
+            approved = scratch / 'approved-bundle/extracted/compatible-recovery'
+            rehearsal = scratch / 'verified-candidate-rehearsals/migration'
+            approved.mkdir(parents=True)
+            rehearsal.mkdir(parents=True)
+            (scratch / 'plan.json').write_text(json.dumps({
+                'classification': 'FULLY_MATCHED', 'pending': [], 'manifest': [registered],
+            }))
+            (rehearsal / 'source-manifest.json').write_text(json.dumps({
+                'prefix': [{'path': registered['name'], 'sha256': registered['checksum']}],
+            }))
+            plan_checks = steps[plan]['run'].split("<<'PYTHON' >> \"$GITHUB_OUTPUT\"\n")[1].split('\nPYTHON')[0]
+            for marker, version, registry, suffix, failure in (
+                (source_sha, source_sha, [registered], [], ''),
+                (drift_sha, source_sha, [registered], [], 'version or marker differs'),
+                (source_sha, drift_sha, [registered], [], 'version or marker differs'),
+                (source_sha, source_sha, [], [], 'registered production prefix differs'),
+                (source_sha, source_sha, [registered], ['0002_next.sql'], 'production suffix differs'),
+            ):
+                with self.subTest(failure=failure, marker=marker):
+                    (scratch / 'registry.json').write_text(json.dumps(registry))
+                    (scratch / 'production-version.txt').write_text(marker + '\n' + json.dumps({'sha': version}))
+                    (approved / 'migration-recovery-approval.json').write_text(json.dumps({
+                        'approved_suffix': suffix, 'compatible_recovery': {'legacy_business_sha': source_sha},
+                    }))
+                    result = subprocess.run(
+                        ['python3', '-c', plan_checks],
+                        env=dict(os.environ, RUNNER_TEMP=temporary, RESUME_STOPPED_RUN=''),
+                        capture_output=True, text=True,
+                    )
+                    if failure:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(failure, result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn('has_pending=false', result.stdout)
+                        self.assertIn(f'verified_legacy_version={source_sha}', result.stdout)
 
     def test_release_jobs_do_not_restore_or_write_shared_package_manager_caches(self):
         release_text = RELEASE.read_text()

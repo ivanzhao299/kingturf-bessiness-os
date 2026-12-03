@@ -1,0 +1,19 @@
+{
+  "approved_at_utc": "2026-12-03T23:29:10+00:00",
+  "approved_suffix": [],
+  "approver": "Codex (delegated by the project owner on 2026-12-04 for the C1/C2 production application release)",
+  "compatible_recovery": {
+    "api_digest": "sha256:4482118ea182b03ffcf84d9a5833f47512bcb1865031caa3ae73de1119c7cce3",
+    "legacy_business_sha": "1c0b89f20fc6037eaac7b0ef565a3ef836c4a647",
+    "recovery_bundle_sha256": "58d18938872a7aa80ab1a6dff5f27fe87cae3121ffe486193a3ca45b6c3ed9d4",
+    "recovery_main_sha": "7a3dffde4c9dd4e3ac4eaac146c0997c273ad160",
+    "recovery_release_sha": "7a3dffde4c9dd4e3ac4eaac146c0997c273ad160",
+    "report_sha256": "09fbc6c36bb69f7c5691d6e5cfff6b11d6cce9721f26013e1d6e117604f6d7bc",
+    "target_manifest_sha256": "1f0ca11e4d01fae721b2fe7731091115a7207811afc25a65f32f0c94022517d8",
+    "web_digest": "sha256:8115663a168bfa3aa3bcfe774152a1bd4a1a6d20db22359ae1babe42591cb90a"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "591cdb3328e76c61af613c4af7ac9aa6234101b9",
+  "transport_source_sha256": "e7e83cea5b3d93494ee1df4ae3667e7093c0953c8678d3c57610b87eaadad8ba",
+  "window_end_utc": "2026-12-04T11:29:10+00:00"
+}
