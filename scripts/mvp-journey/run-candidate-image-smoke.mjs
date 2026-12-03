@@ -250,7 +250,7 @@ try {
   await waitForCandidate(context.container, { ...options, secrets });
   if (suiteId === 'mvp-full') {
     fixtureSetupStarted = true;
-    await seedDemoData(context, credentials, { ...options, secrets }, 'http://api:3000');
+    await seedDemoData(context, credentials, { ...options, secrets }, browserWebOrigin);
     await seedMvpJourneyData(context, { ...options, secrets });
     credentials = readCredentials(context);
     secrets = knownSecrets(credentials);
@@ -266,6 +266,7 @@ try {
     ...(credentials.__journeyOracleDatabaseUrl
       ? { E2E_LOCAL_DATABASE_URL: credentials.__journeyOracleDatabaseUrl }
       : {}),
+    MVP_JOURNEY_ACTOR_EMPLOYEES: JSON.stringify(credentials.__journeyActorEmployees ?? {}),
     MVP_JOURNEY_FIXTURE_DATA: JSON.stringify(credentials.__journeyFixtures ?? {}),
     MVP_JOURNEY_ROLE_CREDENTIALS: JSON.stringify(
       Object.fromEntries(
@@ -277,6 +278,8 @@ try {
           ]),
       ),
     ),
+    E2E_LOCAL_DATABASE: process.env.E2E_LOCAL_DATABASE,
+    E2E_LOCAL_OUT: out,
     E2E_LOCAL_RESULTS: join(out, 'results'),
     MVP_JOURNEY_COMMIT_SHA: commitSha,
     MVP_JOURNEY_RUN_ID: runId,
