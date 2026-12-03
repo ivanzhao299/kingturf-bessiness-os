@@ -21,6 +21,7 @@ import {
 import { docker } from '../e2e-local/exec.mjs';
 
 const root = resolveRoot();
+const browserWebOrigin = 'http://127.0.0.1:8080';
 const runId = process.env.GITHUB_RUN_ID ?? `local-${randomUUID()}`;
 const commitSha = requiredHex('MVP_JOURNEY_COMMIT_SHA', 40);
 const apiDigest = requiredDigest('MVP_JOURNEY_API_DIGEST');
@@ -99,10 +100,11 @@ function settingsForApi(databaseUrl, sessionSecret, out) {
     NODE_ENV: 'test',
     SESSION_SECRET: sessionSecret,
     SESSION_TTL_SECONDS: '14400',
-    SESSION_TRUSTED_ORIGINS: 'http://web:8080',
+    SESSION_TRUSTED_ORIGINS: browserWebOrigin,
     TOKEN_LOGIN_ENABLED: 'true',
     API_HOST: '0.0.0.0',
     API_PORT: '3000',
+    KINGTURF_RELEASE_SHA: commitSha,
     PASSWORD_SALT_BYTES: '16',
     PASSWORD_KEY_LENGTH: '32',
     PASSWORD_SCRYPT_COST: '16384',
@@ -117,7 +119,7 @@ function settingsForApi(databaseUrl, sessionSecret, out) {
 }
 
 async function waitForCandidate(runnerContainer, options) {
-  const probe = `const get = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; } }; process.exit((await get('http://api:3000/ready')) && (await get('http://web:8080/ready')) ? 0 : 1);`;
+  const probe = `const get = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; } }; process.exit((await get('http://api:3000/ready')) && (await get('${browserWebOrigin}/ready')) ? 0 : 1);`;
   for (let attempt = 0; attempt < 120; attempt += 1) {
     const result = await docker(['exec', runnerContainer, 'node', '-e', probe], {
       ...options,
@@ -238,8 +240,10 @@ try {
     { ...options, env: apiEnv, secrets },
   );
   apiCreated = true;
+  // Keep the real Web image in the browser's network namespace so Chromium
+  // exercises the allowed loopback origin and normal Secure Cookie handling.
   await checkedDocker(
-    ['run', '-d', '--name', webContainer, '--network', network, '--network-alias', 'web', webImage],
+    ['run', '-d', '--name', webContainer, '--network', `container:${context.container}`, webImage],
     { ...options, secrets },
   );
   webCreated = true;
@@ -254,7 +258,7 @@ try {
 
   const browserSettings = {
     NODE_ENV: 'test',
-    KINGTURF_BASE_URL: 'http://web:8080',
+    KINGTURF_BASE_URL: browserWebOrigin,
     KINGTURF_ADMIN_LOGIN: credentials.admin.login,
     KINGTURF_ADMIN_PASSWORD: credentials.admin.password,
     KINGTURF_APPROVER_LOGIN: credentials.approver.login,
