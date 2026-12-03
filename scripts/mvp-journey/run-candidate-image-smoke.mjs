@@ -372,7 +372,13 @@ try {
           { ...options, secrets },
         );
   if (suiteId === 'mvp-j04-specialty') {
-    const document = JSON.parse(readFileSync(reportPath, 'utf8'));
+    // The reporter writes mode 0600 as the browser container's user.
+    // Validate in that container before teardown restores host ownership.
+    const report = await checkedDocker(['exec', context.container, 'cat', reportPath], {
+      ...options,
+      secrets,
+    });
+    const document = JSON.parse(report);
     assert.equal(document.suiteId, suiteId);
     assert.equal(document.candidate.commitSha, commitSha);
     assert.equal(document.candidate.apiDigest, apiDigest);
