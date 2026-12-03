@@ -251,7 +251,26 @@ try {
   if (suiteId === 'mvp-full') {
     fixtureSetupStarted = true;
     await seedDemoData(context, credentials, { ...options, secrets }, browserWebOrigin);
-    await seedMvpJourneyData(context, { ...options, secrets });
+    try {
+      await seedMvpJourneyData(context, { ...options, secrets });
+    } finally {
+      // The fixture process atomically replaces the owned 0600 credentials
+      // file inside the browser container. Return it to the local runner UID.
+      if (typeof process.getuid === 'function' && typeof process.getgid === 'function')
+        await checkedDocker(
+          [
+            'exec',
+            '--user',
+            '0',
+            context.container,
+            'chown',
+            '--no-dereference',
+            `${process.getuid()}:${process.getgid()}`,
+            context.credsFile,
+          ],
+          { ...options, secrets },
+        );
+    }
     credentials = readCredentials(context);
     secrets = knownSecrets(credentials);
   }
