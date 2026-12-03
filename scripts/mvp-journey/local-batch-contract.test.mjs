@@ -130,7 +130,11 @@ test('manifest registers every ordered dependency batch and enables the accepted
     }
   }
 
-  assert.deepEqual(manifest.releaseSuites, ['m0-governance-smoke', 'mvp-full']);
+  assert.deepEqual(manifest.releaseSuites, [
+    'm0-governance-smoke',
+    'mvp-full',
+    'mvp-j04-specialty',
+  ]);
   assert.ok(manifest.releaseSuites.every((suiteId) => manifest.enabledSuites.includes(suiteId)));
   assert.equal(manifest.suites['mvp-full'].journeys.length, 7);
   assert.equal(manifest.suites['mvp-full'].specs.length, 7);

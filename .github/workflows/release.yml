@@ -1,8 +1,8 @@
 name: Release KingTurf Production
 
 # D1 single-pipeline release (UI foundation program §9.2; TD-REL-008).
-# This run verifies the exact release image pair. Incident recovery reuses the
-# original candidate images from the approved compatibility rehearsal.
+# Every release reuses the immutable image pair named by the approved recovery
+# rehearsal instead of rebuilding after that pair has been rehearsed.
 # All gating scripts (validate_release.mjs, prepare_release_bundle.sh,
 # smoke_release_images.sh, apply_migrations.py, release_orchestrator.py,
 # recover_application_images.sh, application_release.py) are reused.
@@ -14,6 +14,11 @@ on:
         description: 'Exact lowercase 40-character commit from main history to release'
         required: true
         type: string
+      verify_only:
+        description: 'Run candidate verification and retain evidence without production access'
+        required: false
+        default: false
+        type: boolean
       resume_stopped_run:
         description: 'Incident-only recovery from stopped production run 47033201619-1'
         required: false
@@ -67,8 +72,9 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
-      packages: write
+      packages: read
     outputs:
+      prefix_sha: ${{ steps.digests.outputs.prefix_sha }}
       api_digest: ${{ steps.digests.outputs.api_digest }}
       web_digest: ${{ steps.digests.outputs.web_digest }}
     env:
@@ -90,62 +96,32 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push API image
-        if: inputs.resume_stopped_run == ''
-        id: api
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: ${{ runner.temp }}/release-candidate
-          file: ${{ runner.temp }}/release-candidate/infra/docker/Dockerfile.api-preview
-          push: true
-          tags: ghcr.io/ivanzhao299/kingturf-erp-api:${{ needs.validate.outputs.commit_sha }}
-      - name: Build and push Web image
-        if: inputs.resume_stopped_run == ''
-        id: web
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: ${{ runner.temp }}/release-candidate
-          file: ${{ runner.temp }}/release-candidate/infra/docker/Dockerfile.web-preview
-          push: true
-          tags: ghcr.io/ivanzhao299/kingturf-erp-web:${{ needs.validate.outputs.commit_sha }}
-      - name: Cross-check pushed tags resolve to the emitted digests
-        if: inputs.resume_stopped_run == ''
-        run: |
-          set -euo pipefail
-          for image in api web; do
-            repo="ghcr.io/ivanzhao299/kingturf-erp-$image"
-            case "$image" in api) emitted='${{ steps.api.outputs.digest }}';; web) emitted='${{ steps.web.outputs.digest }}';; esac
-            test -n "$emitted"
-            tag_digest="sha256:$(docker buildx imagetools inspect --raw "$repo:$RELEASE_SHA" | sha256sum | cut -d ' ' -f 1)"
-            test "$tag_digest" = "$emitted" || { echo "tag digest $tag_digest != emitted $emitted for $repo" >&2; exit 1; }
-          done
-        env:
-          RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
       - name: Emit immutable digests
         id: digests
-        env:
-          BUILT_API: ${{ steps.api.outputs.digest }}
-          BUILT_WEB: ${{ steps.web.outputs.digest }}
         run: |
           set -euo pipefail
-          api="$BUILT_API"
-          web="$BUILT_WEB"
-          if [[ -n "$RESUME_STOPPED_RUN" ]]; then
-            approved=$(python3 -I scripts/recovery_material_transport.py candidate-digests \
+          approved=$(python3 -I scripts/recovery_material_transport.py candidate-digests \
+            --control-root "$GITHUB_WORKSPACE" --control-sha "$RELEASE_CONTROL_SHA" \
+            --candidate-sha "$RELEASE_SHA")
+          verified=$(python3 -c 'import json,sys; x=json.load(sys.stdin); print(x["api_digest"], x["web_digest"])' <<< "$approved")
+          read -r api web <<< "$verified"
+          [[ "$api" =~ ^sha256:[0-9a-f]{64}$ && "$web" =~ ^sha256:[0-9a-f]{64}$ ]]
+          for image in api web; do
+            case "$image" in api) digest="$api";; web) digest="$web";; esac
+            repo="ghcr.io/ivanzhao299/kingturf-erp-$image"
+            test "sha256:$(docker buildx imagetools inspect --raw "$repo@$digest" | sha256sum | cut -d ' ' -f 1)" = "$digest"
+            test "sha256:$(docker buildx imagetools inspect --raw "$repo:$RELEASE_SHA" | sha256sum | cut -d ' ' -f 1)" = "$digest"
+          done
+          {
+            if [[ -n "$RESUME_STOPPED_RUN" ]]; then
+              prefix_sha=e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+            else
+              prefix_sha=$(python3 -I scripts/recovery_material_transport.py legacy-prefix-sha \
               --control-root "$GITHUB_WORKSPACE" --control-sha "$RELEASE_CONTROL_SHA" \
               --candidate-sha "$RELEASE_SHA")
-            verified=$(python3 -c 'import json,sys; x=json.load(sys.stdin); print(x["api_digest"], x["web_digest"])' <<< "$approved")
-            read -r api web <<< "$verified"
-            for image in api web; do
-              case "$image" in api) digest="$api";; web) digest="$web";; esac
-              repo="ghcr.io/ivanzhao299/kingturf-erp-$image"
-              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-              test "sha256:$(docker buildx imagetools inspect --raw "$repo@$digest" | sha256sum | cut -d ' ' -f 1)" = "$digest"
-              test "sha256:$(docker buildx imagetools inspect --raw "$repo:$RELEASE_SHA" | sha256sum | cut -d ' ' -f 1)" = "$digest"
-            done
-          fi
-          [[ "$api" =~ ^sha256:[0-9a-f]{64}$ && "$web" =~ ^sha256:[0-9a-f]{64}$ ]]
-          {
+            fi
+            [[ "$prefix_sha" =~ ^[a-f0-9]{40}$ ]]
+            echo "prefix_sha=$prefix_sha"
             echo "api_digest=$api"
             echo "web_digest=$web"
           } >> "$GITHUB_OUTPUT"
@@ -271,10 +247,10 @@ jobs:
             echo '- Executed suite: `m0-governance-smoke` (admin → employee-reader role handoff).'
             echo '- Independent M4 desktop/mobile browser jobs and the exact 14-case report gate run separately.'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Rehearse 0082 prefix through the exact candidate migration CLI
+      - name: Rehearse the approved live prefix through the exact candidate migration CLI
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
-          PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+          PREFIX_SHA: ${{ needs.build.outputs.prefix_sha }}
         run: |
           set -euo pipefail
           python3 - "$RUNNER_TEMP/recovery-bundle/transport.json" "$API_DIGEST" "$RELEASE_SHA" "$RUNNER_TEMP/release-rehearsals/api-image.json" <<'PYTHON'
@@ -315,20 +291,20 @@ jobs:
         id: bind_candidate
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
-          PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+          PREFIX_SHA: ${{ needs.build.outputs.prefix_sha }}
           RESUME_STOPPED_RUN: ${{ inputs.resume_stopped_run }}
         run: |
           set -euo pipefail
           API_IMAGE_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_id"])' "$RUNNER_TEMP/release-rehearsals/api-image.json")"
-          exact=()
-          if [[ -n "$RESUME_STOPPED_RUN" ]]; then exact+=(--require-recovery-candidate-digests); fi
+          live_prefix=()
+          if [[ -z "$RESUME_STOPPED_RUN" ]]; then live_prefix+=(--require-live-prefix); fi
           python3 -I .release-control/scripts/operations/bind_candidate_rehearsals.py \
             --evidence-dir "$RUNNER_TEMP/release-rehearsals" \
             --recovery-dir "$RUNNER_TEMP/recovery-bundle/compatible-recovery" \
             --candidate-sha "$RELEASE_SHA" --control-sha "$CONTROL_SHA" \
             --run-id "$GITHUB_RUN_ID" --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
             --api-image-id "$API_IMAGE_ID" --prefix-sha "$PREFIX_SHA" \
-            "${exact[@]}" \
+            --require-recovery-candidate-digests "${live_prefix[@]}" \
             --output "$RUNNER_TEMP/release-rehearsals/release-binding.json"
           python3 - "$RUNNER_TEMP/release-rehearsals/release-binding.json" >> "$GITHUB_OUTPUT" <<'PYTHON'
           import hashlib,json,pathlib,sys
@@ -456,6 +432,22 @@ jobs:
         env:
           E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}
           MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}/journey-evidence.json
+      - name: Run J04 on a separate signed-intake order and the same candidate images
+        run: bash "$GITHUB_WORKSPACE/scripts/mvp-journey/run-release-control-candidate.sh" "$RELEASE_CONTROL_SHA" "$RELEASE_SHA"
+        working-directory: ${{ runner.temp }}/release-candidate
+        env:
+          MVP_JOURNEY_SUITE_ID: mvp-j04-specialty
+          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-j04-${{ matrix.viewport }}
+          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-j04-${{ matrix.viewport }}/journey-evidence.json
+      - name: Retain J04 ${{ matrix.viewport }} evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-j04-${{ matrix.viewport }}-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/candidate-j04-${{ matrix.viewport }}/journey-evidence.json
+            ${{ runner.temp }}/candidate-j04-${{ matrix.viewport }}/j04-schedule-${{ matrix.viewport }}.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Retain M4 ${{ matrix.viewport }} evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -474,6 +466,7 @@ jobs:
       actions: read
     outputs:
       report_sha256: ${{ steps.bind.outputs.report_sha256 }}
+      j04_sha256: ${{ steps.j04.outputs.sha256 }}
     env:
       RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
       RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
@@ -507,6 +500,48 @@ jobs:
         with:
           name: mvp-m4-mobile-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/m4/mobile
+      - name: Download desktop J04 evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: mvp-j04-desktop-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/m4/j04-desktop
+      - name: Download mobile J04 evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: mvp-j04-mobile-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/m4/j04-mobile
+      - name: Verify both J04 cases and bind their diagnostic bytes
+        id: j04
+        run: |
+          set -euo pipefail
+          node .release-control/scripts/mvp-journey/aggregate-viewports.mjs \
+            --desktop "$RUNNER_TEMP/m4/j04-desktop/journey-evidence.json" \
+            --mobile "$RUNNER_TEMP/m4/j04-mobile/journey-evidence.json" \
+            --out "$RUNNER_TEMP/m4/j04-aggregate.json" \
+            --manifest "$GITHUB_WORKSPACE/.candidate/scripts/mvp-journey/manifest.json"
+          node .release-control/scripts/mvp-journey/verify-evidence.mjs \
+            --report "$RUNNER_TEMP/m4/j04-aggregate.json" --suite mvp-j04-specialty \
+            --manifest "$GITHUB_WORKSPACE/.candidate/scripts/mvp-journey/manifest.json" \
+            --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
+            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
+          python3 - <<'PYTHON'
+          import hashlib,json,os,pathlib,shutil
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'m4'
+          report=json.loads((root/'j04-aggregate.json').read_bytes())
+          for case in report['journeys']:
+              viewport=case['viewportId']
+              name=f'j04-schedule-{viewport}.json'
+              diagnostic=root/f'j04-{viewport}'/name
+              check=case['steps'][-1]
+              assert check['id']=='j04-independent-release-schedule'
+              expected=check['assertions'][0]
+              assert expected['name']=='schedule_evidence_sha256'
+              assert expected['actual']==hashlib.sha256(diagnostic.read_bytes()).hexdigest()
+              shutil.copyfile(diagnostic,root/name)
+          PYTHON
+          cd "$RUNNER_TEMP/m4"
+          sha256sum j04-aggregate.json j04-schedule-desktop.json j04-schedule-mobile.json > j04-evidence.sha256
+          printf 'sha256=%s\n' "$(sha256sum j04-evidence.sha256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - name: Aggregate and verify exactly 14 M4 journey viewports
         id: bind
         run: |
@@ -548,10 +583,15 @@ jobs:
           path: |
             ${{ runner.temp }}/m4/journey-evidence.json
             ${{ runner.temp }}/m4/m4-release-binding.json
+            ${{ runner.temp }}/m4/j04-aggregate.json
+            ${{ runner.temp }}/m4/j04-schedule-desktop.json
+            ${{ runner.temp }}/m4/j04-schedule-mobile.json
+            ${{ runner.temp }}/m4/j04-evidence.sha256
           if-no-files-found: error
           retention-days: 90
 
   deploy:
+    if: ${{ !inputs.verify_only }}
     needs: [validate, build, verify, m4-viewport, m4-report]
     runs-on: ubuntu-latest
     environment: production
@@ -607,6 +647,14 @@ jobs:
             --control-sha "$RELEASE_CONTROL_SHA" \
             --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
             --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
+      - name: Reverify J04 specialty artifacts before production access
+        env:
+          J04_SHA256: ${{ needs.m4-report.outputs.j04_sha256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/verified-m4"
+          printf '%s  %s\n' "$J04_SHA256" j04-evidence.sha256 | sha256sum -c -
+          sha256sum -c j04-evidence.sha256
       - uses: actions/download-artifact@v4
         with:
           name: approved-application-image-bundle
@@ -631,21 +679,21 @@ jobs:
           path: ${{ runner.temp }}/verified-candidate-rehearsals
       - name: Reverify migration prefix and runtime recovery bindings before production access
         env:
-          PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd
+          PREFIX_SHA: ${{ needs.build.outputs.prefix_sha }}
         run: |
           set -euo pipefail
           printf '%s  %s\n' "$WEB_STATIC_MANIFEST_SHA256" \
             "$RUNNER_TEMP/verified-candidate-rehearsals/web-static-manifest.json" | sha256sum -c -
           API_IMAGE_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_image_id"])' "$RUNNER_TEMP/verified-candidate-rehearsals/api-image.json")"
-          exact=()
-          if [[ -n "$RESUME_STOPPED_RUN" ]]; then exact+=(--require-recovery-candidate-digests); fi
+          live_prefix=()
+          if [[ -z "$RESUME_STOPPED_RUN" ]]; then live_prefix+=(--require-live-prefix); fi
           python3 -I scripts/operations/bind_candidate_rehearsals.py \
             --evidence-dir "$RUNNER_TEMP/verified-candidate-rehearsals" \
             --recovery-dir "$RUNNER_TEMP/approved-bundle/extracted/compatible-recovery" \
             --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" \
             --run-id "$GITHUB_RUN_ID" --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
             --api-image-id "$API_IMAGE_ID" --prefix-sha "$PREFIX_SHA" \
-            "${exact[@]}" \
+            --require-recovery-candidate-digests "${live_prefix[@]}" \
             --output "$RUNNER_TEMP/recomputed-candidate-binding.json"
           cmp "$RUNNER_TEMP/recomputed-candidate-binding.json" \
             "$RUNNER_TEMP/verified-candidate-rehearsals/release-binding.json"
@@ -682,6 +730,12 @@ jobs:
           require=plan.get('classification') in ('FULLY_MATCHED','MATCHED_PREFIX_PENDING')
           assert require, plan.get('classification')
           pending=sorted(item['name'] for item in plan['pending'])
+          temp=os.environ['RUNNER_TEMP']
+          actual=json.load(open(temp+'/registry.json'))
+          isolated=json.load(open(temp+'/verified-candidate-rehearsals/migration/source-manifest.json'))
+          expected=[{'name': row['path'], 'checksum': row['sha256']} for row in isolated['prefix']]
+          if not os.environ['RESUME_STOPPED_RUN']:
+              assert actual==expected, 'registered production prefix differs from the rehearsed L prefix'
           assert all(re.fullmatch(r'[0-9]{4}_[a-z0-9_]+\.sql', name) for name in pending)
           expected_after=len(plan['manifest'])
           source_run=os.environ['RESUME_STOPPED_RUN']
@@ -840,6 +894,7 @@ jobs:
           MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
           M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
           CANDIDATE_REHEARSAL_SHA256: ${{ needs.verify.outputs.candidate_rehearsal_sha256 }}
+          J04_SHA256: ${{ needs.m4-report.outputs.j04_sha256 }}
           CANDIDATE_RECOVERY_SHA: ${{ needs.verify.outputs.candidate_recovery_sha }}
           MIGRATION_SUMMARY: ${{ needs.deploy.outputs.migration_summary }}
           WEB_STATIC_MANIFEST_SHA256: ${{ needs.verify.outputs.web_static_manifest_sha256 }}
@@ -882,7 +937,9 @@ jobs:
           web_evidence=json.loads(web_evidence_bytes)
           assert web_evidence.get('schemaVersion')==1 and web_evidence.get('candidate')==web_candidate and web_evidence.get('host')=='erp.kingturf.cn', 'Public Web evidence identity mismatch'
           assert web_evidence.get('manifestSha256')==web_manifest_sha256 and len(web_evidence['matchedPaths'])==len(web_paths) and set(web_evidence['matchedPaths'])==web_paths, 'Public Web evidence incomplete'
-          receipt={'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'workflowRunId':expected['runId'],'candidate':report['candidate'],'candidateRehearsalSha256':rehearsal_sha256,'compatibleRecoverySha':rehearsal['recovery']['releaseSha'],'migrationPrefix':rehearsal['migrationPrefix'],'runtimeRehearsal':rehearsal['runtime'],'m4ReportSha256':report_sha256,'m4JourneyViewports':14,'migrationSummary':os.environ['MIGRATION_SUMMARY'],'deploymentEvidenceArtifact':'application-recovery-evidence','webStaticManifestSha256':web_manifest_sha256,'publicWebStaticSha256':web_evidence_sha256,'publicWebMatchedPaths':len(web_paths)}
+          j04_index=report_path.with_name('j04-evidence.sha256').read_bytes()
+          assert hashlib.sha256(j04_index).hexdigest()==os.environ['J04_SHA256'], 'J04 evidence bundle index mismatch'
+          receipt={'j04EvidenceSha256':os.environ['J04_SHA256'],'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'workflowRunId':expected['runId'],'candidate':report['candidate'],'candidateRehearsalSha256':rehearsal_sha256,'compatibleRecoverySha':rehearsal['recovery']['releaseSha'],'migrationPrefix':rehearsal['migrationPrefix'],'runtimeRehearsal':rehearsal['runtime'],'m4ReportSha256':report_sha256,'m4JourneyViewports':14,'migrationSummary':os.environ['MIGRATION_SUMMARY'],'deploymentEvidenceArtifact':'application-recovery-evidence','webStaticManifestSha256':web_manifest_sha256,'publicWebStaticSha256':web_evidence_sha256,'publicWebMatchedPaths':len(web_paths)}
           pathlib.Path('evidence/release-receipt.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
           PYTHON
       - name: Retain bound release receipt

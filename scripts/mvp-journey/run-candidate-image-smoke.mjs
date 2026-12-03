@@ -30,7 +30,8 @@ const apiImage = `ghcr.io/ivanzhao299/kingturf-erp-api@${apiDigest}`;
 const webImage = `ghcr.io/ivanzhao299/kingturf-erp-web@${webDigest}`;
 const suiteId = process.env.MVP_JOURNEY_SUITE_ID ?? 'm0-governance-smoke';
 const viewportId = process.env.MVP_JOURNEY_VIEWPORT;
-if (suiteId === 'mvp-full')
+const businessSuite = suiteId === 'mvp-full' || suiteId === 'mvp-j04-specialty';
+if (businessSuite)
   assert.ok(['desktop', 'mobile'].includes(viewportId), 'M4 candidate run requires one viewport');
 const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 assert.ok(
@@ -94,7 +95,7 @@ async function checkedDocker(args, options = {}) {
   return result.stdout.trim();
 }
 
-function settingsForApi(databaseUrl, sessionSecret, out) {
+function settingsForApi(databaseUrl, sessionSecret, websiteIngestSecret, out) {
   return {
     DATABASE_URL: databaseUrl,
     NODE_ENV: 'test',
@@ -112,7 +113,7 @@ function settingsForApi(databaseUrl, sessionSecret, out) {
     PASSWORD_SCRYPT_PARALLELIZATION: '1',
     ATTACHMENT_STORAGE_ADAPTER: 'local',
     ATTACHMENT_LOCAL_DIRECTORY: '/var/lib/kingturf/attachments',
-    WEBSITE_LEAD_INGEST_SECRET: '',
+    WEBSITE_LEAD_INGEST_SECRET: websiteIngestSecret ?? '',
     LOGIN_RATE_LIMIT_ENABLED: 'false',
     E2E_LOCAL_OUT: out,
   };
@@ -139,9 +140,13 @@ mkdirSync(out, { recursive: true, mode: 0o700 });
 process.env.E2E_LOCAL_OUT = out;
 process.env.E2E_LOCAL_GOVERNANCE = '1';
 process.env.E2E_LOCAL_MVP_ACCEPTANCE = '1';
-process.env.E2E_LOCAL_MVP_JOURNEYS = suiteId === 'mvp-full' ? '1' : '0';
+process.env.E2E_LOCAL_MVP_JOURNEYS = businessSuite ? '1' : '0';
 process.env.E2E_LOCAL_DATABASE =
-  suiteId === 'mvp-full' ? `kingturf_test_gov_mvp_${viewportId}` : 'kingturf_test_gov_mvp';
+  suiteId === 'mvp-j04-specialty'
+    ? `kingturf_test_gov_mvp_t2_0a0400000000_${viewportId}`
+    : businessSuite
+      ? `kingturf_test_gov_mvp_${viewportId}`
+      : 'kingturf_test_gov_mvp';
 assert.equal(
   existsSync(out) && readdirSync(out).length > 0,
   false,
@@ -162,6 +167,10 @@ context.stateFile = join(out, 'state.json');
 context.credsFile = join(out, 'creds.json');
 context.container = newContainerName();
 context.image = resolveImage();
+if (businessSuite) {
+  context.websiteIngestSecret = randomBytes(32).toString('hex');
+  context.websiteIngestOrigin = 'http://api:3000';
+}
 const apiContainer = `e2e-harness-mvp-api-${randomUUID().slice(0, 12)}`;
 const webContainer = `e2e-harness-mvp-web-${randomUUID().slice(0, 12)}`;
 const network = `e2e-harness-mvp-${randomUUID().slice(0, 12)}`;
@@ -219,7 +228,12 @@ try {
   );
   runnerCreated = true;
   const { dedicatedUrl } = await import('../e2e-local/db-target.mjs');
-  const apiSettings = settingsForApi(dedicatedUrl({ fromContainer: true }), sessionSecret, out);
+  const apiSettings = settingsForApi(
+    dedicatedUrl({ fromContainer: true }),
+    sessionSecret,
+    context.websiteIngestSecret,
+    out,
+  );
   // Connection details are passed by environment name through the harness, never argv.
   const apiEnv = { ...process.env, ...apiSettings };
   await checkedDocker(
@@ -248,7 +262,7 @@ try {
   );
   webCreated = true;
   await waitForCandidate(context.container, { ...options, secrets });
-  if (suiteId === 'mvp-full') {
+  if (businessSuite) {
     fixtureSetupStarted = true;
     await seedDemoData(context, credentials, { ...options, secrets }, browserWebOrigin);
     try {
@@ -332,7 +346,7 @@ try {
   assert.equal(browser.code, 0, 'candidate image browser smoke failed');
 
   const verified =
-    viewportId && suiteId === 'mvp-full'
+    viewportId && businessSuite
       ? null
       : await docker(
           [
@@ -357,6 +371,17 @@ try {
           ],
           { ...options, secrets },
         );
+  if (suiteId === 'mvp-j04-specialty') {
+    const document = JSON.parse(readFileSync(reportPath, 'utf8'));
+    assert.equal(document.suiteId, suiteId);
+    assert.equal(document.candidate.commitSha, commitSha);
+    assert.equal(document.candidate.apiDigest, apiDigest);
+    assert.equal(document.candidate.webDigest, webDigest);
+    assert.equal(document.candidate.runId, runId);
+    assert.equal(document.journeys.length, 1);
+    assert.equal(document.journeys[0].viewportId, viewportId);
+    assert.equal(document.journeys[0].steps.at(-1).id, 'j04-independent-release-schedule');
+  }
   if (verified) {
     assert.equal(verified.code, 0, 'candidate image report verification failed');
     process.stdout.write(`${verified.stdout.trim()}\n`);

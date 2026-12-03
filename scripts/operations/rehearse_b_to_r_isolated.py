@@ -169,8 +169,8 @@ def main():
         for sha in (args.legacy_sha, args.b_sha, args.r_sha):
             command(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', sha, 'origin/main'])
         prefix_manifest = git_manifest(args.legacy_sha)
-        if not prefix_manifest or len(prefix_manifest) >= len(b_manifest) or list(prefix_manifest.items()) != list(b_manifest.items())[:len(prefix_manifest)]:
-            raise RuntimeError('L must be an exact, shorter SQL prefix of B and R')
+        if not prefix_manifest or list(prefix_manifest.items()) != list(b_manifest.items())[:len(prefix_manifest)]:
+            raise RuntimeError('L must be an exact SQL prefix of B and R')
         _, b_refs = published_images(args.b_publication, args.b_sha, b_manifest)
         r_provenance, r_refs = published_images(args.r_publication, args.r_sha, r_manifest)
         for ref, image in ((b_refs['api'], args.b_image), (r_refs['api'], args.r_image)):
@@ -300,7 +300,10 @@ def main():
             orchestrator = load_script('release_orchestrator')
             registry = [{key: row[key] for key in ('name', 'checksum')} for row in prefix_rows]
             plan = orchestrator.build_plan(ROOT / 'packages/database/migrations', args.b_sha, registry)
-            if plan['classification'] != 'MATCHED_PREFIX_PENDING' or plan['manifest'] != b_manifest:
+            expected_classification = (
+                'FULLY_MATCHED' if prefix_manifest == b_manifest else 'MATCHED_PREFIX_PENDING'
+            )
+            if plan['classification'] != expected_classification or plan['manifest'] != b_manifest:
                 raise RuntimeError('release plan differs from the published candidate suffix')
             path.write_bytes(canonical(plan))
             began = utcnow()

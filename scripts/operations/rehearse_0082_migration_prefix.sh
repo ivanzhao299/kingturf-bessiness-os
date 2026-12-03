@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproduce a real 0082 schema prefix followed by the exact candidate image's
+# Reproduce a supplied schema prefix followed by the exact candidate image's
 # embedded migration set, using the production migration CLI on a private tmpfs DB.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -8,7 +8,7 @@ TARGET_SHA=${2:-}
 OUT=${3:-}
 BASE_SHA=${4:-e7cd326e8e8d9a520027b64152caa49eaca0e3bd}
 if [[ -z "$API_IMAGE" || -z "$TARGET_SHA" || -z "$OUT" ]]; then
-  echo 'usage: scripts/operations/rehearse_0082_migration_prefix.sh <candidate-api-image-id-or-digest> <candidate-full-git-sha> <new-outside-repository-dir> [0082-prefix-git-sha]' >&2
+  echo 'usage: scripts/operations/rehearse_0082_migration_prefix.sh <candidate-api-image-id-or-digest> <candidate-full-git-sha> <new-outside-repository-dir> <prefix-git-sha>' >&2
   exit 2
 fi
 [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ && "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
@@ -54,9 +54,8 @@ def files(sha):
     return names
 base_files, target_files = files(base), files(target)
 assert base_files and target_files, 'candidate or prefix has no migration SQL files'
-assert base_files[-1] == 'packages/database/migrations/0082_tenant_setting_publish_receipt.sql', 'prefix commit does not end at fixed migration 0082'
-assert not any(path.rsplit('/',1)[-1][:4].isdigit() and int(path.rsplit('/',1)[-1][:4]) > 82 for path in base_files), 'prefix contains post-0082 migrations'
-assert set(base_files).issubset(target_files), 'candidate deleted a fixed-prefix migration'
+assert base_files[-1].rsplit('/',1)[-1][:4].isdigit(), 'prefix must end at a numbered migration'
+assert target_files[:len(base_files)] == base_files, 'candidate changes the ordered migration prefix'
 subprocess.run(['git','-C',root,'archive',base,'packages/database/migrations'],check=True,stdout=open(pathlib.Path(prefix)/'archive.tar','wb'))
 subprocess.run(['tar','-xf',str(pathlib.Path(prefix)/'archive.tar'),'-C',prefix],check=True)
 (pathlib.Path(prefix)/'archive.tar').unlink()
@@ -143,7 +142,7 @@ import json,pathlib,sys
 status=json.loads(pathlib.Path(sys.argv[1]).read_text())
 expected=[item['path'] for item in json.loads(pathlib.Path(sys.argv[2]).read_text())['prefix']]
 rows={row['name']:row['state'] for row in status}
-assert sorted(rows)==sorted(expected) and set(rows.values())=={'applied'}, '0082 baseline status is not exact and fully matched'
+assert sorted(rows)==sorted(expected) and set(rows.values())=={'applied'}, 'baseline status is not exact and fully matched'
 pathlib.Path(sys.argv[3]).write_text(json.dumps({'verdict':'FULLY_MATCHED','migration_count':len(rows),'last_migration':sorted(rows)[-1]},indent=2)+'\n')
 PY
 run_cli candidate-migrate migrate
@@ -160,7 +159,7 @@ rm -f "$OUT/.exit-codes"
 python3 - "$OUT" "$IMAGE_ID" "$TARGET_SHA" "$BASE_SHA" <<'PY'
 import json,pathlib,sys
 out=pathlib.Path(sys.argv[1])
-json.dump({'kind':'isolated_0082_migration_prefix_rehearsal_v1','verdict':'PASS','image_id':sys.argv[2],'candidate_sha':sys.argv[3],'prefix_sha':sys.argv[4],'prefix':'FULLY_MATCHED','candidate':'FULLY_MATCHED','production_accessed':False},open(out/'receipt.json','w'),indent=2,sort_keys=True)
+json.dump({'kind':'isolated_migration_prefix_rehearsal_v2','verdict':'PASS','image_id':sys.argv[2],'candidate_sha':sys.argv[3],'prefix_sha':sys.argv[4],'prefix':'FULLY_MATCHED','candidate':'FULLY_MATCHED','production_accessed':False},open(out/'receipt.json','w'),indent=2,sort_keys=True)
 with open(out/'receipt.json','a') as stream: stream.write('\n')
 PY
-echo 'isolated 0082 prefix -> candidate migration CLI rehearsal PASS; receipt retained in supplied output directory'
+echo 'isolated supplied migration prefix -> candidate migration CLI rehearsal PASS; receipt retained in supplied output directory'

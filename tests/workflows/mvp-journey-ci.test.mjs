@@ -317,7 +317,7 @@ test('workflow wires unconditional report upload and an always-run aggregate che
   assert.match(verifyJob, /bind_candidate_rehearsals\.py/u);
   assert.match(verifyJob, /compatible R evidence to this B\/R\/C candidate run/u);
   assert.match(verifyJob, /--recovery-dir "\$RUNNER_TEMP\/recovery-bundle\/compatible-recovery"/u);
-  assert.match(verifyJob, /PREFIX_SHA: e7cd326e8e8d9a520027b64152caa49eaca0e3bd/u);
+  assert.match(verifyJob, /PREFIX_SHA: \$\{\{ needs\.build\.outputs\.prefix_sha \}\}/u);
   assert.match(
     verifyJob,
     /name: candidate-rehearsals-\$\{\{ needs\.validate\.outputs\.commit_sha \}\}-\$\{\{ github\.run_id \}\}/u,

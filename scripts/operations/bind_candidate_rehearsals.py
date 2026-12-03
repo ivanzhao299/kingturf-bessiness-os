@@ -76,20 +76,21 @@ def bind(args: argparse.Namespace) -> dict:
             or prefix_receipt.get('image_id') != args.api_image_id
             or source_manifest.get('prefix_sha') != args.prefix_sha
             or source_manifest.get('candidate_sha') != args.candidate_sha
-            or len(source_manifest.get('prefix', [])) != 82
+            or not isinstance(source_manifest.get('prefix'), list)
+            or not source_manifest['prefix']
             or source_binding.get('verdict') != 'PASS'
             or source_binding.get('candidate_sha') != args.candidate_sha
             or source_binding.get('image_id') != args.api_image_id
             or image_manifest.get('candidate_sha') != args.candidate_sha
             or source_manifest.get('candidate') != image_manifest.get('image_migrations')
             or prefix_result.get('verdict') != 'FULLY_MATCHED'
-            or prefix_result.get('migration_count') != 82
-            or prefix_result.get('last_migration') != '0082_tenant_setting_publish_receipt.sql'
+            or prefix_result.get('migration_count') != len(source_manifest['prefix'])
+            or prefix_result.get('last_migration') != source_manifest['prefix'][-1].get('path')
             or not isinstance(prefix_status, list)
-            or len(prefix_status) != 82
+            or len(prefix_status) != len(source_manifest['prefix'])
             or {row.get('state') for row in prefix_status} != {'applied'}
             or candidate_result.get('verdict') != 'FULLY_MATCHED'
-            or candidate_result.get('migration_count', 0) < 83
+            or candidate_result.get('migration_count', 0) < len(source_manifest['prefix'])
             or not isinstance(candidate_result.get('last_migration'), str)
             or len(candidate_status) != candidate_result.get('migration_count')
             or {row.get('state') for row in candidate_status} != {'applied'}):
@@ -147,6 +148,16 @@ def bind(args: argparse.Namespace) -> dict:
     if args.require_recovery_candidate_digests and recovery_report.get('candidate_publication') != {
             'api_digest': args.api_digest, 'web_digest': args.web_digest}:
         raise ValueError('compatible_recovery_report_candidate_image_digest_mismatch')
+
+    if getattr(args, 'require_live_prefix', False):
+        approved_prefix = recovery_report.get('legacy_prefix', {})
+        expected_registry = [
+            {'name': row['path'], 'checksum': row['sha256']} for row in source_manifest['prefix']
+        ]
+        if (legacy_sha != args.prefix_sha or approved_prefix.get('release_sha') != legacy_sha
+                or [{'name': row.get('name'), 'checksum': row.get('checksum')}
+                    for row in approved_prefix.get('registry', [])] != expected_registry):
+            raise ValueError('approved_recovery_prefix_does_not_match_migration_rehearsal')
 
     runtime_binding = read_json(runtime / 'runtime-binding.json')
     source_binding = read_json(runtime / 'image-source-binding.json')
@@ -209,7 +220,7 @@ def bind(args: argparse.Namespace) -> dict:
         },
         'migrationPrefix': {
             'sourceSha': args.prefix_sha,
-            'startMigrationCount': 82,
+            'startMigrationCount': prefix_result['migration_count'],
             'candidateMigrationCount': candidate_result['migration_count'],
             'candidateLastMigration': candidate_result['last_migration'],
         },
@@ -233,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--web-digest', required=True)
     parser.add_argument('--api-image-id', required=True)
     parser.add_argument('--prefix-sha', required=True)
+    parser.add_argument('--require-live-prefix', action='store_true')
     parser.add_argument('--require-recovery-candidate-digests', action='store_true')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)

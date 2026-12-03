@@ -69,7 +69,7 @@ export async function bootstrapAccounts(connectionString) {
     const companyId = randomUUID();
     await database.query(
       "INSERT INTO organizations(id,code,name,organization_type) VALUES($1,$2,'金特夫草坪（本地 e2e）','COMPANY')",
-      [companyId, randomUUID()],
+      [companyId, process.env.E2E_LOCAL_MVP_JOURNEYS === '1' ? 'KINGTURF-PROD' : randomUUID()],
     );
     const accounts = {};
     for (const account of SYNTHETIC_ACCOUNTS) {

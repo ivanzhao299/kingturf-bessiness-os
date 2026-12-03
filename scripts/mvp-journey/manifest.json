@@ -10,7 +10,8 @@
     "mvp-t5-batch",
     "mvp-t6-batch",
     "mvp-t7-batch",
-    "mvp-full"
+    "mvp-full",
+    "mvp-j04-specialty"
   ],
   "mandatorySuites": ["m0-governance-smoke"],
   "journeyDomains": {
@@ -22,7 +23,7 @@
     "commercial-cross-domain": ["T1", "T3", "T4", "T6"]
   },
   "journeyAllDomains": ["ci-infrastructure", "shared-platform"],
-  "releaseSuites": ["m0-governance-smoke", "mvp-full"],
+  "releaseSuites": ["m0-governance-smoke", "mvp-full", "mvp-j04-specialty"],
   "viewports": [
     {
       "id": "desktop",
@@ -1161,6 +1162,207 @@
         }
       ],
       "roles": ["KT_TEST_ADMIN", "KT_EMPLOYEE_READER"]
+    },
+    "mvp-j04-specialty": {
+      "specs": ["tests/e2e/mvp-journeys/j04.spec.ts"],
+      "roles": [
+        "KT_CONTRACT_SIGNATORY",
+        "KT_CONTRACT_SPECIALIST",
+        "KT_COST_ANALYST",
+        "KT_CREDIT_ANALYST",
+        "KT_CREDIT_APPROVER",
+        "KT_CTR_REVIEWER",
+        "KT_CUSTOMER_STEWARD",
+        "KT_DEMAND_PLANNER",
+        "KT_MRP_APPROVER",
+        "KT_LEAD_OPERATOR",
+        "KT_MFG_MASTER_DATA_ENGINEER",
+        "KT_OPPORTUNITY_OWNER",
+        "KT_ORDER_OPERATOR",
+        "KT_PROCUREMENT_BUYER",
+        "KT_PRODUCTION_PLANNER",
+        "KT_QUOTE_APPROVER",
+        "KT_QUOTE_EDITOR",
+        "KT_QUOTE_ISSUER",
+        "KT_SHOPFLOOR_OPERATOR",
+        "KT_SOLUTION_ENGINEER",
+        "KT_PRODUCTION_SUPERVISOR"
+      ],
+      "journeys": [
+        {
+          "id": "T1",
+          "steps": [
+            {
+              "id": "inquiry.claim",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "customer.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "lead.convert",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "ctr.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.submit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_OPPORTUNITY_OWNER"]
+            },
+            {
+              "id": "ctr.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CTR_REVIEWER"]
+            },
+            {
+              "id": "solution.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_SOLUTION_ENGINEER"]
+            },
+            {
+              "id": "cost.model.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.factor.add",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.calculate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "cost.decision.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"]
+            },
+            {
+              "id": "sales-policy.evaluate-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-direct",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.direct-issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "sales-policy.evaluate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "quote.issue",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"]
+            },
+            {
+              "id": "customer.create-secondary",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CUSTOMER_STEWARD"]
+            },
+            {
+              "id": "sales-policy.evaluate-t7",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.create-t7-pending",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_EDITOR"]
+            },
+            {
+              "id": "quote.approval-task-visible",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_QUOTE_APPROVER"]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"]
+            },
+            {
+              "id": "conversion.replay",
+              "outcomes": ["committed", "replayed"],
+              "sameReceipt": true,
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.concurrent",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_LEAD_OPERATOR", "KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "conversion.rollback",
+              "outcomes": ["rolled-back"],
+              "errorCode": "INTERNAL_ERROR",
+              "actorRoles": ["KT_LEAD_OPERATOR"]
+            },
+            {
+              "id": "j04-independent-release-schedule",
+              "outcomes": [],
+              "actorRoles": []
+            }
+          ],
+          "distinctActorSteps": [
+            ["ctr.submit", 0, "ctr.approve", 0],
+            ["quote.create-approval", 0, "quote.approve", 0],
+            ["quote.approve", 0, "quote.issue", 0],
+            ["credit.evaluate", 0, "credit.approve", 0]
+          ]
+        }
+      ]
     },
     "mvp-t1-batch": {
       "prBatch": {

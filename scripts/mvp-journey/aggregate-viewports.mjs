@@ -13,7 +13,12 @@ export function aggregateViewportReports(desktop, mobile, acceptanceManifest = m
   const reports = [desktop, mobile];
   const expectedViewports = ['desktop', 'mobile'];
   const first = reports[0];
-  assert.equal(first?.suiteId, 'mvp-full', 'viewport reports must be for M4 mvp-full');
+  const allowed = ['mvp-full', 'mvp-j04-specialty'];
+  assert.ok(
+    allowed.includes(first?.suiteId),
+    'viewport reports must be for an allowed release suite',
+  );
+  const suiteId = first.suiteId;
   for (const [index, report] of reports.entries()) {
     assert.equal(report?.schemaVersion, 1, 'unsupported viewport report schema');
     assert.equal(report.suiteId, first.suiteId, 'viewport suites differ');
@@ -22,13 +27,13 @@ export function aggregateViewportReports(desktop, mobile, acceptanceManifest = m
     assert.ok(Array.isArray(report.journeys), 'viewport report journeys must be an array');
     assert.equal(
       report.journeys.length,
-      manifest.suites['mvp-full'].journeys.length,
+      manifest.suites[suiteId].journeys.length,
       `the ${expectedViewports[index]} report is incomplete`,
     );
     const ids = report.journeys.map((journey) => journey.journeyId).sort();
     assert.deepEqual(
       ids,
-      manifest.suites['mvp-full'].journeys.map((journey) => journey.id).sort(),
+      manifest.suites[suiteId].journeys.map((journey) => journey.id).sort(),
       `the ${expectedViewports[index]} report does not include every journey`,
     );
     for (const journey of report.journeys) {
@@ -44,7 +49,7 @@ export function aggregateViewportReports(desktop, mobile, acceptanceManifest = m
   }
   return {
     schemaVersion: 1,
-    suiteId: 'mvp-full',
+    suiteId,
     candidate: first.candidate,
     journeys: [...desktop.journeys, ...mobile.journeys],
   };

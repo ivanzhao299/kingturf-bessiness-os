@@ -46,11 +46,11 @@ class ReleasePipelineContract(unittest.TestCase):
             'needs: [validate, build, verify, m4-report, deploy]',
             'needs.build.outputs.api_digest',
             'needs.build.outputs.web_digest',
-            'BUILT_API: ${{ steps.api.outputs.digest }}',
-            'BUILT_WEB: ${{ steps.web.outputs.digest }}',
+            'recovery_material_transport.py candidate-digests',
+            'recovery_material_transport.py legacy-prefix-sha',
             'echo "api_digest=$api"',
             'echo "web_digest=$web"',
-            'packages: write',
+            'packages: read',
             'prepare_release_bundle.sh" "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST"',
             'smoke_release_images.sh',
             'rehearse_0082_migration_prefix.sh',
@@ -137,7 +137,10 @@ class ReleasePipelineContract(unittest.TestCase):
         )
         on_release = release[True]  # YAML 1.1 parses the bare `on:` key as boolean True
         inputs = on_release['workflow_dispatch']['inputs']
-        self.assertEqual(list(inputs), ['commit_sha', 'resume_stopped_run'])
+        self.assertEqual(list(inputs), ['commit_sha', 'verify_only', 'resume_stopped_run'])
+        self.assertEqual(inputs['verify_only']['type'], 'boolean')
+        self.assertFalse(inputs['verify_only']['default'])
+        self.assertEqual(release['jobs']['deploy']['if'], '${{ !inputs.verify_only }}')
         self.assertTrue(inputs['commit_sha']['required'])
         self.assertFalse(inputs['resume_stopped_run']['required'])
         deploy = release['jobs']['deploy']
@@ -151,16 +154,16 @@ class ReleasePipelineContract(unittest.TestCase):
 
         jobs = yaml.safe_load(RELEASE.read_text())['jobs']
         build = jobs['build']
-        for service in ('api', 'web'):
-            step = next(step for step in build['steps'] if step.get('id') == service)
-            self.assertEqual(step['if'], "inputs.resume_stopped_run == ''")
+        self.assertEqual(build['permissions']['packages'], 'read')
+        self.assertFalse(any('build-push-action' in step.get('uses', '') for step in build['steps']))
         digest_step = next(step for step in build['steps'] if step.get('id') == 'digests')
         self.assertIn('recovery_material_transport.py candidate-digests', digest_step['run'])
         self.assertIn('imagetools inspect --raw "$repo@$digest"', digest_step['run'])
         for job in ('verify', 'deploy'):
             step = next(step for step in jobs[job]['steps']
                         if 'bind_candidate_rehearsals.py' in step.get('run', ''))
-            self.assertIn('if [[ -n "$RESUME_STOPPED_RUN" ]]; then exact+=(--require-recovery-candidate-digests); fi',
+            self.assertIn('--require-recovery-candidate-digests', step['run'])
+            self.assertIn('if [[ -z "$RESUME_STOPPED_RUN" ]]; then live_prefix+=(--require-live-prefix); fi',
                           step['run'])
 
     def test_release_uses_only_trusted_control_checkouts_and_verified_candidate_materialization(self):
@@ -241,7 +244,7 @@ class ReleasePipelineContract(unittest.TestCase):
         verify = release['jobs']['verify']
         self.assertEqual(verify['needs'], ['validate', 'build'])
         step_names = [step.get('name', '') for step in verify['steps']]
-        migration = step_names.index('Rehearse 0082 prefix through the exact candidate migration CLI')
+        migration = step_names.index('Rehearse the approved live prefix through the exact candidate migration CLI')
         runtime = step_names.index('Rehearse database-down alerts and isolated recovery on the exact candidate API image')
         binding = step_names.index('Bind migration, runtime, and compatible R evidence to this B/R/C candidate run')
         upload = step_names.index('Retain sanitized candidate migration and runtime recovery evidence')

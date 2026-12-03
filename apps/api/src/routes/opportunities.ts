@@ -1,4 +1,5 @@
 import type { PermissionKey } from '@kingturf/types';
+import { DomainError } from '@kingturf/domain';
 import type { ApiDependencies, ApiRequest, ApiResponse } from '../app.ts';
 import type { AuthorizedQuery } from '../policy.ts';
 import type { AuthorizationContext } from '@kingturf/domain';
@@ -127,9 +128,17 @@ function writeRoutes(
           'expectedCloseDate',
         ]);
         context.authorize('opportunity:create', Object.keys(body));
+        const customerId = body.customerId === null ? null : p.uuid(body.customerId, 'customerId');
+        const leadId = body.leadId === null ? null : p.uuid(body.leadId, 'leadId');
+        if (customerId === null && leadId === null) {
+          throw new DomainError(
+            'invalid_request',
+            'Select a customer or a lead for this opportunity',
+          );
+        }
         return {
-          customerId: body.customerId === null ? null : p.uuid(body.customerId, 'customerId'),
-          leadId: body.leadId === null ? null : p.uuid(body.leadId, 'leadId'),
+          customerId,
+          leadId,
           name: p.string(body.name, 'name'),
           value: p.decimal(body.value, 'value'),
           currency: p.currency(body.currency),

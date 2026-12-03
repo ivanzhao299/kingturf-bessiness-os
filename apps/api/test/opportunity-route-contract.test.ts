@@ -114,7 +114,7 @@ const noCalls = (f: ReturnType<typeof fixture>) => {
   for (const method of methods) expect(f.repository[method]).not.toHaveBeenCalled();
 };
 const createBody = {
-  customerId: null,
+  customerId: id,
   leadId: null,
   name: ' Opportunity ',
   value: '10.500000',
@@ -123,7 +123,7 @@ const createBody = {
   expectedCloseDate: ' not-a-date ',
 };
 const createInput = {
-  customerId: null,
+  customerId: id,
   leadId: null,
   name: 'Opportunity',
   value: '10.5',
@@ -309,6 +309,13 @@ describe('opportunity inline successful writes', () => {
       actor,
       correlationId,
     );
+  });
+  it('rejects an opportunity with neither a customer nor a lead before repository writes', async () => {
+    const f = fixture();
+    expect(await f.dispatch('POST', collectionPath, { ...createBody, customerId: null })).toEqual(
+      invalid('Select a customer or a lead for this opportunity'),
+    );
+    expect(f.repository.createOpportunity).not.toHaveBeenCalled();
   });
   it('updates optional fields before expectedVersion and preserves zero semantics', async () => {
     const f = fixture();

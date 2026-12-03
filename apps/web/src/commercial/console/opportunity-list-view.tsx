@@ -191,8 +191,9 @@ const createFields = (customers: readonly OpportunityCreator[]): readonly FormSe
     name: 'customerId',
     label: '关联客户',
     type: 'select',
+    required: true,
     options: [
-      { value: 'none', label: '暂不关联客户' },
+      { value: '', label: '请选择客户' },
       ...customers.map((customer) => ({
         value: customer.id,
         label: customer.name ?? customer.id,
@@ -224,6 +225,7 @@ const createFields = (customers: readonly OpportunityCreator[]): readonly FormSe
 
 const CreateDrawer = ({ state }: Readonly<{ state: OpportunityPageState }>) => (
   <DetailDrawer title="新建商机" onClose={state.closeCreate}>
+    {state.customers.length === 0 ? <p>请先在线索页面转化商机，或建立可关联的客户。</p> : null}
     <FormSection
       title="新建商机"
       description="建立销售机会并设置初始金额、赢率与预计成交日期。"
@@ -232,8 +234,7 @@ const CreateDrawer = ({ state }: Readonly<{ state: OpportunityPageState }>) => (
       error={state.createError}
       onSubmit={(values) =>
         state.runCreate({
-          // 与原 openForm 提交载荷逐字段同构（customerId null 化、概率 % → 基点）。
-          customerId: values.customerId === 'none' ? null : (values.customerId ?? null),
+          customerId: values.customerId ?? null,
           leadId: null,
           name: values.name ?? '',
           value: values.value ?? '',
