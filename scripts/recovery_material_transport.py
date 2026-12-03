@@ -489,22 +489,54 @@ def prepare_material(control, control_sha, candidate_root, candidate, bundle, *,
     return {'mode': 'compatible_recovery', 'candidate_sha': candidate, 'manifest_sha256': canonical(plan['manifest']), 'files': file_inventory(dest)}
 
 
+def approved_candidate_digests(control, control_sha, candidate):
+    """Read the immutable B image identities from the exact approved rehearsal report."""
+    control = Path(control)
+    control_identity(control, control_sha)
+    selected = approved_selection(control, candidate, control_sha)
+    require(selected is not None, 'candidate has no fixed compatible recovery selection')
+    git(control, 'merge-base', '--is-ancestor', candidate, control_sha)
+    directory, approval = selected
+    descriptor_path = ordinary(directory, 'compatible_recovery.json')
+    descriptor = json.loads(pinned_file(control, descriptor_path, control_sha))
+    report_path = ordinary(directory, str(relative_name(descriptor['report_file'])))
+    require(report_path.stat().st_size <= 2 * 1024**2, 'candidate recovery report exceeds size limit')
+    raw = pinned_file(control, report_path, control_sha)
+    binding = approval['compatible_recovery']
+    require(hashlib.sha256(raw).hexdigest() == binding['report_sha256'], 'candidate recovery report differs from approval')
+    report = json.loads(raw)
+    require(report.get('kind') == 'compatible_application_recovery_drill_v1'
+            and report.get('candidate_release_sha') == candidate
+            and report.get('isolated') is True
+            and report.get('bindings') == {key: value for key, value in binding.items() if key != 'report_sha256'},
+            'candidate recovery report identity differs from approval')
+    publication = report.get('candidate_publication')
+    require(isinstance(publication, dict) and set(publication) == {'api_digest', 'web_digest'}
+            and all(isinstance(value, str) and re.fullmatch(r'sha256:[0-9a-f]{64}', value)
+                    for value in publication.values()), 'candidate OCI identities are missing or invalid')
+    return publication
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('export', 'prepare'))
+    parser.add_argument('action', choices=('export', 'prepare', 'candidate-digests'))
     parser.add_argument('--control-root', type=Path, required=True)
     parser.add_argument('--control-sha', required=True)
     parser.add_argument('--candidate-sha', required=True)
-    parser.add_argument('--source-root', type=Path, required=True)
-    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--source-root', type=Path)
+    parser.add_argument('--output', type=Path)
     parser.add_argument('--api-digest')
     parser.add_argument('--web-digest')
     parser.add_argument('--require-compatible-recovery', action='store_true',
                         help='fail closed when fixed control C has no approved compatible R material for B')
     args = parser.parse_args()
+    if args.action in ('export', 'prepare') and (args.source_root is None or args.output is None):
+        parser.error('--source-root and --output are required for export and prepare')
     try:
         if args.action == 'export':
             result = export_material(args.source_root, args.control_root, args.control_sha, args.candidate_sha, args.api_digest, args.web_digest, args.output)
+        elif args.action == 'candidate-digests':
+            result = approved_candidate_digests(args.control_root, args.control_sha, args.candidate_sha)
         else:
             result = prepare_material(args.control_root, args.control_sha, args.source_root, args.candidate_sha, args.output,
                                      require_compatible_recovery=args.require_compatible_recovery)

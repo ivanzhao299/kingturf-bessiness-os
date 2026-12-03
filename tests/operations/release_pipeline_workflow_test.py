@@ -33,7 +33,7 @@ class ReleasePipelineContract(unittest.TestCase):
         ):
             self.assertIn(binding, text)
 
-    def test_release_yml_single_input_job_chain_and_internal_digest_passing(self):
+    def test_release_yml_job_chain_and_internal_digest_passing(self):
         text = RELEASE.read_text()
         for contract in (
             'workflow_dispatch:',
@@ -46,8 +46,10 @@ class ReleasePipelineContract(unittest.TestCase):
             'needs: [validate, build, verify, m4-report, deploy]',
             'needs.build.outputs.api_digest',
             'needs.build.outputs.web_digest',
-            'api_digest=${{ steps.api.outputs.digest }}',
-            'web_digest=${{ steps.web.outputs.digest }}',
+            'BUILT_API: ${{ steps.api.outputs.digest }}',
+            'BUILT_WEB: ${{ steps.web.outputs.digest }}',
+            'echo "api_digest=$api"',
+            'echo "web_digest=$web"',
             'packages: write',
             'prepare_release_bundle.sh" "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST"',
             'smoke_release_images.sh',
@@ -113,7 +115,7 @@ class ReleasePipelineContract(unittest.TestCase):
         for name in LEGACY_CHANNELS:
             self.assertTrue((ROOT / '.github/workflows' / name).is_file(), name)
 
-    def test_workflow_yaml_parses_with_expected_job_graph_and_single_input(self):
+    def test_workflow_yaml_parses_with_expected_job_graph_and_incident_input(self):
         import yaml
 
         release = yaml.safe_load(RELEASE.read_text())
@@ -134,7 +136,32 @@ class ReleasePipelineContract(unittest.TestCase):
             ['validate', 'build', 'verify', 'm4-report', 'deploy'],
         )
         on_release = release[True]  # YAML 1.1 parses the bare `on:` key as boolean True
-        self.assertEqual(list(on_release['workflow_dispatch']['inputs'].keys()), ['commit_sha'])
+        inputs = on_release['workflow_dispatch']['inputs']
+        self.assertEqual(list(inputs), ['commit_sha', 'resume_stopped_run'])
+        self.assertTrue(inputs['commit_sha']['required'])
+        self.assertFalse(inputs['resume_stopped_run']['required'])
+        deploy = release['jobs']['deploy']
+        self.assertEqual(deploy['env']['RESUME_STOPPED_RUN'], '${{ inputs.resume_stopped_run }}')
+        apply = next(step for step in deploy['steps'] if step.get('name') == 'Apply approved migrations (fail-closed, no retry)')
+        self.assertIn('test "$RESUME_STOPPED_RUN" = 47033201619-1', apply['run'])
+        self.assertIn('--resume-stopped-run 47033201619-1', apply['run'])
+
+    def test_resume_uses_approved_report_images_and_checks_the_binding_twice(self):
+        import yaml
+
+        jobs = yaml.safe_load(RELEASE.read_text())['jobs']
+        build = jobs['build']
+        for service in ('api', 'web'):
+            step = next(step for step in build['steps'] if step.get('id') == service)
+            self.assertEqual(step['if'], "inputs.resume_stopped_run == ''")
+        digest_step = next(step for step in build['steps'] if step.get('id') == 'digests')
+        self.assertIn('recovery_material_transport.py candidate-digests', digest_step['run'])
+        self.assertIn('imagetools inspect --raw "$repo@$digest"', digest_step['run'])
+        for job in ('verify', 'deploy'):
+            step = next(step for step in jobs[job]['steps']
+                        if 'bind_candidate_rehearsals.py' in step.get('run', ''))
+            self.assertIn('if [[ -n "$RESUME_STOPPED_RUN" ]]; then exact+=(--require-recovery-candidate-digests); fi',
+                          step['run'])
 
     def test_release_uses_only_trusted_control_checkouts_and_verified_candidate_materialization(self):
         import yaml
