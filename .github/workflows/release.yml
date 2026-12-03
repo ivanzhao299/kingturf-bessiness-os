@@ -214,7 +214,7 @@ jobs:
       - name: Real API and Web startup against fully migrated CI database
         run: bash .release-control/scripts/smoke_release_images.sh "$RUNNER_TEMP/recovery-bundle"
       - name: Run M0 role handoff in the exact release candidate OCI images
-        run: pnpm journey:candidate-images
+        run: bash "$GITHUB_WORKSPACE/.release-control/scripts/mvp-journey/run-release-control-candidate.sh" "$RELEASE_CONTROL_SHA" "$RELEASE_SHA"
         working-directory: ${{ runner.temp }}/release-candidate
         env:
           E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-mvp-journey
@@ -411,7 +411,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Run M4 T1–T7 in the isolated ${{ matrix.viewport }} database
-        run: pnpm journey:candidate-images
+        run: bash "$GITHUB_WORKSPACE/scripts/mvp-journey/run-release-control-candidate.sh" "$RELEASE_CONTROL_SHA" "$RELEASE_SHA"
         working-directory: ${{ runner.temp }}/release-candidate
         env:
           E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}

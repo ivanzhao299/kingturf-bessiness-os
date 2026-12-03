@@ -17,8 +17,8 @@ import {
   seedMvpJourneyData,
   cleanupMvpJourneyData,
   tearDown,
-} from '../../e2e-local/stack.mjs';
-import { docker } from '../../e2e-local/exec.mjs';
+} from '../e2e-local/stack.mjs';
+import { docker } from '../e2e-local/exec.mjs';
 
 const root = resolveRoot();
 const runId = process.env.GITHUB_RUN_ID ?? `local-${randomUUID()}`;
@@ -213,7 +213,7 @@ try {
     { ...options, secrets },
   );
   runnerCreated = true;
-  const { dedicatedUrl } = await import('../../e2e-local/db-target.mjs');
+  const { dedicatedUrl } = await import('../e2e-local/db-target.mjs');
   const apiSettings = settingsForApi(dedicatedUrl({ fromContainer: true }), sessionSecret, out);
   // Connection details are passed by environment name through the harness, never argv.
   const apiEnv = { ...process.env, ...apiSettings };

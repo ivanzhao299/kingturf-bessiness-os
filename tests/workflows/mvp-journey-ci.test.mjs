@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -233,6 +234,18 @@ test('workflow leaves a 45-minute budget for the full quality command', () => {
   assert.match(quality, /run: pnpm ci:local/u);
 });
 
+test('candidate image runner resolves the local harness before input validation', () => {
+  const runner = fileURLToPath(
+    new URL('../../scripts/mvp-journey/run-candidate-image-smoke.mjs', import.meta.url),
+  );
+  const result = spawnSync(process.execPath, [runner], {
+    env: { ...process.env, MVP_JOURNEY_COMMIT_SHA: '' },
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /MVP_JOURNEY_COMMIT_SHA must be 40 lowercase hex characters/u);
+});
+
 test('workflow wires unconditional report upload and an always-run aggregate check', () => {
   const workflow = readFileSync(
     fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url)),
@@ -265,12 +278,12 @@ test('workflow wires unconditional report upload and an always-run aggregate che
     'utf8',
   );
   for (const [start, end, installed, run] of [
-    ['  verify:', '  m4-viewport:', 'pnpm ci:local', 'run: pnpm journey:candidate-images'],
+    ['  verify:', '  m4-viewport:', 'pnpm ci:local', 'run-release-control-candidate.sh'],
     [
       '  m4-viewport:',
       '  m4-report:',
       'pnpm install --frozen-lockfile',
-      'run: pnpm journey:candidate-images',
+      'run-release-control-candidate.sh',
     ],
   ]) {
     const job = release.slice(release.indexOf(start), release.indexOf(end));
@@ -281,7 +294,15 @@ test('workflow wires unconditional report upload and an always-run aggregate che
       install >= 0 && install < resolveImage && resolveImage < pull && pull < job.indexOf(run),
     );
   }
-  assert.match(release, /journey:candidate-images/u);
+  const controlRunner = readFileSync(
+    new URL('../../scripts/mvp-journey/run-release-control-candidate.sh', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    controlRunner,
+    /git -C "\$control_root" show "\$control_sha:scripts\/mvp-journey\/run-candidate-image-smoke.mjs"/u,
+  );
+  assert.match(controlRunner, /git diff --quiet HEAD --/u);
   assert.doesNotMatch(release, /^\s*cache:\s*pnpm\s*$/mu);
   assert.doesNotMatch(release, /actions\/cache@/u);
   assert.match(release, /actions\/upload-artifact@v4/u);

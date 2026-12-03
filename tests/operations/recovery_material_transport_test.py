@@ -903,7 +903,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
             install = block.index(install_marker)
             resolve_image = block.index('console.log(resolveImage())')
             pull = block.index('docker pull "$image"')
-            browser_run = block.index('run: pnpm journey:candidate-images')
+            browser_run = block.index('run-release-control-candidate.sh')
             self.assertLess(install, resolve_image)
             self.assertLess(resolve_image, pull)
             self.assertLess(pull, browser_run)
