@@ -8,7 +8,9 @@
     "mvp-t3-batch",
     "mvp-t4-batch",
     "mvp-t5-batch",
-    "mvp-t6-batch"
+    "mvp-t6-batch",
+    "mvp-t7-batch",
+    "mvp-full"
   ],
   "mandatorySuites": ["m0-governance-smoke"],
   "journeyDomains": {

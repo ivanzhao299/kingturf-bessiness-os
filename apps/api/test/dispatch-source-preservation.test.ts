@@ -342,11 +342,12 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
   // B2（TD-API-003，行为变更已批）：治理列表 list 调用新增 parsePageFilter(request.query)
   // 分页实参（冻结 f3 基线为单实参/四实参且无 filter）；比对前仅将该已批实参从展开
   // 文本中归一化移除，其余谓词/解析/调用/续行/返回仍逐字节冻结。
-  const PAGE_FILTER_ARG = /,(?:\s*\/\/[^\n]*)*\s*parsePageFilter\(request\.query\)/gu;
+  const PAGE_FILTER_ARG =
+    /,(?:[^\S\n]*(?:\/\/[^\n]*)?\n)*[^\S\n]*parsePageFilter\(request\.query\)/gu;
   // UI-M2（加性契约已批）：employees.list 的可选 organization 过滤实参块，对拍前剥离。
-  // （两条剥离正则均容忍其间已批注释行。）
+  // 两条正则均按完整行消费注释，避免把同一注释里的多个 // 拆成多段。
   const ORGANIZATION_ARG =
-    /,(?:\s*\/\/[^\n]*)*\s*request\.query\?\.organization\s*\?\s*uuid\(request\.query\.organization, 'organization'\)\s*:\s*undefined/gu;
+    /,(?:[^\S\n]*(?:\/\/[^\n]*)?\n)*[^\S\n]*request\.query\?\.organization\s*\?\s*uuid\(request\.query\.organization, 'organization'\)\s*:\s*undefined/gu;
   for (const group of groups)
     it(
       group.name + ' keeps every original predicate, parser, call, continuation and return',
@@ -503,9 +504,15 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
           expect([
             ...currentWithoutApprovedAdditions.text.matchAll(/scopes: grant\.scopes,/gu),
           ]).toHaveLength(2);
-        let expanded = expand(currentWithoutApprovedAdditions, group.symbol, bindings)
-          .replace(ORGANIZATION_ARG, '')
-          .replace(PAGE_FILTER_ARG, '');
+        let expanded = expand(currentWithoutApprovedAdditions, group.symbol, bindings);
+        if (group.file === 'employees.ts') {
+          expect([...expanded.matchAll(ORGANIZATION_ARG)]).toHaveLength(1);
+          expanded = expanded.replace(ORGANIZATION_ARG, '');
+        }
+        if (group.file === 'organizations.ts') {
+          expect([...expanded.matchAll(PAGE_FILTER_ARG)]).toHaveLength(1);
+          expanded = expanded.replace(PAGE_FILTER_ARG, '');
+        }
         if (group.file === 'shipments.ts') {
           originalText = removeShipmentRequestBranch(originalText);
           expanded = removeShipmentRequestBranch(expanded);

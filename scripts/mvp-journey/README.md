@@ -25,8 +25,8 @@ PR browser scope is driven by the checked-in manifest: `mandatorySuites` always 
 `prBatch` declares the dependency chain (`journeyIds`, `requires`) and local runner. The
 selector chooses the smallest enabled batch that covers each affected dependency chain;
 uncovered changed journeys block the merged-tree summary. The enabled PR batches cover
-T1–T6. T7 requires its own accepted two-viewport evidence. The release validator
-uses `mvp-full` for all seven journeys.
+T1–T7, and the T7 batch reruns its full T1–T6 dependency chain in both viewports.
+The release validator uses `mvp-full` to repeat all seven journeys on the pinned OCI images.
 
 For a real local M0 run, set `E2E_LOCAL_ADMIN_DATABASE_URL` in the shell environment and run `pnpm journey:smoke:governance`. This creates only the fixed disposable database `kingturf_test_gov_mvp`; the existing local e2e harness provisions synthetic accounts, loads the guarded governance fixtures, runs two independent Playwright contexts (1440×900 and 390×844), writes the evidence outside the repository, validates it, and tears the harness down. The database connection value is not printed. The report binds local API source and built Web content fingerprints; those fingerprints are not OCI image digests.
 

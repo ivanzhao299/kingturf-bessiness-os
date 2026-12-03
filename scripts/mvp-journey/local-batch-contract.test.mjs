@@ -63,7 +63,7 @@ test('manifest registers every ordered dependency batch and enables the accepted
   const manifestPath = fileURLToPath(new URL('./manifest.json', import.meta.url));
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const fullRoles = new Set(manifest.suites['mvp-full'].roles);
-  const acceptedThrough = 6;
+  const acceptedThrough = 7;
 
   for (let target = 1; target <= 7; target += 1) {
     const suiteId = `mvp-t${target}-batch`;
@@ -131,6 +131,7 @@ test('manifest registers every ordered dependency batch and enables the accepted
   }
 
   assert.deepEqual(manifest.releaseSuites, ['m0-governance-smoke', 'mvp-full']);
+  assert.ok(manifest.releaseSuites.every((suiteId) => manifest.enabledSuites.includes(suiteId)));
   assert.equal(manifest.suites['mvp-full'].journeys.length, 7);
   assert.equal(manifest.suites['mvp-full'].specs.length, 7);
 });

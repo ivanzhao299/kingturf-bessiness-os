@@ -504,13 +504,56 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
         randomUUID(),
       ),
     ).rejects.toMatchObject({ code: 'not_found' });
+    const outsideTeamRequest = randomUUID();
+    await expect(
+      repository.createCapa(
+        createInput,
+        {
+          actor: { companyId: company, employeeId: subOwner },
+          scopes: ['TEAM'],
+          anchors: [{ scope: 'TEAM', organizationId: subSubTeam }],
+        },
+        outsideTeamRequest,
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const wrongSnapshotRequest = randomUUID();
     await expect(
       repository.createCapa(
         { ...createInput, rootCauseSnapshot: { conclusion: 'different cause' } },
         createContext,
-        randomUUID(),
+        wrongSnapshotRequest,
       ),
     ).rejects.toThrow(/root cause snapshot must match confirmed NCR evidence/u);
+    const rejectedWrites = await db.query(
+      `SELECT
+         (SELECT count(*)::int FROM capa_cases WHERE tenant_id=$1 AND ncr_id=$2) AS cases,
+         (SELECT count(*)::int FROM capa_events WHERE correlation_id=ANY($3::uuid[])) AS capa_events,
+         (SELECT count(*)::int FROM customer_complaint_events WHERE correlation_id=ANY($3::uuid[])) AS complaint_events,
+         (SELECT count(*)::int FROM audit_events WHERE correlation_id=ANY($3::uuid[])) AS audit_events,
+         (SELECT count(*)::int FROM domain_event_outbox WHERE correlation_id=ANY($3::uuid[])) AS outbox_events`,
+      [company, ncr, [outsideTeamRequest, wrongSnapshotRequest]],
+    );
+    expect(rejectedWrites.rows).toEqual([
+      { cases: 0, capa_events: 0, complaint_events: 0, audit_events: 0, outbox_events: 0 },
+    ]);
+    const legacyCreateInput = { ...createInput, rootCauseSnapshot: { cause: 'process control' } };
+    await db.transaction(async (tx) => {
+      // Roll back the legacy-first scenario so the same NCR can also prove omitted-first replay.
+      await tx.query('SAVEPOINT legacy_capa_create');
+      const legacyRepository = new PostgresComplaintRepository({
+        query: tx.query.bind(tx),
+        transaction: async (work) => work(tx),
+      });
+      const legacy = await legacyRepository.createCapa(
+        legacyCreateInput,
+        createContext,
+        randomUUID(),
+      );
+      const replay = await legacyRepository.createCapa(createInput, createContext, randomUUID());
+      expect(typeof legacy.id).toBe('string');
+      expect(replay).toMatchObject({ id: legacy.id, replayed: true });
+      await tx.query('ROLLBACK TO SAVEPOINT legacy_capa_create');
+    });
     const created = await repository.createCapa(createInput, createContext, randomUUID());
     const capa = created.id;
     if (typeof capa !== 'string') throw new Error('Expected CAPA identifier');
@@ -520,14 +563,7 @@ describe('KT-L20 PostgreSQL complaint, NCR, and CAPA integrity', () => {
     );
     expect(snapshot.rows).toEqual([{ root_cause_snapshot: { cause: 'process control' } }]);
     await expect(
-      repository.createCapa(
-        {
-          ...createInput,
-          rootCauseSnapshot: { cause: 'process control' },
-        },
-        createContext,
-        randomUUID(),
-      ),
+      repository.createCapa(legacyCreateInput, createContext, randomUUID()),
     ).resolves.toMatchObject({ id: capa, replayed: true });
     const addCapaEvent = (sequence: number, state: string, key: string) =>
       db.query(
