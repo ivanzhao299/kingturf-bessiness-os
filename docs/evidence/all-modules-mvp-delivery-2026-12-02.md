@@ -16,6 +16,16 @@
 
 隔离 PostgreSQL 17 回归用存量佣金单和已付流水复现旧迁移错误。待审修订通过表结构回填新列，保留原不可变触发器，并使新列可由后续业务正常写入。修订版升级到 0102 后，原佣金字段和账本逐字段一致，历史 UPDATE 与 DELETE 仍被拒绝。同批佣金真库回归含跨期补计共 11 项通过。生产恢复前先确认未登记旧版 0093，并以实际前缀重验候选和审批材料。
 
+### 生产前滚恢复授权与只读核验
+
+2026-12-03，项目负责人确认已有佣金是测试数据，批准合入修复 PR #76 与续跑控制，并授权本次生产前滚。先只读确认生产恰好登记至 0092、旧版 0093 未登记并核对原联合备份。两项合并检查、新候选 T1–T7 双视口和兼容恢复均通过后，沿用现有写闸执行迁移。恢复完成以公开版本、健康与就绪回执为准。
+
+只读入口 [PR #77](https://github.com/ivanzhao299/kingturf-bessiness-os/pull/77) 的两项合并检查通过。生产只读运行证实 92 条登记的名称与 checksum 和事故候选前缀完全一致，旧版 0093 未登记。旧 API 仍停止，写闸仍启用。原数据库和附件备份均通过文件摘要核验。[只读运行](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47045931884)
+
+修复 [PR #76](https://github.com/ivanzhao299/kingturf-bessiness-os/pull/76) 的最新测试合并提交 `1b385e742f2bfe591113eaede820efdd3b00725a` 的两项合并检查成功。实际合入 `7a3dffde4c9dd4e3ac4eaac146c0997c273ad160` 的源码树与受测树一致。正式候选 B 为 `1c0b89f20fc6037eaac7b0ef565a3ef836c4a647`，兼容恢复 R 为实际合入提交，两者的 102 个迁移文件逐字节相同。发布控制在续跑时复用已完成兼容恢复演练的 B 双 OCI 摘要，并在候选验收和部署前分别核对。隔离 PostgreSQL 17 的运维测试 299 项通过。[合并检查](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47046777155)
+
+B、R 的两次独立发布构建均完成漏洞扫描，并验证原制品 ZIP、来源记录、双 OCI 摘要及实际镜像中的完整源码版本标签。真实隔离演练从 L 的 82 条前缀通过 R 的迁移命令升级至 102 条，模拟 B 启动失败后确认 R 可启动、写闸拒绝 503、解闸后认证写入返回 200、幂等重放以及迁移登记和状态文件保持一致。正式报告 SHA-256 为 `ce4a654fa85ec8e8226d11a8a4e49b0742b2c72e74fe7f8b05877477237c9c39`。本次生产审批范围严格限定为只读核验后仍待执行的 0093–0102。[B 出件](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47049573581) · [R 出件](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47049574732) · [兼容恢复报告](../../release-materials/compatible-recovery/1c0b89f20fc6037eaac7b0ef565a3ef836c4a647/report.json)
+
 本次实施采用[最终设计](../tasks/all-modules-mvp-review-2026-12-01.md)的 D1–D8 和[分阶段方案](../tasks/all-modules-mvp-implementation-2026-12-02.md)的 M0–M4。设计通过 [PR #70](https://github.com/ivanzhao299/kingturf-bessiness-os/pull/70) 合入 main，合并提交为 `029e59a`。下列结果分别注明对应提交或测试范围。生产放行以受控发布工作流的实际回执为准。
 
 | 批次               | 可复查的实施结果                                                                                                                                                                                                                                                                                                                                | 尚需取得的证据                                                                                                     |
