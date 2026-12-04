@@ -43,16 +43,19 @@ function RecordCard({
   const title = titleField ? display(row.payload[titleField]) : '单据号待确认';
   const details = [...fields[kind], ...commonFields]
     .filter((field) => field.name !== titleField)
-    .map((field) => (
-      <div key={field.name}>
-        <dt>{field.label}</dt>
-        <dd>
-          {field.name === 'amount' || field.name === 'taxInclusivePrice'
-            ? displayCny(row.payload[field.name])
-            : display(row.payload[field.name])}
-        </dd>
-      </div>
-    ));
+    .map((field) => {
+      const value = row.payload[field.name];
+      const formatted =
+        field.name === 'amount' || field.name === 'taxInclusivePrice'
+          ? displayCny(value)
+          : display(value);
+      return (
+        <div key={field.name}>
+          <dt>{field.label}</dt>
+          <dd>{formatted}</dd>
+        </div>
+      );
+    });
   const editButton = (
     <button
       class="secondary"
@@ -63,6 +66,12 @@ function RecordCard({
     >
       编辑
     </button>
+  );
+  const dispatchLink = (
+    <div>
+      <dt>销售关联</dt>
+      <dd>{row.payload.matchedSaleId ? '已关联销售流水' : '未关联销售流水'}</dd>
+    </div>
   );
   return (
     <li class="panel">
@@ -78,12 +87,7 @@ function RecordCard({
       </div>
       <dl>
         {details}
-        {kind === 'dispatch' && (
-          <div>
-            <dt>销售关联</dt>
-            <dd>{row.payload.matchedSaleId ? '已关联销售流水' : '未关联销售流水'}</dd>
-          </div>
-        )}
+        {kind === 'dispatch' && dispatchLink}
       </dl>
       <small>
         来源 {row.source_sheet} · {row.source_row_key} · 版本 {row.version}

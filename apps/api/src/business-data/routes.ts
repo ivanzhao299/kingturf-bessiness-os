@@ -10,8 +10,7 @@ export async function dispatchBusinessData(
   repository: BusinessDataRepository | undefined,
   context: AuthorizationContext,
   correlationId: string,
-): Promise<ApiResponse | null> {
-  if (!request.pathname.startsWith('/api/v1/business-data/')) return null;
+): Promise<ApiResponse> {
   // Deny before revealing whether persistence is configured.
   authorizeQuery(context, 'business-data:read');
   if (!repository)

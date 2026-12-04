@@ -225,13 +225,13 @@ export function buildApp(
               correlationId,
             );
         }
-        const dataResponse = await dispatchBusinessData(
-          request,
-          dependencies.businessData,
-          context,
-          correlationId,
-        );
-        if (dataResponse) return dataResponse;
+        if (request.pathname.startsWith('/api/v1/business-data/'))
+          return await dispatchBusinessData(
+            request,
+            dependencies.businessData,
+            context,
+            correlationId,
+          );
         // U3-COM-2（ADR-0015 接线）：认证/cookie-CSRF/MUST_CHANGE 门之后、legacy 组
         // 之前挂 Fastify 路由组——被认领路径走 Fastify+Zod，其余落回 legacy 轨。
         if (dependencies.commercial) {
