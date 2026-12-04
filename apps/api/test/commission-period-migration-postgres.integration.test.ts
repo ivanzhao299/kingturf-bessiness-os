@@ -92,7 +92,7 @@ it('upgrades the 0092 prefix with immutable historical commission rows and ledge
         },
       ]);
       const status = await migrationStatus(db);
-      expect(status).toHaveLength(102);
+      expect(status).toHaveLength(103);
       expect(status.every((item) => item.state === 'applied')).toBe(true);
       await expect(
         db.query("UPDATE commission_cases SET posting_period='2026-08' WHERE id=$1", [
