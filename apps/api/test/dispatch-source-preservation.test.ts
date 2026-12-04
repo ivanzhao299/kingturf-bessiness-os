@@ -652,6 +652,25 @@ it('root authentication, errors, lifecycle, completion and acceptance modes inve
       node.thenStatement.getText(current).includes('dispatchFastifyRouteGroup'),
   );
   if (!fastifyMount) throw new Error('Approved U3-COM-2 fastify mount missing');
+  const ledgerMounts = findAll(fn, ts.isIfStatement).filter(
+    (node): node is ts.IfStatement =>
+      ts.isIfStatement(node) &&
+      node.expression.getText(current) === "request.pathname.startsWith('/api/v1/business-data/')",
+  );
+  expect(ledgerMounts).toHaveLength(1);
+  const ledgerMount = ledgerMounts[0];
+  if (!ledgerMount) throw new Error('Business data mount missing');
+  // Only the approved additive route is excluded; all existing auth and dispatch tokens stay frozen.
+  expect(
+    firstDifference(
+      tokens(ledgerMount.getText(current)),
+      tokens(
+        "if (request.pathname.startsWith('/api/v1/business-data/')) return await dispatchBusinessData(request, dependencies.businessData, context, correlationId);",
+      ),
+    ),
+  ).toBeNull();
+  expect(ledgerMount.getStart(current)).toBeGreaterThan(gate.end);
+  expect(ledgerMount.end).toBeLessThan(fastifyMount.getStart(current));
   // TD-API-004（主协调已批，行为变更）：catch 内新增未预期异常日志语句——此前 catch 直接
   // 丢弃 cause，生产上的 500 无任何可诊断记录。比对前同样从展开文本中删除该已批语句，
   // 其余逐 token 等于冻结 f3。只允许这一条：catch 的响应信封与状态码映射保持冻结原样。
@@ -665,6 +684,7 @@ it('root authentication, errors, lifecycle, completion and acceptance modes inve
     .replace(loop.getText(current), middle)
     .replace(tail.getText(current), completionBody)
     .replace(gate.getText(current), '')
+    .replace(ledgerMount.getText(current), '')
     .replace(fastifyMount.getText(current), '')
     .replace(failureLog.getText(current), '');
   expect(

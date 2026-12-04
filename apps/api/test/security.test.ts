@@ -265,13 +265,12 @@ describe('password change and stale login contracts', () => {
   });
   it('resolves sessions with an idle cutoff of now minus the configured window (A2-F5)', async () => {
     const { service, store } = await fixture();
-    const before = Date.now();
     await service.authenticate('opaque-token');
     const call = store.resolveSession.mock.calls[0];
     if (!call) throw new Error('resolveSession was not called');
+    const now = call[1];
     const cutoff = call[2];
     // idleSeconds: 3600 in this fixture's session config.
-    expect(cutoff.getTime()).toBeLessThanOrEqual(before - 3_600_000);
-    expect(cutoff.getTime()).toBeGreaterThan(before - 3_601_000);
+    expect(cutoff.getTime()).toBe(now.getTime() - 3_600_000);
   });
 });
