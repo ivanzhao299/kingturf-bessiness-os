@@ -1,5 +1,6 @@
 export type AppRoute =
   | 'overview'
+  | 'business-data'
   | 'document-templates'
   | 'leads'
   | 'customers'
@@ -50,6 +51,7 @@ export type AppRoute =
 
 export const APP_ROUTE_LABELS: Readonly<Record<AppRoute, string>> = {
   overview: '经营总览',
+  'business-data': '基础业务台账',
   'document-templates': '业务文档库',
   leads: '销售线索',
   customers: '客户管理',
@@ -100,6 +102,7 @@ export const APP_ROUTE_LABELS: Readonly<Record<AppRoute, string>> = {
 };
 const APP_ROUTE_DESCRIPTIONS: Readonly<Record<AppRoute, string>> = {
   overview: '指标、待办与经营异常',
+  'business-data': '维护基础资料，核对历史销售、发货和财务草稿',
   'document-templates': '技术、采购、合同、质量与交付模板',
   leads: '线索认领、分配与跟进',
   customers: '客户档案、联系人与活动',

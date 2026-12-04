@@ -1,3 +1,4 @@
+import { BusinessDataRepository } from './business-data/repository.ts';
 /* eslint-disable @typescript-eslint/no-misused-promises, @typescript-eslint/no-unsafe-argument */
 import { createServer } from 'node:http';
 import { parseEnvironment } from '@kingturf/config';
@@ -87,6 +88,7 @@ const objectAccess = new PostgresRegistryObjectAccessAuthorizer(
 );
 const application = buildApp(
   {
+    businessData: new BusinessDataRepository(database),
     loginRateLimiter: new LoginRateLimiter(config.loginRateLimit),
     auth,
     organizations: new PostgresOrganizationRepository(database),

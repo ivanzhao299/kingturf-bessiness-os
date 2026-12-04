@@ -1,3 +1,4 @@
+import { dispatchBusinessData } from './business-data/routes.ts';
 import { DEFAULT_BROWSER_SESSION, type BrowserSessionConfig } from '@kingturf/config';
 import {
   DomainError,
@@ -79,6 +80,7 @@ import type { PostgresWebsiteLeadIngestor } from './website-lead-ingest.ts';
 export type { ApiApplication, ApiRequest, ApiResponse } from './api-types.ts';
 
 export type ApiDependencies = Readonly<{
+  businessData?: import('./business-data/repository.ts').BusinessDataRepository;
   loginRateLimiter?: LoginRateLimiter;
   auth: AuthenticationService;
   organizations: OrganizationRepository;
@@ -223,6 +225,13 @@ export function buildApp(
               correlationId,
             );
         }
+        if (request.pathname.startsWith('/api/v1/business-data/'))
+          return await dispatchBusinessData(
+            request,
+            dependencies.businessData,
+            context,
+            correlationId,
+          );
         // U3-COM-2（ADR-0015 接线）：认证/cookie-CSRF/MUST_CHANGE 门之后、legacy 组
         // 之前挂 Fastify 路由组——被认领路径走 Fastify+Zod，其余落回 legacy 轨。
         if (dependencies.commercial) {

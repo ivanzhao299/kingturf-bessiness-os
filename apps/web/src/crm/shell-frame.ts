@@ -34,6 +34,7 @@ type NavGroupBuilder = (
 // 受 G5（≤200 行）约束，「制造主数据」独立成组后超限。只搬移，顺序、标题、图标与条目不变。
 function appendNavGroups(navGroup: NavGroupBuilder): void {
   navGroup('经营管理', 'overview', [['overview', '经营总览', 'overview']]);
+  navGroup('基础资料', 'operations', [['operations', '基础业务台账', 'business-data']]);
   navGroup('业务文档', 'operations', [['operations', '业务文档库', 'document-templates']]);
   navGroup('客户与商机', 'sales', [
     ['opportunities', '销售线索', 'leads'],

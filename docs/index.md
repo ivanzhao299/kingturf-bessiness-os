@@ -2,6 +2,8 @@
 
 [KingTurf 业务操作与系统管理手册](runbooks/kingturf-user-guide.md) 按生产版本 `591cdb33` 说明业务页面、跨岗位交接、组织与授权、配置发布及常见问题处理。
 
+[基础业务台账最小闭环](tasks/business-data-mvp.md) 记录台账权限、历史资料暂存和本地验收。
+
 [全系统 MVP 最终设计方案](tasks/all-modules-mvp-review-2026-12-01.md) 是首版设计入口，覆盖 48 条路由、10 项上下游交接和 8 项已采纳裁定。[分阶段实施方案](tasks/all-modules-mvp-implementation-2026-12-02.md) 将问题落实到开发包、依赖和 7 组验收样单；[六组独立终审记录](evidence/all-modules-review-2026-12-01.md) 可查问题依据与修订去向。[CI 实施与发布放行](tasks/all-modules-mvp-implementation-2026-12-02.md#ci-实施与发布放行) 定义日常检查、候选复验和部署依赖。 [实施与验收记录](evidence/all-modules-mvp-delivery-2026-12-02.md) 追踪各 PR、真库和浏览器实测。
 
 [全系统 MVP 后续实施与上线方案](tasks/all-modules-mvp-post-release-plan-2026-12-03.md) 已获批准，覆盖人工放行、精确制品、存量迁移、联合恢复点、首轮 C1/C2 和限定试用。[分步骤实施细则](tasks/all-modules-mvp-post-release-execution-2026-12-04.md) 明确 11 步派工、验收与部署顺序。
