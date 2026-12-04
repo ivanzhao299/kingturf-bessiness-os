@@ -106,8 +106,17 @@ describe('PostgreSQL tenant integrity', () => {
        GROUP BY r.id ORDER BY r.code`,
       [companyA],
     );
-    expect(roles.rows).toHaveLength(52);
+    expect(roles.rows).toHaveLength(55);
     const catalog = new Map(roles.rows.map((role) => [role.code, role.capabilities]));
+    expect(catalog.get('KT_BUSINESS_DATA_STEWARD')).toEqual([
+      'business-data:maintain',
+      'business-data:read',
+    ]);
+    expect(catalog.get('KT_BUSINESS_DATA_FINANCE')).toEqual([
+      'business-data:finance-draft',
+      'business-data:read',
+    ]);
+    expect(catalog.get('KT_BUSINESS_DATA_VIEWER')).toEqual(['business-data:read']);
     expect(catalog.get('KT_QUOTE_EDITOR')).toContain('quote:create');
     expect(catalog.get('KT_SHIPMENT_REQUESTER')).toContain('shipment:request');
     expect(catalog.get('KT_SHIPMENT_EXCEPTION_APPROVER')).toContain('shipment:approve-exception');
