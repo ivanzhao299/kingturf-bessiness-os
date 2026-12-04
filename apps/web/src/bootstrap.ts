@@ -1,3 +1,4 @@
+import { mountBusinessData } from './business-data/workspace';
 import { CommercialController } from './commercial/store/controller';
 import { createCommercialRouteState, commercialRouteStateOf } from './commercial/store/route-state';
 import {
@@ -157,6 +158,7 @@ export function visibleAppRoutes(permissions: ReadonlySet<string>): ReadonlySet<
   const addWhen = (route: AppRoute, prefixes: readonly string[]) => {
     if (hasPermissionPrefix(permissions, prefixes)) routes.add(route);
   };
+  if (permissions.has('business-data:read')) routes.add('business-data');
   addWhen('leads', ['lead:', 'lead-']);
   addWhen('customers', ['customer:', 'customer-']);
   addWhen('opportunities', ['opportunity:']);
@@ -730,6 +732,10 @@ export async function mountWorkspace(
           appRoutes,
         ),
       );
+  }
+  if (appRoutes.has('business-data')) {
+    const workspace = shell.querySelector<HTMLElement>('.workspace');
+    if (workspace) mountBusinessData(workspace, context);
   }
   mountGovernanceViews(shell, governanceController, {
     replaceRouteView,
