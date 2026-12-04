@@ -1,0 +1,19 @@
+{
+  "approved_at_utc": "2026-12-04T15:10:36.739530+00:00",
+  "approved_suffix": ["0103_business_data_staging.sql"],
+  "approver": "Codex (delegated by the project owner for the KingTurf business data ledger production release and migration 0103)",
+  "compatible_recovery": {
+    "api_digest": "sha256:ee52febc35d7f96f653a8b3f0526b741a258f3fbd6126fd929be7bc9ac0a60e5",
+    "legacy_business_sha": "591cdb3328e76c61af613c4af7ac9aa6234101b9",
+    "recovery_bundle_sha256": "526e6ddcc0d472bb1b3e554b821f0aed5d7c479393aef69a1477601b1dcd2027",
+    "recovery_main_sha": "eff270e6efbab625b4f0e38991e4c8ad18c153f2",
+    "recovery_release_sha": "eff270e6efbab625b4f0e38991e4c8ad18c153f2",
+    "report_sha256": "0e0f1bd0fec31e9954b50328a13712542c0ba2b3d793492415acf206e8c29334",
+    "target_manifest_sha256": "0543d5cea6d8d647febfffad20ff2662c4887f872df4265d10281cbdeb28a20f",
+    "web_digest": "sha256:ef409a303ffe1fc420632c360f73e6730baf6b1c3850fb8f31f2a32b48b70d49"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "6f915e8b704814b7d8f9bd717d402ef7c6452fc2",
+  "transport_source_sha256": "1b66eed8017ee2bb5f1bdc7a1de4f3869d1ad65ffd743bb5e632b42cb5f1b85c",
+  "window_end_utc": "2026-12-05T03:10:36.739530+00:00"
+}
