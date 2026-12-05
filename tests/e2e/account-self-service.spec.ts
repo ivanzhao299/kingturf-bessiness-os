@@ -741,6 +741,9 @@ async function runA05({ page, viewport, recordStep }: JourneyRunContext) {
   const newPassword = passwordDrawer.getByLabel('新密码', { exact: true });
   await expect(current).toHaveAttribute('autocomplete', 'current-password');
   await expect(newPassword).toHaveAttribute('autocomplete', 'new-password');
+  const autocompleteValid =
+    (await current.getAttribute('autocomplete')) === 'current-password' &&
+    (await newPassword.getAttribute('autocomplete')) === 'new-password';
   await current.focus();
   const currentHasFocus = await current.evaluate((element) => element === document.activeElement);
   expect(currentHasFocus).toBe(true);
@@ -759,11 +762,7 @@ async function runA05({ page, viewport, recordStep }: JourneyRunContext) {
         true,
         profileButtonFocused && passwordButtonFocused,
       ),
-      assertion(
-        'password_manager_autocomplete_semantics',
-        'current-password/new-password',
-        'current-password/new-password',
-      ),
+      assertion('password_manager_autocomplete_semantics', true, autocompleteValid),
       assertion('password_paste_is_supported', true, pasteSucceeded),
       assertion('password_field_receives_focus', true, currentHasFocus),
     ],
