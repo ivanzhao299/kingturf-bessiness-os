@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -8,6 +9,7 @@ export function evaluateRequiredJobs({
   browser,
   selectionJob,
   journeyBatches,
+  accountEvidence,
   selection,
   expectedHeadSha,
   checkedOutHeadSha,
@@ -80,6 +82,13 @@ export function evaluateRequiredJobs({
       failures.push(
         `journey batch job conclusion is ${journeyBatches ?? 'missing'}, expected skipped`,
       );
+    if (
+      selection.selectedBatchSuites?.includes('account-self-service') &&
+      accountEvidence !== 'success'
+    )
+      failures.push(
+        'required account evidence is missing or does not match this merge tree and attempt',
+      );
     const journeyIds = [
       ...new Set(
         (selection.selectedBatchSuites ?? []).flatMap(
@@ -100,6 +109,7 @@ export function evaluateRequiredJobs({
     testedHeadSha: expectedHeadSha,
     checkedOutHeadSha: checkedOutHeadSha ?? 'unavailable',
     requiredJobs: { quality, browser, selection: selectionJob, journeyBatches },
+    accountEvidence: accountEvidence ?? 'not-required',
     selectedSuites: selection?.selectedSuites ?? [],
     selectedBatchSuites: selection?.selectedBatchSuites ?? [],
     selectedBatchDependencies: selection?.selectedBatchDependencies ?? {},
@@ -136,6 +146,57 @@ function markdown(report) {
   return lines.join('\n');
 }
 
+function verifyAccountEvidence(selection, headSha) {
+  if (!selection?.selectedBatchSuites?.includes('account-self-service')) return undefined;
+  const proof = process.env.MVP_JOURNEY_ACCOUNT_PROOF;
+  const runId = process.env.GITHUB_RUN_ID;
+  const attempt = process.env.GITHUB_RUN_ATTEMPT;
+  if (!proof || !runId || !attempt) return 'missing';
+
+  try {
+    const rawReport = (viewport) => join(proof, viewport, 'journey-evidence.json');
+    const rawBinding = (viewport) => join(proof, viewport, 'account-binding.json');
+    const { apiDigest, webDigest } = JSON.parse(
+      readFileSync(rawReport('desktop'), 'utf8'),
+    ).candidate;
+    const cli = fileURLToPath(new URL('./account-report-binding.mjs', import.meta.url));
+    const manifest = fileURLToPath(new URL('./manifest.json', import.meta.url));
+    const result = spawnSync(process.execPath, [
+      cli,
+      'verify',
+      '--desktop-report',
+      rawReport('desktop'),
+      '--desktop-binding',
+      rawBinding('desktop'),
+      '--mobile-report',
+      rawReport('mobile'),
+      '--mobile-binding',
+      rawBinding('mobile'),
+      '--commit-sha',
+      headSha,
+      '--control-sha',
+      headSha,
+      '--run-id',
+      runId,
+      '--run-attempt',
+      attempt,
+      '--api-digest',
+      apiDigest,
+      '--web-digest',
+      webDigest,
+      '--manifest',
+      manifest,
+      '--report',
+      join(proof, 'journey-evidence.json'),
+      '--binding',
+      join(proof, 'account-aggregate-binding.json'),
+    ]);
+    return result.status === 0 ? 'success' : 'failure';
+  } catch {
+    return 'failure';
+  }
+}
+
 function main() {
   const selectionPath = process.env.MVP_JOURNEY_SELECTION_PATH;
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -160,6 +221,7 @@ function main() {
     browser: process.env.NEEDS_BROWSER_RESULT,
     selectionJob: process.env.NEEDS_SELECTION_RESULT,
     journeyBatches: process.env.NEEDS_JOURNEY_BATCHES_RESULT,
+    accountEvidence: verifyAccountEvidence(selection, expectedHeadSha),
     selection,
     expectedHeadSha,
     checkedOutHeadSha,

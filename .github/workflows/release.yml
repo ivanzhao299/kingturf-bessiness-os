@@ -382,6 +382,7 @@ jobs:
       MVP_JOURNEY_WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
       MVP_JOURNEY_SUITE_ID: mvp-full
       MVP_JOURNEY_VIEWPORT: ${{ matrix.viewport }}
+      MVP_JOURNEY_RUN_ATTEMPT: ${{ github.run_attempt }}
     services:
       postgres:
         image: postgres:17.7-alpine3.23
@@ -454,6 +455,35 @@ jobs:
         with:
           name: mvp-m4-${{ matrix.viewport }}-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}/journey-evidence.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Run account self-service journeys on fresh candidate containers and the isolated ${{ matrix.viewport }} database
+        run: bash "$GITHUB_WORKSPACE/scripts/mvp-journey/run-release-control-candidate.sh" "$RELEASE_CONTROL_SHA" "$RELEASE_SHA"
+        working-directory: ${{ runner.temp }}/release-candidate
+        env:
+          MVP_JOURNEY_SUITE_ID: account-self-service
+          E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-account-self-service-${{ matrix.viewport }}
+          MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-account-self-service-${{ matrix.viewport }}/journey-evidence.json
+      - name: Bind raw account self-service evidence to this run and viewport
+        run: |
+          set -euo pipefail
+          node scripts/mvp-journey/account-report-binding.mjs bind \
+            --report "$RUNNER_TEMP/candidate-account-self-service-${{ matrix.viewport }}/journey-evidence.json" \
+            --viewport "${{ matrix.viewport }}" \
+            --commit-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$MVP_JOURNEY_RUN_ATTEMPT" \
+            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
+            --manifest "$RUNNER_TEMP/release-candidate/scripts/mvp-journey/manifest.json" \
+            --out "$RUNNER_TEMP/candidate-account-self-service-${{ matrix.viewport }}/binding.json" \
+            --job-id "$GITHUB_JOB-${{ matrix.viewport }}"
+      - name: Retain raw and bound account self-service ${{ matrix.viewport }} evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: account-self-service-${{ matrix.viewport }}-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate-account-self-service-${{ matrix.viewport }}/journey-evidence.json
+            ${{ runner.temp }}/candidate-account-self-service-${{ matrix.viewport }}/binding.json
           if-no-files-found: error
           retention-days: 90
 
@@ -590,9 +620,105 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  account-self-service-report:
+    needs: [validate, build, verify, m4-viewport]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      report_sha256: ${{ steps.aggregate.outputs.report_sha256 }}
+      journey_count: ${{ steps.aggregate.outputs.journey_count }}
+      binding_sha256: ${{ steps.aggregate.outputs.binding_sha256 }}
+    env:
+      RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+      RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+      API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+      MVP_JOURNEY_RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-control
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and materialize candidate data for account report validation
+        run: python3 -I .release-control/scripts/materialize_release_candidate.py --repo .release-control --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" --output .candidate
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.13.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: .release-control
+      - name: Download this run's desktop raw account report and binding
+        uses: actions/download-artifact@v4
+        with:
+          name: account-self-service-desktop-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/account/desktop
+      - name: Download this run's mobile raw account report and binding
+        uses: actions/download-artifact@v4
+        with:
+          name: account-self-service-mobile-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/account/mobile
+      - name: Aggregate and verify exactly 10 account self-service viewport journeys
+        id: aggregate
+        run: |
+          set -euo pipefail
+          node .release-control/scripts/mvp-journey/account-report-binding.mjs aggregate \
+            --desktop-report "$RUNNER_TEMP/account/desktop/journey-evidence.json" \
+            --desktop-binding "$RUNNER_TEMP/account/desktop/binding.json" \
+            --mobile-report "$RUNNER_TEMP/account/mobile/journey-evidence.json" \
+            --mobile-binding "$RUNNER_TEMP/account/mobile/binding.json" \
+            --commit-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" \
+            --run-id "$MVP_JOURNEY_RUN_ID" --run-attempt "$MVP_JOURNEY_RUN_ATTEMPT" \
+            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
+            --manifest "$GITHUB_WORKSPACE/.candidate/scripts/mvp-journey/manifest.json" \
+            --out "$RUNNER_TEMP/account/journey-evidence.json" \
+            --binding-out "$RUNNER_TEMP/account/account-release-binding.json"
+          cp "$RUNNER_TEMP/account/desktop/journey-evidence.json" "$RUNNER_TEMP/account/desktop-raw.json"
+          cp "$RUNNER_TEMP/account/desktop/binding.json" "$RUNNER_TEMP/account/desktop-binding.json"
+          cp "$RUNNER_TEMP/account/mobile/journey-evidence.json" "$RUNNER_TEMP/account/mobile-raw.json"
+          cp "$RUNNER_TEMP/account/mobile/binding.json" "$RUNNER_TEMP/account/mobile-binding.json"
+          REPORT_SHA256="$(sha256sum "$RUNNER_TEMP/account/journey-evidence.json" | cut -d ' ' -f 1)"
+          BINDING_SHA256="$(sha256sum "$RUNNER_TEMP/account/account-release-binding.json" | cut -d ' ' -f 1)"
+          COUNT="$(node --input-type=module -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).journeys.length)' "$RUNNER_TEMP/account/journey-evidence.json")"
+          test "$COUNT" = 10
+          printf 'report_sha256=%s\n' "$REPORT_SHA256" >> "$GITHUB_OUTPUT"
+          printf 'binding_sha256=%s\n' "$BINDING_SHA256" >> "$GITHUB_OUTPUT"
+          printf 'journey_count=%s\n' "$COUNT" >> "$GITHUB_OUTPUT"
+          {
+            echo '## Account self-service viewport acceptance'
+            printf -- '- Source commit: `%s`\n' "$RELEASE_SHA"
+            printf -- '- Workflow run/attempt: `%s` / `%s`\n' "$MVP_JOURNEY_RUN_ID" "$MVP_JOURNEY_RUN_ATTEMPT"
+            printf -- '- API digest: `%s`\n' "$API_DIGEST"
+            printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
+            echo '- Desktop and mobile ran in separate jobs with independent PostgreSQL services.'
+            printf -- '- Exactly %s account self-service scenario/viewports were validated.\n' "$COUNT"
+            printf -- '- Report SHA-256: `%s`\n' "$REPORT_SHA256"
+            printf -- '- Binding SHA-256: `%s`\n' "$BINDING_SHA256"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain verified aggregate account self-service report
+        uses: actions/upload-artifact@v4
+        with:
+          name: account-self-service-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/account/journey-evidence.json
+            ${{ runner.temp }}/account/account-release-binding.json
+            ${{ runner.temp }}/account/desktop-raw.json
+            ${{ runner.temp }}/account/desktop-binding.json
+            ${{ runner.temp }}/account/mobile-raw.json
+            ${{ runner.temp }}/account/mobile-binding.json
+          if-no-files-found: error
+          retention-days: 90
+
   deploy:
     if: ${{ !inputs.verify_only }}
-    needs: [validate, build, verify, m4-viewport, m4-report]
+    needs: [validate, build, verify, m4-viewport, m4-report, account-self-service-report]
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 50
@@ -608,7 +734,11 @@ jobs:
       API_DIGEST: ${{ needs.build.outputs.api_digest }}
       WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
       MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+      MVP_JOURNEY_RUN_ATTEMPT: ${{ github.run_attempt }}
       M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
+      ACCOUNT_REPORT_SHA256: ${{ needs.account-self-service-report.outputs.report_sha256 }}
+      ACCOUNT_BINDING_SHA256: ${{ needs.account-self-service-report.outputs.binding_sha256 }}
+      ACCOUNT_JOURNEY_COUNT: ${{ needs.account-self-service-report.outputs.journey_count }}
       WEB_STATIC_MANIFEST_SHA256: ${{ needs.verify.outputs.web_static_manifest_sha256 }}
       RESUME_STOPPED_RUN: ${{ inputs.resume_stopped_run }}
       PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
@@ -647,6 +777,28 @@ jobs:
             --control-sha "$RELEASE_CONTROL_SHA" \
             --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
             --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
+      - name: Download this run's verified account self-service release report
+        uses: actions/download-artifact@v4
+        with:
+          name: account-self-service-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-account
+      - name: Reverify account self-service report, raw viewport evidence, and bindings before production access
+        run: |
+          set -euo pipefail
+          test "$ACCOUNT_JOURNEY_COUNT" = 10
+          node scripts/mvp-journey/account-report-binding.mjs verify \
+            --desktop-report "$RUNNER_TEMP/verified-account/desktop-raw.json" \
+            --desktop-binding "$RUNNER_TEMP/verified-account/desktop-binding.json" \
+            --mobile-report "$RUNNER_TEMP/verified-account/mobile-raw.json" \
+            --mobile-binding "$RUNNER_TEMP/verified-account/mobile-binding.json" \
+            --report "$RUNNER_TEMP/verified-account/journey-evidence.json" \
+            --binding "$RUNNER_TEMP/verified-account/account-release-binding.json" \
+            --commit-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" \
+            --run-id "$MVP_JOURNEY_RUN_ID" --run-attempt "$MVP_JOURNEY_RUN_ATTEMPT" \
+            --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
+            --manifest "$GITHUB_WORKSPACE/.candidate/scripts/mvp-journey/manifest.json"
+          test "$(sha256sum "$RUNNER_TEMP/verified-account/journey-evidence.json" | cut -d ' ' -f 1)" = "$ACCOUNT_REPORT_SHA256"
+          test "$(sha256sum "$RUNNER_TEMP/verified-account/account-release-binding.json" | cut -d ' ' -f 1)" = "$ACCOUNT_BINDING_SHA256"
       - name: Reverify J04 specialty artifacts before production access
         env:
           J04_SHA256: ${{ needs.m4-report.outputs.j04_sha256 }}
@@ -883,7 +1035,7 @@ jobs:
           retention-days: 90
 
   post:
-    needs: [validate, build, verify, m4-report, deploy]
+    needs: [validate, build, verify, m4-report, account-self-service-report, deploy]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -897,16 +1049,24 @@ jobs:
           path: ${{ runner.temp }}/verified-m4
       - uses: actions/download-artifact@v4
         with:
+          name: account-self-service-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-account
+      - uses: actions/download-artifact@v4
+        with:
           name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/verified-candidate-rehearsals
-      - name: Write the release receipt bound to the verified M4 report
+      - name: Write the release receipt bound to the verified M4 and account self-service reports
         env:
           RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
           RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
           API_DIGEST: ${{ needs.build.outputs.api_digest }}
           WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
           MVP_JOURNEY_RUN_ID: ${{ github.run_id }}
+          MVP_JOURNEY_RUN_ATTEMPT: ${{ github.run_attempt }}
           M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
+          ACCOUNT_REPORT_SHA256: ${{ needs.account-self-service-report.outputs.report_sha256 }}
+          ACCOUNT_BINDING_SHA256: ${{ needs.account-self-service-report.outputs.binding_sha256 }}
+          ACCOUNT_JOURNEY_COUNT: ${{ needs.account-self-service-report.outputs.journey_count }}
           CANDIDATE_REHEARSAL_SHA256: ${{ needs.verify.outputs.candidate_rehearsal_sha256 }}
           J04_SHA256: ${{ needs.m4-report.outputs.j04_sha256 }}
           CANDIDATE_RECOVERY_SHA: ${{ needs.verify.outputs.candidate_recovery_sha }}
@@ -928,6 +1088,21 @@ jobs:
           expected={'commitSha':os.environ['RELEASE_SHA'],'runId':os.environ['MVP_JOURNEY_RUN_ID'],'apiDigest':os.environ['API_DIGEST'],'webDigest':os.environ['WEB_DIGEST']}
           assert report.get('candidate')==dict(expected,manifestSha256=report.get('candidate',{}).get('manifestSha256')), 'M4 report candidate identity mismatch in post receipt'
           assert report.get('suiteId')=='mvp-full' and len(report.get('journeys',[]))==14, 'M4 report is not the complete 14-case suite'
+          account_path=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-account/journey-evidence.json'
+          account_bytes=account_path.read_bytes()
+          account_sha256=hashlib.sha256(account_bytes).hexdigest()
+          assert account_sha256==os.environ['ACCOUNT_REPORT_SHA256'], 'account self-service report SHA-256 mismatch in post receipt'
+          account_binding_path=account_path.with_name('account-release-binding.json')
+          account_binding_bytes=account_binding_path.read_bytes()
+          account_binding_sha256=hashlib.sha256(account_binding_bytes).hexdigest()
+          assert account_binding_sha256==os.environ['ACCOUNT_BINDING_SHA256'], 'account self-service binding SHA-256 mismatch in post receipt'
+          account_binding=json.loads(account_binding_bytes)
+          account=json.loads(account_bytes)
+          account_count=int(os.environ['ACCOUNT_JOURNEY_COUNT'])
+          assert account_count==10 and account.get('suiteId')=='account-self-service' and len(account.get('journeys',[]))==account_count, 'account self-service report is not the complete 10-case suite'
+          assert account_binding.get('reportSha256')==account_sha256 and len(account_binding.get('viewportBindings',[]))==2, 'account self-service aggregate binding does not match receipt'
+          assert account_binding.get('suiteId')=='account-self-service' and account_binding.get('commitSha')==os.environ['RELEASE_SHA'] and account_binding.get('controlSha')==os.environ['RELEASE_CONTROL_SHA'] and account_binding.get('runId')==expected['runId'] and account_binding.get('runAttempt')==int(os.environ['MVP_JOURNEY_RUN_ATTEMPT']), 'account self-service binding identity mismatch in post receipt'
+          assert account_binding.get('apiDigest')==os.environ['API_DIGEST'] and account_binding.get('webDigest')==os.environ['WEB_DIGEST'] and account_binding.get('manifestSha256')==account.get('candidate',{}).get('manifestSha256'), 'account self-service candidate identity mismatch in post receipt'
           rehearsal_path=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-candidate-rehearsals/release-binding.json'
           rehearsal_bytes=rehearsal_path.read_bytes()
           rehearsal_sha256=hashlib.sha256(rehearsal_bytes).hexdigest()
@@ -953,7 +1128,7 @@ jobs:
           assert web_evidence.get('manifestSha256')==web_manifest_sha256 and len(web_evidence['matchedPaths'])==len(web_paths) and set(web_evidence['matchedPaths'])==web_paths, 'Public Web evidence incomplete'
           j04_index=report_path.with_name('j04-evidence.sha256').read_bytes()
           assert hashlib.sha256(j04_index).hexdigest()==os.environ['J04_SHA256'], 'J04 evidence bundle index mismatch'
-          receipt={'j04EvidenceSha256':os.environ['J04_SHA256'],'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'workflowRunId':expected['runId'],'candidate':report['candidate'],'candidateRehearsalSha256':rehearsal_sha256,'compatibleRecoverySha':rehearsal['recovery']['releaseSha'],'migrationPrefix':rehearsal['migrationPrefix'],'runtimeRehearsal':rehearsal['runtime'],'m4ReportSha256':report_sha256,'m4JourneyViewports':14,'migrationSummary':os.environ['MIGRATION_SUMMARY'],'deploymentEvidenceArtifact':'application-recovery-evidence','webStaticManifestSha256':web_manifest_sha256,'publicWebStaticSha256':web_evidence_sha256,'publicWebMatchedPaths':len(web_paths)}
+          receipt={'j04EvidenceSha256':os.environ['J04_SHA256'],'schemaVersion':1,'controlSha':os.environ['RELEASE_CONTROL_SHA'],'workflowRunId':expected['runId'],'candidate':report['candidate'],'candidateRehearsalSha256':rehearsal_sha256,'compatibleRecoverySha':rehearsal['recovery']['releaseSha'],'migrationPrefix':rehearsal['migrationPrefix'],'runtimeRehearsal':rehearsal['runtime'],'m4ReportSha256':report_sha256,'m4JourneyViewports':14,'accountSelfServiceReportSha256':account_sha256,'accountSelfServiceBindingSha256':account_binding_sha256,'accountSelfServiceJourneyViewports':account_count,'migrationSummary':os.environ['MIGRATION_SUMMARY'],'deploymentEvidenceArtifact':'application-recovery-evidence','webStaticManifestSha256':web_manifest_sha256,'publicWebStaticSha256':web_evidence_sha256,'publicWebMatchedPaths':len(web_paths)}
           pathlib.Path('evidence/release-receipt.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
           PYTHON
       - name: Retain bound release receipt
@@ -970,6 +1145,8 @@ jobs:
           WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
           MIGRATION_SUMMARY: ${{ needs.deploy.outputs.migration_summary }}
           M4_REPORT_SHA256: ${{ needs.m4-report.outputs.report_sha256 }}
+          ACCOUNT_REPORT_SHA256: ${{ needs.account-self-service-report.outputs.report_sha256 }}
+          ACCOUNT_JOURNEY_COUNT: ${{ needs.account-self-service-report.outputs.journey_count }}
           CANDIDATE_REHEARSAL_SHA256: ${{ needs.verify.outputs.candidate_rehearsal_sha256 }}
         # printf (not an unquoted heredoc): markdown backticks around the values
         # would otherwise be executed as command substitution by the shell.
@@ -980,6 +1157,7 @@ jobs:
             printf -- '- Web digest: `%s`\n' "$WEB_DIGEST"
             printf -- '- Migration: %s\n' "$MIGRATION_SUMMARY"
             printf -- '- Verified M4 report SHA-256: `%s` (14 cases, same workflow run)\n' "$M4_REPORT_SHA256"
+            printf -- '- Verified account self-service report SHA-256: `%s` (%s cases, same workflow run/attempt)\n' "$ACCOUNT_REPORT_SHA256" "$ACCOUNT_JOURNEY_COUNT"
             printf -- '- Candidate migration/runtime report SHA-256: `%s` (B/R/C-bound)\n' "$CANDIDATE_REHEARSAL_SHA256"
             printf -- '- Release receipt: `release-verification-receipt-%s-%s` artifact\n' "$RELEASE_SHA" "$GITHUB_RUN_ID"
             printf -- '- Deployment evidence: application-recovery-evidence artifact (deployment.json / postcheck.json / runtime.json)\n'

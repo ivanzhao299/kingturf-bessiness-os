@@ -273,9 +273,23 @@ export async function signInAsRole(
   roleKey: string,
 ): Promise<Readonly<{ generation: string; csrfToken: string; employeeId: string }>> {
   const account = roleCredentials(roleKey);
+  return signInWithCredentials(page, roleKey, account.login, account.password);
+}
+
+/** Authenticate a dedicated synthetic journey actor and bind its real browser requests to a role label. */
+export async function signInWithCredentials(
+  page: Page,
+  roleKey: string,
+  login: string,
+  password: string,
+  expectedEmployeeId?: string,
+): Promise<Readonly<{ generation: string; csrfToken: string; employeeId: string }>> {
+  expect(roleKey, 'synthetic actor role label is required').toMatch(/^[A-Z][A-Z0-9_]{2,63}$/u);
+  expect(login, 'synthetic actor login is required').not.toBe('');
+  expect(password, 'synthetic actor password is required').not.toBe('');
   await page.goto('/');
-  await page.getByPlaceholder('账号').fill(account.login);
-  await page.getByPlaceholder('密码').fill(account.password);
+  await page.getByPlaceholder('账号').fill(login);
+  await page.getByPlaceholder('密码').fill(password);
   const loginResponsePromise = page.waitForResponse((response) => {
     const request = response.request();
     return (
@@ -310,18 +324,21 @@ export async function signInAsRole(
     )
   )
     throw new Error('Authenticated session did not expose a valid employee identity');
-  let expectedEmployees: Record<string, string>;
-  try {
-    const parsed: unknown = JSON.parse(process.env.MVP_JOURNEY_ACTOR_EMPLOYEES ?? '{}');
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
-    expectedEmployees = parsed as Record<string, string>;
-  } catch {
-    throw new Error('synthetic actor identity roster is unavailable');
+  let expectedEmployees: Record<string, string> = {};
+  if (expectedEmployeeId === undefined) {
+    try {
+      const parsed: unknown = JSON.parse(process.env.MVP_JOURNEY_ACTOR_EMPLOYEES ?? '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+      expectedEmployees = parsed as Record<string, string>;
+    } catch {
+      throw new Error('synthetic actor identity roster is unavailable');
+    }
   }
+  const expectedId = expectedEmployeeId ?? expectedEmployees[roleKey];
   expect(
     sessionIdentity.body.employeeId,
     `${roleKey} authenticated employee must match the seeded role roster`,
-  ).toBe(expectedEmployees[roleKey]);
+  ).toBe(expectedId);
   const identity = {
     roleKey,
     employeeId: sessionIdentity.body.employeeId,

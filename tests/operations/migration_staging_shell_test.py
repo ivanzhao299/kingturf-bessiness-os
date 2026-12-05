@@ -157,7 +157,7 @@ class MigrationStagingShellTest(unittest.TestCase):
         self.assertIn("if: steps.plan.outputs.has_pending == 'true'", text.split('      - name: '+NAME, 1)[1].split('        run:', 1)[0])
         self.assertIn('    environment: production\n', text)
         self.assertIn('    concurrency:\n      group: kingturf-erp-production\n      cancel-in-progress: false\n', text)
-        self.assertEqual(re.findall(r'^  ([a-z_-]+):$', text.split('\njobs:', 1)[1], re.M), ['validate', 'build', 'verify', 'deploy', 'post'])
+        self.assertEqual(re.findall(r'^  ([a-z0-9_-]+):$', text.split('\njobs:', 1)[1], re.M), ['validate', 'build', 'verify', 'm4-viewport', 'm4-report', 'account-self-service-report', 'deploy', 'post'])
 
 
 if __name__ == '__main__':

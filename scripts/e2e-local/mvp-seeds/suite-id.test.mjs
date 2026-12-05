@@ -35,3 +35,15 @@ test('batch database identity binds target journey and one viewport to a random 
     /unique disposable viewport database/u,
   );
 });
+
+test('account self-service keeps five dedicated scenarios in isolated viewport databases', () => {
+  assert.deepEqual(journeyIdsForSuite('account-self-service'), ['A01', 'A02', 'A03', 'A04', 'A05']);
+  const desktop = 'kingturf_test_account_0a0500000000_desktop';
+  const mobile = 'kingturf_test_account_a1b2c3d4e5f6_mobile';
+  assert.equal(expectedJourneyDatabase('account-self-service', 'desktop', desktop), desktop);
+  assert.equal(expectedJourneyDatabase('account-self-service', 'mobile', mobile), mobile);
+  assert.throws(
+    () => expectedJourneyDatabase('account-self-service', 'mobile', 'kingturf_test_prod_mobile'),
+    /unique disposable viewport database/u,
+  );
+});
