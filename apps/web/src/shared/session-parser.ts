@@ -36,5 +36,12 @@ function sessionRecord(value: unknown): Record<string, unknown> {
     if (field !== undefined && field !== null && typeof field !== 'string')
       throw new Error('服务器返回的会话数据格式无效');
   }
+  const credentialState = record.credentialState;
+  if (
+    credentialState !== undefined &&
+    credentialState !== 'OK' &&
+    credentialState !== 'MUST_CHANGE'
+  )
+    throw new Error('服务器返回的会话数据格式无效');
   return record;
 }

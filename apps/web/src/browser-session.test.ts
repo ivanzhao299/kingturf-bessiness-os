@@ -200,6 +200,20 @@ it('does not upgrade old closures to a replacement proof for the same identity, 
   expect(restore).toHaveBeenCalledOnce();
 });
 
+it('reloads the workspace if password-change state changes within the same session', async () => {
+  const state = new SessionState();
+  const value = { ...sessionResponse(), credentialState: 'OK' } as const;
+  const captured = state.install(value, state.begin());
+  if (!captured) throw new Error('Missing session');
+
+  await expect(
+    revalidateSession(state, captured, () =>
+      Promise.resolve({ ...value, credentialState: 'MUST_CHANGE' }),
+    ),
+  ).resolves.toBe('changed');
+  expect(captured.owner.canWrite()).toBe(false);
+});
+
 it('ignores a delayed focus response after a new identity is installed', async () => {
   const state = new SessionState();
   const captured = state.install(sessionResponse(), state.begin());
