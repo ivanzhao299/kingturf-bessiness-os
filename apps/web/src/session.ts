@@ -66,6 +66,7 @@ export class SessionState {
       displayName: value.displayName,
       employeeNumber: value.employeeNumber,
       permissions: Object.freeze([...value.permissions]),
+      credentialState: value.credentialState ?? 'OK',
     });
     const context = Object.freeze({
       session,

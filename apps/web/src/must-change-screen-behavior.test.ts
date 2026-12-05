@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { mountWorkspace } from './bootstrap';
 import { mustChangeRequired, renderMustChangeScreen } from './must-change-screen';
-import type { SessionContext } from './session';
+import { SessionState, type SessionContext } from './session';
+import { parseSessionRestore } from './shared/session-parser';
+import { sessionResponse } from './test-fixtures/session';
 import {
   BehaviorElement,
   BehaviorInput,
@@ -51,6 +54,25 @@ describe('must-change screen behavior (A1)', () => {
     vi.stubGlobal('HTMLInputElement', BehaviorInput);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('opens the password change screen when a restored browser session reaches the workspace', async () => {
+    const host = createBehaviorElement('main');
+    const state = new SessionState();
+    const restored = parseSessionRestore({ ...sessionResponse(), credentialState: 'MUST_CHANGE' });
+    const current = state.install(restored, state.begin());
+    if (!current) throw new Error('Missing current session');
+    const progress = vi.fn();
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+
+    await mountWorkspace(htmlElement(host), current.session, current, progress);
+
+    expect(findElement(host, (node) => node.tagName === 'H2').textContent).toBe(
+      '首次登录请修改密码',
+    );
+    expect(progress).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 
   it('requires matching 12+ character passwords before any request', () => {
     const f = setup();

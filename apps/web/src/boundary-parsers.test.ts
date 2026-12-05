@@ -225,6 +225,15 @@ it.each(
   expect(() => parseLoginProof(value)).toThrow();
 });
 
+it('rejects an unknown credential state and preserves the supported states', () => {
+  const session = sessionResponse();
+  expect(() => parseSessionRestore({ ...session, credentialState: 'UNKNOWN' })).toThrow();
+  for (const credentialState of ['OK', 'MUST_CHANGE']) {
+    const value = { ...session, credentialState };
+    expect(parseSessionRestore(value)).toBe(value);
+  }
+});
+
 it('preserves valid non-secret login/restore objects and session object identity', () => {
   const restored = sessionResponse();
   const login = {
