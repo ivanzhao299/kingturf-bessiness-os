@@ -28,7 +28,7 @@ export function createGovernanceAccountButtons(context: GovernanceActionContext)
           type: 'password',
           required: true,
           minLength: MINIMUM_PASSWORD_LENGTH,
-          hint: `至少 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符。测试账号完成验收后必须停用。`,
+          hint: `至少 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符（按 Unicode 码点计数）。测试账号验收后须停用。`,
         },
       ],
       (values) =>

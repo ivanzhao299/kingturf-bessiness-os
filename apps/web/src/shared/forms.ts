@@ -85,6 +85,7 @@ export function openForm(
     el('p', 'muted', description),
   );
   form.append(heading);
+  const passwordFields = fields.filter((field) => field.type === 'password');
   let dirty = false;
   for (const field of fields) {
     if (field.section) form.append(el('h3', 'form-section-heading', field.section));
@@ -104,7 +105,8 @@ export function openForm(
       control.setAttribute('aria-required', 'true');
     }
     if (field.placeholder) control.setAttribute('placeholder', field.placeholder);
-    if (field.minLength !== undefined) control.setAttribute('minlength', String(field.minLength));
+    if (field.minLength !== undefined && field.type !== 'password')
+      control.setAttribute('minlength', String(field.minLength));
     if (field.maxLength !== undefined) control.setAttribute('maxlength', String(field.maxLength));
     if (field.min !== undefined) control.setAttribute('min', String(field.min));
     if (field.max !== undefined) control.setAttribute('max', String(field.max));
@@ -195,18 +197,35 @@ export function openForm(
       form.reportValidity();
       return;
     }
+    const values = Object.fromEntries(
+      [...new FormData(form).entries()].map(([key, entry]) => {
+        if (typeof entry !== 'string') return [key, ''];
+        const isPassword = passwordFields.some((field) => field.name === key);
+        return [key, isPassword ? entry : entry.trim()];
+      }),
+    );
+    for (const field of passwordFields) {
+      const value = values[field.name] ?? '';
+      if (
+        value === '' ||
+        field.minLength === undefined ||
+        Array.from(value).length >= field.minLength
+      )
+        continue;
+      setOperationStatus(
+        error,
+        'error',
+        `${field.label}至少 ${String(field.minLength)} 个字符（按 Unicode 码点计数）`,
+      );
+      error.focus();
+      return;
+    }
     setOperationStatus(error, 'idle');
     setOperationStatus(progress, 'loading', '正在提交，请勿重复操作…');
     form.setAttribute('aria-busy', 'true');
     submit.disabled = true;
     cancel.disabled = true;
     submit.textContent = '处理中…';
-    const values = Object.fromEntries(
-      [...new FormData(form).entries()].map(([key, entry]) => [
-        key,
-        typeof entry === 'string' ? entry.trim() : '',
-      ]),
-    );
     void onSubmit(values)
       .then(() => {
         dirty = false;

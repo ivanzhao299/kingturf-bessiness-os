@@ -102,6 +102,27 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('real form orchestration through explicit DOM/native ports', () => {
+  it('checks the password minimum in Unicode code points and preserves the submitted password', () => {
+    const f = setup('保存', [
+      { name: 'login', label: '登录名' },
+      { name: 'password', label: '临时密码', type: 'password', minLength: 15 },
+    ]);
+    const input = findElement(f.form, (node) => node.getAttribute('name') === 'password');
+    expect(input.getAttribute('minlength')).toBeNull();
+    entries = [['password', '🟦'.repeat(14)]];
+    f.send();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.error.textContent).toContain('15 个字符（按 Unicode 码点计数）');
+
+    const password = ' ' + '🟦'.repeat(13) + ' ';
+    entries = [
+      ['login', ' user '],
+      ['password', password],
+    ];
+    f.send();
+    expect(f.submit).toHaveBeenCalledWith({ login: 'user', password });
+  });
+
   it('renders field metadata, choices, sections and accessible status without inventing native validation', () => {
     const f = setup();
     expect(f.dialog.open).toBe(true);

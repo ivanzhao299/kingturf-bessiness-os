@@ -1,6 +1,6 @@
 # docs/index.md（全部文档索引）
 
-[KingTurf 业务操作与系统管理手册](runbooks/kingturf-user-guide.md) 按生产版本 `591cdb33` 说明业务页面、跨岗位交接、组织与授权、配置发布及常见问题处理。
+[KingTurf 业务操作与系统管理手册](runbooks/kingturf-user-guide.md) 说明现行生产版的业务页面、跨岗位交接、账号自助、组织与授权、配置发布及常见问题处理。
 
 [基础业务台账最小闭环](tasks/business-data-mvp.md) 记录台账权限、历史资料暂存和本地验收。
 

@@ -38,8 +38,8 @@ describe('credential parsing and screening contracts (A-F2a)', () => {
 
   it('enforces the minimum and maximum before driving scrypt (A2-F7)', async () => {
     const hasher = new PasswordHasher(options);
-    await expect(hasher.hash('🟦'.repeat(7))).rejects.toThrow(/at least 8 characters/u);
-    await expect(hasher.hash('🟦'.repeat(8))).resolves.toMatch(/^scrypt\$/u);
+    await expect(hasher.hash('🟦'.repeat(14))).rejects.toThrow(/at least 15 characters/u);
+    await expect(hasher.hash('🟦'.repeat(15))).resolves.toMatch(/^scrypt\$/u);
     await expect(hasher.hash('a'.repeat(513))).rejects.toThrow(/at most 512 characters/u);
     await expect(hasher.hash('a'.repeat(512))).resolves.toMatch(/^scrypt\$/u);
   });
@@ -48,7 +48,7 @@ describe('credential parsing and screening contracts (A-F2a)', () => {
     expect(isCommonPassword('password')).toBe(true);
     expect(isCommonPassword('correct horse battery staple')).toBe(false);
     const commonLongPassword = [...COMMON_PASSWORDS].find(
-      (candidate) => Array.from(candidate).length >= 8,
+      (candidate) => Array.from(candidate).length >= 15,
     );
     expect(commonLongPassword).toBeDefined();
     const currentHash = await new PasswordHasher(options).hash('current-password-x');

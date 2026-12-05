@@ -112,7 +112,10 @@ export function createPasswordChangeForm(options: PasswordChangeFormOptions): HT
     if (submit.disabled) return;
     clearErrors();
     if (codePointLength(next.input.value) < MINIMUM_PASSWORD_LENGTH) {
-      fieldError(next, `新密码至少需要 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符`);
+      fieldError(
+        next,
+        `新密码至少需要 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符（按 Unicode 码点计数）`,
+      );
       return;
     }
     if (next.input.value !== confirm.input.value) {
