@@ -52,7 +52,13 @@ export async function seedAccountSelfServiceFixture(
         `${employeeNumber.toLowerCase()}@example.test`,
       ],
     );
-    targets[journey] = { companyId, viewportId, employeeId, employeeNumber };
+    targets[journey] = {
+      companyId,
+      viewportId,
+      employeeId,
+      employeeNumber,
+      displayName: `账号自助合成员工 ${journey}`,
+    };
   }
   return { companyId, viewportId, targets };
 }

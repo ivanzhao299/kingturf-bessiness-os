@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page, type Response } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import {
   journeyFixtures,
   signInAsRole,
@@ -10,11 +10,15 @@ import {
   type JourneyRunContext,
 } from './journey-driver';
 
+// Browser traces and screenshots can capture input values or credential request bodies.
+test.use({ trace: 'off', screenshot: 'off' });
+
 type EmployeeFixture = Readonly<{
   companyId: string;
   viewportId: string;
   employeeId: string;
   employeeNumber: string;
+  displayName: string;
 }>;
 type A01Fixture = Readonly<{
   companyId: string;
@@ -91,9 +95,19 @@ function employeeFixture(journeyId: 'A01' | 'A02' | 'A03', viewportId: string): 
   return fixture;
 }
 
-async function openIdentityEmployee(page: Page, employee: EmployeeFixture) {
+async function openIdentityEmployee(
+  page: Page,
+  employee: EmployeeFixture,
+  status: 'unprovisioned' | 'accounts' = 'unprovisioned',
+) {
   await page.goto('/#/governance/identity');
   const host = page.getByTestId('kt-identity-page');
+  const statusFilter = host.getByLabel('账号状态');
+  if ((await statusFilter.inputValue()) !== status) {
+    const statusRead = responseFor(page, '/api/v1/user-access-profiles', 'GET');
+    await statusFilter.selectOption(status);
+    expect((await statusRead).status()).toBe(200);
+  }
   const query = host.getByRole('searchbox', { name: '账号查询' });
   await query.fill(employee.employeeNumber);
   const listResponse = responseFor(page, '/api/v1/user-access-profiles', 'GET');
@@ -105,7 +119,7 @@ async function openIdentityEmployee(page: Page, employee: EmployeeFixture) {
   const row = host.getByRole('row').filter({ hasText: employee.employeeNumber });
   await row.getByTestId('kt-identity-open').click();
   const drawer = page.getByRole('dialog').filter({ hasText: '用户 360' });
-  await expect(drawer).toContainText(employee.employeeNumber);
+  await expect(drawer).toContainText(employee.displayName);
   return { drawer, readResponse: response };
 }
 
@@ -139,8 +153,8 @@ async function firstLoginChange(
   await expect(page.getByRole('heading', { name: '首次登录请修改密码' })).toBeVisible();
   const form = page.locator('form.password-change-form');
   await form.getByLabel('临时密码').fill(currentPassword);
-  await form.getByLabel('新密码').fill(newPassword);
-  await form.getByLabel('确认新密码').fill(newPassword);
+  await form.getByLabel('新密码', { exact: true }).fill(newPassword);
+  await form.getByLabel('确认新密码', { exact: true }).fill(newPassword);
   const responsePromise = responseFor(page, '/api/v1/auth/credential', 'PUT');
   await form.getByRole('button', { name: '更新密码', exact: true }).click();
   const response = await responsePromise;
@@ -193,7 +207,7 @@ async function isolatedActorPage(
 }
 
 async function resetCredential(page: Page, employee: EmployeeFixture, password: string) {
-  const { drawer } = await openIdentityEmployee(page, employee);
+  const { drawer } = await openIdentityEmployee(page, employee, 'accounts');
   const commands = drawer.locator('.governance-object-actions');
   await commands.getByRole('button', { name: '重置登录凭据', exact: true }).click();
   const form = commands
@@ -201,7 +215,6 @@ async function resetCredential(page: Page, employee: EmployeeFixture, password: 
     .filter({ has: page.getByRole('heading', { name: '重置登录凭据' }) });
   await expect(form).toBeVisible();
   await form.getByLabel('临时密码').fill(password);
-  await form.locator('[data-confirmation]').check();
   page.once('dialog', (dialog) => dialog.accept());
   const responsePromise = responseFor(
     page,
@@ -434,13 +447,14 @@ async function runA03({ page, viewport, recordStep, trackActorPage }: JourneyRun
   const form = drawer.locator('form.password-change-form');
   await form.getByLabel('当前密码').fill('wrong-current-password');
   const wrongResponsePromise = responseFor(actor, '/api/v1/auth/credential', 'PUT');
-  await form.getByLabel('新密码').fill(changedPassword);
-  await form.getByLabel('确认新密码').fill(changedPassword);
+  await form.getByLabel('新密码', { exact: true }).fill(changedPassword);
+  await form.getByLabel('确认新密码', { exact: true }).fill(changedPassword);
   await form.getByRole('button', { name: '更新密码', exact: true }).click();
   const wrongResponse = await wrongResponsePromise;
   expect(wrongResponse.status()).toBe(403);
   await expect(form.getByText('当前密码不正确，请重新输入')).toBeVisible();
-  const newPasswordPreserved = (await form.getByLabel('新密码').inputValue()) === changedPassword;
+  const newPasswordPreserved =
+    (await form.getByLabel('新密码', { exact: true }).inputValue()) === changedPassword;
   expect(newPasswordPreserved).toBe(true);
   recordStep(
     'change.reject-current',
@@ -652,13 +666,16 @@ async function runA05({ page, viewport, recordStep }: JourneyRunContext) {
 
   await page.goto('/');
   const menu = page.getByTestId('kt-profile-menu');
+  const menuDetails = page.locator('details.profile-menu');
   await menu.focus();
   await page.keyboard.press('Enter');
-  await expect(menu).toHaveAttribute('open', '');
+  await expect(menuDetails).toHaveAttribute('open', '');
   await page.keyboard.press('Tab');
   const personalProfile = page.getByRole('button', { name: '个人资料', exact: true });
-  if (!(await personalProfile.evaluate((element) => element === document.activeElement)))
-    await personalProfile.focus();
+  const profileButtonFocused = await personalProfile.evaluate(
+    (element) => element === document.activeElement,
+  );
+  expect(profileButtonFocused).toBe(true);
   const profileReadPromise = responseFor(page, '/api/v1/me/profile', 'GET');
   await page.keyboard.press('Enter');
   const ownProfile = page.getByTestId('kt-profile-self-service');
@@ -667,12 +684,17 @@ async function runA05({ page, viewport, recordStep }: JourneyRunContext) {
   await ownProfile.getByTestId('kt-profile-close').click();
   await menu.focus();
   await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
   const passwordButton = page.getByRole('button', { name: '修改密码', exact: true });
-  await passwordButton.focus();
+  const passwordButtonFocused = await passwordButton.evaluate(
+    (element) => element === document.activeElement,
+  );
+  expect(passwordButtonFocused).toBe(true);
   await page.keyboard.press('Enter');
   const passwordDrawer = page.getByRole('dialog', { name: '修改密码' });
   const current = passwordDrawer.getByLabel('当前密码');
-  const newPassword = passwordDrawer.getByLabel('新密码');
+  const newPassword = passwordDrawer.getByLabel('新密码', { exact: true });
   await expect(current).toHaveAttribute('autocomplete', 'current-password');
   await expect(newPassword).toHaveAttribute('autocomplete', 'new-password');
   await current.focus();
@@ -688,7 +710,11 @@ async function runA05({ page, viewport, recordStep }: JourneyRunContext) {
     'reader.keyboard-paste',
     [],
     [
-      assertion('menu_keyboard_navigation_reaches_self_service', true, true),
+      assertion(
+        'menu_keyboard_navigation_reaches_self_service',
+        true,
+        profileButtonFocused && passwordButtonFocused,
+      ),
       assertion(
         'password_manager_autocomplete_semantics',
         'current-password/new-password',
