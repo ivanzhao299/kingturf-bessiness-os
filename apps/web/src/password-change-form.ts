@@ -42,6 +42,18 @@ function codePointLength(value: string): number {
   return Array.from(value).length;
 }
 
+function changeFailureMessage(failure: unknown): string {
+  if (
+    typeof failure === 'object' &&
+    failure !== null &&
+    'status' in failure &&
+    failure.status === 429
+  ) {
+    return '尝试次数已达上限，请稍后再试。';
+  }
+  return failureMessage(failure, '修改失败，请重试');
+}
+
 export function createPasswordChangeForm(options: PasswordChangeFormOptions): HTMLFormElement {
   const form = el('form', 'form-section password-change-form');
   form.setAttribute('autocomplete', 'on');
@@ -126,10 +138,7 @@ export function createPasswordChangeForm(options: PasswordChangeFormOptions): HT
         current.input.value = '';
         next.input.value = '';
         confirm.input.value = '';
-        for (const field of [current.input, next.input, confirm.input]) field.disabled = true;
-        visibility.disabled = true;
         submit.hidden = true;
-        status.setAttribute('role', 'alert');
         status.textContent = '密码已更新，所有现有登录会话已撤销。请使用新密码重新登录。';
         status.dataset.state = 'success';
         status.setAttribute('role', 'status');
@@ -140,25 +149,18 @@ export function createPasswordChangeForm(options: PasswordChangeFormOptions): HT
       .catch((failure: unknown) => {
         delete form.dataset.passwordChangePending;
         form.removeAttribute('aria-busy');
-        const statusCode =
-          typeof failure === 'object' && failure !== null && 'status' in failure
-            ? failure.status
-            : undefined;
-        const message =
-          statusCode === 429
-            ? '尝试次数已达上限，请稍后再试。'
-            : failureMessage(failure, '修改失败，请重试');
+        const message = changeFailureMessage(failure);
         status.dataset.state = 'error';
         for (const field of [current.input, next.input, confirm.input]) field.disabled = false;
         visibility.disabled = false;
+        submit.disabled = false;
         if (/当前密码.*不正确|密码.*错误|current password/iu.test(message)) {
           fieldError(current, message);
-        } else {
-          status.classList.add('form-error');
-          status.setAttribute('role', 'alert');
-          status.textContent = message;
+          return;
         }
-        submit.disabled = false;
+        status.classList.add('form-error');
+        status.setAttribute('role', 'alert');
+        status.textContent = message;
       });
   });
   return form;
