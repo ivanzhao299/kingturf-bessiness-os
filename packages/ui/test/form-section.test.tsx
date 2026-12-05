@@ -23,6 +23,36 @@ const alertOf = (host: ReturnType<typeof mountDom>): TestElement =>
   asElement(host.container.querySelector('form.form-section [role="alert"]'));
 
 describe('FormSection（兼容 shared/forms.ts 校验语义）', () => {
+  it('counts password minimums in Unicode code points without native UTF-16 minlength', async () => {
+    const host = mountDom();
+    const onSubmit = vi.fn();
+    mount(
+      <FormSection
+        title="开通身份"
+        fields={[{ name: 'password', label: '临时密码', type: 'password', minLength: 15 }]}
+        submitLabel="开通"
+        onSubmit={onSubmit}
+      />,
+      host,
+    );
+    const password = fieldControl(host, 'password');
+    expect(password.hasAttribute('minlength')).toBe(false);
+    password.value = '🟦'.repeat(14);
+    password.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    submitButton(host).click();
+    await flush();
+    expect(password.getAttribute('aria-invalid')).toBe('true');
+    expect(alertOf(host).textContent).toContain('15 个字符（按 Unicode 码点计数）');
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    password.value = '🟦'.repeat(15);
+    password.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    submitButton(host).click();
+    expect(onSubmit).toHaveBeenCalledWith({ password: password.value });
+  });
+
   it('renders labels, required marks, hints and control metadata', () => {
     const host = mountDom();
     mount(

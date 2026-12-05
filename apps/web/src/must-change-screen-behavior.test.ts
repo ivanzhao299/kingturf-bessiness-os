@@ -110,15 +110,15 @@ describe('must-change screen behavior (A1)', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('requires matching 8 Unicode code points before any request', () => {
+  it('requires matching 15 Unicode code points before any request', () => {
     const f = setup();
     const fetcher = vi.fn();
     vi.stubGlobal('fetch', fetcher);
     f.current.value = 'temp';
-    f.next.value = '🟦'.repeat(7);
+    f.next.value = '🟦'.repeat(14);
     f.confirm.value = f.next.value;
     f.send();
-    expect(f.nextError.textContent).toContain('至少需要 8');
+    expect(f.nextError.textContent).toContain('至少需要 15');
     f.next.value = 'Fresh-Owned-Pass-2026';
     f.confirm.value = 'Fresh-Other-Pass-2026';
     f.send();
@@ -131,7 +131,7 @@ describe('must-change screen behavior (A1)', () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetcher);
     f.current.value = 'temp';
-    f.next.value = '密码🟦'.repeat(2) + '更新';
+    f.next.value = '密码🟦'.repeat(5);
     f.confirm.value = f.next.value;
     const visibility = findElement(
       findElement(f.host, (node) => node.tagName === 'FORM'),

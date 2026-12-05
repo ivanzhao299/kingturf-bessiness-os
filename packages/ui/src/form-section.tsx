@@ -74,6 +74,9 @@ type AlertNode = Readonly<{
 
 type ControlNode = AlertNode;
 
+const isEmptyField = (field: FormSectionField, value: string): boolean =>
+  field.type === 'password' ? value === '' : value.trim() === '';
+
 // 提交被表单校验拦下时要聚焦的字段：只有第一个出错的字段是「必填且为空」时才把焦点交给它
 // （下拉与文本类输入同一规则）；格式不合法等其它提示仍由提示区承载并获焦。按字段顺序取第一个，
 // 与提示区显示的是同一条。
@@ -84,7 +87,7 @@ const focusTargetOf = (
   for (const field of fields) {
     const value = values[field.name] ?? '';
     if (validateField(field, value) === null) continue;
-    return field.required === true && value.trim() === '' ? field.name : null;
+    return field.required === true && isEmptyField(field, value) ? field.name : null;
   }
   return null;
 };
@@ -93,14 +96,19 @@ const focusTargetOf = (
 const validateField = (field: FormSectionField, value: string): string | null => {
   // 必填字段为空时说「请选择」（下拉）或「请填写」（其余）。必填字段一律不带原生 required（见下方的
   // 约束输出），这条提示是用户看到的唯一一条——此前是浏览器自己的、语言随浏览器的气泡。
-  if (field.required === true && value.trim() === '')
+  if (field.required === true && isEmptyField(field, value))
     return field.type === 'select' ? `请选择${field.label}` : `请填写${field.label}`;
   if (value === '') return null;
   if (field.type === 'email' && !isEmail(value)) return `${field.label}格式不正确`;
   if (field.maxLength !== undefined && value.length > field.maxLength)
     return `${field.label}不能超过 ${String(field.maxLength)} 个字符`;
-  if (field.minLength !== undefined && value.length < field.minLength)
-    return `${field.label}至少 ${String(field.minLength)} 个字符`;
+  if (field.minLength !== undefined) {
+    const password = field.type === 'password';
+    if ((password ? Array.from(value).length : value.length) < field.minLength) {
+      const unit = password ? '个字符（按 Unicode 码点计数）' : '个字符';
+      return `${field.label}至少 ${String(field.minLength)} ${unit}`;
+    }
+  }
   if (field.type === 'number') {
     const numeric = Number(value);
     if (!Number.isFinite(numeric)) return `${field.label}必须是数字`;
@@ -237,7 +245,8 @@ export const FormSection = (props: FormSectionProps) => {
         }
         if (isInvalid) constraints['aria-invalid'] = 'true';
         if (field.placeholder !== undefined) constraints.placeholder = field.placeholder;
-        if (field.minLength !== undefined) constraints.minLength = field.minLength;
+        if (field.minLength !== undefined && field.type !== 'password')
+          constraints.minLength = field.minLength;
         if (field.maxLength !== undefined) constraints.maxLength = field.maxLength;
         if (field.min !== undefined) constraints.min = field.min;
         if (field.max !== undefined) constraints.max = field.max;

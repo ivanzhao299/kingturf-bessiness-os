@@ -122,7 +122,12 @@ async function prepare(label: string, { ports, target }: Context): Promise<Comma
       label,
       description: '账号 ' + title + ' 将启用，所有会话将被撤销，首次登录必须修改临时密码。',
       fields: [
-        { ...field('password', '临时密码'), type: 'password', minLength: MINIMUM_PASSWORD_LENGTH },
+        {
+          ...field('password', '临时密码'),
+          type: 'password',
+          minLength: MINIMUM_PASSWORD_LENGTH,
+          hint: `至少 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符（按 Unicode 码点计数）。`,
+        },
       ],
       resolve: (v) => [
         '/api/v1/employees/' + employee + '/identity',
