@@ -14,6 +14,8 @@
 
 [全系统 MVP 后续实施与上线方案](tasks/all-modules-mvp-post-release-plan-2026-12-03.md) 已获批准，覆盖人工放行、精确制品、存量迁移、联合恢复点、首轮 C1/C2 和限定试用。[分步骤实施细则](tasks/all-modules-mvp-post-release-execution-2026-12-04.md) 明确 11 步派工、验收与部署顺序。
 
+[账号自助与系统管理下一阶段最终实施方案](tasks/account-governance-next-stage-2026-12-06.md) 收录独立复核后的末位管理员保护、停复职会话、账号持续验收及审批上下游分批实施方案。
+
 [个人资料与密码自助 MVP 实施记录](tasks/account-self-service-mvp-2026-12-05.md) 收录主动改密和个人资料两批的交付与验收约定。
 
 [物流历史 PG 风险对照](evidence/logistics-risk-crosswalk-2026-12-02.md) 逐项记录旧发货套件八项保障在当前模型的替代行为、已实跑范围与未覆盖项。

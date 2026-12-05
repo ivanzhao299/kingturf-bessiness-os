@@ -30,9 +30,13 @@ const apiImage = `ghcr.io/ivanzhao299/kingturf-erp-api@${apiDigest}`;
 const webImage = `ghcr.io/ivanzhao299/kingturf-erp-web@${webDigest}`;
 const suiteId = process.env.MVP_JOURNEY_SUITE_ID ?? 'm0-governance-smoke';
 const viewportId = process.env.MVP_JOURNEY_VIEWPORT;
-const businessSuite = suiteId === 'mvp-full' || suiteId === 'mvp-j04-specialty';
+const businessSuite =
+  suiteId === 'mvp-full' || suiteId === 'mvp-j04-specialty' || suiteId === 'account-self-service';
 if (businessSuite)
-  assert.ok(['desktop', 'mobile'].includes(viewportId), 'M4 candidate run requires one viewport');
+  assert.ok(
+    ['desktop', 'mobile'].includes(viewportId),
+    `${suiteId} candidate run requires one viewport`,
+  );
 const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 assert.ok(
   manifest.releaseSuites?.includes(suiteId),
@@ -142,11 +146,13 @@ process.env.E2E_LOCAL_GOVERNANCE = '1';
 process.env.E2E_LOCAL_MVP_ACCEPTANCE = '1';
 process.env.E2E_LOCAL_MVP_JOURNEYS = businessSuite ? '1' : '0';
 process.env.E2E_LOCAL_DATABASE =
-  suiteId === 'mvp-j04-specialty'
-    ? `kingturf_test_gov_mvp_t2_0a0400000000_${viewportId}`
-    : businessSuite
-      ? `kingturf_test_gov_mvp_${viewportId}`
-      : 'kingturf_test_gov_mvp';
+  suiteId === 'account-self-service'
+    ? `kingturf_test_account_0a0500000000_${viewportId}`
+    : suiteId === 'mvp-j04-specialty'
+      ? `kingturf_test_gov_mvp_t2_0a0400000000_${viewportId}`
+      : businessSuite
+        ? `kingturf_test_gov_mvp_${viewportId}`
+        : 'kingturf_test_gov_mvp';
 assert.equal(
   existsSync(out) && readdirSync(out).length > 0,
   false,

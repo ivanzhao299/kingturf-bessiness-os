@@ -17,6 +17,7 @@
     "source-nested-authorization.spec.ts",
     "p1-demo.spec.ts",
     "journey-driver.ts",
+    "account-self-service.spec.ts",
     "mvp-governance-smoke.spec.ts",
     "mvp-journeys/**/*.ts",
     "production-role-uat.spec.ts",
