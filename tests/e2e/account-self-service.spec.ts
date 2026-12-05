@@ -81,10 +81,16 @@ async function observation(
   };
 }
 
-function responseFor(page: Page, pathname: string, method: string): Promise<Response> {
+function responseFor(page: Page, path: string, method: string): Promise<Response> {
+  const expected = new URL(path, requiredBaseURL());
   return page.waitForResponse((response) => {
-    const request = response.request();
-    return new URL(response.url()).pathname === pathname && request.method() === method;
+    const actual = new URL(response.url());
+    return (
+      actual.origin === expected.origin &&
+      actual.pathname === expected.pathname &&
+      (!expected.search || actual.search === expected.search) &&
+      response.request().method() === method
+    );
   });
 }
 
