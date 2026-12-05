@@ -877,7 +877,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
     def test_inputs_permissions_job_graph_and_production_approval_lock_stay_fixed(self):
         contracts = {
             'release-images.yml': ('5e0b2f229fee0c57c2cbab75adb7b04bcd384dd6c218119ec08a831ad6609bc7', [('publish', None)]),
-            'release.yml': ('d4e93e1b30a178a9eaa8bdace4195f55fc9216f4402e6ceac99ba80a2f5fd989', [('validate', None), ('build', 'validate'), ('verify', '[validate, build]'), ('m4-viewport', '[validate, build]'), ('m4-report', '[validate, build, verify, m4-viewport]'), ('deploy', '[validate, build, verify, m4-viewport, m4-report]'), ('post', '[validate, build, verify, m4-report, deploy]')]),
+            'release.yml': ('d4e93e1b30a178a9eaa8bdace4195f55fc9216f4402e6ceac99ba80a2f5fd989', [('validate', None), ('build', 'validate'), ('verify', '[validate, build]'), ('m4-viewport', '[validate, build]'), ('m4-report', '[validate, build, verify, m4-viewport]'), ('account-self-service-report', '[validate, build, verify, m4-viewport]'), ('deploy', '[validate, build, verify, m4-viewport, m4-report, account-self-service-report]'), ('post', '[validate, build, verify, m4-report, account-self-service-report, deploy]')]),
             'recover-application-images.yml': ('d9964a1daf3c8ee14644f13b8aa239f7716f2a47598af21c2eee0cceeb3cbd7c', [('validate', None), ('verify', 'validate'), ('deploy', '[validate, verify]')]),
             'release-rollback.yml': ('08194512bbc712db0e3ca8e26b2db5875bdb8e7bd231288c345b76a0c8b2aee0', [('validate', None), ('restore', 'validate'), ('deploy', '[validate, restore]')]),
         }
@@ -932,7 +932,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
         self.assertIn('viewport: [desktop, mobile]', release)
         self.assertIn('MVP_JOURNEY_VIEWPORT: ${{ matrix.viewport }}', release)
         self.assertIn('Aggregate and verify exactly 14 M4 journey viewports', release)
-        self.assertIn("needs: [validate, build, verify, m4-viewport, m4-report]", release.split('  deploy:', 1)[1])
+        self.assertIn("needs: [validate, build, verify, m4-viewport, m4-report, account-self-service-report]", release.split('  deploy:', 1)[1])
         report_job = release.split('  m4-report:', 1)[1].split('\n  deploy:', 1)[0]
         self.assertIn('needs: [validate, build, verify, m4-viewport]', report_job)
         readonly = release.split('      - name: Plan (read-only)', 1)[1].split('      - name: Stage control', 1)[0]

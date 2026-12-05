@@ -46,8 +46,8 @@ class ReleasePipelineContract(unittest.TestCase):
             'node scripts/validate_release.mjs',
             'pnpm ci:local',
             'needs: [validate, build]',
-            'needs: [validate, build, verify, m4-viewport, m4-report]',
-            'needs: [validate, build, verify, m4-report, deploy]',
+            'needs: [validate, build, verify, m4-viewport, m4-report, account-self-service-report]',
+            'needs: [validate, build, verify, m4-report, account-self-service-report, deploy]',
             'needs.build.outputs.api_digest',
             'needs.build.outputs.web_digest',
             'recovery_material_transport.py candidate-digests',
@@ -125,7 +125,7 @@ class ReleasePipelineContract(unittest.TestCase):
         release = yaml.safe_load(RELEASE.read_text())
         self.assertEqual(
             list(release['jobs'].keys()),
-            ['validate', 'build', 'verify', 'm4-viewport', 'm4-report', 'deploy', 'post'],
+            ['validate', 'build', 'verify', 'm4-viewport', 'm4-report', 'account-self-service-report', 'deploy', 'post'],
         )
         self.assertEqual(release['jobs']['build']['needs'], 'validate')
         self.assertEqual(release['jobs']['verify']['needs'], ['validate', 'build'])
@@ -133,12 +133,20 @@ class ReleasePipelineContract(unittest.TestCase):
         self.assertEqual(release['jobs']['m4-report']['needs'], ['validate', 'build', 'verify', 'm4-viewport'])
         self.assertEqual(
             release['jobs']['deploy']['needs'],
-            ['validate', 'build', 'verify', 'm4-viewport', 'm4-report'],
+            ['validate', 'build', 'verify', 'm4-viewport', 'm4-report', 'account-self-service-report'],
         )
         self.assertEqual(
             release['jobs']['post']['needs'],
-            ['validate', 'build', 'verify', 'm4-report', 'deploy'],
+            ['validate', 'build', 'verify', 'm4-report', 'account-self-service-report', 'deploy'],
         )
+        account = release['jobs']['account-self-service-report']
+        self.assertEqual(account['needs'], ['validate', 'build', 'verify', 'm4-viewport'])
+        self.assertNotIn('environment', account)
+        self.assertIn('account-report-binding.mjs aggregate', RELEASE.read_text())
+        deploy_steps = release['jobs']['deploy']['steps']
+        reverify = next(i for i, step in enumerate(deploy_steps) if 'account-report-binding.mjs verify' in step.get('run', ''))
+        ssh_index = next(i for i, step in enumerate(deploy_steps) if step.get('uses', '').startswith('webfactory/ssh-agent@'))
+        self.assertLess(reverify, ssh_index)
         on_release = release[True]  # YAML 1.1 parses the bare `on:` key as boolean True
         inputs = on_release['workflow_dispatch']['inputs']
         self.assertEqual(list(inputs), ['commit_sha', 'verify_only', 'resume_stopped_run'])

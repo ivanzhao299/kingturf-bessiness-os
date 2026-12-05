@@ -140,26 +140,38 @@ export async function bootstrapAccounts(connectionString) {
         Array.isArray(requiredRoles) && requiredRoles.length > 0,
         `MVP role roster for ${suiteId} is empty`,
       );
-      const templates = await database.query(
-        'SELECT code FROM atomic_role_templates ORDER BY code',
-      );
-      const availableRoles = new Set(templates.rows.map((row) => row.code));
-      const missingRoles = requiredRoles.filter((roleKey) => !availableRoles.has(roleKey));
-      assert.deepEqual(
-        missingRoles,
-        [],
-        'MVP role catalog is missing required least-privilege templates',
-      );
-      for (const roleKey of requiredRoles) {
-        const existing = Object.values(accounts).find((account) => account.roleKey === roleKey);
-        accounts[roleKey] =
-          existing ??
-          (await seedUser(database, hasher, companyId, {
-            roleKey,
-            roleTemplateCode: roleKey,
-            login: `mvp.${roleKey.toLowerCase()}`,
-            displayName: `MVP合成岗位 ${roleKey}`,
-          }));
+      if (suiteId === 'account-self-service') {
+        const availableRoles = new Set(Object.values(accounts).map((account) => account.roleKey));
+        const preseededRoles = requiredRoles.filter(
+          (roleKey) => !['KT_ACCOUNT_RESET_TARGET', 'KT_ACCOUNT_CHANGE_TARGET'].includes(roleKey),
+        );
+        assert.deepEqual(
+          preseededRoles.filter((roleKey) => !availableRoles.has(roleKey)),
+          [],
+          'account self-service suite must have its administrator and limited reader preprovisioned',
+        );
+      } else {
+        const templates = await database.query(
+          'SELECT code FROM atomic_role_templates ORDER BY code',
+        );
+        const availableRoles = new Set(templates.rows.map((row) => row.code));
+        const missingRoles = requiredRoles.filter((roleKey) => !availableRoles.has(roleKey));
+        assert.deepEqual(
+          missingRoles,
+          [],
+          'MVP role catalog is missing required least-privilege templates',
+        );
+        for (const roleKey of requiredRoles) {
+          const existing = Object.values(accounts).find((account) => account.roleKey === roleKey);
+          accounts[roleKey] =
+            existing ??
+            (await seedUser(database, hasher, companyId, {
+              roleKey,
+              roleTemplateCode: roleKey,
+              login: `mvp.${roleKey.toLowerCase()}`,
+              displayName: `MVP合成岗位 ${roleKey}`,
+            }));
+        }
       }
     }
     if (process.env.E2E_LOCAL_MVP_ACCEPTANCE === '1') {
@@ -173,7 +185,9 @@ export async function bootstrapAccounts(connectionString) {
           /^kingturf_test_m0_[a-f0-9]{8}$/u.test(target.pathname.slice(1)),
         'MVP acceptance requires an isolated disposable database',
       );
-      for (const fixture of ['governance-people.sql', 'governance-reads.sql']) {
+      for (const fixture of suiteId === 'account-self-service'
+        ? []
+        : ['governance-people.sql', 'governance-reads.sql']) {
         const sql = await readFile(
           new URL(`../../tests/e2e/fixtures/${fixture}`, import.meta.url),
           'utf8',

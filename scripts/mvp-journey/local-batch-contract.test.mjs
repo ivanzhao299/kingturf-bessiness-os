@@ -134,7 +134,15 @@ test('manifest registers every ordered dependency batch and enables the accepted
     'm0-governance-smoke',
     'mvp-full',
     'mvp-j04-specialty',
+    'account-self-service',
   ]);
+  const account = manifest.suites['account-self-service'];
+  assert.equal(account.prBatch.runner, 'scripts/mvp-journey/run-local-account-batch.mjs');
+  assert.deepEqual(account.prBatch.journeyIds, ['A01', 'A02', 'A03', 'A04', 'A05']);
+  assert.deepEqual(
+    account.journeys.map(({ id }) => id),
+    account.prBatch.journeyIds,
+  );
   assert.ok(manifest.releaseSuites.every((suiteId) => manifest.enabledSuites.includes(suiteId)));
   assert.equal(manifest.suites['mvp-full'].journeys.length, 7);
   assert.equal(manifest.suites['mvp-full'].specs.length, 7);

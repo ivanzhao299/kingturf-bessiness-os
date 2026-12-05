@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { journeyIdsForSuite, MVP_JOURNEY_IDS } from './suite-id.mjs';
+import {
+  ACCOUNT_SELF_SERVICE_JOURNEY_IDS,
+  journeyIdsForSuite,
+  MVP_JOURNEY_IDS,
+} from './suite-id.mjs';
 
 export { MVP_JOURNEY_IDS } from './suite-id.mjs';
 
 const SEEDER_URLS = new Map(
-  MVP_JOURNEY_IDS.map((id) => [id, new URL(`./${id.toLowerCase()}.mjs`, import.meta.url)]),
+  [...MVP_JOURNEY_IDS, ...ACCOUNT_SELF_SERVICE_JOURNEY_IDS].map((id) => [
+    id,
+    new URL(`./${id.toLowerCase()}.mjs`, import.meta.url),
+  ]),
 );
 
 function assertNoCredentialLikeKeys(value, path = 'fixture') {

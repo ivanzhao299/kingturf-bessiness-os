@@ -195,8 +195,22 @@ jobs:
         env:
           E2E_LOCAL_OUT: ${{ runner.temp }}/mvp-batches/${{ matrix.suite }}
         run: pnpm journey:batch:local
+      - name: Retain verified account journey evidence for this attempt
+        if: matrix.suite == 'account-self-service'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-account-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mvp-batches/account-self-service/journey-evidence.json
+            ${{ runner.temp }}/mvp-batches/account-self-service/account-aggregate-binding.json
+            ${{ runner.temp }}/mvp-batches/account-self-service/desktop/journey-evidence.json
+            ${{ runner.temp }}/mvp-batches/account-self-service/desktop/account-binding.json
+            ${{ runner.temp }}/mvp-batches/account-self-service/mobile/journey-evidence.json
+            ${{ runner.temp }}/mvp-batches/account-self-service/mobile/account-binding.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Retain same-run business journey evidence
-        if: always()
+        if: always() && matrix.suite != 'account-self-service'
         uses: actions/upload-artifact@v4
         with:
           name: mvp-journey-${{ matrix.suite }}-${{ github.run_id }}
@@ -224,6 +238,13 @@ jobs:
         with:
           name: mvp-journey-selection-${{ github.run_id }}
           path: ${{ runner.temp }}/mvp-journey-selection
+      - name: Retrieve required account evidence for this attempt
+        if: always() && contains(fromJSON(needs.select-changes.outputs.batch_suites || '[]'), 'account-self-service')
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: mvp-account-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mvp-account-proof
       - name: Always emit tested-tree gate conclusion
         if: always()
         env:
@@ -232,5 +253,6 @@ jobs:
           NEEDS_SELECTION_RESULT: ${{ needs.select-changes.result }}
           NEEDS_JOURNEY_BATCHES_RESULT: ${{ needs.journey-batches.result }}
           MVP_JOURNEY_EXPECTED_HEAD_SHA: ${{ github.sha }}
+          MVP_JOURNEY_ACCOUNT_PROOF: ${{ runner.temp }}/mvp-account-proof
           MVP_JOURNEY_SELECTION_PATH: ${{ runner.temp }}/mvp-journey-selection/mvp-journey-selection.json
         run: node scripts/mvp-journey/summarize-required-jobs.mjs
