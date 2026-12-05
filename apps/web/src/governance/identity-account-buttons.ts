@@ -1,3 +1,4 @@
+import { MINIMUM_PASSWORD_LENGTH } from '@kingturf/types';
 import { el } from '../dom';
 import { textValue } from '../shared/business-format';
 import type { GovernanceActionContext } from './workspace-types';
@@ -26,8 +27,8 @@ export function createGovernanceAccountButtons(context: GovernanceActionContext)
           label: '临时密码',
           type: 'password',
           required: true,
-          minLength: 15,
-          hint: '至少 15 个字符；测试账号完成验收后必须停用。',
+          minLength: MINIMUM_PASSWORD_LENGTH,
+          hint: `至少 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符。测试账号完成验收后必须停用。`,
         },
       ],
       (values) =>

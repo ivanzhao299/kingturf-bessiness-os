@@ -84,6 +84,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@kingturf/types':
+        specifier: workspace:*
+        version: link:../../packages/types
       '@kingturf/ui':
         specifier: workspace:*
         version: link:../../packages/ui

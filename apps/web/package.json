@@ -12,6 +12,7 @@
     "build": "vite build && node scripts/check-startup-budget.mjs && node scripts/check-console-css.mjs"
   },
   "dependencies": {
+    "@kingturf/types": "workspace:*",
     "@kingturf/ui": "workspace:*",
     "@preact/signals": "2.11.4",
     "preact": "11.2.0"

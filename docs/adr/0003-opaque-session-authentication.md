@@ -8,7 +8,7 @@ Login failures share the same response and perform a dummy password verification
 
 ## Password change and reset contract (Batch 2, 2026-10-08)
 
-Self-service `PUT /api/v1/auth/credential` requires `{ currentPassword, password }` and an active bearer session. The password remains at least 12 characters. Incorrect current passwords are rejected without changing credentials or sessions. Password-only callers now receive 400 and must supply `currentPassword`; no self-service client in the repository used the previous password-only body. No password recovery or refresh-token endpoint currently exists.
+Self-service `PUT /api/v1/auth/credential` requires `{ currentPassword, password }` and an active bearer session. The password remains at least 8 Unicode code points. Incorrect current passwords are rejected without changing credentials or sessions. Password-only callers now receive 400 and must supply `currentPassword`; no self-service client in the repository used the previous password-only body. No password recovery or refresh-token endpoint currently exists.
 
 Successful self-service changes revoke **all** sessions of the target identity, including the current device. The administrator identity provisioning/reset endpoint also revokes all target sessions; resetting a different employee leaves the administrator's session intact. This follows the existing `authorization:manage` and company boundary. A future recovery flow must reuse the same transactional reset/revocation rule.
 

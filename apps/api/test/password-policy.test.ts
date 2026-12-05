@@ -22,10 +22,10 @@ function expectInvalidPassword(password: string, login?: string): void {
 }
 
 describe('new password policy', () => {
-  it('counts Unicode code points for the 15-character minimum', () => {
-    expectInvalidPassword('🟦'.repeat(14));
+  it('counts Unicode code points for the 8-character minimum', () => {
+    expectInvalidPassword('🟦'.repeat(7));
     expect(() => {
-      validateNewPassword('🟦'.repeat(15));
+      validateNewPassword('🟦'.repeat(8));
     }).not.toThrow();
   });
 
@@ -38,7 +38,7 @@ describe('new password policy', () => {
 
   it('rejects existing common passwords and accepts an unrelated passphrase', () => {
     const existingCommonPassword = [...COMMON_PASSWORDS].find(
-      (password) => Array.from(password).length >= 15 && password.length <= 512,
+      (password) => Array.from(password).length >= 8 && password.length <= 512,
     );
     expect(existingCommonPassword).toBeDefined();
     expect(isCommonPassword(existingCommonPassword ?? '')).toBe(true);

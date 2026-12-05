@@ -1,3 +1,4 @@
+import { MINIMUM_PASSWORD_LENGTH } from '@kingturf/types';
 import { el } from './dom';
 import { json, requestId } from './http';
 import { failureMessage } from './shared/api-error-message';
@@ -110,8 +111,8 @@ export function createPasswordChangeForm(options: PasswordChangeFormOptions): HT
     event.preventDefault();
     if (submit.disabled) return;
     clearErrors();
-    if (codePointLength(next.input.value) < 15) {
-      fieldError(next, '新密码至少需要 15 个 Unicode 字符');
+    if (codePointLength(next.input.value) < MINIMUM_PASSWORD_LENGTH) {
+      fieldError(next, `新密码至少需要 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符`);
       return;
     }
     if (next.input.value !== confirm.input.value) {

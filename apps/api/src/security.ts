@@ -7,6 +7,7 @@ import {
 } from 'node:crypto';
 import type { AppConfig } from '@kingturf/config';
 import { DomainError, type AuditSink, type AuthorizationContext } from '@kingturf/domain';
+import { MINIMUM_PASSWORD_LENGTH } from '@kingturf/types';
 import type { CredentialChangeAttemptStore } from './credential-change-attempts.ts';
 import { validateNewPassword } from './password-policy.ts';
 import { SessionProof } from './session-proof.ts';
@@ -87,8 +88,11 @@ export { isCommonPassword } from './password-policy.ts';
 export class PasswordHasher {
   public constructor(private readonly options: AppConfig['password']) {}
   public async hash(password: string): Promise<string> {
-    if (password.length < 12)
-      throw new DomainError('invalid_request', 'Password must contain at least 12 characters');
+    if (Array.from(password).length < MINIMUM_PASSWORD_LENGTH)
+      throw new DomainError(
+        'invalid_request',
+        `Password must contain at least ${String(MINIMUM_PASSWORD_LENGTH)} characters`,
+      );
     // A2-F7: bound the hashing input so oversized bodies cannot drive scrypt cost.
     if (password.length > 512)
       throw new DomainError('invalid_request', 'Password must contain at most 512 characters');

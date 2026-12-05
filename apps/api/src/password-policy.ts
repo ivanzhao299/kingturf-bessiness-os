@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { COMMON_PASSWORDS } from '@kingturf/config';
 import { DomainError } from '@kingturf/domain';
+import { MINIMUM_PASSWORD_LENGTH } from '@kingturf/types';
 import { NCSC_2019_PASSWORD_SHA256 } from './password-policy-data/ncsc-2019-digests.ts';
 
 const COMMON_PASSWORD_SHA256: ReadonlySet<string> = new Set(
@@ -48,8 +49,11 @@ export function isCommonPassword(password: string): boolean {
 /** Validate only newly selected credentials. Existing stored-password verification is unchanged. */
 export function validateNewPassword(password: string, login?: string): void {
   const codePoints = Array.from(password).length;
-  if (codePoints < 15) {
-    throw new DomainError('invalid_request', 'Password must contain at least 15 characters');
+  if (codePoints < MINIMUM_PASSWORD_LENGTH) {
+    throw new DomainError(
+      'invalid_request',
+      `Password must contain at least ${String(MINIMUM_PASSWORD_LENGTH)} characters`,
+    );
   }
   // Keep the pre-existing 512 UTF-16 code-unit upper bound used by PasswordHasher.
   if (password.length > 512 || codePoints > 512) {

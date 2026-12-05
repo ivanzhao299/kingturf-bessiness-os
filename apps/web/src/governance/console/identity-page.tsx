@@ -1,3 +1,4 @@
+import { MINIMUM_PASSWORD_LENGTH } from '@kingturf/types';
 import { ObjectCommands, readDirectory } from './object-commands';
 import { useEffect, useState } from 'preact/hooks';
 import { loadCompleteDirectory } from './paged-source';
@@ -703,8 +704,8 @@ const ProvisionForm = ({
       label: '临时密码',
       type: 'password',
       required: true,
-      minLength: 15,
-      hint: '至少 15 个字符；账号首次登录将被强制修改密码（M6 语义）。',
+      minLength: MINIMUM_PASSWORD_LENGTH,
+      hint: `至少 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符。账号首次登录将被强制修改密码。`,
     },
   ];
   return (
