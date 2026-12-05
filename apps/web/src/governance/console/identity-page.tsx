@@ -705,7 +705,7 @@ const ProvisionForm = ({
       type: 'password',
       required: true,
       minLength: MINIMUM_PASSWORD_LENGTH,
-      hint: `至少 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符，首次登录需要修改密码。`,
+      hint: `至少 ${String(MINIMUM_PASSWORD_LENGTH)} 个字符。账号首次登录将被强制修改密码。`,
     },
   ];
   return (
