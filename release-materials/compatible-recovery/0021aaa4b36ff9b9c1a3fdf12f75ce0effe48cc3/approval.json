@@ -1,0 +1,19 @@
+{
+  "approved_at_utc": "2026-12-05T04:54:00.862445+00:00",
+  "approved_suffix": [],
+  "approver": "KingTurf project owner authorization in Codex (2026-12-05); recorded by Codex",
+  "compatible_recovery": {
+    "api_digest": "sha256:5112a9d96aa31f336cc176ae5a825c27d79d62d8467d0c28f92713a35336693d",
+    "legacy_business_sha": "6f915e8b704814b7d8f9bd717d402ef7c6452fc2",
+    "recovery_bundle_sha256": "82a6fe57cc71877b885ff2f869648bfd2b3241ca8cc25892c59a039c23bd580c",
+    "recovery_main_sha": "d74f2089055e225f8fca99ef194c09d74b8fc7e9",
+    "recovery_release_sha": "d74f2089055e225f8fca99ef194c09d74b8fc7e9",
+    "report_sha256": "a1e7109de5b35174472c99b2c8296137aeafaf3f1ba6181f5d64fc20b8cf8434",
+    "target_manifest_sha256": "0543d5cea6d8d647febfffad20ff2662c4887f872df4265d10281cbdeb28a20f",
+    "web_digest": "sha256:4625446c803dc772f1922e2b77f12099a12362765ecf469cd130967cf81f7620"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "0021aaa4b36ff9b9c1a3fdf12f75ce0effe48cc3",
+  "transport_source_sha256": "7d927450d8f084c81b9eeb20a0eb064be3ff727a616f253e8364431f528a51eb",
+  "window_end_utc": "2026-12-05T08:54:00.862445+00:00"
+}
