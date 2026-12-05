@@ -250,6 +250,7 @@ export function roleCredentials(roleKey: string): Readonly<{ login: string; pass
 }
 
 export async function signOutBeforeRoleHandoff(page: Page): Promise<void> {
+  if (page.url() === 'about:blank') await page.goto('/');
   const profile = page.locator('details.profile-menu');
   const login = page.getByPlaceholder('账号');
   await expect(profile.or(login).first()).toBeVisible();
