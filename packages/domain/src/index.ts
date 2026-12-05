@@ -1,6 +1,7 @@
 import type {
   DataScope,
   EmployeeDto,
+  EmployeeSelfProfileDto,
   Identifier,
   JsonObject,
   JsonValue,
@@ -711,6 +712,13 @@ export type EmployeeRepository = {
     anchors: readonly ScopeAnchor[] | undefined,
     correlationId: string,
   ): Promise<EmployeeDto>;
+  getOwnProfile(actor: Actor): Promise<EmployeeSelfProfileDto | null>;
+  updateOwnPreferredName(
+    actor: Actor,
+    preferredName: string | null,
+    expectedVersion: number,
+    correlationId: string,
+  ): Promise<EmployeeSelfProfileDto>;
 };
 
 export type AuditEvent = Readonly<{

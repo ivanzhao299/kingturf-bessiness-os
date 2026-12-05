@@ -43,15 +43,25 @@ function fixture(credentialState: 'OK' | 'MUST_CHANGE' | undefined) {
 describe('credential must-change session gate (A1)', () => {
   it('blocks business routes with 403 credential_must_change for MUST_CHANGE sessions', async () => {
     const f = fixture('MUST_CHANGE');
-    const response = await f.dispatch({ method: 'GET', pathname: '/api/v1/roles' });
-    expect(response.statusCode).toBe(403);
-    expect(response.body).toEqual({
-      error: {
-        code: 'credential_must_change',
-        message: 'Password change is required before using this session',
-        correlationId,
+    for (const request of [
+      { method: 'GET', pathname: '/api/v1/roles' },
+      { method: 'GET', pathname: '/api/v1/me/profile' },
+      {
+        method: 'PATCH',
+        pathname: '/api/v1/me/profile',
+        body: { preferredName: 'Sam', expectedVersion: 1 },
       },
-    });
+    ] as const) {
+      const response = await f.dispatch(request);
+      expect(response.statusCode).toBe(403);
+      expect(response.body).toEqual({
+        error: {
+          code: 'credential_must_change',
+          message: 'Password change is required before using this session',
+          correlationId,
+        },
+      });
+    }
   });
 
   it('still allows session read, credential change and logout', async () => {

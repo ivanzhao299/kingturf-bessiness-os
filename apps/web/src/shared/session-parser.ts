@@ -31,7 +31,7 @@ function sessionRecord(value: unknown): Record<string, unknown> {
     !record.permissions.every((permission: unknown) => typeof permission === 'string')
   )
     throw new Error('服务器返回的会话数据格式无效');
-  for (const key of ['displayName', 'employeeNumber']) {
+  for (const key of ['displayName', 'employeeNumber', 'preferredName']) {
     const field = record[key];
     if (field !== undefined && field !== null && typeof field !== 'string')
       throw new Error('服务器返回的会话数据格式无效');

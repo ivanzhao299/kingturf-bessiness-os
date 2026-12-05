@@ -85,6 +85,26 @@ function dependencies(authContext: AuthorizationContext | null) {
   const employees = {
     create: vi.fn(() => Promise.resolve(employee)),
     findById: vi.fn(() => Promise.resolve(employee)),
+    getOwnProfile: vi.fn(() =>
+      Promise.resolve({
+        displayName: employee.displayName,
+        employeeNumber: employee.employeeNumber,
+        organizationName: 'Team',
+        workEmail: employee.email,
+        preferredName: null,
+        version: employee.version,
+      }),
+    ),
+    updateOwnPreferredName: vi.fn(() =>
+      Promise.resolve({
+        displayName: employee.displayName,
+        employeeNumber: employee.employeeNumber,
+        organizationName: 'Team',
+        workEmail: employee.email,
+        preferredName: null,
+        version: employee.version,
+      }),
+    ),
     list: vi.fn(() => Promise.resolve({ items: [employee], nextCursor: null })),
     update: vi.fn(() => Promise.resolve(employee)),
   } satisfies EmployeeRepository;
@@ -730,6 +750,7 @@ describe('authentication and protected API contracts', () => {
       companyId,
       displayName: 'Employee',
       employeeNumber: 'E-1',
+      preferredName: null,
       credentialState: 'OK',
       permissions: [],
     });
