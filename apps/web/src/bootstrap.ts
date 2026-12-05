@@ -549,6 +549,7 @@ export function createCrmShell(
   profileLabel = '当前账号',
   documents = unavailableDocuments,
   onLogout?: () => Promise<void>,
+  context?: SessionContext,
 ): HTMLElement {
   const {
     onlineDocumentApi,
@@ -563,6 +564,7 @@ export function createCrmShell(
     navIcon,
     bootstrapView,
     logout: onLogout ?? (() => Promise.reject(new Error('退出服务不可用'))),
+    context,
   };
   const frame = createShellSidebar(controller, width, allPermissions, framePorts);
   const { shell, aside } = frame;
@@ -716,6 +718,7 @@ export async function mountWorkspace(
       await logoutBrowserSession(context);
       context.owner.pause();
     },
+    context,
   );
   const appRoutes = visibleAppRoutes(allPermissions);
   if (commercialController) {

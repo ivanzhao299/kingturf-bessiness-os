@@ -458,12 +458,19 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
   public async findPasswordForEmployee(
     employeeId: string,
     companyId: string,
-  ): Promise<string | null> {
-    const result = await this.database.query<{ password_hash: string }>(
-      'SELECT pc.password_hash FROM password_credentials pc JOIN identities i ON i.id=pc.identity_id AND i.active AND i.deleted_at IS NULL JOIN employees e ON e.id=i.employee_id AND e.active AND e.deleted_at IS NULL WHERE e.id=$1 AND e.company_id=$2',
+  ): Promise<Readonly<{ identityId: string; login: string; passwordHash: string }> | null> {
+    const result = await this.database.query<{
+      identity_id: string;
+      login_name: string;
+      password_hash: string;
+    }>(
+      'SELECT i.id identity_id,i.login_name,pc.password_hash FROM password_credentials pc JOIN identities i ON i.id=pc.identity_id AND i.active AND i.deleted_at IS NULL JOIN employees e ON e.id=i.employee_id AND e.active AND e.deleted_at IS NULL WHERE e.id=$1 AND e.company_id=$2',
       [employeeId, companyId],
     );
-    return result.rows[0]?.password_hash ?? null;
+    const row = result.rows[0];
+    return row
+      ? { identityId: row.identity_id, login: row.login_name, passwordHash: row.password_hash }
+      : null;
   }
   public async replacePasswordForEmployee(
     input: Parameters<CredentialStore['replacePasswordForEmployee']>[0],

@@ -71,7 +71,13 @@ export function browserSessionFixture(
       return Promise.resolve(found && found.expiresAt > now ? context(found.employeeId) : null);
     }),
     revokeSession: vi.fn((hash: string) => Promise.resolve(sessions.delete(hash))),
-    findPasswordForEmployee: vi.fn(() => Promise.resolve('synthetic-hash')),
+    findPasswordForEmployee: vi.fn(() =>
+      Promise.resolve({
+        identityId: 'synthetic-identity',
+        login: 'synthetic-login',
+        passwordHash: 'synthetic-hash',
+      }),
+    ),
     replacePasswordForEmployee: vi.fn(
       (input: Parameters<CredentialStore['replacePasswordForEmployee']>[0]) => {
         for (const [key, value] of sessions)
@@ -93,6 +99,11 @@ export function browserSessionFixture(
       hasher,
       { secret, ttlSeconds: 3600, idleSeconds: 3600 },
       { record: vi.fn(() => Promise.resolve()) },
+      undefined,
+      {
+        reserve: () => Promise.resolve({ kind: 'reserved' as const, id: 'synthetic-reservation' }),
+        release: () => Promise.resolve(),
+      },
     );
   const auth = createAuth();
   const config = options.config ?? DEFAULT_BROWSER_SESSION;

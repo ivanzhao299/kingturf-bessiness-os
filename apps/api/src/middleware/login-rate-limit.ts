@@ -28,6 +28,13 @@ export class LoginRateLimiter {
     return { buckets: this.buckets.size, pending: this.pending };
   }
 
+  public trustedClientAddress(
+    peer: string | undefined,
+    forwarded: readonly string[] | undefined,
+  ): string | null {
+    return loginClientAddress(peer, forwarded, this.trusted);
+  }
+
   private sweep(now: number): void {
     for (const [key, bucket] of this.buckets) {
       pruneLoginFailures(bucket, now, this.config.windowMs);

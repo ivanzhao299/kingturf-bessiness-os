@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { COMMON_PASSWORDS } from '@kingturf/config';
 import type { AuditEvent, AuthorizationContext } from '@kingturf/domain';
 import {
   AuthenticationService,
@@ -22,6 +23,11 @@ const actor: AuthorizationContext = {
   permissions: new Map(),
 };
 
+const passwordChangeAttempts = {
+  reserve: () => Promise.resolve({ kind: 'reserved' as const, id: 'reservation' }),
+  release: () => Promise.resolve(),
+};
+
 describe('credential parsing and screening contracts (A-F2a)', () => {
   it('keeps credential bytes intact: secret never trims, string still trims', () => {
     expect(secret('  padded secret  ', 'password')).toBe('  padded secret  ');
@@ -39,6 +45,10 @@ describe('credential parsing and screening contracts (A-F2a)', () => {
   it('screens common passwords on change and provision (A2-F7)', async () => {
     expect(isCommonPassword('password')).toBe(true);
     expect(isCommonPassword('correct horse battery staple')).toBe(false);
+    const commonLongPassword = [...COMMON_PASSWORDS].find(
+      (candidate) => Array.from(candidate).length >= 15,
+    );
+    expect(commonLongPassword).toBeDefined();
     const currentHash = await new PasswordHasher(options).hash('current-password-x');
     const store: CredentialStore = {
       findForLogin: () => Promise.resolve(null),
@@ -46,7 +56,8 @@ describe('credential parsing and screening contracts (A-F2a)', () => {
       createSession: () => Promise.resolve(true),
       resolveSession: () => Promise.resolve(null),
       revokeSession: () => Promise.resolve(false),
-      findPasswordForEmployee: () => Promise.resolve(currentHash),
+      findPasswordForEmployee: () =>
+        Promise.resolve({ identityId: 'identity', login: 'newlogin', passwordHash: currentHash }),
       replacePasswordForEmployee: () => Promise.resolve(),
       provisionIdentity: () => Promise.resolve('identity-2'),
     };
@@ -55,13 +66,27 @@ describe('credential parsing and screening contracts (A-F2a)', () => {
       new PasswordHasher(options),
       { secret: 'server-secret', ttlSeconds: 3600, idleSeconds: 3600 },
       { record: () => Promise.resolve() },
+      undefined,
+      passwordChangeAttempts,
     );
     await expect(
-      service.changePassword(actor, 'current-password-x', '123456', 'token', 'corr-1'),
-    ).rejects.toThrow(/must not be a common password/u);
+      service.changePassword(
+        actor,
+        'current-password-x',
+        commonLongPassword ?? '',
+        'token',
+        'corr-1',
+      ),
+    ).rejects.toThrow(/must not be a common or known compromised password/u);
     await expect(
-      service.provisionIdentity(actor, 'employee-2', 'newlogin', 'qwerty123', 'corr-2'),
-    ).rejects.toThrow(/must not be a common password/u);
+      service.provisionIdentity(
+        actor,
+        'employee-2',
+        'newlogin',
+        commonLongPassword ?? '',
+        'corr-2',
+      ),
+    ).rejects.toThrow(/must not be a common or known compromised password/u);
   });
 
   it('rejects a new password equal to the current password (A2-F7)', async () => {
@@ -73,7 +98,8 @@ describe('credential parsing and screening contracts (A-F2a)', () => {
       createSession: () => Promise.resolve(true),
       resolveSession: () => Promise.resolve(null),
       revokeSession: () => Promise.resolve(false),
-      findPasswordForEmployee: () => Promise.resolve(passwordHash),
+      findPasswordForEmployee: () =>
+        Promise.resolve({ identityId: 'identity', login: 'newlogin', passwordHash }),
       replacePasswordForEmployee: () => Promise.resolve(),
       provisionIdentity: () => Promise.resolve('identity-2'),
     };
@@ -82,6 +108,8 @@ describe('credential parsing and screening contracts (A-F2a)', () => {
       hasher,
       { secret: 'server-secret', ttlSeconds: 3600, idleSeconds: 3600 },
       { record: () => Promise.resolve() },
+      undefined,
+      passwordChangeAttempts,
     );
     await expect(
       service.changePassword(actor, 'current-password-x', 'current-password-x', 'token', 'corr-3'),

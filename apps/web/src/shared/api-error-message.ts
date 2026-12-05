@@ -7,6 +7,10 @@ const IDEMPOTENCY_MISSING = '请求缺少防重复提交标识，请刷新页面
 
 /** 整句匹配：接口校验与传输层的固定文案，键是接口返回的 message 原文。 */
 const EXACT: ReadonlyMap<string, string> = new Map([
+  ['Current password is incorrect', '当前密码不正确，请重新输入'],
+  ['Too many password change attempts. Try again later.', '尝试次数已达上限，请稍后再试'],
+  ['New password must differ from the current password', '新密码不能与当前密码相同'],
+  ['Password must not be a common password', '新密码过于常见，请更换为不易猜测的密码'],
   ['Contact email or phone is required', '联系人的邮箱和电话至少填一项'],
   [
     'Code must be 1-64 uppercase letters, digits, underscore, or hyphen',

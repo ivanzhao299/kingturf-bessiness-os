@@ -187,6 +187,7 @@ describe('auth HTTP contracts frozen at 0fdd996; S4 machine carrier mapping', ()
       ' new ',
       'fixture-token',
       correlationId,
+      'unknown',
     );
     auth.changePassword.mockClear();
     expect(

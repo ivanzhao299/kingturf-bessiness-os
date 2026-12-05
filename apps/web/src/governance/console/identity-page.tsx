@@ -703,8 +703,8 @@ const ProvisionForm = ({
       label: '临时密码',
       type: 'password',
       required: true,
-      minLength: 12,
-      hint: '至少 12 位；账号首次登录将被强制修改密码（M6 语义）。',
+      minLength: 15,
+      hint: '至少 15 个字符；账号首次登录将被强制修改密码（M6 语义）。',
     },
   ];
   return (

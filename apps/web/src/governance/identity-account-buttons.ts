@@ -26,8 +26,8 @@ export function createGovernanceAccountButtons(context: GovernanceActionContext)
           label: '临时密码',
           type: 'password',
           required: true,
-          minLength: 12,
-          hint: '至少 12 位；测试账号完成验收后必须停用。',
+          minLength: 15,
+          hint: '至少 15 个字符；测试账号完成验收后必须停用。',
         },
       ],
       (values) =>
