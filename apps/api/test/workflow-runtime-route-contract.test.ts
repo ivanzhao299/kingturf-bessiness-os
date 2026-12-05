@@ -11,9 +11,34 @@ const subjectId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const correlationId = '33333333-3333-4333-8333-333333333333';
 const actor = { companyId: 'runtime-tenant', employeeId: id };
 const row = { id: 'runtime-row', private: { retained: true } };
+const startRow = { ...row, sourceVersion: 1, source_version: 1 };
 const rows = [row];
 // B2（TD-API-003）：治理列表响应统一为 { items, nextCursor } 分页信封。
 const page = { items: rows, nextCursor: null };
+const sourcePage = {
+  items: [
+    {
+      id: subjectId,
+      employeeNumber: 'EMP-1',
+      displayName: 'Employee',
+      organizationId: '44444444-4444-4444-8444-444444444444',
+      version: 7,
+    },
+  ],
+  nextCursor: null,
+};
+const workflowChoices = {
+  items: [{ id, code: 'EMPLOYEE_REVIEW', version: 2 }],
+  nextCursor: null,
+};
+const rebindResult = {
+  taskId: id,
+  instanceId: id,
+  sourceVersion: 7,
+  taskVersion: 4,
+  instanceVersion: 2,
+  replayed: false,
+};
 const key = 'runtime-key';
 const routes = [
   {
@@ -44,7 +69,7 @@ type Route = (typeof routes)[number];
 const writes = [routes[0], routes[2]] as const;
 const input = (route: Route): Record<string, unknown> =>
   route.kind === 'start'
-    ? { subjectType: ' generic ', subjectId }
+    ? { subjectType: ' generic ', subjectId, definitionVersion: 1, subjectVersion: 1 }
     : { decision: ' approve ', version: 1 };
 const badPath = (route: Route) =>
   route.kind === 'start' ? '/api/v1/workflows/a/instances' : '/api/v1/workflow-tasks/a/decisions';
@@ -76,8 +101,15 @@ function fixture(
   };
   const get = vi.spyOn(permissions, 'get');
   const repository = {
-    start: vi.fn<Workflows['start']>().mockResolvedValue(row),
+    start: vi.fn<Workflows['start']>().mockResolvedValue(startRow),
+    listWorkflowEmployees: vi
+      .fn<Workflows['listWorkflowEmployees']>()
+      .mockResolvedValue(sourcePage),
+    listWorkflowChoices: vi
+      .fn<Workflows['listWorkflowChoices']>()
+      .mockResolvedValue(workflowChoices),
     listTasks: vi.fn<Workflows['listTasks']>().mockResolvedValue(page),
+    rebindSourceVersion: vi.fn<Workflows['rebindSourceVersion']>().mockResolvedValue(rebindResult),
     decide: vi.fn<Workflows['decide']>().mockResolvedValue(row),
     list: vi.fn<Workflows['list']>().mockResolvedValue(page),
     create: vi.fn<Workflows['create']>().mockResolvedValue({ ...row, version: undefined }),
@@ -121,6 +153,8 @@ const response = (statusCode: number, body: unknown) => ({
       "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
   },
 });
+const responseBodyFor = (route: Route) =>
+  route.kind === 'list' ? page : route.kind === 'start' ? startRow : row;
 const error = (statusCode: number, code: string, message: string) =>
   response(statusCode, { error: { code, message, correlationId } });
 const invalid = (message: string) => error(400, 'invalid_request', message);
@@ -178,10 +212,8 @@ describe('old workflow runtime contracts', () => {
   it.each(routes)('$kind raw DTO/receiver/arity/actor and Q0 fields', async (route) => {
     const f = fixture();
     const actual = await f.dispatch(route);
-    expect(actual).toEqual(
-      response(route.kind === 'start' ? 201 : 200, route.kind === 'list' ? page : row),
-    );
-    expect(actual.body).toBe(route.kind === 'list' ? page : row);
+    expect(actual).toEqual(response(route.kind === 'start' ? 201 : 200, responseBodyFor(route)));
+    expect(actual.body).toBe(responseBodyFor(route));
     if (route.kind === 'start') {
       expect(f.repository.start).toHaveBeenCalledExactlyOnceWith(
         id,
@@ -192,12 +224,19 @@ describe('old workflow runtime contracts', () => {
         correlationId,
         ['TEAM'],
         [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+        1,
+        1,
       );
       expect(f.repository.start.mock.contexts).toEqual([f.repository]);
       expect(f.repository.start.mock.calls[0]?.[4]).toBe(actor);
     } else if (route.kind === 'list') {
       // B2（TD-API-003）：治理列表统一 cursor 分页，未传 query 时默认 filter { limit: 50 }。
-      expect(f.repository.listTasks).toHaveBeenCalledExactlyOnceWith(actor, { limit: 50 });
+      expect(f.repository.listTasks).toHaveBeenCalledExactlyOnceWith(
+        actor,
+        { limit: 50 },
+        ['TEAM'],
+        [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+      );
       expect(f.repository.listTasks.mock.contexts).toEqual([f.repository]);
       expect(f.repository.listTasks.mock.calls[0]?.[0]).toBe(actor);
     } else {
@@ -226,7 +265,7 @@ describe('old workflow runtime contracts', () => {
     async ({ fields }) => {
       const f = fixture({ fields });
       for (const route of routes)
-        expect((await f.dispatch(route)).body).toBe(route.kind === 'list' ? page : row);
+        expect((await f.dispatch(route)).body).toBe(responseBodyFor(route));
     },
   );
   it('task list uses decide not workflow read/start/update', async () => {
@@ -235,6 +274,92 @@ describe('old workflow runtime contracts', () => {
       f.permissions.set(cap, { scopes: ['SELF'], fields: null });
     expect(await f.dispatch(routes[1])).toEqual(denied);
     noCalls(f);
+  });
+  it('task list cursor is UUID-validated and normalized before repository pagination', async () => {
+    const f = fixture();
+    const actual = await f.dispatch(routes[1], {
+      query: { cursor: subjectId.toUpperCase(), limit: '7', q: 'review' },
+    });
+    expect(actual).toEqual(response(200, page));
+    expect(f.repository.listTasks).toHaveBeenCalledExactlyOnceWith(
+      actor,
+      { cursor: subjectId, limit: 7, q: 'review' },
+      ['TEAM'],
+      [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+    );
+    const malformed = fixture();
+    expect(await malformed.dispatch(routes[1], { query: { cursor: 'not-a-uuid' } })).toEqual(
+      invalid('cursor must be a UUID'),
+    );
+    expect(malformed.repository.listTasks).not.toHaveBeenCalled();
+  });
+  it('employee workflow source picker uses workflow:start and scoped minimal projection', async () => {
+    const f = fixture();
+    const actual = await f.dispatch(routes[0], {
+      method: 'GET',
+      pathname: '/api/v1/workflow-sources/employees',
+      body: undefined,
+      query: { limit: '10', q: 'Lee' },
+    });
+    expect(actual).toEqual(response(200, sourcePage));
+    expect(f.repository.listWorkflowEmployees).toHaveBeenCalledExactlyOnceWith(
+      actor,
+      ['TEAM'],
+      [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+      { limit: 10, q: 'Lee' },
+    );
+    expect(f.repository.start).not.toHaveBeenCalled();
+    expect(f.get.mock.calls.every(([cap]) => cap === 'workflow:start')).toBe(true);
+  });
+  it('workflow:start-only can list minimal published choices but cannot read full definitions', async () => {
+    const f = fixture();
+    f.permissions.delete('workflow:decide');
+    const choices = await f.dispatch(routes[0], {
+      method: 'GET',
+      pathname: '/api/v1/workflow-sources/definitions',
+      body: undefined,
+      query: { limit: '10' },
+    });
+    expect(choices).toEqual(response(200, workflowChoices));
+    expect(f.repository.listWorkflowChoices).toHaveBeenCalledExactlyOnceWith(actor.companyId, {
+      limit: 10,
+    });
+    expect(
+      await f.dispatch(routes[0], {
+        method: 'GET',
+        pathname: '/api/v1/workflows',
+        body: undefined,
+      }),
+    ).toEqual(denied);
+    expect(f.repository.listWorkflowChoices).toHaveBeenCalledOnce();
+  });
+  it('legacy source rebind is an explicit idempotent workflow:decide command', async () => {
+    const f = fixture();
+    const actual = await f.dispatch(routes[2], {
+      pathname: `/api/v1/workflow-tasks/${id}/source-rebind`,
+      body: {
+        subjectType: 'employee',
+        subjectId,
+        subjectVersion: 7,
+        taskVersion: 3,
+        instanceVersion: 1,
+      },
+    });
+    expect(actual).toEqual(response(200, rebindResult));
+    expect(f.repository.rebindSourceVersion).toHaveBeenCalledExactlyOnceWith(
+      id,
+      'employee',
+      subjectId,
+      7,
+      3,
+      1,
+      key,
+      actor,
+      ['TEAM'],
+      [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+      correlationId,
+    );
+    expect(f.repository.decide).not.toHaveBeenCalled();
   });
   it('task list ignores body/query/all key headers and preserves page even empty', async () => {
     const f = fixture();
@@ -293,7 +418,9 @@ describe('old workflow runtime contracts', () => {
       `${route.kind} truthy key %s is raw HTTP forward only`,
       async (value) => {
         const f = fixture();
-        expect((await f.dispatch(route, { headers: { 'idempotency-key': value } })).body).toBe(row);
+        expect((await f.dispatch(route, { headers: { 'idempotency-key': value } })).body).toBe(
+          responseBodyFor(route),
+        );
         expect(keyArg(f, route)).toBe(value);
       },
     );
@@ -379,7 +506,7 @@ describe('old workflow runtime contracts', () => {
       await f.dispatch(route, {
         body:
           route.kind === 'start'
-            ? { subjectType: 'changed', subjectId: id }
+            ? { subjectType: 'changed', subjectId: id, definitionVersion: 2, subjectVersion: 2 }
             : { decision: 'changed', comment: 'different', version: 2 },
       });
       if (route.kind === 'start') {
@@ -393,6 +520,8 @@ describe('old workflow runtime contracts', () => {
             correlationId,
             ['TEAM'],
             [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+            1,
+            1,
           ],
           [
             id,
@@ -403,6 +532,8 @@ describe('old workflow runtime contracts', () => {
             correlationId,
             ['TEAM'],
             [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+            1,
+            1,
           ],
           [
             id,
@@ -413,6 +544,8 @@ describe('old workflow runtime contracts', () => {
             correlationId,
             ['TEAM'],
             [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+            2,
+            2,
           ],
         ]);
       } else
@@ -490,7 +623,12 @@ describe('old workflow runtime contracts', () => {
   it('start strings trim and uppercase subject UUID is preserved, no type enum', async () => {
     const f = fixture();
     await f.dispatch(routes[0], {
-      body: { subjectType: ' Unregistered Type ', subjectId: ` ${subjectId.toUpperCase()} ` },
+      body: {
+        subjectType: ' Unregistered Type ',
+        subjectId: ` ${subjectId.toUpperCase()} `,
+        definitionVersion: 1,
+        subjectVersion: 7,
+      },
     });
     expect(f.repository.start).toHaveBeenCalledExactlyOnceWith(
       id,
@@ -502,6 +640,8 @@ describe('old workflow runtime contracts', () => {
       correlationId,
       ['TEAM'],
       [{ scope: 'TEAM', organizationId: 'not-forwarded' }],
+      1,
+      7,
     );
   });
   it('start getter order reads type then subject once each', async () => {

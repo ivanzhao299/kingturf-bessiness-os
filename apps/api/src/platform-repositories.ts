@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { pageEnvelope, type PageFilter } from './pagination.ts';
 import type { Database, SqlClient } from '@kingturf/database';
-import { auditScopePredicate } from './scope-sql.ts';
+import { auditScopePredicate, employeeScopedPredicate } from './scope-sql.ts';
 import {
   assertEffectiveRange,
   assertStableCode,
@@ -1017,6 +1017,30 @@ type WorkflowSubjectAccess = Readonly<{
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
   ): Promise<boolean>;
+  employeeVersionInTransaction?(
+    tx: SqlClient,
+    objectType: string,
+    objectId: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ): Promise<number | null>;
+  listWorkflowEmployeesInTransaction?(
+    tx: SqlClient,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+    filter: PageFilter,
+  ): Promise<{
+    items: readonly Readonly<{
+      id: string;
+      employeeNumber: string;
+      displayName: string;
+      organizationId: string;
+      version: number;
+    }>[];
+    nextCursor: string | null;
+  }>;
 }>;
 
 export class PostgresWorkflowRepository {
@@ -1174,42 +1198,121 @@ export class PostgresWorkflowRepository {
     correlationId: string,
     scopes: readonly DataScope[] = [],
     anchors: readonly ScopeAnchor[] = [],
+    definitionVersion?: number,
+    subjectVersion?: number,
   ) {
     if (!idempotencyKey || idempotencyKey.length > 200)
       throw new DomainError('invalid_request', 'A bounded idempotency key is required');
     return this.db.transaction(async (tx) => {
-      const v = (
-        await tx.query<{ id: string; spec: WorkflowSpec }>(
-          "SELECT v.id,v.spec FROM workflow_definition_versions v JOIN workflow_definitions d ON d.id=v.definition_id AND d.tenant_id=v.tenant_id WHERE d.id=$1 AND d.tenant_id=$2 AND d.deleted_at IS NULL AND v.status='PUBLISHED' ORDER BY v.version DESC LIMIT 1",
-          [definitionId, actor.companyId],
-        )
-      ).rows[0];
-      if (!v) throw new DomainError('not_found', 'Published workflow not found');
-      if (
-        !this.subjectAccess ||
-        !(await this.subjectAccess.authorizeInTransaction(
-          tx,
-          subjectType,
-          subjectId,
-          actor,
-          scopes,
-          anchors,
-        ))
-      )
+      if (!this.subjectAccess)
+        throw new DomainError('not_found', 'Workflow subject is not registered or unavailable');
+      const authorized = await this.subjectAccess.authorizeInTransaction(
+        tx,
+        subjectType,
+        subjectId,
+        actor,
+        scopes,
+        anchors,
+      );
+      if (!authorized)
         throw new DomainError('not_found', 'Workflow subject is not registered or unavailable');
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
-        `workflow-start:${actor.companyId}:${v.id}:${idempotencyKey}`,
+        `workflow-start:${actor.companyId}:${actor.employeeId}:${idempotencyKey}`,
       ]);
-      const previous = (
-        await tx.query(
-          'SELECT * FROM workflow_instances WHERE tenant_id=$1 AND definition_version_id=$2 AND idempotency_key=$3',
-          [actor.companyId, v.id, idempotencyKey],
+      if (definitionVersion === undefined || subjectVersion === undefined) {
+        // Read-only compatibility for a retry that predates actor-bound receipts.
+        // Versionless calls can never start a new process.
+        const legacy = (
+          await tx.query(
+            `SELECT w.* FROM workflow_instances w
+              JOIN workflow_definition_versions v ON v.id=w.definition_version_id AND v.tenant_id=w.tenant_id
+              JOIN workflow_definitions d ON d.id=v.definition_id AND d.tenant_id=v.tenant_id
+              WHERE w.tenant_id=$1 AND w.requester_id=$2 AND w.subject_type=$3 AND w.subject_id=$4
+                AND w.idempotency_key=$5 AND w.source_version IS NULL AND d.id=$6
+              ORDER BY w.started_at,w.id LIMIT 2`,
+            [
+              actor.companyId,
+              actor.employeeId,
+              subjectType,
+              subjectId,
+              idempotencyKey,
+              definitionId,
+            ],
+          )
+        ).rows;
+        if (legacy.length === 1)
+          return { ...legacy[0], sourceVersion: legacy[0]?.source_version ?? null };
+        if (legacy.length > 1)
+          throw new DomainError('conflict', 'Legacy workflow retry is ambiguous');
+        throw new DomainError(
+          'invalid_request',
+          'A versioned employee source and workflow version are required',
+        );
+      }
+      if (
+        !Number.isSafeInteger(definitionVersion) ||
+        definitionVersion < 1 ||
+        !Number.isSafeInteger(subjectVersion) ||
+        subjectVersion < 1 ||
+        subjectType !== 'employee'
+      )
+        throw new DomainError(
+          'invalid_request',
+          'A versioned employee source and workflow version are required',
+        );
+      const fingerprint = createHash('sha256')
+        .update(
+          JSON.stringify([definitionId, definitionVersion, subjectType, subjectId, subjectVersion]),
+        )
+        .digest('hex');
+      const prior = (
+        await tx.query<{ request_fingerprint: string; instance_id: string }>(
+          `SELECT request_fingerprint,instance_id FROM workflow_start_receipts
+            WHERE tenant_id=$1 AND actor_id=$2 AND action='workflow.instance.start' AND idempotency_key=$3`,
+          [actor.companyId, actor.employeeId, idempotencyKey],
         )
       ).rows[0];
-      if (previous) return previous;
+      if (prior) {
+        if (prior.request_fingerprint !== fingerprint)
+          throw new DomainError(
+            'conflict',
+            'Idempotency key is bound to a different workflow request',
+          );
+        const previous = (
+          await tx.query('SELECT * FROM workflow_instances WHERE id=$1 AND tenant_id=$2', [
+            prior.instance_id,
+            actor.companyId,
+          ])
+        ).rows[0];
+        if (!previous) throw new DomainError('conflict', 'Workflow start receipt is unavailable');
+        return { ...previous, sourceVersion: previous.source_version ?? null };
+      }
+      const sourceVersion = this.subjectAccess.employeeVersionInTransaction
+        ? await this.subjectAccess.employeeVersionInTransaction(
+            tx,
+            subjectType,
+            subjectId,
+            actor,
+            scopes,
+            anchors,
+          )
+        : null;
+      if (sourceVersion !== subjectVersion)
+        throw new DomainError('conflict', 'Employee source changed; refresh and select it again');
+      const v = (
+        await tx.query<{ id: string; spec: WorkflowSpec }>(
+          "SELECT v.id,v.spec FROM workflow_definition_versions v JOIN workflow_definitions d ON d.id=v.definition_id AND d.tenant_id=v.tenant_id WHERE d.id=$1 AND d.tenant_id=$2 AND d.deleted_at IS NULL AND v.version=$3 AND v.status='PUBLISHED'",
+          [definitionId, actor.companyId, definitionVersion],
+        )
+      ).rows[0];
+      if (!v)
+        throw new DomainError('conflict', 'Published workflow version changed; refresh and retry');
+      const internalIdempotencyKey = createHash('sha256')
+        .update(`${actor.companyId}:${actor.employeeId}:${idempotencyKey}`)
+        .digest('hex');
       const instance = (
-        await tx.query<{ id: string }>(
-          'INSERT INTO workflow_instances(tenant_id,definition_version_id,state,requester_id,subject_type,subject_id,idempotency_key,correlation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+        await tx.query<{ id: string; source_version: number }>(
+          'INSERT INTO workflow_instances(tenant_id,definition_version_id,state,requester_id,subject_type,subject_id,source_version,idempotency_key,correlation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
           [
             actor.companyId,
             v.id,
@@ -1217,12 +1320,29 @@ export class PostgresWorkflowRepository {
             actor.employeeId,
             subjectType,
             subjectId,
-            idempotencyKey,
+            subjectVersion,
+            internalIdempotencyKey,
             correlationId,
           ],
         )
       ).rows[0];
       if (!instance) throw new DomainError('conflict', 'Workflow start failed');
+      await tx.query(
+        `INSERT INTO workflow_start_receipts
+          (tenant_id,actor_id,action,idempotency_key,request_fingerprint,definition_version_id,subject_type,subject_id,subject_version,instance_id)
+         VALUES($1,$2,'workflow.instance.start',$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          actor.companyId,
+          actor.employeeId,
+          idempotencyKey,
+          fingerprint,
+          v.id,
+          subjectType,
+          subjectId,
+          subjectVersion,
+          instance.id,
+        ],
+      );
       const step = v.spec.steps[0];
       if (!step) throw new DomainError('invalid_request', 'Workflow requires a step');
       const assignee = step.eligibleActors[0];
@@ -1241,40 +1361,128 @@ export class PostgresWorkflowRepository {
         targetType: 'workflow-instance',
         targetId: instance.id,
         correlationId,
-        metadata: { definitionVersionId: v.id },
-        allowedMetadata: ['definitionVersionId'],
+        metadata: { definitionVersionId: v.id, definitionVersion, subjectId, subjectVersion },
+        allowedMetadata: [
+          'definitionVersionId',
+          'definitionVersion',
+          'subjectId',
+          'subjectVersion',
+        ],
       });
-      return instance;
+      return { ...instance, sourceVersion: instance.source_version };
     });
   }
-  public async listTasks(actor: Actor, filter: PageFilter = { limit: 50 }) {
-    const values: unknown[] = [actor.companyId, actor.employeeId];
+  public async listWorkflowEmployees(
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+    filter: PageFilter,
+  ) {
+    const subjectAccess = this.subjectAccess;
+    const listEmployees = subjectAccess?.listWorkflowEmployeesInTransaction;
+    if (!subjectAccess || !listEmployees)
+      throw new DomainError('not_found', 'Workflow employee sources are unavailable');
+    return this.db.transaction((tx) =>
+      listEmployees.call(subjectAccess, tx, actor, scopes, anchors, filter),
+    );
+  }
+  public async listWorkflowChoices(tenantId: string, filter: PageFilter) {
+    const values: unknown[] = [tenantId];
     let keyset = '';
     if (filter.cursor) {
       values.push(filter.cursor);
-      keyset = ` AND (t.created_at,t.id)<(SELECT x.created_at,x.id FROM workflow_tasks x WHERE x.tenant_id=$1 AND x.id=$3::uuid)`;
+      keyset += ` AND (d.code,d.id)>(SELECT x.code,x.id FROM workflow_definitions x WHERE x.tenant_id=$1 AND x.id=$2::uuid)`;
+    }
+    if (filter.q) {
+      values.push(filter.q);
+      keyset += ` AND strpos(lower(d.code),lower($${String(values.length)}::text))>0`;
+    }
+    values.push(filter.limit + 1);
+    const rows = (
+      await this.db.query<{
+        id: string;
+        code: string;
+        version: number;
+      }>(
+        `SELECT d.id,d.code,published.version
+           FROM workflow_definitions d
+           JOIN LATERAL (
+             SELECT v.version FROM workflow_definition_versions v
+              WHERE v.definition_id=d.id AND v.tenant_id=d.tenant_id AND v.status='PUBLISHED'
+              ORDER BY v.version DESC LIMIT 1
+           ) published ON true
+          WHERE d.tenant_id=$1 AND d.deleted_at IS NULL${keyset}
+          ORDER BY d.code,d.id LIMIT $${String(values.length)}`,
+        values,
+      )
+    ).rows;
+    return pageEnvelope(rows, filter, (row) => row.id);
+  }
+  public async listTasks(
+    actor: Actor,
+    filter: PageFilter = { limit: 50 },
+    scopes: readonly DataScope[] = [],
+    anchors: readonly ScopeAnchor[] = [],
+  ) {
+    const scoped = employeeScopedPredicate(scopes, actor.employeeId, actor.companyId, anchors, 3);
+    const cursorAssignment = `t.tenant_id=$1 AND (t.assigned_actor_id=$2 OR (t.assigned_role_code IS NOT NULL AND EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id WHERE era.employee_id=$2 AND r.organization_id=$1 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))`;
+    const assignment = `${cursorAssignment} AND t.status IN('OPEN','CLAIMED')`;
+    const registered = `EXISTS(SELECT 1 FROM business_object_definitions definition
+      WHERE definition.tenant_id=$1 AND lower(definition.code)='employee' AND definition.deleted_at IS NULL
+        AND EXISTS(SELECT 1 FROM business_object_versions registered_version
+          WHERE registered_version.definition_id=definition.id AND registered_version.tenant_id=definition.tenant_id
+            AND registered_version.status='PUBLISHED'))
+      AND EXISTS(SELECT 1 FROM employees active_actor
+        WHERE active_actor.id=$2 AND active_actor.company_id=$1
+          AND active_actor.active AND active_actor.deleted_at IS NULL)`;
+    const sourceVisible = `w.subject_type='employee' AND ${registered} AND EXISTS(
+      SELECT 1 FROM employees e WHERE e.id=w.subject_id AND e.company_id=$1
+        AND e.active AND e.deleted_at IS NULL AND ${scoped.predicate})`;
+    const values: unknown[] = [actor.companyId, actor.employeeId, ...scoped.values];
+    let keyset = '';
+    if (filter.cursor) {
+      const cursorPosition = values.push(filter.cursor);
+      const cursorVisible = (
+        await this.db.query(
+          `SELECT t.id FROM workflow_tasks t
+             JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id
+             JOIN employees e ON e.id=w.subject_id AND e.company_id=w.tenant_id
+            WHERE ${cursorAssignment} AND ${sourceVisible} AND t.id=$${String(cursorPosition)}::uuid`,
+          values,
+        )
+      ).rowCount;
+      if (!cursorVisible)
+        throw new DomainError('invalid_request', 'Workflow cursor is unavailable');
+      keyset = ` AND (t.created_at,t.id)<(SELECT x.created_at,x.id FROM workflow_tasks x WHERE x.tenant_id=$1 AND x.id=$${String(cursorPosition)}::uuid)`;
     }
     if (filter.q) {
       values.push(filter.q);
       keyset += ` AND strpos(lower(concat_ws(' ',t.step_key,w.subject_type,w.subject_id::text)),lower($${String(values.length)}::text))>0`;
     }
     values.push(filter.limit + 1);
-    return pageEnvelope(
-      (
-        await this.db.query<{ id: string }>(
-          `SELECT t.*,w.subject_type,w.subject_id FROM workflow_tasks t JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.status IN('OPEN','CLAIMED') AND (t.assigned_actor_id=$2 OR (t.assigned_role_code IS NOT NULL AND EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id WHERE era.employee_id=$2 AND r.organization_id=$1 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))${keyset} ORDER BY t.created_at DESC,t.id DESC LIMIT $${String(values.length)}`,
-          values,
-        )
-      ).rows,
-      filter,
-      (row) => row.id,
-    );
+    const rows = (
+      await this.db.query<Record<string, unknown>>(
+        `SELECT t.*,w.subject_type,w.subject_id,w.source_version AS "sourceVersion",
+                w.version AS "instanceVersion",e.version AS "sourceCurrentVersion",
+                (w.source_version IS NULL OR w.source_version<>e.version) AS "sourceStale",
+                t.version AS "taskVersion"
+           FROM workflow_tasks t JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id
+           JOIN employees e ON e.id=w.subject_id AND e.company_id=w.tenant_id
+          WHERE ${assignment} AND ${sourceVisible}${keyset}
+          ORDER BY t.created_at DESC,t.id DESC LIMIT $${String(values.length)}`,
+        values,
+      )
+    ).rows;
+    return pageEnvelope(rows, filter, (row) => String(row.id));
   }
   public async taskHistory(
     taskId: string,
     actor: Actor,
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[] = [],
+    auditScopes: readonly DataScope[] = [],
+    auditAnchors: readonly ScopeAnchor[] = [],
+    allowAuditFallback = false,
   ) {
     return this.db.transaction(async (tx) => {
       const task = (
@@ -1286,14 +1494,27 @@ export class PostgresWorkflowRepository {
           version: number;
           subject_type: string;
           subject_id: string;
+          source_version: number | null;
+          source_rebound_by: string | null;
+          source_rebound_at: Date | null;
           state: string;
           workflow_version: number;
+          task_related: boolean;
         }>(
           `SELECT t.id,t.instance_id,t.step_key,t.status,t.version,
-                  w.subject_type,w.subject_id,w.state,w.version workflow_version
+                  w.subject_type,w.subject_id,w.source_version,w.source_rebound_by,w.source_rebound_at,
+                  w.state,w.version workflow_version,
+                  (t.assigned_actor_id=$3 OR w.requester_id=$3 OR EXISTS(
+                    SELECT 1 FROM workflow_decisions d
+                    WHERE d.tenant_id=t.tenant_id AND d.task_id=t.id AND d.actor_id=$3
+                  ) OR (t.assigned_role_code IS NOT NULL AND EXISTS(
+                    SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id
+                    WHERE era.employee_id=$3 AND r.organization_id=$2
+                      AND r.code=t.assigned_role_code AND r.deleted_at IS NULL
+                  ))) AS task_related
            FROM workflow_tasks t JOIN workflow_instances w
              ON w.id=t.instance_id AND w.tenant_id=t.tenant_id
-           WHERE t.id=$1 AND t.tenant_id=$2 AND (
+           WHERE t.id=$1 AND t.tenant_id=$2 AND ($4::boolean OR (
              t.assigned_actor_id=$3 OR w.requester_id=$3 OR EXISTS(
                SELECT 1 FROM workflow_decisions d
                WHERE d.tenant_id=t.tenant_id AND d.task_id=t.id AND d.actor_id=$3
@@ -1301,24 +1522,85 @@ export class PostgresWorkflowRepository {
                SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id
                WHERE era.employee_id=$3 AND r.organization_id=$2
                  AND r.code=t.assigned_role_code AND r.deleted_at IS NULL
-             ))
+             )))
            ) FOR SHARE OF t,w`,
-          [taskId, actor.companyId, actor.employeeId],
+          [taskId, actor.companyId, actor.employeeId, allowAuditFallback],
         )
       ).rows[0];
-      if (
-        !task ||
-        !this.subjectAccess ||
-        !(await this.subjectAccess.authorizeInTransaction(
+      if (!task) throw new DomainError('not_found', 'Workflow task history not found');
+      const sourceAuthorized = Boolean(
+        scopes.length > 0 &&
+        this.subjectAccess &&
+        (await this.subjectAccess.authorizeInTransaction(
           tx,
           task.subject_type,
           task.subject_id,
           actor,
           scopes,
           anchors,
-        ))
-      )
+        )),
+      );
+      if (!sourceAuthorized) {
+        const source =
+          task.subject_type === 'employee'
+            ? (
+                await tx.query<{ live: boolean }>(
+                  'SELECT active AND deleted_at IS NULL AS live FROM employees WHERE id=$1 AND company_id=$2 FOR SHARE',
+                  [task.subject_id, actor.companyId],
+                )
+              ).rows[0]
+            : undefined;
+        if (
+          source?.live !== false ||
+          !['DECIDED', 'CANCELLED'].includes(task.status) ||
+          auditScopes.length === 0
+        )
+          throw new DomainError('not_found', 'Workflow task history not found');
+        const auditScope = auditScopePredicate(auditScopes, actor.employeeId, auditAnchors, 3);
+        const auditEvents = (
+          await tx.query<{
+            action: string;
+            outcome: string;
+            occurredAt: Date;
+            decision: string | null;
+          }>(
+            `SELECT a.action,a.outcome,a.occurred_at AS "occurredAt",
+                    CASE WHEN a.action='workflow.task.decide' THEN a.metadata->>'decision' ELSE NULL END AS decision
+               FROM audit_events a
+              WHERE a.organization_id=$1 AND ${auditScope.sql}
+                AND ((a.action='workflow.task.decide' AND a.target_type='workflow-task' AND a.target_id=$2)
+                  OR (a.action='workflow.instance.source.rebind' AND a.target_type='workflow-instance'
+                      AND a.target_id=$3 AND a.metadata->>'taskId'=$2::text))
+              ORDER BY a.occurred_at,a.id`,
+            [actor.companyId, taskId, task.instance_id, ...auditScope.values],
+          )
+        ).rows;
+        if (!auditEvents.length)
+          throw new DomainError('not_found', 'Workflow task history not found');
+        return {
+          task: { id: task.id, status: task.status },
+          sourceResolved: false,
+          summary: auditEvents.map((event) => ({
+            action: event.action,
+            outcome: event.outcome,
+            occurredAt: event.occurredAt.toISOString(),
+            ...(event.decision ? { decision: event.decision } : {}),
+          })),
+        };
+      }
+      if (!task.task_related) throw new DomainError('not_found', 'Workflow task history not found');
+      if (!this.subjectAccess)
         throw new DomainError('not_found', 'Workflow task history not found');
+      const sourceCurrentVersion = this.subjectAccess.employeeVersionInTransaction
+        ? await this.subjectAccess.employeeVersionInTransaction(
+            tx,
+            task.subject_type,
+            task.subject_id,
+            actor,
+            scopes,
+            anchors,
+          )
+        : null;
       const decisions = (
         await tx.query(
           'SELECT id,actor_id AS "actorId",decision,comment,decided_at AS "decidedAt" FROM workflow_decisions WHERE tenant_id=$1 AND task_id=$2 ORDER BY decided_at,id',
@@ -1331,7 +1613,222 @@ export class PostgresWorkflowRepository {
           [actor.companyId, task.instance_id],
         )
       ).rows;
-      return { task, decisions, transitions };
+      return {
+        task: {
+          ...task,
+          instanceVersion: task.workflow_version,
+          sourceCurrentVersion,
+          sourceStale: task.source_version === null || task.source_version !== sourceCurrentVersion,
+          sourceVersion: task.source_version,
+          sourceReboundBy: task.source_rebound_by,
+          sourceReboundAt: task.source_rebound_at?.toISOString() ?? null,
+        },
+        sourceVersion: task.source_version,
+        sourceCurrentVersion,
+        sourceStale: task.source_version === null || task.source_version !== sourceCurrentVersion,
+        sourceReboundAt: task.source_rebound_at?.toISOString() ?? null,
+        decisions,
+        transitions,
+      };
+    });
+  }
+  public async rebindSourceVersion(
+    taskId: string,
+    subjectType: string,
+    subjectId: string,
+    subjectVersion: number,
+    expectedTaskVersion: number,
+    expectedInstanceVersion: number,
+    idempotencyKey: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+    correlationId: string,
+  ) {
+    if (!idempotencyKey || idempotencyKey.length > 200)
+      throw new DomainError('invalid_request', 'A bounded idempotency key is required');
+    if (subjectType !== 'employee' || !Number.isSafeInteger(subjectVersion) || subjectVersion < 1)
+      throw new DomainError('invalid_request', 'A current employee source is required');
+    return this.db.transaction(async (tx) => {
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        `workflow-rebind:${actor.companyId}:${actor.employeeId}:${idempotencyKey}`,
+      ]);
+      const fingerprint = createHash('sha256')
+        .update(
+          JSON.stringify([
+            taskId,
+            subjectType,
+            subjectId,
+            subjectVersion,
+            expectedTaskVersion,
+            expectedInstanceVersion,
+          ]),
+        )
+        .digest('hex');
+      const prior = (
+        await tx.query<{
+          request_fingerprint: string;
+          instance_id: string;
+          result_task_id: string;
+          result_task_version: number;
+          result_instance_version: number;
+          result_source_version: number;
+          subject_type: string;
+          subject_id: string;
+        }>(
+          `SELECT r.request_fingerprint,r.instance_id,r.result_task_id,r.result_task_version,
+                  r.result_instance_version,r.result_source_version,i.subject_type,i.subject_id
+             FROM workflow_start_receipts r
+             JOIN workflow_instances i ON i.id=r.instance_id AND i.tenant_id=r.tenant_id
+            WHERE r.tenant_id=$1 AND r.actor_id=$2 AND r.action='workflow.instance.source.rebind'
+              AND r.idempotency_key=$3
+            FOR SHARE OF r,i`,
+          [actor.companyId, actor.employeeId, idempotencyKey],
+        )
+      ).rows[0];
+      if (prior) {
+        if (
+          !this.subjectAccess ||
+          !(await this.subjectAccess.authorizeInTransaction(
+            tx,
+            prior.subject_type,
+            prior.subject_id,
+            actor,
+            scopes,
+            anchors,
+          ))
+        )
+          throw new DomainError('not_found', 'Workflow task source is unavailable');
+        if (prior.request_fingerprint !== fingerprint || prior.result_task_id !== taskId)
+          throw new DomainError(
+            'conflict',
+            'Idempotency key is bound to a different source rebind',
+          );
+        return {
+          taskId: prior.result_task_id,
+          instanceId: prior.instance_id,
+          sourceVersion: prior.result_source_version,
+          taskVersion: prior.result_task_version,
+          instanceVersion: prior.result_instance_version,
+          replayed: true,
+        };
+      }
+      const task = (
+        await tx.query<{
+          id: string;
+          instance_id: string;
+          task_version: number;
+          instance_version: number;
+          source_type: string;
+          source_id: string;
+          source_version: number | null;
+          definition_version_id: string;
+        }>(
+          `SELECT t.id,t.instance_id,t.version task_version,w.version instance_version,
+                  w.subject_type source_type,w.subject_id source_id,w.source_version,w.definition_version_id
+             FROM workflow_tasks t JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id
+            WHERE t.id=$1 AND t.tenant_id=$2 AND t.status IN('OPEN','CLAIMED')
+              AND (t.assigned_actor_id=$3 OR (t.assigned_role_code IS NOT NULL AND EXISTS(
+                SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id
+                 WHERE era.employee_id=$3 AND r.organization_id=$2
+                   AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))
+            FOR UPDATE OF t,w`,
+          [taskId, actor.companyId, actor.employeeId],
+        )
+      ).rows[0];
+      if (
+        task?.source_type !== subjectType ||
+        task.source_id !== subjectId ||
+        !this.subjectAccess ||
+        !(await this.subjectAccess.authorizeInTransaction(
+          tx,
+          subjectType,
+          subjectId,
+          actor,
+          scopes,
+          anchors,
+        ))
+      )
+        throw new DomainError('not_found', 'Workflow task source is unavailable');
+      const currentVersion = this.subjectAccess.employeeVersionInTransaction
+        ? await this.subjectAccess.employeeVersionInTransaction(
+            tx,
+            subjectType,
+            subjectId,
+            actor,
+            scopes,
+            anchors,
+          )
+        : null;
+      if (currentVersion !== subjectVersion)
+        throw new DomainError('conflict', 'Employee source changed; refresh and select it again');
+      if (task.source_version === subjectVersion)
+        throw new DomainError('conflict', 'Workflow source is current; no rebind is needed');
+      if (
+        task.task_version !== expectedTaskVersion ||
+        task.instance_version !== expectedInstanceVersion
+      )
+        throw new DomainError('conflict', 'Workflow changed; refresh before rebinding');
+      const updatedInstance = await tx.query<{ version: number; source_version: number }>(
+        `UPDATE workflow_instances SET source_version=$3,source_rebound_by=$4,
+             source_rebound_at=clock_timestamp(),version=version+1
+          WHERE id=$1 AND tenant_id=$2 AND version=$5
+          RETURNING version,source_version`,
+        [
+          task.instance_id,
+          actor.companyId,
+          subjectVersion,
+          actor.employeeId,
+          expectedInstanceVersion,
+        ],
+      );
+      if (!updatedInstance.rows[0])
+        throw new DomainError('conflict', 'Workflow changed; refresh before rebinding');
+      const updatedTask = (
+        await tx.query<{ version: number }>(
+          'UPDATE workflow_tasks SET version=version+1 WHERE id=$1 AND tenant_id=$2 AND version=$3 RETURNING version',
+          [taskId, actor.companyId, expectedTaskVersion],
+        )
+      ).rows[0];
+      if (!updatedTask)
+        throw new DomainError('conflict', 'Workflow task changed; refresh before rebinding');
+      await tx.query(
+        `INSERT INTO workflow_start_receipts
+          (tenant_id,actor_id,action,idempotency_key,request_fingerprint,definition_version_id,subject_type,subject_id,subject_version,instance_id,result_task_id,result_task_version,result_instance_version,result_source_version)
+         VALUES($1,$2,'workflow.instance.source.rebind',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [
+          actor.companyId,
+          actor.employeeId,
+          idempotencyKey,
+          fingerprint,
+          task.definition_version_id,
+          subjectType,
+          subjectId,
+          subjectVersion,
+          task.instance_id,
+          taskId,
+          updatedTask.version,
+          updatedInstance.rows[0].version,
+          subjectVersion,
+        ],
+      );
+      await this.audit.write(tx, {
+        actor,
+        action: 'workflow.instance.source.rebind',
+        targetType: 'workflow-instance',
+        targetId: task.instance_id,
+        correlationId,
+        metadata: { taskId, subjectId, subjectVersion },
+        allowedMetadata: ['taskId', 'subjectId', 'subjectVersion'],
+      });
+      return {
+        taskId,
+        instanceId: task.instance_id,
+        sourceVersion: subjectVersion,
+        taskVersion: updatedTask.version,
+        instanceVersion: updatedInstance.rows[0].version,
+        replayed: false,
+      };
     });
   }
   public async decide(
@@ -1373,15 +1870,15 @@ export class PostgresWorkflowRepository {
         return prior;
       }
       const subject = (
-        await tx.query<{ subject_type: string; subject_id: string }>(
-          `SELECT w.subject_type,w.subject_id FROM workflow_tasks t
+        await tx.query<{ subject_type: string; subject_id: string; source_version: number | null }>(
+          `SELECT w.subject_type,w.subject_id,w.source_version FROM workflow_tasks t
            JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id
            WHERE t.id=$1 AND t.tenant_id=$2 AND t.status IN('OPEN','CLAIMED')
              AND (t.assigned_actor_id=$3 OR (t.assigned_role_code IS NOT NULL AND EXISTS(
                SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id
                WHERE era.employee_id=$3 AND r.organization_id=$2
                  AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))
-           FOR UPDATE OF t`,
+           FOR UPDATE OF t,w`,
           [taskId, actor.companyId, actor.employeeId],
         )
       ).rows[0];
@@ -1398,6 +1895,26 @@ export class PostgresWorkflowRepository {
         ))
       )
         throw new DomainError('not_found', 'Workflow subject is not registered or unavailable');
+      if (subject.source_version === null)
+        throw new DomainError(
+          'conflict',
+          'Legacy workflow source must be explicitly rebound before deciding',
+        );
+      const currentSourceVersion = this.subjectAccess.employeeVersionInTransaction
+        ? await this.subjectAccess.employeeVersionInTransaction(
+            tx,
+            subject.subject_type,
+            subject.subject_id,
+            actor,
+            scopes,
+            anchors,
+          )
+        : null;
+      if (currentSourceVersion !== subject.source_version)
+        throw new DomainError(
+          'conflict',
+          'Workflow source changed; rebind or refresh before deciding',
+        );
       const task = (
         await tx.query<{ instance_id: string; step_key: string }>(
           "UPDATE workflow_tasks t SET status='DECIDED',version=version+1,claimed_by=$3 WHERE t.id=$1 AND t.tenant_id=$2 AND t.version=$4 AND t.status IN('OPEN','CLAIMED') AND (t.assigned_actor_id=$3 OR (t.assigned_role_code IS NOT NULL AND EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id WHERE era.employee_id=$3 AND r.organization_id=$2 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL))) RETURNING instance_id,step_key",
