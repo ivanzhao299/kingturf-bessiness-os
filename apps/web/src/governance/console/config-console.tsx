@@ -15,6 +15,7 @@ import { recordOf, textOf, type ConsolePorts } from './ports';
 import { VersionCompare } from './version-compare';
 import { createVersionCompare } from './version-compare-state';
 import type { VersionSpec } from './version-model';
+import { WorkflowTaskRebind } from './workflow-task-rebind';
 
 // UI-M2b：六配置页（master-data/numbering/rules/workflow/notifications/system）通用
 // 控制台——配置页解剖=结构化表单（FormSection 弹层）+ 版本侧栏（选中行只读摘要）。
@@ -28,36 +29,75 @@ const displayField = (v: unknown): string =>
 function workflowTaskHistory(detail: Row) {
   const decisions = Array.isArray(detail.decisions) ? detail.decisions : [];
   const transitions = Array.isArray(detail.transitions) ? detail.transitions : [];
+  const summary = Array.isArray(detail.summary) ? detail.summary : [];
+  const task = recordOf(detail.task);
   return (
     <section aria-label="工作流决定历史" data-testid="kt-workflow-task-history">
       <h3>决定与状态回执</h3>
-      {decisions.length > 0 ? (
-        decisions.map((entry) => {
-          const decision = recordOf(entry);
-          return (
-            <p>
-              {textOf(decision.decision, '决定')} · {textOf(decision.actorId, '操作者')} ·{' '}
-              {textOf(decision.decidedAt, '时间')}
-              {decision.comment ? ` · ${textOf(decision.comment)}` : ''}
-            </p>
-          );
-        })
+      {detail.sourceResolved === false ? (
+        <>
+          <p role="status">来源员工已停用或删除；当前账号仅可查看最小审计摘要。</p>
+          {summary.length > 0 ? (
+            <ol aria-label="最小审计摘要">
+              {summary.map((entry) => {
+                const item = recordOf(entry);
+                return (
+                  <li>
+                    {textOf(item.action, '操作')} · {textOf(item.outcome, '结果')} ·{' '}
+                    {textOf(item.occurredAt, '时间')}
+                    {item.decision ? ` · ${textOf(item.decision)}` : ''}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <p>当前没有可显示的最小审计摘要。</p>
+          )}
+        </>
       ) : (
-        <p>该任务还没有决定记录。</p>
+        <>
+          <p>
+            来源版本：
+            {detail.sourceVersion === null
+              ? '旧记录未绑定版本'
+              : displayField(detail.sourceVersion)}
+            {detail.sourceReboundAt ? ` · 最近重绑 ${textOf(detail.sourceReboundAt)}` : ''}
+          </p>
+          {task.sourceReboundAt ? (
+            <p>
+              重新绑定审计：{textOf(task.sourceReboundBy, '操作者')} ·{' '}
+              {textOf(task.sourceReboundAt)}
+            </p>
+          ) : null}
+          {decisions.length > 0 ? (
+            decisions.map((entry) => {
+              const decision = recordOf(entry);
+              return (
+                <p>
+                  {textOf(decision.decision, '决定')} · {textOf(decision.actorId, '操作者')} ·{' '}
+                  {textOf(decision.decidedAt, '时间')}
+                  {decision.comment ? ` · ${textOf(decision.comment)}` : ''}
+                </p>
+              );
+            })
+          ) : (
+            <p>该任务还没有决定记录。</p>
+          )}
+          {transitions.length > 0 ? (
+            <ol>
+              {transitions.map((entry) => {
+                const transition = recordOf(entry);
+                return (
+                  <li>
+                    {textOf(transition.fromState, '开始')} → {textOf(transition.toState)} ·{' '}
+                    {textOf(transition.reason)}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : null}
+        </>
       )}
-      {transitions.length > 0 ? (
-        <ol>
-          {transitions.map((entry) => {
-            const transition = recordOf(entry);
-            return (
-              <li>
-                {textOf(transition.fromState, '开始')} → {textOf(transition.toState)} ·{' '}
-                {textOf(transition.reason)}
-              </li>
-            );
-          })}
-        </ol>
-      ) : null}
     </section>
   );
 }
@@ -291,6 +331,7 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
     rowsOf,
     ctx,
     openRow,
+    refresh,
   };
 }
 function createTable(path: string, ports: ConsolePorts) {
@@ -459,8 +500,13 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
       rowsOf,
       ctx,
       openRow,
+      refresh,
     } = createConfigState(spec, ports);
     const Appendix = spec.appendix?.(ports);
+    let cachedRebind: Readonly<{
+      taskId: string;
+      panel: ReturnType<typeof WorkflowTaskRebind>;
+    }> | null = null;
     const View = () => {
       const rows = rowsOf(spec.entity.path);
       const selected = rows.find((row) => spec.entity.rowId(row) === selectedId.value) ?? null;
@@ -468,6 +514,46 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
       const confirmation = confirm.value;
       const comparison = compare.current();
       const allowed = spec.actions.filter((item) => ports.permissions.has(item.permission));
+      const mayReadEntity =
+        spec.route !== 'governance/workflow' || ports.permissions.has('workflow:read');
+      let RebindTask: preact.ComponentType | null = null;
+      if (
+        spec.route === 'governance/tasks' &&
+        selected !== null &&
+        detail.value !== null &&
+        (detail.value.sourceVersion === null || detail.value.sourceStale === true) &&
+        ['OPEN', 'CLAIMED'].includes(textOf(selected.status)) &&
+        typeof selected.taskVersion === 'number' &&
+        typeof selected.instanceVersion === 'number'
+      ) {
+        const taskId = textOf(selected.id);
+        const rebindProps = {
+          ports,
+          taskId,
+          taskVersion: selected.taskVersion,
+          instanceVersion: selected.instanceVersion,
+          sourceVersion:
+            typeof detail.value.sourceVersion === 'number' ? detail.value.sourceVersion : null,
+          sourceCurrentVersion:
+            typeof detail.value.sourceCurrentVersion === 'number'
+              ? detail.value.sourceCurrentVersion
+              : 0,
+          sourceId: textOf(selected.subject_id),
+          onComplete: () => {
+            void (async () => {
+              await refresh(spec.entity.path);
+              const latest = rowsOf(spec.entity.path).find(
+                (row) => spec.entity.rowId(row) === spec.entity.rowId(selected),
+              );
+              if (latest) await openRow(latest);
+            })();
+          },
+        };
+        if (cachedRebind?.taskId !== taskId)
+          cachedRebind = { taskId, panel: WorkflowTaskRebind(rebindProps) };
+        else cachedRebind.panel.update(rebindProps);
+        RebindTask = cachedRebind.panel.component;
+      }
       return (
         <div class="console-page" data-testid={spec.pageTestId}>
           {selected === null ? <ConsoleNotice message={notice.value} /> : null}
@@ -482,13 +568,15 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
               }}
             />
           ) : null}
-          <ConfigTable
-            entity={spec.entity}
-            table={tableFor(spec.entity.path)}
-            open={(row) => {
-              void openRow(row);
-            }}
-          />
+          {mayReadEntity ? (
+            <ConfigTable
+              entity={spec.entity}
+              table={tableFor(spec.entity.path)}
+              open={(row) => {
+                void openRow(row);
+              }}
+            />
+          ) : null}
           {selected ? (
             <DetailDrawer
               title={`${spec.title} · ${textOf(selected.code, textOf(selected.title, textOf(selected.step_key, '详情')))}`}
@@ -527,6 +615,7 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
               {detail.value && spec.route === 'governance/tasks'
                 ? workflowTaskHistory(detail.value)
                 : null}
+              {detail.value && RebindTask ? <RebindTask /> : null}
               {spec.route === 'governance/notifications' && (
                 <>
                   {ports.permissions.has('quote:approve') &&

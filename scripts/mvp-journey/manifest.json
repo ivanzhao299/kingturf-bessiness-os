@@ -1300,7 +1300,7 @@
       ]
     },
     "m0-governance-smoke": {
-      "specs": ["tests/e2e/mvp-governance-smoke.spec.ts"],
+      "specs": ["tests/e2e/mvp-governance-smoke.spec.ts", "tests/e2e/mvp-d1-workflow.spec.ts"],
       "journeys": [
         {
           "id": "M0-GOV-PEOPLE",
@@ -1328,9 +1328,77 @@
             }
           ],
           "distinctActorSteps": []
+        },
+        {
+          "id": "D1-EMPLOYEE-WORKFLOW",
+          "steps": [
+            {
+              "id": "workflow.start",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_WORKFLOW_CLERK"]
+            },
+            {
+              "id": "workflow.source-update",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_TEST_ADMIN"]
+            },
+            {
+              "id": "workflow.stale-history",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.stale-decision",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.source-reconfirm",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.decision",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.decision-history",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.legacy-history",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.legacy-rebind",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.legacy-decision",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.legacy-decision-history",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            }
+          ],
+          "distinctActorSteps": [["workflow.start", 0, "workflow.decision", 0]]
         }
       ],
-      "roles": ["KT_TEST_ADMIN", "KT_EMPLOYEE_READER"]
+      "roles": ["KT_TEST_ADMIN", "KT_EMPLOYEE_READER", "KT_WORKFLOW_CLERK"]
     },
     "mvp-j04-specialty": {
       "specs": ["tests/e2e/mvp-journeys/j04.spec.ts"],

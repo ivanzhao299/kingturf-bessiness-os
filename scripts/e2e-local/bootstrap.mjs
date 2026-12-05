@@ -81,7 +81,16 @@ export async function bootstrapAccounts(connectionString) {
     for (const account of SYNTHETIC_ACCOUNTS) {
       accounts[account.key] = await seedUser(database, hasher, companyId, account);
     }
+    const governanceWorkflowAcceptance =
+      process.env.E2E_LOCAL_MVP_ACCEPTANCE === '1' && process.env.E2E_LOCAL_MVP_JOURNEYS !== '1';
     if (process.env.E2E_LOCAL_GOVERNANCE === '1') {
+      if (governanceWorkflowAcceptance)
+        accounts.workflowClerk = await seedUser(database, hasher, companyId, {
+          roleKey: 'KT_WORKFLOW_CLERK',
+          login: 'workflow.clerk',
+          displayName: '本地 e2e 工作流经办',
+          permissions: ['workflow:start'],
+        });
       for (const [key, permissions] of Object.entries({
         tasks: ['workflow:decide'],
         taskAction: ['workflow:decide'],
@@ -191,9 +200,10 @@ export async function bootstrapAccounts(connectionString) {
           /^kingturf_test_m0_[a-f0-9]{8}$/u.test(target.pathname.slice(1)),
         'MVP acceptance requires an isolated disposable database',
       );
-      for (const fixture of suiteId === 'account-self-service'
-        ? []
-        : ['governance-people.sql', 'governance-reads.sql']) {
+      const fixtures =
+        suiteId === 'account-self-service' ? [] : ['governance-people.sql', 'governance-reads.sql'];
+      if (governanceWorkflowAcceptance) fixtures.push('governance-workflow.sql');
+      for (const fixture of fixtures) {
         const sql = await readFile(
           new URL(`../../tests/e2e/fixtures/${fixture}`, import.meta.url),
           'utf8',

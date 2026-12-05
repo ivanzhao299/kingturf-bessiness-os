@@ -94,7 +94,11 @@ export const GOVERNANCE_SURFACES: readonly GovernanceSurface[] = [
     readPermission: 'workflow:read',
     managePermission: 'workflow:create',
     route: 'governance/workflow',
-    paths: ['/api/v1/workflows'],
+    paths: [
+      '/api/v1/workflows',
+      '/api/v1/workflow-sources/definitions',
+      '/api/v1/workflow-sources/employees',
+    ],
     disposition: 'USER_FACING',
   },
   {
@@ -179,6 +183,7 @@ export const visibleGovernanceSurfaces = (permissions: ReadonlySet<string>) =>
   GOVERNANCE_SURFACES.filter(
     (surface) =>
       permissions.has(surface.readPermission) ||
+      (surface.id === 'workflow' && permissions.has('workflow:start')) ||
       (surface.id === 'organizations' && permissions.has('organization:create')) ||
       (surface.id === 'identity-access' &&
         (permissions.has('authorization:manage') ||
@@ -187,12 +192,22 @@ export const visibleGovernanceSurfaces = (permissions: ReadonlySet<string>) =>
   ).map((surface) =>
     surface.id === 'organizations' && !permissions.has('organization:read')
       ? { ...surface, paths: [] }
-      : surface.id === 'identity-access' && !permissions.has('authorization:read')
+      : surface.id === 'workflow'
         ? {
             ...surface,
-            paths: surface.paths.filter((path) => permissions.has(identitySources[path] ?? '')),
+            paths: [
+              ...(permissions.has('workflow:read') ? ['/api/v1/workflows'] : []),
+              ...(permissions.has('workflow:start')
+                ? ['/api/v1/workflow-sources/definitions', '/api/v1/workflow-sources/employees']
+                : []),
+            ],
           }
-        : surface,
+        : surface.id === 'identity-access' && !permissions.has('authorization:read')
+          ? {
+              ...surface,
+              paths: surface.paths.filter((path) => permissions.has(identitySources[path] ?? '')),
+            }
+          : surface,
   );
 
 export const governanceSurfacesForRoute = (

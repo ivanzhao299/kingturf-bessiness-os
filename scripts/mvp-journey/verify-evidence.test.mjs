@@ -339,15 +339,30 @@ test('does not permit names, credentials, or arbitrary fields in evidence', () =
   assert.throws(() => validateEvidence(personalValue, expected), /personal or authentication data/);
 });
 
-test('accepts the registered one-journey governance smoke without claiming T1–T7 completion', () => {
+test('accepts the registered governance smoke and D1 journey without claiming T1–T7 completion', () => {
   const original = expected.suiteId;
   expected.suiteId = 'm0-governance-smoke';
   const report = validReport();
-  assert.equal(report.journeys.length, 2);
-  assert.deepEqual(validateEvidence(report, expected), { journeys: 2, steps: 8 });
+  assert.equal(report.journeys.length, 4);
+  assert.deepEqual(validateEvidence(report, expected), {
+    journeys: 4,
+    steps:
+      manifest.suites['m0-governance-smoke'].journeys.reduce(
+        (sum, journey) => sum + journey.steps.length,
+        0,
+      ) * 2,
+  });
   const reusedSession = structuredClone(report);
-  reusedSession.journeys[1].steps[0].observations[0].testSessionBindingId =
-    reusedSession.journeys[0].steps[0].observations[0].testSessionBindingId;
+  const desktop = reusedSession.journeys.find(
+    (journey) => journey.journeyId === 'M0-GOV-PEOPLE' && journey.viewportId === 'desktop',
+  );
+  const mobile = reusedSession.journeys.find(
+    (journey) => journey.journeyId === 'M0-GOV-PEOPLE' && journey.viewportId === 'mobile',
+  );
+  assert.ok(desktop);
+  assert.ok(mobile);
+  mobile.steps[0].observations[0].testSessionBindingId =
+    desktop.steps[0].observations[0].testSessionBindingId;
   assert.throws(
     () => validateEvidence(reusedSession, expected),
     /reused a test session binding across viewports/,

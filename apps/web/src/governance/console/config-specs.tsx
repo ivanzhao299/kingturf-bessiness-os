@@ -1,6 +1,7 @@
 import type { DataTableColumn, FormSectionField } from '@kingturf/ui';
 import { StatusBadge } from '@kingturf/ui';
 import { ConfigConsolePage, type ConfigActionSpec, type ConfigPageSpec } from './config-console';
+import { WorkflowStartPanel } from './workflow-start-panel';
 import {
   NUMBERING_VERSION_FIELDS,
   RULE_VERSION_FIELDS,
@@ -368,28 +369,6 @@ const workflowActions: readonly ConfigActionSpec[] = [
   },
   publishAction('/api/v1/workflows', '发布工作流版本', 'workflow:update'),
   {
-    id: 'start',
-    label: '启动工作流实例',
-    permission: 'workflow:start',
-    title: '启动工作流实例',
-    description: '流程实例绑定业务对象类型和对象编号，并使用防重键避免重复启动。',
-    submitLabel: '启动工作流实例',
-    fields: (ctx) => [
-      chooser('workflowId', '工作流')(
-        '/api/v1/workflows',
-        (row) =>
-          `${textOf(row.code)} · v${typeof row.version === 'number' ? String(row.version) : '—'}`,
-      )(ctx),
-      { name: 'subjectType', label: '业务对象类型', required: true },
-      { name: 'subjectId', label: '业务对象编号', required: true },
-    ],
-    resolve: (values) => ({
-      path: `/api/v1/workflows/${values.workflowId ?? ''}/instances`,
-      payload: { subjectType: values.subjectType, subjectId: values.subjectId },
-      method: 'POST',
-    }),
-  },
-  {
     id: 'decide',
     label: '处理工作流待办',
     permission: 'workflow:decide',
@@ -599,6 +578,8 @@ export const WORKFLOW_PAGE: ConfigPageSpec = {
     summaryKeys: ['code'],
   },
   actions: workflowActions.filter((a) => a.id !== 'decide'),
+  appendix: (ports) =>
+    ports.permissions.has('workflow:start') ? WorkflowStartPanel(ports) : () => null,
   versions: { fields: WORKFLOW_VERSION_FIELDS },
 };
 
@@ -610,12 +591,32 @@ export const TASKS_PAGE: ConfigPageSpec = {
     path: '/api/v1/workflow-tasks',
     caption: '本人或所属角色的审批任务',
     rowId: idOf,
-    summaryKeys: ['step_key', 'status', 'subject_type', 'subject_id', 'instance_id'],
+    summaryKeys: [
+      'step_key',
+      'status',
+      'subject_type',
+      'subject_id',
+      'instance_id',
+      'sourceVersion',
+      'sourceCurrentVersion',
+      'sourceStale',
+    ],
     columns: [
       { key: 'step_key', header: '步骤', field: (row) => textOf(row.step_key) },
       stateBadge('status', '状态', ['OPEN']),
       { key: 'subject_type', header: '业务对象', field: (row) => textOf(row.subject_type) },
       { key: 'subject_id', header: '对象编号', field: (row) => textOf(row.subject_id) },
+      {
+        key: 'sourceVersion',
+        header: '来源版本',
+        field: (row) => {
+          if (row.sourceVersion == null)
+            return ['OPEN', 'CLAIMED'].includes(textOf(row.status)) ? '待确认' : '历史未绑定';
+          if (row.sourceStale === true)
+            return `已变化 · 当前 v${textOf(row.sourceCurrentVersion, '—')}`;
+          return `v${textOf(row.sourceVersion)}`;
+        },
+      },
     ],
   },
   actions: workflowActions.filter((a) => a.id === 'decide'),

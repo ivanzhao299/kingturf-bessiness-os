@@ -19,6 +19,7 @@
     "journey-driver.ts",
     "account-self-service.spec.ts",
     "mvp-governance-smoke.spec.ts",
+    "mvp-d1-workflow.spec.ts",
     "mvp-journeys/**/*.ts",
     "production-role-uat.spec.ts",
     "production-cost-policy-material-options.spec.ts",
