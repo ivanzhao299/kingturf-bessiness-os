@@ -84,6 +84,27 @@ test('local E2E URLs allow only the Docker gateway and exact disposable MVP data
       ),
       `postgresql://user:placeholder@host.docker.internal:5432/${t3Mobile}`,
     );
+    const accountDesktop = 'kingturf_test_account_a1b2c3d4e5f6_desktop';
+    assert.equal(
+      assertE2ELocalUrl(
+        `postgresql://user:placeholder@host.docker.internal:5432/${accountDesktop}`,
+        accountDesktop,
+      ),
+      `postgresql://user:placeholder@host.docker.internal:5432/${accountDesktop}`,
+    );
+    for (const malformed of [
+      'kingturf_test_account_desktop',
+      'kingturf_test_account_a1b2c3d4e5f6',
+      'kingturf_test_account_a1b2c3d4e5f6_other',
+    ])
+      assert.throws(
+        () =>
+          assertE2ELocalUrl(
+            `postgresql://user:placeholder@host.docker.internal:5432/${malformed}`,
+            malformed,
+          ),
+        /exact disposable MVP database name/u,
+      );
     assert.throws(
       () =>
         assertE2ELocalUrl(

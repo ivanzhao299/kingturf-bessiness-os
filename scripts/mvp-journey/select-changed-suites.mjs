@@ -5,6 +5,13 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+const ACCOUNT_SURFACES = [
+  /^apps\/api\/src\/(?:security|credential-change-attempts|password-policy)\.ts$/u,
+  /^apps\/api\/src\/(?:password-policy-data\/|routes\/(?:auth\.ts$|identity-|dispatch\/(?:employees|organizations)\.ts$))/u,
+  /^apps\/web\/src\/(?:[^/]*(?:password|profile|session)[^/]*\.ts$|crm\/shell-frame\.ts$|governance\/(?:console\/identity-page|identity-account-buttons)\.tsx?$)/u,
+  /^tests\/e2e\/(?:account-self-service\.spec\.ts|fixtures\/account-self-service)/u,
+];
+
 export const SELECTION_RULES = Object.freeze([
   { id: 'documentation', match: (path) => /^(?:docs\/|README(?:\.|$)|AGENTS\.md$)/u.test(path) },
   {
@@ -125,8 +132,10 @@ export function buildSelection({ baseSha, headSha, paths, manifest }) {
   const unknownPaths = [];
   for (const path of changedPaths) {
     const rule = SELECTION_RULES.find((candidate) => candidate.match(path));
+    const affectsAccount = ACCOUNT_SURFACES.some((pattern) => pattern.test(path));
     if (rule) domains.add(rule.id);
-    else unknownPaths.push(path);
+    if (affectsAccount) domains.add('account-self-service');
+    if (!rule && !affectsAccount) unknownPaths.push(path);
   }
   if (changedPaths.length === 0) domains.add('manual-or-no-diff');
   const targetJourneyIds = new Set();
