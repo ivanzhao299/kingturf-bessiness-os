@@ -6,6 +6,8 @@
 
 [账号自助密码规则零迁移发布回执](evidence/password-policy-production-release-2026-12-06.md) 记录生产版本 `811ae52c` 的上线、105 条迁移登记复核、镜像与 Web 字节验收，并收录正式机器回执。
 
+[唯一管理员账号应急恢复作业](runbooks/sole-administrator-account-recovery.md) 说明单次授权、目标核对、临时凭据与隔离演练。
+
 [基础业务台账最小闭环](tasks/business-data-mvp.md) 记录台账权限、历史资料暂存和本地验收。
 
 [全系统 MVP 最终设计方案](tasks/all-modules-mvp-review-2026-12-01.md) 是首版设计入口，覆盖 48 条路由、10 项上下游交接和 8 项已采纳裁定。[分阶段实施方案](tasks/all-modules-mvp-implementation-2026-12-02.md) 将问题落实到开发包、依赖和 7 组验收样单；[六组独立终审记录](evidence/all-modules-review-2026-12-01.md) 可查问题依据与修订去向。[CI 实施与发布放行](tasks/all-modules-mvp-implementation-2026-12-02.md#ci-实施与发布放行) 定义日常检查、候选复验和部署依赖。 [实施与验收记录](evidence/all-modules-mvp-delivery-2026-12-02.md) 追踪各 PR、真库和浏览器实测。

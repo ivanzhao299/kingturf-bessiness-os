@@ -73,6 +73,9 @@ export type CredentialStore = {
   provisionIdentity(
     input: Readonly<{
       createOnly?: boolean;
+      operatorRecovery?: boolean;
+      authorizationExpiresAt?: Date;
+      expectedIdentityId?: string;
       expectedIdentityVersion?: number;
       employeeId: string;
       companyId: string;
@@ -80,6 +83,7 @@ export type CredentialStore = {
       passwordHash: string;
       actorId: string;
       correlationId: string;
+      auditMetadata?: Readonly<Record<string, unknown>>;
     }>,
   ): Promise<string>;
 };
