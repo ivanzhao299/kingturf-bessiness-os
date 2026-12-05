@@ -2,6 +2,8 @@
 
 [KingTurf 业务操作与系统管理手册](runbooks/kingturf-user-guide.md) 说明现行生产版的业务页面、跨岗位交接、账号自助、组织与授权、配置发布及常见问题处理。
 
+[账号自助与密码规则更新日志（用户版）](release-notes/account-self-service-user-2026-12-06.md) 说明主动改密、个人资料及新密码规则。[运维版](release-notes/account-self-service-operations-2026-12-06.md) 记录两次生产发布、迁移和兼容验收。
+
 [账号自助密码规则零迁移发布回执](evidence/password-policy-production-release-2026-12-06.md) 记录生产版本 `811ae52c` 的上线、105 条迁移登记复核、镜像与 Web 字节验收，并收录正式机器回执。
 
 [基础业务台账最小闭环](tasks/business-data-mvp.md) 记录台账权限、历史资料暂存和本地验收。
