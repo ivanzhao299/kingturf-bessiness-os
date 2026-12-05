@@ -91,7 +91,7 @@ const identityColumns = (state: IdentityState): readonly DataTableColumn<Profile
   },
   {
     key: 'sessions',
-    header: '活跃会话',
+    header: '未过期且未撤销的会话',
     field: (row) =>
       typeof row.activeSessionCount === 'number' ? String(row.activeSessionCount) : '—',
   },
@@ -613,7 +613,7 @@ const IdentitySummary = ({ row }: Readonly<{ row: ProfileRow }>) => (
       </StatusBadge>
     </p>
     <p>
-      <span class="console-label">活跃会话</span>{' '}
+      <span class="console-label">未过期且未撤销的会话</span>{' '}
       {typeof row.activeSessionCount === 'number' ? String(row.activeSessionCount) : '—'}
       <span class="console-label">能力</span>
       {Array.isArray(row.capabilities) ? String(row.capabilities.length) : '—'} 项

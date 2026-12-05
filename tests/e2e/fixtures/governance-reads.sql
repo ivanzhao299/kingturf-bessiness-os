@@ -17,11 +17,23 @@ def AS (INSERT INTO number_definitions(tenant_id,code,created_by) SELECT company
 INSERT INTO number_definition_versions(tenant_id,definition_id,version,status,prefix,suffix,padding,starting_value,increment_by,reset,created_by,published_at)
  SELECT tenant_id,id,1,'PUBLISHED','GOV-','','4',1,1,'NEVER',created_by,now() FROM def;
 WITH actor AS (SELECT e.* FROM employees e JOIN identities i ON i.employee_id=e.id WHERE i.login_name='admin'),
+def AS (INSERT INTO business_object_definitions(tenant_id,code,name,created_by) SELECT company_id,'EMPLOYEE','Employee',id FROM actor RETURNING *)
+INSERT INTO business_object_versions(tenant_id,definition_id,version,status,schema,created_by,published_at)
+ SELECT tenant_id,id,1,'PUBLISHED','{}'::jsonb,created_by,now() FROM def;
+WITH actor AS (SELECT e.* FROM employees e JOIN identities i ON i.employee_id=e.id WHERE i.login_name='admin'),
 def AS (INSERT INTO workflow_definitions(tenant_id,code,created_by) SELECT company_id,'GOV-APPROVAL',id FROM actor RETURNING *),
 ver AS (INSERT INTO workflow_definition_versions(tenant_id,definition_id,version,status,spec,created_by,published_at)
  SELECT tenant_id,id,1,'PUBLISHED','{"states":["PENDING","APPROVED"],"initialState":"PENDING","terminalStates":["APPROVED"],"transitions":[{"from":"PENDING","to":"APPROVED","decision":"approve"}],"steps":[]}',created_by,now() FROM def RETURNING *),
 instances AS (INSERT INTO workflow_instances(tenant_id,definition_version_id,state,requester_id,subject_type,subject_id,idempotency_key,correlation_id)
- SELECT tenant_id,id,'PENDING',created_by,'验收审批'||n,gen_random_uuid(),'gov-'||n,gen_random_uuid() FROM ver,generate_series(1,2)n RETURNING *)
-INSERT INTO workflow_tasks(tenant_id,instance_id,step_key,status,assigned_actor_id)
- SELECT tenant_id,id,'治理复核','OPEN',(SELECT employee_id FROM identities WHERE login_name='gov.tasks') FROM instances;
+ SELECT tenant_id,id,'PENDING',created_by,'employee',
+        (SELECT employee_id FROM identities WHERE login_name=CASE WHEN n<=2 THEN 'gov.taskaction' ELSE 'gov.tasks' END),
+        'gov-'||n,gen_random_uuid() FROM ver,generate_series(1,53)n RETURNING *)
+INSERT INTO workflow_tasks(tenant_id,instance_id,step_key,status,assigned_actor_id,created_at)
+ SELECT tenant_id,id,
+        CASE WHEN subject_id=(SELECT employee_id FROM identities WHERE login_name='gov.taskaction')
+          THEN '验收审批'||split_part(idempotency_key,'-',2) ELSE '治理复核' END,
+        'OPEN',subject_id,
+        CASE WHEN subject_id=(SELECT employee_id FROM identities WHERE login_name='gov.taskaction')
+          THEN now()+interval '1 day' ELSE now()-interval '1 day' END
+ FROM instances;
 COMMIT;

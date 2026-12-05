@@ -5,6 +5,8 @@ import { governanceRoutes, visibleGovernanceSurfaces } from './surfaces';
 import { managementGroups } from './menu';
 import type { GovernanceWorkspacePorts } from './workspace-types';
 import { governancePage } from './presentation';
+import { dashboardMetrics, dashboardModel } from './dashboard-model';
+import { upgradeGovernanceDashboard } from './dashboard-upgrade';
 
 function routeLink(route: AppRoute, label: string, suffix = '') {
   const link = el('a', 'gov-card-link', label);
@@ -28,6 +30,19 @@ export function createGovernanceWorkspace(
     const available = new Set(governanceRoutes(controller.permissions));
     const grid = el('section', 'governance-grid');
     workspace.append(el('h2', '', '治理工作台'));
+    const metricHost = el('section', 'governance-metrics');
+    for (const { label, value } of dashboardMetrics(
+      dashboardModel(controller.views, visibleGovernanceSurfaces(controller.permissions)),
+    )) {
+      const metric = el('article', 'metric');
+      metric.append(el('span', '', label), el('strong', '', value));
+      metricHost.append(metric);
+    }
+    workspace.append(metricHost);
+    // Let the route host attach this element before the lazy Preact chunk checks isConnected.
+    queueMicrotask(() => {
+      upgradeGovernanceDashboard(workspace, controller);
+    });
     const summary = el('div', 'action-bar');
     if (available.has('governance/tasks'))
       summary.append(
