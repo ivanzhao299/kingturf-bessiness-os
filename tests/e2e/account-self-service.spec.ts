@@ -52,15 +52,19 @@ async function observation(
   outcome: EvidenceObservation['outcome'],
   actorRole: string,
   objectId: string,
+  capturedErrorCode?: string,
 ): Promise<EvidenceObservation> {
   const requestId = response.headers()['x-correlation-id'];
   expect(requestId, 'API response should return its correlation ID').toMatch(correlationIdPattern);
   if (!requestId) throw new Error('API response omitted its correlation ID');
   let errorCode: string | undefined;
   if (outcome === 'rejected' || outcome === 'rolled-back') {
-    const body = (await response.json()) as { error?: { code?: unknown } };
-    const normalizedCode =
-      typeof body.error?.code === 'string' ? body.error.code.toUpperCase() : '';
+    let rawCode = capturedErrorCode;
+    if (rawCode === undefined) {
+      const body = (await response.json()) as { error?: { code?: unknown } };
+      rawCode = typeof body.error?.code === 'string' ? body.error.code : '';
+    }
+    const normalizedCode = rawCode.toUpperCase();
     expect(normalizedCode, 'rejected API response must contain a structured error code').toMatch(
       /^[A-Z][A-Z0-9_]{1,63}$/u,
     );
@@ -142,6 +146,8 @@ async function provision(
   await form.getByRole('button', { name: '开通登录账号', exact: true }).click();
   const response = await responsePromise;
   expect(response.status()).toBe(204);
+  const closeDetails = page.getByRole('button', { name: '关闭详情', exact: true });
+  if (await closeDetails.isVisible()) await closeDetails.click();
   return response;
 }
 
@@ -178,16 +184,25 @@ async function forceReloadedSession(
 async function fetchSession(
   page: Page,
   generation?: string,
-): Promise<Readonly<{ response: Response; status: number }>> {
+): Promise<Readonly<{ response: Response; status: number; errorCode?: string }>> {
   const pending = responseFor(page, '/api/v1/auth/session', 'GET');
-  const status = await page.evaluate(async (sessionGeneration) => {
+  const result = await page.evaluate(async (sessionGeneration) => {
     const response = await fetch('/api/v1/auth/session', {
       credentials: 'include',
       headers: sessionGeneration ? { 'x-kingturf-session-generation': sessionGeneration } : {},
     });
-    return response.status;
+    let errorCode: string | undefined;
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as {
+        error?: { code?: unknown };
+      } | null;
+      if (typeof body?.error?.code === 'string') errorCode = body.error.code;
+    } else {
+      await response.json();
+    }
+    return { status: response.status, ...(errorCode ? { errorCode } : {}) };
   }, generation);
-  return { response: await pending, status };
+  return { response: await pending, ...result };
 }
 
 async function isolatedActorPage(
@@ -307,7 +322,10 @@ async function runA01({ page, viewport, recordStep }: JourneyRunContext) {
     [assertion('fifteen_unicode_code_points_created', true, true)],
   );
 
-  const readback = await fetchOne(page, '/api/v1/user-access-profiles');
+  const readback = await fetchOne(
+    page,
+    `/api/v1/user-access-profiles?status=accounts&q=${encodeURIComponent(employee.employeeNumber)}&limit=25`,
+  );
   const records = (await readback.json()) as {
     items?: { employeeId?: string; loginName?: string | null }[];
   };
@@ -362,7 +380,15 @@ async function runA02({ page, viewport, recordStep, trackActorPage }: JourneyRun
   expect(expired.status).toBe(401);
   recordStep(
     'reset.old-session',
-    [await observation(expired.response, 'rejected', RESET_TARGET, employee.employeeId)],
+    [
+      await observation(
+        expired.response,
+        'rejected',
+        RESET_TARGET,
+        employee.employeeId,
+        expired.errorCode,
+      ),
+    ],
     [assertion('pre-reset_session_is_revoked', 401, expired.status)],
   );
 
@@ -487,8 +513,20 @@ async function runA03({ page, viewport, recordStep, trackActorPage }: JourneyRun
   recordStep(
     'change.old-sessions',
     [
-      await observation(oldPrimary.response, 'rejected', CHANGE_TARGET, employee.employeeId),
-      await observation(oldSecondary.response, 'rejected', CHANGE_TARGET, employee.employeeId),
+      await observation(
+        oldPrimary.response,
+        'rejected',
+        CHANGE_TARGET,
+        employee.employeeId,
+        oldPrimary.errorCode,
+      ),
+      await observation(
+        oldSecondary.response,
+        'rejected',
+        CHANGE_TARGET,
+        employee.employeeId,
+        oldSecondary.errorCode,
+      ),
     ],
     [
       assertion(
