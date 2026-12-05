@@ -39,13 +39,9 @@ export async function json<T>(
       if (response.status === 401 && session) sessionExpiredHandler?.(session);
       if (!response.ok) return;
       current();
-      if (
-        response.status === 204 &&
-        init?.method === 'PUT' &&
-        path === '/api/v1/auth/credential' &&
-        session
-      )
-        sessionExpiredHandler?.(session);
+      // A successful credential update revokes the captured session on the server. The form
+      // owns the success screen and explicit relogin action; expiring here would replace it
+      // before the caller can render the confirmation. Other requests still expire on 401.
     },
     decoded: current,
   });

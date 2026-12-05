@@ -14,6 +14,7 @@ import {
   type SessionCarrier,
 } from '../middleware/session-carrier.ts';
 import type { LoginRateLimiter } from '../middleware/login-rate-limit.ts';
+import { CredentialChangeRateLimited } from '../security.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
 
 type AuthRouteContext = Readonly<{
@@ -256,15 +257,46 @@ export function credentialRoutes(context: SecuredAuthContext): readonly RouteDef
           password: p.secret(body.password, 'password'),
         };
       },
-      handler: async (_request, _match, input) => {
-        await context.auth.changePassword(
-          context.authorization,
-          input.currentPassword,
-          input.password,
-          context.token,
-          context.correlationId,
+      handler: async (request, _match, input) => {
+        const trustedSource = context.loginRateLimiter.trustedClientAddress(
+          request.peerAddress,
+          request.forwardedFor,
         );
-        return { statusCode: 204, body: {} };
+        if (trustedSource === null)
+          return {
+            statusCode: 503,
+            body: {
+              error: {
+                code: 'internal_error',
+                message: 'Credential change temporarily unavailable',
+                correlationId: context.correlationId,
+              },
+            },
+          };
+        try {
+          await context.auth.changePassword(
+            context.authorization,
+            input.currentPassword,
+            input.password,
+            context.token,
+            context.correlationId,
+            trustedSource,
+          );
+          return { statusCode: 204, body: {} };
+        } catch (cause) {
+          if (!(cause instanceof CredentialChangeRateLimited)) throw cause;
+          return {
+            statusCode: 429,
+            headers: { 'retry-after': String(cause.retryAfter) },
+            body: {
+              error: {
+                code: 'rate_limited',
+                message: cause.message,
+                correlationId: context.correlationId,
+              },
+            },
+          };
+        }
       },
     }),
   ];

@@ -127,13 +127,13 @@ describe('session expiry notifications', () => {
     });
     expect(expired.mock.calls).toEqual([[oldContext]]);
   });
-  it('notifies immediately after successful self password change, not an admin reset', async () => {
+  it('leaves successful self password change confirmation to its form, not an admin reset', async () => {
     const expired = vi.fn();
     onSessionExpired(expired);
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
     await json('/api/v1/auth/credential', selfContext, { method: 'PUT', body: '{}' });
     await json('/api/v1/employees/target/identity', adminContext, { method: 'PUT', body: '{}' });
-    expect(expired.mock.calls).toEqual([[selfContext]]);
+    expect(expired).not.toHaveBeenCalled();
   });
 });
 

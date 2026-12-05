@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -23,6 +23,13 @@ const oldPassword = 'test-only original password';
 const newPassword = 'test-only replacement password';
 type User = { employeeId: string; identityId: string; companyId: string; login: string };
 type RunningServer = { process: ChildProcess; origin: string; applicationName: string };
+
+function credentialAttemptKey(secretValue: string, purpose: string, value: string): string {
+  return createHmac('sha256', secretValue)
+    .update(`kingturf:credential-change:${purpose}:`, 'utf8')
+    .update(value, 'utf8')
+    .digest('hex');
+}
 
 async function availablePort(): Promise<number> {
   const socket = createServer();
@@ -334,6 +341,153 @@ describe('real HTTP password security across two API instances and PostgreSQL', 
     expect((await request(1, '/auth/session', token)).status).toBe(200);
     await login(user);
     expect(await auditCount('auth.password_change', user.employeeId)).toBe(0);
+  });
+
+  it('reserves five current-password checks per session, returns Retry-After and records a separate non-secret audit', async () => {
+    const user = await seed();
+    const token = await login(user);
+    const rateCorrelation = randomUUID();
+    for (let attempt = 0; attempt < 5; attempt++)
+      expect(
+        (
+          await request(0, '/auth/credential', token, 'PUT', {
+            currentPassword: 'incorrect current password',
+            password: newPassword,
+          })
+        ).status,
+      ).toBe(403);
+    const limited = await request(
+      1,
+      '/auth/credential',
+      token,
+      'PUT',
+      { currentPassword: 'incorrect current password', password: newPassword },
+      rateCorrelation,
+    );
+    expect(limited.status).toBe(429);
+    const retryAfter = Number(limited.headers.get('retry-after'));
+    expect(retryAfter).toBeGreaterThan(0);
+    expect(retryAfter).toBeLessThanOrEqual(900);
+    expect(await limited.json()).toMatchObject({
+      error: { code: 'rate_limited', correlationId: rateCorrelation },
+    });
+    const audit = await database.query<{
+      actor_id: string | null;
+      organization_id: string | null;
+      target_type: string | null;
+      target_id: string | null;
+      metadata: Record<string, unknown>;
+    }>(
+      "SELECT actor_id,organization_id,target_type,target_id,metadata FROM audit_events WHERE action='auth.password_change_rate_limited' AND correlation_id=$1",
+      [rateCorrelation],
+    );
+    expect(audit.rows).toEqual([
+      {
+        actor_id: user.employeeId,
+        organization_id: user.companyId,
+        target_type: 'employee',
+        target_id: user.employeeId,
+        metadata: { retry_after_seconds: retryAfter },
+      },
+    ]);
+    const attempts = await database.query<{
+      session_key: string;
+      account_source_key: string;
+    }>(
+      'SELECT session_key,account_source_key FROM credential_change_attempts WHERE session_key=$1',
+      [credentialAttemptKey(secret, 'session', token)],
+    );
+    expect(attempts.rows).toHaveLength(5);
+    for (const attempt of attempts.rows) {
+      expect(attempt.session_key).toMatch(/^[a-f0-9]{64}$/u);
+      expect(attempt.account_source_key).toMatch(/^[a-f0-9]{64}$/u);
+      expect(JSON.stringify(attempt)).not.toContain(token);
+      expect(JSON.stringify(attempt)).not.toContain(oldPassword);
+      expect(JSON.stringify(attempt)).not.toContain(newPassword);
+    }
+    const sessionKey = credentialAttemptKey(secret, 'session', token);
+    await database.query(
+      "UPDATE credential_change_attempts SET created_at=clock_timestamp()-interval '16 minutes' WHERE session_key=$1",
+      [sessionKey],
+    );
+    expect(
+      (
+        await request(0, '/auth/credential', token, 'PUT', {
+          currentPassword: 'incorrect current password',
+          password: newPassword,
+        })
+      ).status,
+    ).toBe(403);
+    const pruned = await database.query<{ count: number }>(
+      'SELECT count(*)::integer count FROM credential_change_attempts WHERE session_key=$1',
+      [sessionKey],
+    );
+    expect(pruned.rows[0]?.count).toBe(1);
+    const identity = await database.query<{ failed_attempts: number }>(
+      'SELECT failed_attempts FROM identities WHERE id=$1',
+      [user.identityId],
+    );
+    expect(identity.rows[0]?.failed_attempts).toBe(0);
+    expect(await auditCount('auth.password_change', user.employeeId)).toBe(0);
+  });
+
+  it('releases a reservation after the current password verifies, including policy rejection', async () => {
+    const user = await seed();
+    const token = await login(user);
+    for (let attempt = 0; attempt < 7; attempt++)
+      expect(
+        (
+          await request(0, '/auth/credential', token, 'PUT', {
+            currentPassword: oldPassword,
+            password: 'short',
+          })
+        ).status,
+      ).toBe(400);
+    const rows = await database.query<{ count: number }>(
+      'SELECT count(*)::integer count FROM credential_change_attempts WHERE session_key=$1',
+      [credentialAttemptKey(secret, 'session', token)],
+    );
+    expect(rows.rows[0]?.count).toBe(0);
+    expect(
+      (
+        await request(0, '/auth/credential', token, 'PUT', {
+          currentPassword: 'incorrect current password',
+          password: newPassword,
+        })
+      ).status,
+    ).toBe(403);
+    expect((await request(1, '/auth/session', token)).status).toBe(200);
+  });
+
+  it('atomically caps the account plus trusted-source bucket across sessions and API instances', async () => {
+    const user = await seed();
+    const tokens = await Promise.all(
+      Array.from({ length: 5 }, (_, index) => login(user, oldPassword, index % 2)),
+    );
+    const attempts = await Promise.all(
+      tokens.flatMap((token, tokenIndex) =>
+        Array.from({ length: 4 }, () =>
+          request(tokenIndex % 2, '/auth/credential', token, 'PUT', {
+            currentPassword: 'incorrect current password',
+            password: newPassword,
+          }),
+        ),
+      ),
+    );
+    expect(attempts.map((response) => response.status)).toEqual(
+      Array.from({ length: 20 }, () => 403),
+    );
+    const limited = await request(1, '/auth/credential', tokens[0] ?? '', 'PUT', {
+      currentPassword: 'incorrect current password',
+      password: newPassword,
+    });
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+    const rows = await database.query<{ count: number }>(
+      'SELECT count(*)::integer count FROM credential_change_attempts WHERE account_source_key=(SELECT account_source_key FROM credential_change_attempts WHERE session_key=$1 LIMIT 1)',
+      [credentialAttemptKey(secret, 'session', tokens[0] ?? '')],
+    );
+    expect(rows.rows[0]?.count).toBe(20);
   });
 
   it('requires currentPassword, enforces password policy, rejects target injection and unauthenticated mutation', async () => {

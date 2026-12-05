@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { migrate, migrationsDirectory, migrationStatus } from '@kingturf/database';
@@ -92,7 +92,10 @@ it('upgrades the 0092 prefix with immutable historical commission rows and ledge
         },
       ]);
       const status = await migrationStatus(db);
-      expect(status).toHaveLength(103);
+      const migrations = (await readdir(migrationsDirectory))
+        .filter((name) => /^\d+.*\.sql$/u.test(name))
+        .sort();
+      expect(status.map((item) => item.name)).toEqual(migrations);
       expect(status.every((item) => item.state === 'applied')).toBe(true);
       await expect(
         db.query("UPDATE commission_cases SET posting_period='2026-08' WHERE id=$1", [

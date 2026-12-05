@@ -6,6 +6,7 @@ import { assertMigrationsCurrent, Database, migrate } from '@kingturf/database';
 import { buildApp } from './app.ts';
 import { applyWriteFence, writeFenceEnabled } from './middleware/write-fence.ts';
 import { LoginRateLimiter } from './middleware/login-rate-limit.ts';
+import { PostgresCredentialChangeAttemptStore } from './credential-change-attempts.ts';
 import { incomingSessionHeaders, outgoingHttpHeaders } from './http-session-headers.ts';
 import {
   PostgresAuthorizationRepository,
@@ -71,6 +72,7 @@ const database = new Database(config.databaseUrl, (error) => {
 if (config.nodeEnv === 'production') await assertMigrationsCurrent(database);
 else await migrate(database);
 const securityStore = new PostgresSecurityStore(database);
+const credentialChangeAttempts = new PostgresCredentialChangeAttemptStore(database);
 const auth = new AuthenticationService(
   securityStore,
   new PasswordHasher(config.password),
@@ -80,6 +82,7 @@ const auth = new AuthenticationService(
     attempts: config.loginRateLimit.lockoutAttempts,
     windowSeconds: config.loginRateLimit.lockoutWindowSeconds,
   },
+  credentialChangeAttempts,
 );
 const employees = new PostgresEmployeeRepository(database);
 const objectAccess = new PostgresRegistryObjectAccessAuthorizer(

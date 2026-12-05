@@ -4,6 +4,8 @@ import { businessHeadingDateFormatter } from '../shared/business-date';
 import { parseSidebarCollapsed } from '../shared/register-view-parser';
 import { brandMark } from '../brand';
 import { openForm } from '../shared/forms';
+import { createPasswordChangeForm } from '../password-change-form';
+import type { SessionContext } from '../session';
 import { createUiKitSection } from '../ui-kit/view';
 import {
   APP_ROUTE_LABELS,
@@ -22,6 +24,7 @@ type ShellFramePorts = Readonly<{
   navIcon: (name: NavIconName) => HTMLElement;
   bootstrapView: (shell: HTMLElement, controller: CrmController) => void;
   logout: () => Promise<void>;
+  context?: SessionContext | undefined;
 }>;
 
 type NavGroupBuilder = (
@@ -285,6 +288,7 @@ function createProfileMenu(
   profileLabel: string,
   roleTitle: string,
   logout: () => Promise<void>,
+  context: SessionContext | undefined,
 ): HTMLElement {
   const profile = el('details', 'profile-menu');
   const summary = el('summary', 'profile-chip');
@@ -296,6 +300,77 @@ function createProfileMenu(
     el('span', 'profile-menu-chevron', '⌄'),
   );
   const actions = el('div', 'profile-menu-actions');
+  const changePassword = el('button', 'secondary', '修改密码');
+  changePassword.type = 'button';
+  changePassword.disabled = context === undefined;
+  changePassword.addEventListener('click', () => {
+    if (!context) return;
+    profile.open = false;
+    const previous = summary;
+    const overlay = el('div', 'drawer-root');
+    const backdrop = el('div', 'drawer-overlay');
+    backdrop.addEventListener('click', () => {
+      close();
+    });
+    const drawer = el('section', 'detail-drawer');
+    drawer.setAttribute('role', 'dialog');
+    drawer.setAttribute('aria-modal', 'true');
+    drawer.setAttribute('aria-label', '修改密码');
+    drawer.tabIndex = -1;
+    const header = el('header', 'drawer-header');
+    const title = el('h2', '', '修改密码');
+    const closeButton = el('button', 'drawer-close', '×');
+    closeButton.type = 'button';
+    closeButton.setAttribute('aria-label', '关闭修改密码');
+    header.append(title, closeButton);
+    const body = el('div', 'drawer-body');
+    const relogin = () => {
+      globalThis.location.reload();
+    };
+    const form = createPasswordChangeForm({
+      context,
+      onSuccess: () => {
+        closeButton.hidden = true;
+      },
+      onRelogin: relogin,
+    });
+    body.append(form);
+    drawer.append(header, body);
+    overlay.append(backdrop, drawer);
+    document.body.append(overlay);
+    const close = () => {
+      if (form.dataset.passwordChangePending === 'true') return;
+      if (form.dataset.passwordChangeSucceeded === 'true') {
+        relogin();
+        return;
+      }
+      overlay.remove();
+      previous.focus();
+    };
+    closeButton.addEventListener('click', close);
+    drawer.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(
+        drawer.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'),
+      ).filter((node) => !node.hidden && node.getAttribute('aria-hidden') !== 'true');
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+    (form.elements[0] as HTMLElement | undefined)?.focus();
+  });
   const button = el('button', 'secondary', '退出登录');
   button.type = 'button';
   const status = el('p', 'profile-menu-status');
@@ -314,7 +389,7 @@ function createProfileMenu(
         status.setAttribute('role', 'alert');
       });
   });
-  actions.append(button, status);
+  actions.append(changePassword, button, status);
   profile.append(summary, actions);
   return profile;
 }
@@ -355,7 +430,7 @@ export function createShellOverview(
   search.addEventListener('click', () => {
     setAppRoute('customers');
   });
-  const profile = createProfileMenu(profileLabel, roleProfile.title, logout);
+  const profile = createProfileMenu(profileLabel, roleProfile.title, logout, ports.context);
   utility.append(utilityLeading, search, profile);
   content.append(utility);
   const routeContext = el('header', 'route-context-header');

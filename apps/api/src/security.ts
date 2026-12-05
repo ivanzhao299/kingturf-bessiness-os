@@ -1,7 +1,14 @@
-import { createHash, randomBytes, scrypt as nodeScrypt, timingSafeEqual } from 'node:crypto';
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  scrypt as nodeScrypt,
+  timingSafeEqual,
+} from 'node:crypto';
 import type { AppConfig } from '@kingturf/config';
-import { COMMON_PASSWORDS } from '@kingturf/config';
 import { DomainError, type AuditSink, type AuthorizationContext } from '@kingturf/domain';
+import type { CredentialChangeAttemptStore } from './credential-change-attempts.ts';
+import { validateNewPassword } from './password-policy.ts';
 import { SessionProof } from './session-proof.ts';
 
 const scrypt = (
@@ -48,7 +55,10 @@ export type CredentialStore = {
     now: Date,
     idleCutoff: Date,
   ): Promise<AuthorizationContext | null>;
-  findPasswordForEmployee(employeeId: string, companyId: string): Promise<string | null>;
+  findPasswordForEmployee(
+    employeeId: string,
+    companyId: string,
+  ): Promise<Readonly<{ identityId: string; login: string; passwordHash: string }> | null>;
   replacePasswordForEmployee(
     input: Readonly<{
       employeeId: string;
@@ -72,13 +82,7 @@ export type CredentialStore = {
     }>,
   ): Promise<string>;
 };
-// A2-F7: common-password screening — SHA-256 membership over the config data set
-// (built once per process; packages/config stays free of node imports).
-const COMMON_PASSWORD_HASHES: ReadonlySet<string> = new Set(
-  [...COMMON_PASSWORDS].map((word) => createHash('sha256').update(word, 'utf8').digest('hex')),
-);
-export const isCommonPassword = (password: string): boolean =>
-  COMMON_PASSWORD_HASHES.has(createHash('sha256').update(password, 'utf8').digest('hex'));
+export { isCommonPassword } from './password-policy.ts';
 
 export class PasswordHasher {
   public constructor(private readonly options: AppConfig['password']) {}
@@ -122,7 +126,20 @@ export function hashSessionToken(token: string, secret: string): string {
   return createHash('sha256').update(secret).update(token).digest('hex');
 }
 
+function credentialAttemptKey(secret: string, purpose: string, value: string): string {
+  return createHmac('sha256', secret)
+    .update(`kingturf:credential-change:${purpose}:`, 'utf8')
+    .update(value, 'utf8')
+    .digest('hex');
+}
+
 export type LoginLockoutConfig = Readonly<{ attempts: number; windowSeconds: number }>;
+
+export class CredentialChangeRateLimited extends Error {
+  public constructor(public readonly retryAfter: number) {
+    super('Too many password change attempts. Try again later.');
+  }
+}
 
 export const DEFAULT_LOGIN_LOCKOUT: LoginLockoutConfig = Object.freeze({
   attempts: 5,
@@ -138,6 +155,7 @@ export class AuthenticationService {
     private readonly config: AppConfig['session'],
     private readonly audit: AuditSink,
     private readonly lockout: LoginLockoutConfig = DEFAULT_LOGIN_LOCKOUT,
+    private readonly passwordChangeAttempts?: CredentialChangeAttemptStore,
   ) {
     this.#dummyHash = hasher.hash('invalid-password-padding');
     this.#proof = new SessionProof(config.secret);
@@ -273,26 +291,52 @@ export class AuthenticationService {
     password: string,
     token: string,
     correlationId: string,
+    trustedSource = 'unknown',
   ): Promise<void> {
-    const expectedPasswordHash = await this.store.findPasswordForEmployee(
+    const credential = await this.store.findPasswordForEmployee(
       context.actor.employeeId,
       context.actor.companyId,
     );
-    if (!expectedPasswordHash || !(await this.hasher.verify(currentPassword, expectedPasswordHash)))
+    if (!credential) throw new DomainError('forbidden', 'Current password is incorrect');
+    const attempts = this.passwordChangeAttempts;
+    if (!attempts) throw new Error('Credential change protection is unavailable');
+    const reservation = await attempts.reserve(
+      credentialAttemptKey(this.config.secret, 'session', token),
+      credentialAttemptKey(
+        this.config.secret,
+        'account-source',
+        `${context.actor.companyId}:${credential.identityId}:${trustedSource}`,
+      ),
+    );
+    if (reservation.kind === 'limited') {
+      await this.audit.record({
+        action: 'auth.password_change_rate_limited',
+        outcome: 'FAILURE',
+        actorId: context.actor.employeeId,
+        organizationId: context.actor.companyId,
+        targetType: 'employee',
+        targetId: context.actor.employeeId,
+        correlationId,
+        metadata: { retry_after_seconds: reservation.retryAfter },
+      });
+      throw new CredentialChangeRateLimited(reservation.retryAfter);
+    }
+    const reservationId = reservation.id;
+    if (!(await this.hasher.verify(currentPassword, credential.passwordHash)))
       throw new DomainError('forbidden', 'Current password is incorrect');
-    // A2-F7: the replacement must differ from the current password and must not
-    // be a screened common password.
+    // A correct current password frees its reserved slot, including when the
+    // proposed replacement is rejected by policy.
+    await attempts.release(reservationId);
     if (password === currentPassword)
       throw new DomainError(
         'invalid_request',
         'New password must differ from the current password',
       );
-    if (isCommonPassword(password))
-      throw new DomainError('invalid_request', 'Password must not be a common password');
+    validateNewPassword(password, credential.login);
     await this.store.replacePasswordForEmployee({
       employeeId: context.actor.employeeId,
       companyId: context.actor.companyId,
-      expectedPasswordHash,
+      expectedPasswordHash: credential.passwordHash,
       passwordHash: await this.hasher.hash(password),
       tokenHash: hashSessionToken(token, this.config.secret),
       correlationId,
@@ -312,8 +356,7 @@ export class AuthenticationService {
       throw new Error(
         'Login must contain 3-64 lowercase letters, numbers, dots, underscores or hyphens',
       );
-    if (isCommonPassword(password))
-      throw new DomainError('invalid_request', 'Password must not be a common password');
+    validateNewPassword(password, normalizedLogin);
     await this.store.provisionIdentity({
       ...(createOnly ? { createOnly: true } : {}),
       ...(expectedIdentityVersion !== undefined ? { expectedIdentityVersion } : {}),

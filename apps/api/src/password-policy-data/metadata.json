@@ -1,0 +1,12 @@
+{
+  "dataset": "NCSC-derived most-used password list",
+  "upstream": "https://github.com/danielmiessler/SecLists/blob/1a7bb9127eca9e6ff2fc0301c597fe6e16a0cb56/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt",
+  "upstreamCommit": "1a7bb9127eca9e6ff2fc0301c597fe6e16a0cb56",
+  "upstreamFileSha256": "c2e5696882c603b76bb67a47ee970897e5a76fc4c3f5547abe3d0ca340c576e0",
+  "upstreamLineCount": 99840,
+  "includedDigestCount": 331,
+  "filter": "UTF-8 decoded source lines with 15 through 512 Unicode code points; SHA-256 of each exact UTF-8 line; unique digests sorted lexically",
+  "digestAlgorithm": "SHA-256",
+  "regeneration": "At an intentional dependency update, retrieve the exact pinned source revision, verify the source file SHA-256, regenerate only digest rows with the documented filter, update this metadata, and run the policy tests. Never commit the source plaintext.",
+  "digestSetSha256": "5f1661ff3826876223e9fc22abaedba2d69abf1a3b884cfea54f57ca7ee6055a"
+}

@@ -120,7 +120,7 @@ async function prepare(label: string, { ports, target }: Context): Promise<Comma
     return {
       label,
       description: '账号 ' + title + ' 将启用，所有会话将被撤销，首次登录必须修改临时密码。',
-      fields: [{ ...field('password', '临时密码'), type: 'password', minLength: 12 }],
+      fields: [{ ...field('password', '临时密码'), type: 'password', minLength: 15 }],
       resolve: (v) => [
         '/api/v1/employees/' + employee + '/identity',
         {

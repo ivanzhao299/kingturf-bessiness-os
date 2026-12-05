@@ -190,7 +190,9 @@ describe('password change and stale login contracts', () => {
       ),
       recordLoginFailure: vi.fn(() => Promise.resolve()),
       createSession: vi.fn(() => Promise.resolve(true)),
-      findPasswordForEmployee: vi.fn(() => Promise.resolve(passwordHash)),
+      findPasswordForEmployee: vi.fn(() =>
+        Promise.resolve({ identityId: 'identity', login: 'user@example.test', passwordHash }),
+      ),
       replacePasswordForEmployee: vi
         .fn<CredentialStore['replacePasswordForEmployee']>()
         .mockResolvedValue(undefined),
@@ -204,6 +206,10 @@ describe('password change and stale login contracts', () => {
       provisionIdentity: vi.fn(() => Promise.resolve('identity')),
     } satisfies CredentialStore;
     const audit = { record: vi.fn(() => Promise.resolve()) };
+    const passwordChangeAttempts = {
+      reserve: vi.fn(() => Promise.resolve({ kind: 'reserved' as const, id: 'reservation' })),
+      release: vi.fn(() => Promise.resolve()),
+    };
     const context: AuthorizationContext = {
       actor: { employeeId: 'employee', companyId: 'company' },
       permissions: new Map(),
@@ -219,6 +225,8 @@ describe('password change and stale login contracts', () => {
         hasher,
         { secret: 'test-server-secret', ttlSeconds: 3600, idleSeconds: 3600 },
         audit,
+        undefined,
+        passwordChangeAttempts,
       ),
     };
   }
