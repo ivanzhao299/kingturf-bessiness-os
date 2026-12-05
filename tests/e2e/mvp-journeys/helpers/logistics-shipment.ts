@@ -2,6 +2,7 @@ import { expect, type Locator } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import {
   signInAsRole,
+  signOutBeforeRoleHandoff,
   type EvidenceAssertion,
   type EvidenceObservation,
   type JourneyRunContext,
@@ -378,14 +379,7 @@ async function closeOpenDrawer(page: JourneyRunContext['page']): Promise<void> {
 }
 async function logoutCurrentUser(page: JourneyRunContext['page']): Promise<void> {
   await closeOpenDrawer(page);
-  const profile = page.locator('summary.profile-chip');
-  if (!(await profile.count())) return;
-  await profile.click();
-  const button = page.getByRole('button', { name: '退出登录', exact: true });
-  if (await button.count()) {
-    await button.click();
-    await expect(page.getByPlaceholder('账号')).toBeVisible();
-  }
+  await signOutBeforeRoleHandoff(page);
 }
 async function signInFresh(
   page: JourneyRunContext['page'],

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
 import {
   signInAsRole,
+  signOutBeforeRoleHandoff as logout,
   type EvidenceAssertion,
   type EvidenceObservation,
   type JourneyRunContext,
@@ -524,17 +525,6 @@ function reject(
     statusCode: status,
     errorCode: actualCode.toUpperCase(),
   };
-}
-async function logout(page: JourneyRunContext['page']) {
-  const profile = page.locator('summary.profile-chip');
-  if (await profile.count()) {
-    await profile.click();
-    const b = page.getByRole('button', { name: '退出登录', exact: true });
-    if (await b.count()) {
-      await b.click();
-      await page.getByPlaceholder('账号').waitFor({ state: 'visible' });
-    }
-  }
 }
 const monthPair = () => {
   const now = new Date();

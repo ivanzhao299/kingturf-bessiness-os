@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import {
   signInAsRole,
+  signOutBeforeRoleHandoff as logout,
   type EvidenceAssertion,
   type EvidenceObservation,
   type JourneyRunContext,
@@ -337,18 +338,6 @@ async function releaseEvent(
     receiptId: rows.rows[0]!.id,
   };
 }
-async function logout(page: JourneyRunContext['page']) {
-  const profile = page.locator('summary.profile-chip');
-  if (await profile.count()) {
-    await profile.click();
-    const button = page.getByRole('button', { name: '退出登录', exact: true });
-    if (await button.count()) {
-      await button.click();
-      await page.getByPlaceholder('账号').waitFor({ state: 'visible' });
-    }
-  }
-}
-
 export async function waitForReconciliationQuota(
   db: QueryDatabase,
   tenantId: string,

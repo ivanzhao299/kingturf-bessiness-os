@@ -249,6 +249,24 @@ export function roleCredentials(roleKey: string): Readonly<{ login: string; pass
   return { login: account?.login ?? '', password: account?.password ?? '' };
 }
 
+export async function signOutBeforeRoleHandoff(page: Page): Promise<void> {
+  const profile = page.locator('details.profile-menu');
+  const login = page.getByPlaceholder('账号');
+  await expect(profile.or(login).first()).toBeVisible();
+  if (await login.isVisible()) return;
+  if ((await profile.getAttribute('open')) === null) await profile.locator('summary').click();
+  const [logout] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/v1/auth/logout',
+    ),
+    profile.getByRole('button', { name: '退出登录', exact: true }).click(),
+  ]);
+  expect(logout.status(), '角色交接需成功结束当前会话').toBe(204);
+  await expect(login).toBeVisible();
+}
+
 export async function signInAsRole(
   page: Page,
   roleKey: string,
