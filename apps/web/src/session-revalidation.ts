@@ -18,11 +18,17 @@ export async function revalidateSession(
   isFresh: () => boolean = () => true,
 ): Promise<'unchanged' | 'changed' | 'manual' | 'stale'> {
   if (!state.isCurrent(captured) || !isFresh()) return 'stale';
+  const preferredNameRevision = captured.owner.getPreferredNameRevision();
   captured.owner.pause();
   const value = await restore();
   if (!state.isCurrent(captured) || !isFresh()) return 'stale';
   if (!sameSessionIdentity(captured, value)) return 'changed';
   if (captured.csrfToken !== value.csrfToken) return 'manual';
+  if (
+    Object.hasOwn(value, 'preferredName') &&
+    captured.owner.getPreferredNameRevision() === preferredNameRevision
+  )
+    captured.owner.updatePreferredName(value.preferredName ?? null);
   captured.owner.resume();
   return 'unchanged';
 }

@@ -5,6 +5,8 @@ import { parseSidebarCollapsed } from '../shared/register-view-parser';
 import { brandMark } from '../brand';
 import { openForm } from '../shared/forms';
 import { createPasswordChangeForm } from '../password-change-form';
+import { createMyProfileDrawer } from '../profile-self-service';
+import { bindProfileLabel } from '../profile-label';
 import type { SessionContext } from '../session';
 import { createUiKitSection } from '../ui-kit/view';
 import {
@@ -292,19 +294,41 @@ function createProfileMenu(
 ): HTMLElement {
   const profile = el('details', 'profile-menu');
   const summary = el('summary', 'profile-chip');
+  const fallbackLabel = profileLabel;
+  const avatar = el('span', 'profile-avatar', profileLabel.slice(0, 1));
+  const label = el('span', 'profile-name', profileLabel);
+  const updateLabel = (preferredName: string | null) => {
+    const shown = preferredName?.trim() ? preferredName : fallbackLabel;
+    avatar.textContent = shown.slice(0, 1);
+    label.textContent = shown;
+    summary.setAttribute('aria-label', shown + '，' + roleTitle + '，账号菜单');
+  };
+  summary.setAttribute('data-testid', 'kt-profile-menu');
   summary.setAttribute('aria-label', profileLabel + '，' + roleTitle + '，账号菜单');
   summary.append(
-    el('span', 'profile-avatar', profileLabel.slice(0, 1)),
-    el('span', '', profileLabel),
+    avatar,
+    label,
     el('span', 'profile-role', roleTitle),
     el('span', 'profile-menu-chevron', '⌄'),
   );
+  if (context) bindProfileLabel(context.owner, fallbackLabel, updateLabel);
   const actions = el('div', 'profile-menu-actions');
+  const profileButton = el('button', 'secondary', '个人资料');
+  profileButton.type = 'button';
+  profileButton.dataset.testid = 'kt-profile-open';
+  profileButton.disabled = context === undefined;
+  profileButton.addEventListener('click', () => {
+    if (!context?.owner.isCurrent()) return;
+    profile.open = false;
+    const drawer = createMyProfileDrawer(context, summary);
+    document.body.append(drawer);
+    drawer.querySelector<HTMLElement>('.drawer-close')?.focus();
+  });
   const changePassword = el('button', 'secondary', '修改密码');
   changePassword.type = 'button';
   changePassword.disabled = context === undefined;
   changePassword.addEventListener('click', () => {
-    if (!context) return;
+    if (!context?.owner.isCurrent()) return;
     profile.open = false;
     const previous = summary;
     const overlay = el('div', 'drawer-root');
@@ -389,7 +413,7 @@ function createProfileMenu(
         status.setAttribute('role', 'alert');
       });
   });
-  actions.append(changePassword, button, status);
+  actions.append(profileButton, changePassword, button, status);
   profile.append(summary, actions);
   return profile;
 }

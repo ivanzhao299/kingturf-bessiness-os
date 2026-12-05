@@ -13,6 +13,7 @@ import {
 } from './session-revalidation';
 import { createDocumentReadService } from './shared/document-read-service';
 import { sessionFixture, sessionResponse } from './test-fixtures/session';
+import type { SessionResponse } from './session';
 import { readFileSync } from 'node:fs';
 import { createSessionWatch, sessionMountIsCurrent } from './session-watch';
 
@@ -182,6 +183,43 @@ it('keeps the same context/owner/forms on unchanged focus validation, but report
   await expect(
     revalidateSession(state, captured, () => Promise.resolve(sessionResponse('b'))),
   ).resolves.toBe('changed');
+});
+
+it('updates the preferred account name on same-identity revalidation without replacing the owner', async () => {
+  const state = new SessionState();
+  const value = { ...sessionResponse(), preferredName: null };
+  const captured = state.install(value, state.begin());
+  if (!captured) throw new Error('Missing session');
+  const changed = vi.fn();
+  captured.owner.onPreferredNameChange(changed);
+  changed.mockClear();
+  await expect(
+    revalidateSession(state, captured, () => Promise.resolve({ ...value, preferredName: '小王' })),
+  ).resolves.toBe('unchanged');
+  expect(state.current).toBe(captured);
+  expect(captured.owner.canWrite()).toBe(true);
+  expect(changed).toHaveBeenCalledExactlyOnceWith('小王');
+});
+
+it('does not let an older session read overwrite a preferred name saved while it was pending', async () => {
+  const state = new SessionState();
+  const value = { ...sessionResponse(), preferredName: null };
+  const captured = state.install(value, state.begin());
+  if (!captured) throw new Error('Missing session');
+  let finish: ((value: SessionResponse) => void) | undefined;
+  const pending = revalidateSession(
+    state,
+    captured,
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  captured.owner.updatePreferredName('新称呼');
+  finish?.(value);
+  await expect(pending).resolves.toBe('unchanged');
+  expect(captured.owner.canWrite()).toBe(true);
+  expect(captured.owner.getPreferredNameRevision()).toBe(1);
 });
 
 it('does not upgrade old closures to a replacement proof for the same identity, and has no retry loop', async () => {

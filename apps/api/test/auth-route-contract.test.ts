@@ -19,10 +19,35 @@ function fixture() {
     logout: vi.fn().mockResolvedValue(undefined),
     changePassword: vi.fn().mockResolvedValue(undefined),
   };
-  const findById = vi.fn().mockResolvedValue({ displayName: 'User', employeeNumber: 'E01' });
+  const getOwnProfile = vi.fn().mockResolvedValue({
+    displayName: 'User',
+    employeeNumber: 'E01',
+    organizationName: 'Sales',
+    workEmail: 'user@example.test',
+    preferredName: 'Sam',
+    version: 1,
+  });
+  const updateOwnPreferredName = vi.fn(
+    (
+      _actor: { employeeId: string; companyId: string },
+      preferredName: string | null,
+      _expectedVersion: number,
+    ) => {
+      void _actor;
+      void _expectedVersion;
+      return Promise.resolve({
+        displayName: 'User',
+        employeeNumber: 'E01',
+        organizationName: 'Sales',
+        workEmail: 'user@example.test',
+        preferredName,
+        version: 2,
+      });
+    },
+  );
   const app = buildApp({
     auth: auth as unknown as ApiDependencies['auth'],
-    employees: { findById } as unknown as ApiDependencies['employees'],
+    employees: { getOwnProfile, updateOwnPreferredName } as unknown as ApiDependencies['employees'],
     organizations: {} as ApiDependencies['organizations'],
   });
   const dispatch = (request: ApiRequest) =>
@@ -37,7 +62,7 @@ function fixture() {
         ...request.headers,
       },
     });
-  return { auth, findById, dispatch };
+  return { auth, getOwnProfile, updateOwnPreferredName, dispatch };
 }
 const envelope = (statusCode: number, code: string, message: string) => ({
   statusCode,
@@ -111,7 +136,7 @@ describe('auth HTTP contracts frozen at 0fdd996; S4 machine carrier mapping', ()
     expect(auth.login).not.toHaveBeenCalled();
   });
   it('logout/session authenticate once per request and preserve exact arguments and response', async () => {
-    const { auth, findById, dispatch } = fixture();
+    const { auth, getOwnProfile, dispatch } = fixture();
     expect(await dispatch({ method: 'POST', pathname: '/api/v1/auth/logout', body: null })).toEqual(
       {
         statusCode: 204,
@@ -135,6 +160,7 @@ describe('auth HTTP contracts frozen at 0fdd996; S4 machine carrier mapping', ()
         ...actor,
         displayName: 'User',
         employeeNumber: 'E01',
+        preferredName: 'Sam',
         credentialState: 'OK',
         permissions: ['identity:read', 'role:read'],
       },
@@ -148,13 +174,14 @@ describe('auth HTTP contracts frozen at 0fdd996; S4 machine carrier mapping', ()
           "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
       },
     });
-    expect(findById).toHaveBeenCalledExactlyOnceWith('employee', 'company', ['SELF'], 'employee');
+    expect(getOwnProfile).toHaveBeenCalledExactlyOnceWith(actor);
     expect(auth.authenticate).toHaveBeenCalledTimes(2);
-    findById.mockResolvedValueOnce(null);
+    getOwnProfile.mockResolvedValueOnce(null);
     expect((await dispatch({ method: 'GET', pathname: '/api/v1/auth/session' })).body).toEqual({
       ...actor,
       displayName: null,
       employeeNumber: null,
+      preferredName: null,
       credentialState: 'OK',
       permissions: ['identity:read', 'role:read'],
     });

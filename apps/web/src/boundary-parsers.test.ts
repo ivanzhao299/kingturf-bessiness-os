@@ -275,6 +275,7 @@ it.each(
       permissions: ['future:read'],
       displayName: '',
       employeeNumber: 'E',
+      preferredName: '小王',
     },
   ].map((value) => [value] as const),
 )('preserves legal optional session fields %#', (value) => {
@@ -295,6 +296,7 @@ it.each(
     {},
     { employeeId: 'e', companyId: 'c', permissions: [1] },
     { employeeId: 'e', companyId: 'c', permissions: [], displayName: {} },
+    { employeeId: 'e', companyId: 'c', permissions: [], preferredName: 7 },
   ].map((value) => [value] as const),
 )('rejects malformed session DTOs %#', (value) => {
   expect(() => parseSessionResponse(value)).toThrow();

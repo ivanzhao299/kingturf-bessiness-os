@@ -310,6 +310,15 @@ export type EmployeeDto = Readonly<{
   version: number;
 }>;
 
+export type EmployeeSelfProfileDto = Readonly<{
+  displayName: string;
+  employeeNumber: string;
+  organizationName: string;
+  workEmail: string;
+  preferredName: string | null;
+  version: number;
+}>;
+
 export const CRM_CAPABILITIES = [
   'customer:read',
   'customer:create',

@@ -2,6 +2,8 @@ import type { AuthorizationContext } from '@kingturf/domain';
 import { DomainError } from '@kingturf/domain';
 import type { BrowserSessionConfig } from '@kingturf/config';
 import type { ApiDependencies, ApiRequest, ApiResponse } from '../app.ts';
+import { version as parseVersion } from '../app-values.ts';
+import { normalizePreferredName } from '../preferred-name.ts';
 import {
   formatSessionCookie,
   hasCookieHeader,
@@ -16,6 +18,11 @@ import {
 import type { LoginRateLimiter } from '../middleware/login-rate-limit.ts';
 import { CredentialChangeRateLimited } from '../security.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
+
+function rejectProfileQuery(request: ApiRequest): void {
+  if (request.hasQuery || Object.keys(request.query ?? {}).length > 0)
+    throw new DomainError('invalid_request', 'Profile endpoints do not accept query parameters');
+}
 
 type AuthRouteContext = Readonly<{
   loginRateLimiter: LoginRateLimiter;
@@ -198,12 +205,15 @@ export function sessionRoutes(context: SecuredAuthContext): readonly RouteDefini
       validate: null, // Bodyless query; fixed SELF scope is not caller-supplied.
       handler: async (request) => {
         const actor = context.authorization.actor;
-        const profile = await context.employees.findById(
-          actor.employeeId,
-          actor.companyId,
-          ['SELF'],
-          actor.employeeId,
-        );
+        const profile =
+          typeof context.employees.getOwnProfile === 'function'
+            ? await context.employees.getOwnProfile(actor)
+            : await context.employees.findById(
+                actor.employeeId,
+                actor.companyId,
+                ['SELF'],
+                actor.employeeId,
+              );
         const cookie = context.carrier.kind === 'cookie';
         const intent = cookie ? sessionHeader(request, 'x-kingturf-session-intent') : undefined;
         if (intent !== undefined && intent !== 'restore')
@@ -231,6 +241,8 @@ export function sessionRoutes(context: SecuredAuthContext): readonly RouteDefini
             companyId: actor.companyId,
             displayName: profile?.displayName ?? null,
             employeeNumber: profile?.employeeNumber ?? null,
+            preferredName:
+              profile && 'preferredName' in profile ? (profile.preferredName ?? null) : null,
             // A1（TD-SEC-011）：加性字段；MUST_CHANGE 前端跳改密屏。
             credentialState: context.authorization.credentialState ?? 'OK',
             permissions: [...context.authorization.permissions.keys()].sort(),
@@ -239,6 +251,43 @@ export function sessionRoutes(context: SecuredAuthContext): readonly RouteDefini
           },
         };
       },
+    }),
+    defineRoute({
+      method: 'GET',
+      match: (path) => (path === '/api/v1/me/profile' ? { params: [] } : null),
+      validate: (request) => {
+        rejectProfileQuery(request);
+        return null;
+      },
+      handler: async () => {
+        const profile = await context.employees.getOwnProfile(context.authorization.actor);
+        if (!profile) throw new DomainError('not_found', 'Active employee profile not found');
+        return { statusCode: 200, body: profile };
+      },
+    }),
+    defineRoute({
+      method: 'PATCH',
+      match: (path) => (path === '/api/v1/me/profile' ? { params: [] } : null),
+      validate: (request) => {
+        rejectProfileQuery(request);
+        const body = context.parsers.objectBody(request.body);
+        context.parsers.allow(body, ['preferredName', 'expectedVersion']);
+        if (!Object.hasOwn(body, 'preferredName'))
+          throw new DomainError('invalid_request', 'preferredName is required');
+        return {
+          preferredName: normalizePreferredName(body.preferredName),
+          expectedVersion: parseVersion(body.expectedVersion),
+        };
+      },
+      handler: async (_request, _match, input) => ({
+        statusCode: 200,
+        body: await context.employees.updateOwnPreferredName(
+          context.authorization.actor,
+          input.preferredName,
+          input.expectedVersion,
+          context.correlationId,
+        ),
+      }),
     }),
   ];
 }

@@ -6,6 +6,7 @@ import type {
   AuthorizationContext,
   AuthorizationRepository,
   EmployeeRepository,
+  Actor,
   OrganizationRepository,
   PermissionRecord,
   RoleRecord,
@@ -23,6 +24,7 @@ import type { Database, SqlClient } from '@kingturf/database';
 import type {
   DataScope,
   EmployeeDto,
+  EmployeeSelfProfileDto,
   OrganizationDto,
   PermissionKey,
   JsonObject,
@@ -52,6 +54,14 @@ type EmployeeRow = {
   active: boolean;
   version: number;
 };
+type EmployeeSelfProfileRow = {
+  display_name: string;
+  employee_number: string;
+  organization_name: string;
+  work_email: string;
+  preferred_name: string | null;
+  version: number;
+};
 type TransactionalDatabase = SqlClient & Pick<Database, 'transaction'>;
 const organization = (row: OrganizationRow): OrganizationDto => ({
   id: row.id,
@@ -74,6 +84,25 @@ const employee = (row: EmployeeRow): EmployeeDto => ({
   active: row.active,
   version: row.version,
 });
+const employeeSelfProfile = (row: EmployeeSelfProfileRow): EmployeeSelfProfileDto => ({
+  displayName: row.display_name,
+  employeeNumber: row.employee_number,
+  organizationName: row.organization_name,
+  workEmail: row.work_email,
+  preferredName: row.preferred_name,
+  version: row.version,
+});
+
+async function findEmployeeSelfProfile(
+  client: SqlClient,
+  actor: Actor,
+): Promise<EmployeeSelfProfileDto | null> {
+  const result = await client.query<EmployeeSelfProfileRow>(
+    "SELECT e.display_name,e.employee_number,o.name organization_name,e.normalized_email work_email,to_jsonb(e)->>'preferred_name' preferred_name,e.version FROM employees e JOIN organizations c ON c.id=e.company_id AND c.organization_type='COMPANY' AND c.active AND c.deleted_at IS NULL JOIN organizations o ON o.id=e.organization_id AND o.owner_organization_id=e.company_id AND o.active AND o.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE e.id=$1 AND e.company_id=$2 AND e.active AND e.deleted_at IS NULL",
+    [actor.employeeId, actor.companyId],
+  );
+  return result.rows[0] ? employeeSelfProfile(result.rows[0]) : null;
+}
 
 export class PostgresOrganizationRepository implements OrganizationRepository {
   public constructor(private readonly db: TransactionalDatabase) {}
@@ -224,6 +253,52 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
       [id, companyId, ...scoped.values],
     );
     return result.rows[0] ? employee(result.rows[0]) : null;
+  }
+  public getOwnProfile(actor: Actor): Promise<EmployeeSelfProfileDto | null> {
+    return findEmployeeSelfProfile(this.db, actor);
+  }
+  public async updateOwnPreferredName(
+    actor: Actor,
+    preferredName: string | null,
+    expectedVersion: number,
+    correlationId: string,
+  ): Promise<EmployeeSelfProfileDto> {
+    return this.db.transaction(async (tx) => {
+      const current = await tx.query<{ version: number; preferred_name: string | null }>(
+        "SELECT e.version,e.preferred_name FROM employees e JOIN organizations c ON c.id=e.company_id AND c.organization_type='COMPANY' AND c.active AND c.deleted_at IS NULL JOIN organizations o ON o.id=e.organization_id AND o.owner_organization_id=e.company_id AND o.active AND o.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE e.id=$1 AND e.company_id=$2 AND e.active AND e.deleted_at IS NULL FOR UPDATE OF e",
+        [actor.employeeId, actor.companyId],
+      );
+      const row = current.rows[0];
+      if (!row) throw new DomainError('not_found', 'Active employee profile not found');
+      if (row.version !== expectedVersion)
+        throw new DomainError('conflict', 'Employee profile changed. Refresh before saving');
+      if (row.preferred_name === preferredName) {
+        const profile = await findEmployeeSelfProfile(tx, actor);
+        if (!profile) throw new DomainError('not_found', 'Active employee profile not found');
+        return profile;
+      }
+
+      const updated = await tx.query<{ version: number }>(
+        'UPDATE employees SET preferred_name=$3,version=version+1,updated_at=clock_timestamp(),updated_by=$4 WHERE id=$1 AND company_id=$2 AND version=$5 RETURNING version',
+        [actor.employeeId, actor.companyId, preferredName, actor.employeeId, expectedVersion],
+      );
+      if (!updated.rows[0])
+        throw new DomainError('conflict', 'Employee profile changed. Refresh before saving');
+      await auditTx(
+        tx,
+        'employee.profile_update',
+        actor,
+        'employee',
+        actor.employeeId,
+        correlationId,
+        {
+          fields: ['preferredName'],
+        },
+      );
+      const profile = await findEmployeeSelfProfile(tx, actor);
+      if (!profile) throw new DomainError('not_found', 'Active employee profile not found');
+      return profile;
+    });
   }
   public async list(
     companyId: string,

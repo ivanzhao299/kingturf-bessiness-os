@@ -3,6 +3,7 @@ export type SessionDto = Readonly<{
   companyId: string;
   displayName: string | null;
   employeeNumber: string | null;
+  preferredName?: string | null;
   permissions: readonly string[];
   // A1（TD-SEC-011）：加性字段；MUST_CHANGE 时前端进入强制改密屏。
   credentialState?: 'OK' | 'MUST_CHANGE';
@@ -12,6 +13,12 @@ export class SessionOwner {
   private active = true;
   private writable = true;
   private readonly cleanups = new Set<() => void>();
+  private preferredName: string | null;
+  private preferredNameRevision = 0;
+  private readonly preferredNameListeners = new Set<(value: string | null) => void>();
+  public constructor(preferredName: string | null = null) {
+    this.preferredName = preferredName;
+  }
   public isCurrent(): boolean {
     return this.active;
   }
@@ -24,15 +31,41 @@ export class SessionOwner {
   public resume(): void {
     if (this.active) this.writable = true;
   }
-  public onDispose(cleanup: () => void): void {
+  public onDispose(cleanup: () => void): () => void {
     if (this.active) this.cleanups.add(cleanup);
     else cleanup();
+    return () => this.cleanups.delete(cleanup);
+  }
+  public onPreferredNameChange(listener: (value: string | null) => void): () => void {
+    if (!this.active) return () => undefined;
+    this.preferredNameListeners.add(listener);
+    listener(this.preferredName);
+    let unregisterDispose: () => void = () => undefined;
+    const unsubscribe = () => {
+      this.preferredNameListeners.delete(listener);
+      unregisterDispose();
+    };
+    unregisterDispose = this.onDispose(() => this.preferredNameListeners.delete(listener));
+    return unsubscribe;
+  }
+  public updatePreferredName(value: string | null): void {
+    if (!this.active || value === this.preferredName) return;
+    this.preferredName = value;
+    this.preferredNameRevision++;
+    for (const listener of this.preferredNameListeners) listener(value);
+  }
+  public getPreferredNameRevision(): number {
+    return this.preferredNameRevision;
+  }
+  public getPreferredName(): string | null {
+    return this.preferredName;
   }
   public dispose(): void {
     if (!this.active) return;
     this.active = false;
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.clear();
+    this.preferredNameListeners.clear();
   }
 }
 
@@ -65,6 +98,7 @@ export class SessionState {
       companyId: value.companyId,
       displayName: value.displayName,
       employeeNumber: value.employeeNumber,
+      preferredName: value.preferredName ?? null,
       permissions: Object.freeze([...value.permissions]),
       credentialState: value.credentialState ?? 'OK',
     });
@@ -72,7 +106,7 @@ export class SessionState {
       session,
       generation: value.generation,
       csrfToken: value.csrfToken,
-      owner: new SessionOwner(),
+      owner: new SessionOwner(value.preferredName ?? null),
       epoch,
     });
     this.current = context;
