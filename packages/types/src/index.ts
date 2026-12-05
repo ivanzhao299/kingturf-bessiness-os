@@ -150,6 +150,8 @@ export type TenantSettingDefinition = Readonly<{
   maxLength?: number;
   default: TenantSettingValue;
 }>;
+export const MINIMUM_PASSWORD_LENGTH = 8;
+
 export const TENANT_SETTING_DEFINITIONS: readonly TenantSettingDefinition[] = [
   {
     key: 'security.password.minLength',
@@ -157,9 +159,9 @@ export const TENANT_SETTING_DEFINITIONS: readonly TenantSettingDefinition[] = [
     description: '预留给密码长度策略，当前登录与改密流程没有接入。',
     consumer: 'RESERVED',
     valueType: 'integer',
-    minimum: 8,
+    minimum: MINIMUM_PASSWORD_LENGTH,
     maximum: 128,
-    default: 12,
+    default: MINIMUM_PASSWORD_LENGTH,
   },
   {
     key: 'security.password.historyCount',

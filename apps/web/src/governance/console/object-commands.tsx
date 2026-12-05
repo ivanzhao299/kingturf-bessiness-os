@@ -1,3 +1,4 @@
+import { MINIMUM_PASSWORD_LENGTH } from '@kingturf/types';
 import { FormSection, type FormSectionField } from '@kingturf/ui';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { failureMessage } from '../../shared/api-error-message';
@@ -120,7 +121,9 @@ async function prepare(label: string, { ports, target }: Context): Promise<Comma
     return {
       label,
       description: '账号 ' + title + ' 将启用，所有会话将被撤销，首次登录必须修改临时密码。',
-      fields: [{ ...field('password', '临时密码'), type: 'password', minLength: 15 }],
+      fields: [
+        { ...field('password', '临时密码'), type: 'password', minLength: MINIMUM_PASSWORD_LENGTH },
+      ],
       resolve: (v) => [
         '/api/v1/employees/' + employee + '/identity',
         {

@@ -311,7 +311,8 @@ describe('real HTTP password security across two API instances and PostgreSQL', 
     const unrelated = await seed();
     const unrelatedToken = await login(unrelated);
     expect((await request(0, '/auth/session', current)).status).toBe(200);
-    expect((await change(current)).status).toBe(204);
+    const eightCharacterPassword = 'R8!uC5#k';
+    expect((await change(current, eightCharacterPassword)).status).toBe(204);
     for (const token of [current, otherDevice])
       for (const server of [0, 1])
         expect((await request(server, '/auth/session', token)).status).toBe(401);
@@ -323,7 +324,7 @@ describe('real HTTP password security across two API instances and PostgreSQL', 
         })
       ).status,
     ).toBe(401);
-    const fresh = await login(user, newPassword, 1);
+    const fresh = await login(user, eightCharacterPassword, 1);
     expect((await request(0, '/auth/session', fresh)).status).toBe(200);
     expect((await request(1, '/auth/session', unrelatedToken)).status).toBe(200);
     expect(await auditCount('auth.password_change', user.employeeId)).toBe(1);
@@ -549,18 +550,19 @@ describe('real HTTP password security across two API instances and PostgreSQL', 
     const adminToken = await login(actor);
     const old = await login(target);
     const other = await login(target, oldPassword, 1);
+    const eightCharacterPassword = 'D9%fW4$m';
     expect(
       (
         await request(0, `/employees/${target.employeeId}/identity`, adminToken, 'PUT', {
           login: target.login,
-          password: newPassword,
+          password: eightCharacterPassword,
         })
       ).status,
     ).toBe(204);
     for (const token of [old, other])
       expect((await request(1, '/auth/session', token)).status).toBe(401);
     expect((await request(1, '/auth/session', adminToken)).status).toBe(200);
-    await login(target, newPassword);
+    await login(target, eightCharacterPassword);
     expect(await auditCount('auth.identity_provision', target.identityId)).toBe(1);
   });
 
