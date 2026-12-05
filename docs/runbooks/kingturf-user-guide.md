@@ -1,6 +1,6 @@
 # KingTurf 业务操作与系统管理手册
 
-适用版本为生产业务提交 `2eac9cda0922af96299dbc4fa0796c4f64770d23`，于 2026 年 12 月 5 日上线。业务人员可按侧栏模块查找操作，管理员可从 [系统管理配置](#系统管理配置) 开始。页面、字段、按钮及可选记录由当前账号的权限和数据范围决定。 [生产入口](https://erp.kingturf.cn/) · [版本核对](https://erp.kingturf.cn/version) · [正式发布](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47518410371)
+适用版本为生产业务提交 `811ae52c88c9371b3f36b1af2c6348f812a67e99`，于 2026 年 12 月 6 日 04:10:15（新加坡时间）上线。业务人员可按侧栏模块查找操作，管理员可从 [系统管理配置](#系统管理配置) 开始。页面、字段、按钮及可选记录由当前账号的权限和数据范围决定。 [生产入口](https://erp.kingturf.cn/) · [版本核对](https://erp.kingturf.cn/version) · [正式发布](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/47560886409) · [发布回执](../evidence/password-policy-production-release-2026-12-06.md)
 
 [开始使用](#开始使用) · [业务模块操作](#业务模块操作) · [系统管理配置](#系统管理配置) · [常见处理](#常见处理与上线后的核验)
 
