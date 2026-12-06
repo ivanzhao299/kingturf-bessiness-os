@@ -87,13 +87,14 @@ async function quotePermissionMatrix(
     baseURL: new URL(context.page.url()).origin,
     viewport,
   });
-  const assignments: Array<{ employeeId: string; roleId: string }> = [];
-  const pages: Array<{ context: BrowserContext; page: Page }> = [];
+  const assignments: { employeeId: string; roleId: string }[] = [];
+  const pages: { context: BrowserContext; page: Page }[] = [];
   let adminSession: BrowserSession | null = null;
   try {
     const adminPage = await adminContext.newPage();
     context.trackActorPage(adminPage);
-    adminSession = await signInAsRole(adminPage, 'KT_IAM_ADMIN');
+    const setupSession = await signInAsRole(adminPage, 'KT_IAM_ADMIN');
+    adminSession = setupSession;
     const permissions = await database.query<{ id: string; capability: string }>(
       'SELECT id,capability FROM permissions WHERE capability=ANY($1::text[])',
       [['quote:approve', 'quote:read', 'workflow:decide']],
@@ -155,45 +156,28 @@ async function quotePermissionMatrix(
         fields?: readonly string[];
       }>[],
     ): Promise<void> => {
-      const created = await browserApi(
-        adminPage,
-        adminSession as BrowserSession,
-        'POST',
-        '/api/v1/roles',
-        {
-          code: `E2E-LOCAL-D2-${randomUUID().slice(0, 8)}-${suffix}`,
-          name: `D2浏览器权限验收 ${suffix}`,
-        },
-      );
+      const created = await browserApi(adminPage, setupSession, 'POST', '/api/v1/roles', {
+        code: `E2E-LOCAL-D2-${randomUUID().slice(0, 8)}-${suffix}`,
+        name: `D2浏览器权限验收 ${suffix}`,
+      });
       expect(created.status, 'test role must be created through normal role API').toBe(201);
-      const roleId = String((created.body as { id?: unknown }).id ?? '');
+      const roleId = (created.body as { id?: unknown }).id;
+      if (typeof roleId !== 'string') throw new Error('Created role did not return its ID');
       expect(roleId).toMatch(uuidPattern);
       for (const grant of grants) {
-        const granted = await browserApi(
-          adminPage,
-          adminSession as BrowserSession,
-          'POST',
-          '/api/v1/grants',
-          {
-            roleId,
-            permissionId: permissionIds.get(grant.capability),
-            scopes: grant.scopes,
-            ...(grant.fields === undefined ? {} : { fields: grant.fields }),
-          },
-        );
+        const granted = await browserApi(adminPage, setupSession, 'POST', '/api/v1/grants', {
+          roleId,
+          permissionId: permissionIds.get(grant.capability),
+          scopes: grant.scopes,
+          ...(grant.fields === undefined ? {} : { fields: grant.fields }),
+        });
         expect(granted.status, `test ${grant.capability} grant must use the normal API`).toBe(204);
       }
       const targetEmployeeId = await employeeId(actorRole);
-      const assigned = await browserApi(
-        adminPage,
-        adminSession as BrowserSession,
-        'POST',
-        '/api/v1/assignments',
-        {
-          employeeId: targetEmployeeId,
-          roleId,
-        },
-      );
+      const assigned = await browserApi(adminPage, setupSession, 'POST', '/api/v1/assignments', {
+        employeeId: targetEmployeeId,
+        roleId,
+      });
       expect(assigned.status, 'test capability must use the normal role assignment API').toBe(204);
       assignments.push({ employeeId: targetEmployeeId, roleId });
     };
@@ -231,21 +215,23 @@ async function quotePermissionMatrix(
       roleKey: string,
       expectedDetail: boolean,
       expectWorkflow: boolean,
-    ): Promise<Readonly<{
-      response: Response;
-      employeeId: string;
-      quoteStatus: number | null;
-      workflowStatus: number | null;
-      quoteRendered: boolean;
-      noDetailFeedback: boolean;
-      workflowRendered: boolean;
-      deniedQuoteStatus: number | null;
-      deniedErrorCode: string | null;
-      exactDetailStatus: number | null;
-      projectionFieldCount: number | null;
-      approvalCommandCount: number;
-      approvalFormOpened: boolean;
-    }>> => {
+    ): Promise<
+      Readonly<{
+        response: Response;
+        employeeId: string;
+        quoteStatus: number | null;
+        workflowStatus: number | null;
+        quoteRendered: boolean;
+        noDetailFeedback: boolean;
+        workflowRendered: boolean;
+        deniedQuoteStatus: number | null;
+        deniedErrorCode: string | null;
+        exactDetailStatus: number | null;
+        projectionFieldCount: number | null;
+        approvalCommandCount: number;
+        approvalFormOpened: boolean;
+      }>
+    > => {
       const browserContext = await browser.newContext({
         baseURL: new URL(context.page.url()).origin,
         viewport,
@@ -362,7 +348,10 @@ async function quotePermissionMatrix(
       let evidenceResponse = expectWorkflow ? workflowResponse : quoteResponse;
       if (roleKey === 'KT_CUSTOMER_STEWARD') {
         expect(quoteResponse, 'neither-role navigation must not request quote tasks').toBeNull();
-        expect(workflowResponse, 'neither-role navigation must not request workflow tasks').toBeNull();
+        expect(
+          workflowResponse,
+          'neither-role navigation must not request workflow tasks',
+        ).toBeNull();
         // Probe the protected read explicitly after observing the no-capability page. This
         // provides real HTTP evidence without confusing auth/session traffic with a task source.
         const denied = await browserApi(
@@ -387,14 +376,19 @@ async function quotePermissionMatrix(
         expect(workflowResponse, 'workflow-only role must load its workflow source').not.toBeNull();
       }
       if (roleKey === 'KT_SYSTEM_AUDITOR')
-        expect(workflowResponse, 'quote-only navigation must not request workflow tasks').toBeNull();
-      if (!evidenceResponse) throw new Error(`${roleKey} did not issue its authorized source request`);
+        expect(
+          workflowResponse,
+          'quote-only navigation must not request workflow tasks',
+        ).toBeNull();
+      if (!evidenceResponse)
+        throw new Error(`${roleKey} did not issue its authorized source request`);
       await page.goto('/#/governance');
-      if (expectWorkflow) await expect(page.getByText('工作流待办', { exact: true })).toBeVisible();
-      else await expect(page.getByText('工作流待办', { exact: true })).toHaveCount(0);
-      if (expectedDetail)
-        await expect(page.getByText('报价审批待办', { exact: true })).toBeVisible();
-      else await expect(page.getByText('报价审批待办', { exact: true })).toHaveCount(0);
+      const workflowSource = page.getByRole('link', { name: /^进入工作流待办/u });
+      const quoteSource = page.getByRole('link', { name: /^进入报价审批待办/u });
+      if (expectWorkflow) await expect(workflowSource).toBeVisible();
+      else await expect(workflowSource).toHaveCount(0);
+      if (expectedDetail) await expect(quoteSource).toBeVisible();
+      else await expect(quoteSource).toHaveCount(0);
       return {
         response: evidenceResponse,
         employeeId: session.employeeId,
@@ -443,7 +437,7 @@ async function quotePermissionMatrix(
               outcome: 'rejected' as const,
               actorRole,
               objectId: item.employeeId,
-              requestId: responseCorrelation(item.response as Response),
+              requestId: responseCorrelation(item.response),
               statusCode: item.response.status(),
               errorCode: item.deniedErrorCode ?? '',
             }
@@ -451,7 +445,7 @@ async function quotePermissionMatrix(
               outcome: 'observed' as const,
               actorRole,
               objectId: item.employeeId,
-              requestId: responseCorrelation(item.response as Response),
+              requestId: responseCorrelation(item.response),
               statusCode: item.response.status(),
             },
       ),
