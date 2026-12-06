@@ -286,9 +286,9 @@ async function runA01({ page, viewport, recordStep }: JourneyRunContext) {
   await drawer.getByTestId('kt-identity-action-provision').click();
   const form = drawer.getByTestId('kt-identity-form-provision').locator('form');
   const login = `as-${viewport.id}-a01-${randomUUID().slice(0, 8)}`;
-  const fourteenCodePoints = '🟦'.repeat(14);
+  const sevenCodePoints = '🟦'.repeat(7);
   await form.getByLabel('登录名').fill(login);
-  await form.getByLabel('临时密码').fill(fourteenCodePoints);
+  await form.getByLabel('临时密码').fill(sevenCodePoints);
   let provisionRequests = 0;
   page.on('request', (request) => {
     if (
@@ -298,22 +298,16 @@ async function runA01({ page, viewport, recordStep }: JourneyRunContext) {
       provisionRequests++;
   });
   await form.getByRole('button', { name: '开通登录账号', exact: true }).click();
-  await expect(form.getByText(/临时密码至少 15/u)).toBeVisible();
+  await expect(form.getByText(/临时密码至少 8/u)).toBeVisible();
   expect(provisionRequests).toBe(0);
   recordStep(
-    'provision.reject-14',
+    'provision.reject-7',
     [],
-    [
-      assertion(
-        'fourteen_unicode_code_points_rejected_before_request',
-        true,
-        provisionRequests === 0,
-      ),
-    ],
+    [assertion('seven_unicode_code_points_rejected_before_request', true, provisionRequests === 0)],
   );
 
-  const fifteenCodePoints = '🟦'.repeat(15);
-  await form.getByLabel('临时密码').fill(fifteenCodePoints);
+  const eightCodePoints = '🟦'.repeat(8);
+  await form.getByLabel('临时密码').fill(eightCodePoints);
   const responsePromise = responseFor(
     page,
     `/api/v1/employees/${employee.employeeId}/identity`,
@@ -323,9 +317,9 @@ async function runA01({ page, viewport, recordStep }: JourneyRunContext) {
   const response = await responsePromise;
   expect(response.status()).toBe(204);
   recordStep(
-    'provision.create-15',
+    'provision.create-8',
     [await observation(response, 'committed', ADMIN, employee.employeeId)],
-    [assertion('fifteen_unicode_code_points_created', true, true)],
+    [assertion('eight_unicode_code_points_created', true, true)],
   );
 
   const readback = await fetchOne(
