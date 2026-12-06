@@ -49,7 +49,7 @@ type IdentityState = Readonly<{
   activeForm: 'state' | 'provision' | null;
   actionError: string;
   notice: string;
-  stateConfirm: Readonly<{ settle: (accepted: boolean) => void }> | null;
+  stateConfirm: Readonly<{ settle: (accepted: boolean) => void; nextActive: boolean }> | null;
   identityManage: boolean;
   matrix: MatrixView;
   open: (employeeId: string | null) => void;
@@ -209,10 +209,10 @@ const IdentityView = (state: IdentityState) => (
         <FocusAnchor token={state.activeForm ?? ''} />
         {state.stateConfirm ? (
           <ConfirmDialog
-            title={`确认账号操作 · ${textOf(state.selected.displayName)}`}
-            message="此操作将强制撤销活动会话，被下线的用户必须重新登录。"
-            confirmLabel="确认执行"
-            destructive
+            title={`${state.stateConfirm.nextActive ? '确认启用账号' : '确认停用账号'} · ${textOf(state.selected.displayName)}`}
+            message={`此次变更会撤销该身份的全部未撤销会话。${typeof state.selected.activeSessionCount === 'number' ? `列表加载时显示 ${String(state.selected.activeSessionCount)} 个未过期且未撤销的会话。` : '会话数量不可见。'}实际撤销数以事务审计为准。${state.stateConfirm.nextActive ? '用户需重新登录，先前会话不会恢复。' : '用户将立即下线。'}`}
+            confirmLabel={state.stateConfirm.nextActive ? '确认启用并下线旧会话' : '确认停用并下线'}
+            destructive={!state.stateConfirm.nextActive}
             onCancel={() => state.stateConfirm?.settle(false)}
             onConfirm={() => state.stateConfirm?.settle(true)}
           />
@@ -493,9 +493,14 @@ export function IdentityConsolePage(ports: ConsolePorts) {
     const employeeId = selectedId.value;
     actionError.value = '';
     notice.value = '';
-    if (form === 'state' && (payload.active === false || payload.revokeSessions === true)) {
+    const current = selected();
+    if (
+      form === 'state' &&
+      typeof payload.active === 'boolean' &&
+      payload.active !== current?.identityActive
+    ) {
       const accepted = await new Promise<boolean>((settle) => {
-        stateConfirm.value = { settle };
+        stateConfirm.value = { settle, nextActive: payload.active === true };
       });
       stateConfirm.value = null;
       if (!accepted) return;
@@ -656,23 +661,12 @@ const IdentityStateForm = ({
         { value: 'false', label: '停用并强制下线' },
       ],
     },
-    {
-      name: 'revokeSessions',
-      label: '强制撤销活动会话',
-      value: 'false',
-      type: 'select',
-      required: true,
-      options: [
-        { value: 'true', label: '是' },
-        { value: 'false', label: '否' },
-      ],
-    },
   ];
   return (
     <div data-testid="kt-identity-form-state">
       <FormSection
         title="账号启停与会话管理"
-        description="停用账号会立即撤销全部活动会话；启用账号不会恢复旧会话。"
+        description={`停用或启用都会撤销该身份的全部未撤销会话。${typeof row.activeSessionCount === 'number' ? `列表加载时显示 ${String(row.activeSessionCount)} 个未过期且未撤销的会话。` : '会话数量不可见。'}启用后用户需要重新登录，先前会话不会恢复。`}
         fields={fields}
         submitLabel="停用或启用账号"
         error={error}
@@ -682,7 +676,7 @@ const IdentityStateForm = ({
             {
               expectedVersion: row.identityVersion,
               active: values.active === 'true',
-              revokeSessions: values.revokeSessions === 'true',
+              revokeSessions: true,
             },
             'PATCH',
           )
