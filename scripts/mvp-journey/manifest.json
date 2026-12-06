@@ -11,11 +11,13 @@
     "mvp-t6-batch",
     "mvp-t7-batch",
     "mvp-full",
-    "mvp-j04-specialty"
+    "mvp-j04-specialty",
+    "account-self-service"
   ],
   "mandatorySuites": ["m0-governance-smoke"],
   "journeyDomains": {
     "governance": ["T7"],
+    "account-self-service": ["A01", "A02", "A03", "A04", "A05"],
     "lead-conversion": ["T1"],
     "finance-credit-cash-ar": ["T3", "T4", "T6"],
     "manufacturing-cost-planning": ["T2"],
@@ -23,7 +25,7 @@
     "commercial-cross-domain": ["T1", "T3", "T4", "T6"]
   },
   "journeyAllDomains": ["ci-infrastructure", "shared-platform"],
-  "releaseSuites": ["m0-governance-smoke", "mvp-full", "mvp-j04-specialty"],
+  "releaseSuites": ["m0-governance-smoke", "mvp-full", "mvp-j04-specialty", "account-self-service"],
   "viewports": [
     {
       "id": "desktop",
@@ -37,6 +39,173 @@
     }
   ],
   "suites": {
+    "account-self-service": {
+      "specs": ["tests/e2e/account-self-service.spec.ts"],
+      "journeys": [
+        {
+          "id": "A01",
+          "steps": [
+            {
+              "id": "provision.reject-14",
+              "outcomes": [],
+              "actorRoles": []
+            },
+            {
+              "id": "provision.create-15",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_TEST_ADMIN"],
+              "requireReceipt": false
+            },
+            {
+              "id": "provision.readback",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_TEST_ADMIN"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "A02",
+          "steps": [
+            {
+              "id": "reset.target-create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_TEST_ADMIN"],
+              "requireReceipt": false
+            },
+            {
+              "id": "reset.initial-change",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ACCOUNT_RESET_TARGET"],
+              "requireReceipt": false
+            },
+            {
+              "id": "reset.admin-reset",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_TEST_ADMIN"],
+              "requireReceipt": false
+            },
+            {
+              "id": "reset.old-session",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_ACCOUNT_RESET_TARGET"]
+            },
+            {
+              "id": "reset.forced-change",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ACCOUNT_RESET_TARGET"],
+              "requireReceipt": false
+            },
+            {
+              "id": "reset.new-session",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ACCOUNT_RESET_TARGET"]
+            }
+          ],
+          "distinctActorSteps": [["reset.admin-reset", 0, "reset.forced-change", 0]]
+        },
+        {
+          "id": "A03",
+          "steps": [
+            {
+              "id": "change.target-create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_TEST_ADMIN"],
+              "requireReceipt": false
+            },
+            {
+              "id": "change.initial-change",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ACCOUNT_CHANGE_TARGET"],
+              "requireReceipt": false
+            },
+            {
+              "id": "change.reject-current",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_ACCOUNT_CHANGE_TARGET"]
+            },
+            {
+              "id": "change.commit",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ACCOUNT_CHANGE_TARGET"],
+              "requireReceipt": false
+            },
+            {
+              "id": "change.old-sessions",
+              "outcomes": ["rejected", "rejected"],
+              "actorRoles": ["KT_ACCOUNT_CHANGE_TARGET", "KT_ACCOUNT_CHANGE_TARGET"]
+            },
+            {
+              "id": "change.new-session",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_ACCOUNT_CHANGE_TARGET"]
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "A04",
+          "steps": [
+            {
+              "id": "profile.save",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"],
+              "requireReceipt": false
+            },
+            {
+              "id": "profile.reload",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "profile.clear",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"],
+              "requireReceipt": false
+            },
+            {
+              "id": "profile.stale-version",
+              "outcomes": ["committed", "rejected"],
+              "actorRoles": ["KT_EMPLOYEE_READER", "KT_EMPLOYEE_READER"],
+              "requireReceipt": false
+            }
+          ],
+          "distinctActorSteps": []
+        },
+        {
+          "id": "A05",
+          "steps": [
+            {
+              "id": "reader.self-profile",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "reader.admin-directory-denied",
+              "outcomes": ["rejected"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "reader.keyboard-paste",
+              "outcomes": [],
+              "actorRoles": []
+            }
+          ],
+          "distinctActorSteps": []
+        }
+      ],
+      "roles": [
+        "KT_TEST_ADMIN",
+        "KT_EMPLOYEE_READER",
+        "KT_ACCOUNT_RESET_TARGET",
+        "KT_ACCOUNT_CHANGE_TARGET"
+      ],
+      "prBatch": {
+        "journeyIds": ["A01", "A02", "A03", "A04", "A05"],
+        "requires": [],
+        "runner": "scripts/mvp-journey/run-local-account-batch.mjs"
+      }
+    },
     "mvp-full": {
       "specs": [
         "tests/e2e/mvp-journeys/t1.spec.ts",
@@ -972,10 +1141,7 @@
               "id": "credit.approve",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CREDIT_APPROVER"],
-              "requiredAssertionNames": [
-                "decision_approved",
-                "decision_is_distinct_from_evaluator"
-              ]
+              "requiredAssertionNames": ["decision_approved", "decision_is_distinct_from_evaluator"]
             },
             {
               "id": "order.release",
@@ -1233,7 +1399,7 @@
       ]
     },
     "m0-governance-smoke": {
-      "specs": ["tests/e2e/mvp-governance-smoke.spec.ts"],
+      "specs": ["tests/e2e/mvp-governance-smoke.spec.ts", "tests/e2e/mvp-d1-workflow.spec.ts"],
       "journeys": [
         {
           "id": "M0-GOV-PEOPLE",
@@ -1261,9 +1427,77 @@
             }
           ],
           "distinctActorSteps": []
+        },
+        {
+          "id": "D1-EMPLOYEE-WORKFLOW",
+          "steps": [
+            {
+              "id": "workflow.start",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_WORKFLOW_CLERK"]
+            },
+            {
+              "id": "workflow.source-update",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_TEST_ADMIN"]
+            },
+            {
+              "id": "workflow.stale-history",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.stale-decision",
+              "outcomes": ["rejected"],
+              "errorCode": "CONFLICT",
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.source-reconfirm",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.decision",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.decision-history",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.legacy-history",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.legacy-rebind",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.legacy-decision",
+              "outcomes": ["committed"],
+              "requireReceipt": false,
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            },
+            {
+              "id": "workflow.legacy-decision-history",
+              "outcomes": ["observed"],
+              "actorRoles": ["KT_EMPLOYEE_READER"]
+            }
+          ],
+          "distinctActorSteps": [["workflow.start", 0, "workflow.decision", 0]]
         }
       ],
-      "roles": ["KT_TEST_ADMIN", "KT_EMPLOYEE_READER"]
+      "roles": ["KT_TEST_ADMIN", "KT_EMPLOYEE_READER", "KT_WORKFLOW_CLERK"]
     },
     "mvp-j04-specialty": {
       "specs": ["tests/e2e/mvp-journeys/j04.spec.ts"],
@@ -5406,10 +5640,7 @@
               "id": "credit.approve",
               "outcomes": ["committed"],
               "actorRoles": ["KT_CREDIT_APPROVER"],
-              "requiredAssertionNames": [
-                "decision_approved",
-                "decision_is_distinct_from_evaluator"
-              ]
+              "requiredAssertionNames": ["decision_approved", "decision_is_distinct_from_evaluator"]
             },
             {
               "id": "order.release",

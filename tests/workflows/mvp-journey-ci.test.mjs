@@ -145,6 +145,24 @@ test('enabled journey batches are selected from manifest coverage and include th
   assert.deepEqual(result.selectedSuites, ['m0-governance-smoke', 'mvp-t2-batch']);
 });
 
+test('account changes require the independent account batch without dropping governance', () => {
+  for (const path of [
+    'apps/api/src/security.ts',
+    'apps/api/src/routes/auth.ts',
+    'apps/web/src/profile-self-service.ts',
+    'apps/web/src/crm/shell-frame.ts',
+    'apps/web/src/shared/forms.ts',
+    'packages/database/migrations/0104_credential_change_attempts.sql',
+    'tests/e2e/account-self-service.spec.ts',
+  ])
+    assert.ok(select([path], manifest).selectedBatchSuites.includes('account-self-service'), path);
+
+  const identity = select(['apps/api/src/routes/identity-access.ts'], manifest);
+  assert.ok(identity.selectedBatchSuites.includes('mvp-t7-batch'));
+  assert.ok(identity.selectedBatchSuites.includes('account-self-service'));
+  assert.deepEqual(select(['docs/CI.md'], manifest).selectedBatchSuites, []);
+});
+
 test('an affected journey without an enabled covering batch remains an explicit blocker', () => {
   const result = select(['apps/api/src/manufacturing/production-orders.ts']);
   assert.deepEqual(result.suiteContractsNotYetEnabled, ['T2']);
@@ -198,6 +216,19 @@ test('merged-tree aggregate accepts an enabled dependency batch only after its j
   assert.equal(evaluateRequiredJobs(input).accepted, true);
   input.journeyBatches = 'skipped';
   assert.equal(evaluateRequiredJobs(input).accepted, false);
+});
+
+test('successful matrix conclusion cannot stand in for verified account attempt evidence', () => {
+  const selection = select(['apps/api/src/routes/auth.ts'], manifest);
+  const input = {
+    ...validGate(),
+    selection,
+    enabledSuites: manifest.enabledSuites,
+    journeyBatches: 'success',
+  };
+  assert.equal(evaluateRequiredJobs(input).accepted, false);
+  assert.equal(evaluateRequiredJobs({ ...input, accountEvidence: 'failure' }).accepted, false);
+  assert.equal(evaluateRequiredJobs({ ...input, accountEvidence: 'success' }).accepted, true);
 });
 
 test('merged-tree aggregate blocks skipped/missing jobs, wrong tree, missing selection, and empty checklist', () => {
@@ -375,7 +406,10 @@ test('workflow wires unconditional report upload and an always-run aggregate che
   assert.match(reportJob, /journey\/viewport cases/iu);
   assert.match(reportJob, /report_sha256: \$\{\{ steps\.bind\.outputs\.report_sha256 \}\}/u);
   const deployJob = release.slice(release.indexOf('  deploy:'), release.indexOf('  post:'));
-  assert.match(deployJob, /needs: \[validate, build, verify, m4-viewport, m4-report\]/u);
+  assert.match(
+    deployJob,
+    /needs: \[validate, build, verify, m4-viewport, m4-report, account-self-service-report\]/u,
+  );
   assert.match(
     deployJob,
     /name: mvp-m4-report-\$\{\{ needs\.validate\.outputs\.commit_sha \}\}-\$\{\{ github\.run_id \}\}/u,
@@ -392,7 +426,7 @@ test('workflow wires unconditional report upload and an always-run aggregate che
   );
   assert.match(
     deployJob,
-    /needs: \[validate, build, verify, m4-viewport, m4-report\]/u,
+    /needs: \[validate, build, verify, m4-viewport, m4-report, account-self-service-report\]/u,
     'candidate migration/runtime rehearsal in verify must gate deploy',
   );
   assert.match(

@@ -5,6 +5,7 @@ import { governanceRoutes, visibleGovernanceSurfaces } from './surfaces';
 import { managementGroups } from './menu';
 import type { GovernanceWorkspacePorts } from './workspace-types';
 import { createGovernanceHeading } from './workspace-heading';
+import { upgradeGovernanceDashboard } from './dashboard-upgrade';
 
 function routeLink(route: AppRoute, label: string, suffix = '') {
   const link = el('a', 'gov-card-link', label);
@@ -38,6 +39,10 @@ export function createGovernanceWorkspace(
   void _ports;
   return (controller: GovernanceController): HTMLElement => {
     const { workspace, visible } = createGovernanceHeading(controller);
+    // Defer until the route host attaches the workspace; the lazy upgrade checks isConnected.
+    queueMicrotask(() => {
+      upgradeGovernanceDashboard(workspace, controller);
+    });
     const available = new Set(governanceRoutes(controller.permissions));
     const grid = el('section', 'governance-grid');
     const summary = el('div', 'action-bar');
@@ -45,9 +50,7 @@ export function createGovernanceWorkspace(
       (surface) => surface.id === 'tasks' || surface.id === 'quote-approval-tasks',
     )) {
       const quoteSource = source.id === 'quote-approval-tasks';
-      summary.append(
-        routeLink('governance/tasks', taskSourceSummary(controller, quoteSource)),
-      );
+      summary.append(routeLink('governance/tasks', taskSourceSummary(controller, quoteSource)));
     }
     if (available.has('governance/notifications')) {
       const source = controller.views.find((v) => v.path === '/api/v1/notifications/unread-count');

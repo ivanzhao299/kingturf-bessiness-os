@@ -10,13 +10,97 @@ async function login(page: Page, width: number, role: string) {
   if (!password) throw new Error('Enable E2E_LOCAL_GOVERNANCE and seed the governance fixture');
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await page.goto('/');
-  await page.getByPlaceholder('账号').fill(role === 'admin' ? 'admin' : 'gov.' + role);
+  await page
+    .getByPlaceholder('账号')
+    .fill(role === 'admin' ? 'admin' : 'gov.' + role.toLowerCase());
   await page.getByPlaceholder('密码').fill(password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await expect(page.getByPlaceholder('密码')).toHaveCount(0);
 }
 
 for (const width of [1440, 390]) {
+  test('governance dashboard scoped empty state ' + String(width), async ({ page }) => {
+    await login(page, width, 'tasks');
+    await page.route('**/api/v1/workflow-tasks*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [], nextCursor: null }),
+      }),
+    );
+    await page.goto('/#/governance');
+    await expect(page.getByTestId('kt-gov-alerts')).toContainText(
+      '概览未发现已读取的待办或未读通知提醒',
+    );
+    const pendingMetric = page.getByTestId('kt-gov-kpi').filter({ hasText: '待审批任务' });
+    await expect(pendingMetric.locator('strong')).toHaveText('0');
+  });
+
+  test(
+    'governance dashboard task lower bound and read retry ' + String(width),
+    async ({ page }) => {
+      await login(page, width, 'tasks');
+      let attempts = 0;
+      await page.route('**/api/v1/workflow-tasks*', async (route) => {
+        attempts += 1;
+        if (attempts < 3) {
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({ message: 'temporarily unavailable' }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+      await page.goto('/#/governance');
+      await expect(page.getByTestId('kt-gov-alerts')).toContainText('待办数量暂不可用');
+      await page.getByTestId('kt-gov-pending-retry').click();
+      await expect(page.getByRole('alert')).toContainText('待办读取仍失败');
+      await page.getByTestId('kt-gov-pending-retry').click();
+      await expect(page.getByTestId('kt-gov-alerts')).toContainText('至少 50 个待审批任务');
+      const pendingMetric = page.getByTestId('kt-gov-kpi').filter({ hasText: '待审批任务' });
+      await expect(pendingMetric.locator('strong')).toHaveText('至少 50');
+      await expect(pendingMetric).toHaveAttribute('href', '#/governance/tasks');
+    },
+  );
+
+  for (const [role, canDecide, canReadDefinitions] of [
+    ['tasks', true, false],
+    ['workflow', false, true],
+    ['admin', true, true],
+    ['field', false, false],
+  ] as const) {
+    test('governance overview least privilege ' + role + ' ' + String(width), async ({ page }) => {
+      await login(page, width, role);
+      await page.goto('/#/governance');
+      const pending = page.getByTestId('kt-gov-kpi').filter({ hasText: '待审批任务' });
+      await expect(pending).toHaveCount(canDecide ? 1 : 0);
+      if (canDecide) {
+        await expect(pending).toHaveAttribute('href', '#/governance/tasks');
+        await expect(pending.locator('strong')).toHaveText(role === 'tasks' ? '至少 50' : '0');
+      }
+      await expect(page.locator('button[data-app-route="governance/workflow"]')).toHaveCount(
+        canReadDefinitions ? 1 : 0,
+      );
+      if (role === 'tasks') {
+        await page.goto('/#/governance/workflow');
+        await expect
+          .poll(() => page.evaluate(() => globalThis.location.hash))
+          .toBe('#/governance/tasks');
+        await expect(page.locator('[data-route-view="governance/tasks"]')).toContainText(
+          '处理工作流待办',
+        );
+      }
+      if (role === 'workflow') {
+        await page.goto('/#/governance/workflow');
+        await expect(page.locator('[data-route-view="governance/workflow"]')).toContainText(
+          '工作流',
+        );
+      }
+    });
+  }
+
   test('audit export and server search ' + String(width), async ({ page }) => {
     await login(page, width, 'admin');
     await page.goto('/#/governance/audit');
@@ -61,7 +145,7 @@ for (const width of [1440, 390]) {
     ['field', 'identity', '身份'],
   ] as const) {
     test(role + ' least privilege ' + String(width), async ({ page }) => {
-      await login(page, width, role);
+      await login(page, width, role === 'tasks' ? 'taskAction' : role);
       const link = page.locator('button[data-app-route="governance/' + route + '"]').first();
       await expect(link).toHaveCount(1);
       await openNavigation(page);
@@ -91,11 +175,12 @@ for (const width of [1440, 390]) {
         await expect(workspace.locator('tbody tr').first()).toContainText('验收审批');
         await workspace.getByTestId('kt-cfg-action-decide').click();
         const form = workspace.getByTestId('kt-cfg-form-decide');
+        const targetTitle = width === 390 ? '验收审批2' : '验收审批1';
         const target = form
           .locator('select')
           .first()
           .locator('option')
-          .filter({ hasText: width === 390 ? '验收审批2' : '验收审批1' });
+          .filter({ hasText: targetTitle });
         await form
           .locator('select')
           .first()
@@ -105,6 +190,7 @@ for (const width of [1440, 390]) {
         const saved = page.waitForResponse((r) => r.url().endsWith('/decisions'));
         await page.getByRole('alertdialog').getByRole('button', { name: '提交审批决定' }).click();
         expect((await saved).ok()).toBe(true);
+        await expect(workspace.locator('tbody tr').filter({ hasText: targetTitle })).toHaveCount(0);
       }
       if (role === 'field')
         await expect(workspace.getByText('gov.settings', { exact: true })).toHaveCount(0);

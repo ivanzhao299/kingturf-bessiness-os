@@ -12,7 +12,7 @@ const QUOTE_TASKS = '/api/v1/quote-approval-tasks';
 const noteFor = (label: string, model: ReturnType<typeof dashboardModel>): string => {
   if (label === '治理模块') return '个对当前账号可见的治理模块';
   if (label === '业务记录') return '条已读取的业务记录';
-  if (label === '工作流待办') {
+  if (label === '待审批任务') {
     if (model.pendingUnavailable) return '待办数量暂不可用';
     if (model.pendingHasMore) return '当前账号至少有这些工作流待办';
     return model.pending > 0 ? '有工作流待办需要处理' : '当前没有工作流待办';
@@ -25,20 +25,16 @@ const noteFor = (label: string, model: ReturnType<typeof dashboardModel>): strin
 };
 
 const routeFor = (label: string): AppRoute | null => {
-  if (label === '工作流待办' || label === '报价审批待办') return 'governance/tasks';
+  if (label === '待审批任务' || label === '报价审批待办') return 'governance/tasks';
   if (label === '未读 / 异常') return 'governance/notifications';
   return null;
 };
 
 const toneFor = (label: string, model: ReturnType<typeof dashboardModel>): string | null => {
-  if (label === '工作流待办')
+  if (label === '待审批任务')
     return model.pendingUnavailable ? 'danger' : model.pending > 0 ? 'warning' : null;
   if (label === '报价审批待办')
-    return model.quotePendingUnavailable
-      ? 'danger'
-      : model.quotePending > 0
-        ? 'warning'
-        : null;
+    return model.quotePendingUnavailable ? 'danger' : model.quotePending > 0 ? 'warning' : null;
   if (label === '未读 / 异常')
     return model.failed > 0 ? 'danger' : model.unread > 0 ? 'warning' : null;
   return null;
@@ -111,11 +107,7 @@ const AlertBar = ({
               class="secondary compact"
               disabled={retrying}
               onClick={() =>
-                onRetry(
-                  alert.id === 'quote-pending-unavailable'
-                    ? alert.id
-                    : 'pending-unavailable',
-                )
+                onRetry(alert.id === 'quote-pending-unavailable' ? alert.id : 'pending-unavailable')
               }
               data-testid={
                 alert.id === 'pending-unavailable'

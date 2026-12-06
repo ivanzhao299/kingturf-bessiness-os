@@ -201,7 +201,7 @@ export const dashboardMetrics = (model: DashboardModel): readonly DashboardMetri
   ...(model.pendingVisible
     ? [
         {
-          label: '工作流待办',
+          label: '待审批任务',
           value: model.pendingUnavailable
             ? '—'
             : `${model.pendingHasMore ? '至少 ' : ''}${String(model.pending)}`,

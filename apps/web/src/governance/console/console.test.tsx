@@ -102,7 +102,7 @@ const profileRow = {
 };
 
 describe('UI-M2 身份与授权控制台', () => {
-  it('主列表渲染员工/登录名/状态/角色数/活跃会话，不含组织树（域隔离）', () => {
+  it('主列表渲染员工/登录名/状态/角色数及未过期未撤销会话数，不含组织树（域隔离）', () => {
     const host = mount(
       IdentityConsolePage,
       portsFor('governance/identity', {
@@ -111,6 +111,7 @@ describe('UI-M2 身份与授权控制台', () => {
     );
     expect(host.textContent).toContain('王小明');
     expect(host.textContent).toContain('wang');
+    expect(host.textContent).toContain('未过期且未撤销的会话');
     expect(host.textContent).toContain('已启用');
     expect(host.textContent).toContain('2');
     expect(host.querySelector('.data-table table')).not.toBeNull();
@@ -128,6 +129,8 @@ describe('UI-M2 身份与授权控制台', () => {
     await flush();
     const drawer = host.querySelector('[data-testid="kt-identity-summary"]');
     expect(drawer?.textContent).toContain('KT_SALES');
+    expect(drawer?.textContent).toContain('未过期且未撤销的会话');
+    expect(drawer?.textContent).toContain('2');
     expect(drawer?.textContent).toContain('2 项');
     expect(host.textContent).toContain('用户 360 · 王小明');
   });
@@ -149,7 +152,7 @@ describe('UI-M2 身份与授权控制台', () => {
   // GOV-UX ①：授权/撤销角色的行为断言（矩阵勾选即分配、取消勾选经内联确认后 DELETE）
   // 随「逐个弹窗表单退役」迁至 gov-ux.test.tsx 角色矩阵用例族。
 
-  it('启停表单提交文案含「停用」→ 敏感词确认勾选出现（B3 语义）', async () => {
+  it('启停表单说明启用也会撤销旧会话并展示当前会话数', async () => {
     const ports = portsFor(
       'governance/identity',
       {
@@ -162,9 +165,56 @@ describe('UI-M2 身份与授权控制台', () => {
     await flush();
     element(host.querySelector('[data-testid="kt-identity-action-state"]')).click();
     await flush();
+    expect(host.querySelector('[data-testid="kt-identity-form-state"]')?.textContent).toContain(
+      '列表加载时显示 2 个未过期且未撤销的会话',
+    );
     expect(
       host.querySelector('[data-testid="kt-identity-form-state"] [data-confirmation]'),
     ).not.toBeNull();
+    expect(
+      host.querySelector('[data-testid="kt-identity-form-state"] [name="revokeSessions"]'),
+    ).toBeNull();
+  });
+
+  it('身份状态同值提交不确认也不请求，切换真实状态仍确认并撤销会话', async () => {
+    const ports = portsFor(
+      'governance/identity',
+      {
+        '/api/v1/user-access-profiles': [profileRow],
+      },
+      ['identity:manage'],
+    );
+    const host = mount(IdentityConsolePage, ports);
+    element(host.querySelector('[data-testid="kt-identity-open"]')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-identity-action-state"]')).click();
+    await flush();
+    const form = element(host.querySelector('[data-testid="kt-identity-form-state"]'));
+    const status = element(form.querySelector('[name="active"]'));
+    element(form.querySelector('[data-confirmation]')).click();
+    await flush();
+
+    status.value = 'true';
+    status.dispatchEvent(new Event('input', { bubbles: true }));
+    await submitForm(form);
+
+    expect(ports.submit).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(host.textContent).toContain('账号状态未变，无需提交');
+
+    status.value = 'false';
+    status.dispatchEvent(new Event('input', { bubbles: true }));
+    await submitForm(form);
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(ports.submit).not.toHaveBeenCalled();
+    element(host.querySelector('[role="alertdialog"] button.primary')).click();
+    await flush();
+
+    expect(ports.submit).toHaveBeenCalledWith(
+      '/api/v1/identities/i-1/state',
+      { expectedVersion: 1, active: false, revokeSessions: true },
+      'PATCH',
+    );
   });
 
   it('配置账号表单提示首登强制改密（B1 语义保留）', async () => {
@@ -468,6 +518,195 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
       '提交的内容不符合要求，请检查后重试',
     );
     expect(ports.fetchPage).not.toHaveBeenCalled();
+  });
+
+  it('员工版本冲突后刷新候选、要求重新选择再发起版本化流程', async () => {
+    const definition = {
+      id: 'workflow-1',
+      code: 'EMPLOYEE-REVIEW',
+      version: 2,
+    };
+    const employee = {
+      id: 'employee-1',
+      employeeNumber: 'E001',
+      displayName: '员工甲',
+      organizationId: 'org-1',
+      version: 4,
+    };
+    let sourceReads = 0;
+    const ports = portsFor(
+      'governance/workflow',
+      {
+        '/api/v1/workflows': [definition],
+        '/api/v1/workflow-sources/definitions': [definition],
+      },
+      ['workflow:start'],
+      {
+        fetchPage: vi.fn((path: string) => {
+          if (path === '/api/v1/workflow-sources/employees') {
+            sourceReads += 1;
+            return Promise.resolve({
+              items: [{ ...employee, version: sourceReads === 1 ? 4 : 5 }],
+              nextCursor: null,
+            });
+          }
+          return Promise.resolve({ items: [definition], nextCursor: null });
+        }),
+      },
+    );
+    const workflowPage = configConsoleFor('governance/workflow');
+    if (!workflowPage) throw new Error('workflow console was not registered');
+    const host = mount(workflowPage, ports);
+    await flush();
+    const panel = element(host.querySelector('[data-testid="kt-workflow-start-panel"]'));
+    expect(host.querySelector('.data-table')).toBeNull();
+    expect(panel.querySelector('[name="subjectId"]')).toBeNull();
+    const workflow = element(panel.querySelector('[name="definitionVersion"]'));
+    expect(workflow.tagName.toLowerCase()).toBe('select');
+    workflow.value = 'workflow-1:2';
+    workflow.dispatchEvent(new Event('change', { bubbles: true }));
+    const source = element(panel.querySelector('[name="sourceEmployee"]'));
+    // Native select controls remain keyboard operable and are wrapped by an explicit label.
+    expect(source.tagName.toLowerCase()).toBe('select');
+    expect(source.parentNode?.textContent).toContain('员工');
+    const refreshedSource = element(panel.querySelector('[name="sourceEmployee"]'));
+    refreshedSource.value = 'employee-1';
+    refreshedSource.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    await flush();
+    const startButton = element(panel.querySelector('[data-testid="kt-workflow-start-submit"]'));
+    expect(startButton.disabled).toBe(false);
+    startButton.click();
+    await flush();
+    await flush();
+    await flush();
+    expect(ports.submit).not.toHaveBeenCalled();
+    expect(panel.textContent).toContain('列表已刷新，请重新选择员工');
+    const reselectedSource = element(panel.querySelector('[name="sourceEmployee"]'));
+    reselectedSource.value = 'employee-1';
+    reselectedSource.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    element(panel.querySelector('[data-testid="kt-workflow-start-submit"]')).click();
+    await flush();
+    await flush();
+    expect(ports.submit).toHaveBeenCalledWith(
+      '/api/v1/workflows/workflow-1/instances',
+      {
+        subjectType: 'employee',
+        subjectId: 'employee-1',
+        definitionVersion: 2,
+        subjectVersion: 5,
+      },
+      'POST',
+    );
+  });
+
+  it('旧版待办只提供显式来源重绑，并带员工版本和任务版本', async () => {
+    const task = {
+      id: 'task-legacy',
+      step_key: 'manager-review',
+      status: 'OPEN',
+      subject_type: 'employee',
+      subject_id: 'employee-old',
+      sourceVersion: null,
+      sourceCurrentVersion: 7,
+      sourceStale: true,
+      taskVersion: 3,
+      instanceVersion: 2,
+      version: 3,
+      instance_id: 'instance-1',
+    };
+    const ports = portsFor(
+      'governance/tasks',
+      { '/api/v1/workflow-tasks': [task] },
+      ['workflow:decide'],
+      {
+        fetchRecord: vi.fn().mockResolvedValue({
+          task: {
+            id: task.id,
+            version: task.version,
+            instanceVersion: task.instanceVersion,
+            sourceVersion: null,
+            sourceCurrentVersion: task.sourceCurrentVersion,
+            sourceStale: true,
+          },
+          sourceVersion: null,
+          sourceCurrentVersion: task.sourceCurrentVersion,
+          sourceStale: true,
+          decisions: [],
+          transitions: [],
+        }),
+        fetchPage: vi.fn(() => Promise.resolve({ items: [task], nextCursor: null })),
+      },
+    );
+    const taskPage = configConsoleFor('governance/tasks');
+    if (!taskPage) throw new Error('workflow task console was not registered');
+    const host = mount(taskPage, ports);
+    element(host.querySelector('[data-testid="kt-cfg-open"]')).click();
+    await flush();
+    await flush();
+    const rebind = element(host.querySelector('[data-testid="kt-workflow-task-rebind"]'));
+    expect(rebind.textContent).toContain('原员工 employee-old');
+    expect(rebind.querySelector('[name="sourceEmployee"]')).toBeNull();
+    element(rebind.querySelector('button[type="button"]')).click();
+    await flush();
+    await flush();
+    expect(ports.submit).toHaveBeenCalledWith(
+      '/api/v1/workflow-tasks/task-legacy/source-rebind',
+      {
+        subjectType: 'employee',
+        subjectId: 'employee-old',
+        subjectVersion: 7,
+        taskVersion: 3,
+        instanceVersion: 2,
+      },
+      'POST',
+    );
+  });
+
+  it('来源已失效的终态任务显示最小审计摘要而非空历史', async () => {
+    const task = {
+      id: 'task-terminal',
+      step_key: 'manager-review',
+      status: 'DECIDED',
+      subject_type: 'employee',
+      subject_id: 'employee-deleted',
+      sourceVersion: null,
+      taskVersion: 4,
+      instanceVersion: 3,
+      version: 4,
+      instance_id: 'instance-terminal',
+    };
+    const ports = portsFor(
+      'governance/tasks',
+      { '/api/v1/workflow-tasks': [task] },
+      ['workflow:decide'],
+      {
+        fetchRecord: vi.fn().mockResolvedValue({
+          task: { id: task.id, status: 'DECIDED' },
+          sourceResolved: false,
+          summary: [
+            {
+              action: 'decision',
+              outcome: 'committed',
+              occurredAt: '2026-12-06T00:00:00Z',
+              decision: 'approve',
+            },
+          ],
+        }),
+      },
+    );
+    const taskPage = configConsoleFor('governance/tasks');
+    if (!taskPage) throw new Error('workflow task console was not registered');
+    const host = mount(taskPage, ports);
+    element(host.querySelector('[data-testid="kt-cfg-open"]')).click();
+    await flush();
+    await flush();
+    const history = element(host.querySelector('[data-testid="kt-workflow-task-history"]'));
+    expect(history.textContent).toContain('来源员工已停用或删除');
+    expect(history.textContent).toContain('最小审计摘要');
+    expect(history.textContent).toContain('decision · committed');
+    expect(history.textContent).not.toContain('该任务还没有决定记录');
   });
 
   it('六页宿主 spec 全部注册（master-data/numbering/rules/workflow/notifications/system）', () => {

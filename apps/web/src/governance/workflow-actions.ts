@@ -61,34 +61,4 @@ export function appendGovernanceWorkflowActions(context: GovernanceActionContext
     });
     actions.append(publish);
   }
-  if (surface.id === 'workflow' && permissions.has('workflow:start')) {
-    const start = el('button', 'secondary', '启动工作流');
-    start.addEventListener('click', () => {
-      openAction(
-        '启动工作流实例',
-        '流程实例绑定业务对象类型和对象编号，并使用防重键避免重复启动。',
-        [
-          {
-            name: 'workflowId',
-            label: '工作流',
-            type: 'select',
-            required: true,
-            hint: choiceAvailability('/api/v1/workflows'),
-            options: choices('/api/v1/workflows', (item) => textValue(item.code, '工作流')),
-          },
-          { name: 'subjectType', label: '业务对象类型', required: true },
-          { name: 'subjectId', label: '业务对象编号', required: true },
-        ],
-        (values) =>
-          controller.submit(
-            `/api/v1/workflows/${requiredValue(values.workflowId, '工作流')}/instances`,
-            {
-              subjectType: values.subjectType,
-              subjectId: values.subjectId,
-            },
-          ),
-      );
-    });
-    actions.append(start);
-  }
 }

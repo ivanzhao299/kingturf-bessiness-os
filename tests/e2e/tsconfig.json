@@ -17,7 +17,9 @@
     "source-nested-authorization.spec.ts",
     "p1-demo.spec.ts",
     "journey-driver.ts",
+    "account-self-service.spec.ts",
     "mvp-governance-smoke.spec.ts",
+    "mvp-d1-workflow.spec.ts",
     "mvp-journeys/**/*.ts",
     "production-role-uat.spec.ts",
     "production-cost-policy-material-options.spec.ts",
@@ -25,6 +27,8 @@
     "governance-settings.spec.ts",
     "governance-people.spec.ts",
     "governance-reads.spec.ts",
+    "sole-admin-recovery.spec.ts",
+    "admin-readiness-a2.spec.ts",
     "governance-navigation.spec.ts",
     "fixtures/**/*.ts"
   ]

@@ -47,7 +47,7 @@ export function assertE2ELocalDatabaseTarget(
     nodeEnvironment !== 'test' ||
     !harnessHost ||
     databaseName !== expectedDatabaseName ||
-    !/^kingturf_test_(?:m0_[a-f0-9]{8}|gov_mvp(?:_(?:desktop|mobile)|_t[1-7]_[a-f0-9]{12}_(?:desktop|mobile))?)$/u.test(
+    !/^kingturf_test_(?:m0_[a-f0-9]{8}|account_[a-f0-9]{12}_(?:desktop|mobile)|gov_mvp(?:_(?:desktop|mobile)|_t[1-7]_[a-f0-9]{12}_(?:desktop|mobile))?)$/u.test(
       databaseName,
     )
   )
