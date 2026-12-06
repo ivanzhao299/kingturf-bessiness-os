@@ -64,6 +64,16 @@ type EmployeeSelfProfileRow = {
   version: number;
 };
 type TransactionalDatabase = SqlClient & Pick<Database, 'transaction'>;
+async function hasAssignedSystemAdmin(
+  client: SqlClient,
+  actor: Pick<Actor, 'employeeId' | 'companyId'>,
+): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    "SELECT EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.deleted_at IS NULL WHERE era.employee_id=$1 AND r.organization_id=$2 AND r.code='SYSTEM_ADMIN') AS present",
+    [actor.employeeId, actor.companyId],
+  );
+  return result.rows[0]?.present === true;
+}
 const organization = (row: OrganizationRow): OrganizationDto => ({
   id: row.id,
   ownerOrganizationId: row.owner_organization_id,
@@ -188,7 +198,8 @@ export class PostgresOrganizationRepository implements OrganizationRepository {
     correlationId: string,
   ): Promise<OrganizationDto> {
     if (companyId !== actor.companyId) throw new DomainError('forbidden', 'Company mismatch');
-    const readinessChange = Object.hasOwn(patch, 'active') || Object.hasOwn(patch, 'parentId');
+    const readinessRequested = Object.hasOwn(patch, 'active') || Object.hasOwn(patch, 'parentId');
+    let previousOrganizationState: { active: boolean; parent_id: string | null } | undefined;
     return this.db.transaction(async (tx) =>
       withAdminReadinessGuard(
         tx,
@@ -216,7 +227,11 @@ export class PostgresOrganizationRepository implements OrganizationRepository {
               'Organization version is stale or record is unavailable',
             );
           let sessionsRevoked = 0;
-          if (readinessChange) {
+          const readinessChanged =
+            previousOrganizationState !== undefined &&
+            (updated.active !== previousOrganizationState.active ||
+              updated.parent_id !== previousOrganizationState.parent_id);
+          if (readinessChanged) {
             const revoked = await tx.query(
               'UPDATE sessions s SET revoked_at=coalesce(s.revoked_at,clock_timestamp()) FROM identities i JOIN employees e ON e.id=i.employee_id WHERE s.identity_id=i.id AND e.company_id=$1 AND e.deleted_at IS NULL AND (e.organization_id=$2 OR $2=$1 OR EXISTS(SELECT 1 FROM organization_scope_relationships rel WHERE rel.ancestor_id=$2 AND rel.descendant_id=e.organization_id)) AND s.revoked_at IS NULL RETURNING s.id',
               [companyId, id],
@@ -231,7 +246,26 @@ export class PostgresOrganizationRepository implements OrganizationRepository {
         },
         actor,
         false,
-        readinessChange,
+        async () => {
+          if (!readinessRequested) return false;
+          const previous = await tx.query<{
+            active: boolean;
+            parent_id: string | null;
+          }>(
+            'SELECT active,parent_id FROM organizations WHERE id=$1 AND owner_organization_id=$2 AND version=$3 AND deleted_at IS NULL FOR UPDATE',
+            [id, companyId, version],
+          );
+          previousOrganizationState = previous.rows[0];
+          if (!previousOrganizationState) return false;
+          const nextActive = patch.active ?? previousOrganizationState.active;
+          const nextParentId = Object.hasOwn(patch, 'parentId')
+            ? (patch.parentId ?? null)
+            : previousOrganizationState.parent_id;
+          return (
+            nextActive !== previousOrganizationState.active ||
+            nextParentId !== previousOrganizationState.parent_id
+          );
+        },
       ),
     );
   }
@@ -399,8 +433,9 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
     correlationId: string,
   ): Promise<EmployeeDto> {
     const scoped = this.#scoped(scopes, actor.employeeId, companyId, anchors, 9);
-    const readinessChange =
+    const readinessRequested =
       Object.hasOwn(patch, 'active') || Object.hasOwn(patch, 'organizationId');
+    let previousEmployeeState: { active: boolean; organization_id: string } | undefined;
     return this.db.transaction(async (tx) =>
       withAdminReadinessGuard(
         tx,
@@ -427,7 +462,11 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
               'Employee version is stale, outside the granted data scope, or record is unavailable',
             );
           let sessionsRevoked = 0;
-          if (readinessChange) {
+          const readinessChanged =
+            previousEmployeeState !== undefined &&
+            (updated.active !== previousEmployeeState.active ||
+              updated.organization_id !== previousEmployeeState.organization_id);
+          if (readinessChanged) {
             const revoked = await tx.query(
               'UPDATE sessions s SET revoked_at=coalesce(s.revoked_at,clock_timestamp()) FROM identities i WHERE s.identity_id=i.id AND i.employee_id=$1 AND s.revoked_at IS NULL RETURNING s.id',
               [id],
@@ -442,7 +481,25 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
         },
         actor,
         false,
-        readinessChange,
+        async () => {
+          if (!readinessRequested) return false;
+          const scoped = this.#scoped(scopes, actor.employeeId, companyId, anchors, 4);
+          const previous = await tx.query<{
+            active: boolean;
+            organization_id: string;
+          }>(
+            `SELECT e.active,e.organization_id FROM employees e WHERE e.id=$1 AND e.company_id=$2 AND e.version=$3 AND e.deleted_at IS NULL AND ${scoped.predicate} FOR NO KEY UPDATE`,
+            [id, companyId, version, ...scoped.values],
+          );
+          previousEmployeeState = previous.rows[0];
+          if (!previousEmployeeState) return false;
+          const nextActive = patch.active ?? previousEmployeeState.active;
+          const nextOrganizationId = patch.organizationId ?? previousEmployeeState.organization_id;
+          return (
+            nextActive !== previousEmployeeState.active ||
+            nextOrganizationId !== previousEmployeeState.organization_id
+          );
+        },
       ),
     );
   }
@@ -836,13 +893,11 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
         input.operatorRecovery === true,
         input.operatorRecovery
           ? true
-          : async () => {
-              const reservedAdminTarget = await tx.query<{ present: boolean }>(
-                "SELECT EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=$2 AND r.code='SYSTEM_ADMIN' AND r.deleted_at IS NULL WHERE era.employee_id=$1) present",
-                [input.employeeId, input.companyId],
-              );
-              return reservedAdminTarget.rows[0]?.present === true;
-            },
+          : () =>
+              hasAssignedSystemAdmin(tx, {
+                employeeId: input.employeeId,
+                companyId: input.companyId,
+              }),
       ),
     );
   }
@@ -956,6 +1011,7 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     correlationId: string,
     expectedVersion?: number,
   ): Promise<void> {
+    let previousIdentityActive: boolean | undefined;
     await this.db.transaction(async (tx) =>
       withAdminReadinessGuard(
         tx,
@@ -968,14 +1024,17 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
           if (result.rowCount !== 1 && expectedVersion !== undefined)
             throw new DomainError('conflict', 'Identity changed. Refresh and try again');
           if (result.rowCount !== 1) throw new DomainError('not_found', 'Login identity not found');
-          // Compatibility input is accepted, but every status write revokes every
-          // outstanding session so enabling can never revive a legacy session.
-          void revokeSessions;
-          const sessions = await tx.query(
-            'UPDATE sessions SET revoked_at=coalesce(revoked_at,clock_timestamp()) WHERE identity_id=$1 AND revoked_at IS NULL RETURNING id',
-            [identityId],
-          );
-          const sessionsRevoked = sessions.rowCount ?? sessions.rows.length;
+          // Deactivation and an actual transition in either direction revoke
+          // outstanding sessions. A same-state enable preserves them unless
+          // the caller explicitly requested revocation.
+          let sessionsRevoked = 0;
+          if (revokeSessions || !active || previousIdentityActive !== active) {
+            const sessions = await tx.query(
+              'UPDATE sessions SET revoked_at=coalesce(revoked_at,clock_timestamp()) WHERE identity_id=$1 AND revoked_at IS NULL RETURNING id',
+              [identityId],
+            );
+            sessionsRevoked = sessions.rowCount ?? sessions.rows.length;
+          }
           await auditTx(
             tx,
             active ? 'identity.enabled' : 'identity.disabled',
@@ -987,6 +1046,15 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
           );
         },
         actor,
+        false,
+        async () => {
+          const current = await tx.query<{ active: boolean }>(
+            'SELECT i.active FROM identities i JOIN employees e ON e.id=i.employee_id WHERE i.id=$1 AND e.company_id=$2 AND i.deleted_at IS NULL AND ($3::integer IS NULL OR i.version=$3) FOR UPDATE OF i',
+            [identityId, actor.companyId, expectedVersion ?? null],
+          );
+          previousIdentityActive = current.rows[0]?.active;
+          return previousIdentityActive !== undefined && previousIdentityActive !== active;
+        },
       ),
     );
   }
@@ -1048,7 +1116,7 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
   }
   public async createPermission(
     input: { capability: PermissionKey; description: string },
-    actor: { employeeId: string; companyId: string },
+    actor: Actor,
     correlationId: string,
   ): Promise<PermissionRecord> {
     return this.db.transaction(async (tx) =>
@@ -1056,6 +1124,14 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
         tx,
         actor.companyId,
         async () => {
+          // The route keeps its fast preflight, but a real HTTP actor must still
+          // hold the reserved role after waiting for this tenant lock. Permission
+          // catalog entries are unassigned, so this write is readiness-neutral.
+          if (actor.sessionId && !(await hasAssignedSystemAdmin(tx, actor)))
+            throw new DomainError(
+              'forbidden',
+              'Permission catalog writes require the SYSTEM_ADMIN role',
+            );
           const r = (
             await tx.query<{ id: string; capability: PermissionKey; description: string }>(
               'INSERT INTO permissions(capability,description,created_by) VALUES($1,$2,$3) RETURNING id,capability,description',
@@ -1075,6 +1151,8 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
           return r;
         },
         actor,
+        false,
+        false,
       ),
     );
   }
@@ -1083,14 +1161,7 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     employeeId: string;
     companyId: string;
   }): Promise<boolean> {
-    return (
-      (
-        await this.db.query<{ present: boolean }>(
-          "SELECT EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.deleted_at IS NULL WHERE era.employee_id=$1 AND r.organization_id=$2 AND r.code='SYSTEM_ADMIN') AS present",
-          [actor.employeeId, actor.companyId],
-        )
-      ).rows[0]?.present === true
-    );
+    return hasAssignedSystemAdmin(this.db, actor);
   }
   public async listGrants(companyId: string, filter: PageFilter = { limit: 50 }) {
     const values: unknown[] = [companyId];
