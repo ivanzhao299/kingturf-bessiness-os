@@ -78,6 +78,8 @@ export async function bootstrapAccounts(connectionString) {
     if (process.env.E2E_LOCAL_GOVERNANCE === '1') {
       for (const [key, permissions] of Object.entries({
         tasks: ['workflow:decide'],
+        taskAction: ['workflow:decide'],
+        workflow: ['workflow:read'],
         events: ['event:operate'],
         settings: ['tenant-setting:read'],
         notices: ['notification:read', 'notification:manage'],
@@ -85,7 +87,7 @@ export async function bootstrapAccounts(connectionString) {
       })) {
         accounts[key] = await seedUser(database, hasher, companyId, {
           roleKey: `KT_GOV_${key.toUpperCase()}`,
-          login: 'gov.' + key,
+          login: 'gov.' + key.toLowerCase(),
           displayName: '治理验收 ' + key,
           permissions,
         });

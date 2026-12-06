@@ -62,6 +62,7 @@ const portsFor = (
       nextCursor: null,
     });
   }),
+  refresh: vi.fn().mockResolvedValue(undefined),
   fetchRecord: vi.fn().mockResolvedValue({}),
   submit: vi.fn().mockResolvedValue(undefined),
   ...overrides,
@@ -101,7 +102,7 @@ const profileRow = {
 };
 
 describe('UI-M2 身份与授权控制台', () => {
-  it('主列表渲染员工/登录名/状态/角色数/活跃会话，不含组织树（域隔离）', () => {
+  it('主列表渲染员工/登录名/状态/角色数及未过期未撤销会话数，不含组织树（域隔离）', () => {
     const host = mount(
       IdentityConsolePage,
       portsFor('governance/identity', {
@@ -110,6 +111,7 @@ describe('UI-M2 身份与授权控制台', () => {
     );
     expect(host.textContent).toContain('王小明');
     expect(host.textContent).toContain('wang');
+    expect(host.textContent).toContain('未过期且未撤销的会话');
     expect(host.textContent).toContain('已启用');
     expect(host.textContent).toContain('2');
     expect(host.querySelector('.data-table table')).not.toBeNull();
@@ -127,6 +129,8 @@ describe('UI-M2 身份与授权控制台', () => {
     await flush();
     const drawer = host.querySelector('[data-testid="kt-identity-summary"]');
     expect(drawer?.textContent).toContain('KT_SALES');
+    expect(drawer?.textContent).toContain('未过期且未撤销的会话');
+    expect(drawer?.textContent).toContain('2');
     expect(drawer?.textContent).toContain('2 项');
     expect(host.textContent).toContain('用户 360 · 王小明');
   });
