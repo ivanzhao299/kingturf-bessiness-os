@@ -37,7 +37,7 @@ export async function withAdminReadinessGuard<T>(
     if (idleSeconds === undefined || !Number.isInteger(idleSeconds) || idleSeconds <= 0)
       throw new DomainError('forbidden', '当前会话缺少有效闲置期限，请重新登录后重试。');
     const live = await tx.query(
-      "SELECT e.organization_id FROM sessions s JOIN identities i ON i.id=s.identity_id AND i.active AND i.deleted_at IS NULL JOIN password_credentials pc ON pc.identity_id=i.id AND NOT pc.must_change_password JOIN employees e ON e.id=i.employee_id AND e.active AND e.deleted_at IS NULL JOIN organizations c ON c.id=e.company_id AND c.organization_type='COMPANY' AND c.active AND c.deleted_at IS NULL JOIN organizations o ON o.id=e.organization_id AND o.owner_organization_id=e.company_id AND o.active AND o.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE s.id=$1 AND s.organization_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-($4::integer * interval '1 second') AND i.employee_id=$3 AND e.company_id=$2",
+      "SELECT e.organization_id FROM sessions s JOIN identities i ON i.id=s.identity_id AND i.active AND i.deleted_at IS NULL LEFT JOIN password_credentials pc ON pc.identity_id=i.id JOIN employees e ON e.id=i.employee_id AND e.active AND e.deleted_at IS NULL JOIN organizations c ON c.id=e.company_id AND c.organization_type='COMPANY' AND c.active AND c.deleted_at IS NULL JOIN organizations o ON o.id=e.organization_id AND o.owner_organization_id=e.company_id AND o.active AND o.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE s.id=$1 AND s.organization_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-($4::integer * interval '1 second') AND i.employee_id=$3 AND e.company_id=$2 AND NOT COALESCE(pc.must_change_password,false)",
       [actor.sessionId, companyId, actor.employeeId, idleSeconds],
     );
     if (
@@ -177,14 +177,17 @@ export async function assertAdminReadinessPreserved(
 
   // An already-impaired tenant may be repaired through normal administration,
   // but no protected write may further impair it. A tenant with no SYSTEM_ADMIN
-  // assignment has no API bootstrap path in this batch; only existing controlled
-  // initialization/A1 recovery can establish the first principal.
+  // candidate has no readiness state to degrade. Preserve legacy/API-neutral
+  // operations while the candidate set remains empty; only controlled
+  // initialization may establish the first reserved principal.
   if (!readyBefore) {
-    if (before.size === 0)
+    if (before.size === 0) {
+      if (after.size === 0) return;
       throw new DomainError(
         'conflict',
         '当前租户没有可恢复的系统管理员主体；请按受控初始化或已批准的应急恢复流程处理。',
       );
+    }
     let improved = false;
     for (const [employeeId, current] of before) {
       const next = after.get(employeeId);
