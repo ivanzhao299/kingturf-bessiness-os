@@ -30,12 +30,14 @@ class ReleasePipelineContract(unittest.TestCase):
         for binding in (
             'steps.web_static_manifest.outputs.sha256',
             'needs.verify.outputs.web_static_manifest_sha256',
-            'steps.public_web_bytes.outputs.sha256',
-            'needs.deploy.outputs.web_static_evidence_sha256',
+            'sha256sum public-web-static.json > public-web-static.sha256',
+            "web_evidence_path.with_suffix('.sha256').read_bytes()",
             'web_evidence.get(\'manifestSha256\')==web_manifest_sha256',
             "'publicWebStaticSha256':web_evidence_sha256",
         ):
             self.assertIn(binding, text)
+        self.assertNotIn('WEB_STATIC_EVIDENCE_SHA256', text)
+        self.assertNotIn('web_static_evidence_sha256', text)
 
     def test_release_yml_job_chain_and_internal_digest_passing(self):
         text = RELEASE.read_text()
