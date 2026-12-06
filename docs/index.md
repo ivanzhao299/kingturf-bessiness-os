@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[治理首批零迁移生产发布回执](evidence/account-governance-ba60-production-release-2026-12-06.md) 记录生产版本 `ba60b89e` 的授权、105 条迁移复核、实际镜像、Web 字节对账及重建的机器回执。
+
 [KingTurf 业务操作与系统管理手册](runbooks/kingturf-user-guide.md) 说明现行生产版的业务页面、跨岗位交接、账号自助、组织与授权、配置发布及常见问题处理。
 
 [账号自助与密码规则更新日志（用户版）](release-notes/account-self-service-user-2026-12-06.md) 说明主动改密、个人资料及新密码规则。[运维版](release-notes/account-self-service-operations-2026-12-06.md) 记录两次生产发布、迁移和兼容验收。
