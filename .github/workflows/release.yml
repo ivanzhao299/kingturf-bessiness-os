@@ -727,7 +727,6 @@ jobs:
       cancel-in-progress: false
     outputs:
       migration_summary: ${{ steps.plan.outputs.migration_summary }}
-      web_static_evidence_sha256: ${{ steps.public_web_bytes.outputs.sha256 }}
     env:
       RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
       RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
@@ -1016,15 +1015,15 @@ jobs:
           python3 scripts/verify_public_https.py --host erp.kingturf.cn --path /ready --expected '{"status":"ready"}'
           curl --fail --silent --show-error --max-time 30 https://erp.kingturf.cn/version | python3 -c 'import json,sys;assert json.load(sys.stdin)["sha"]==sys.argv[1]' "$RELEASE_SHA"
       - name: Verify public application bytes against the approved Web image
-        id: public_web_bytes
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/approved-bundle/results"
-          evidence="$RUNNER_TEMP/approved-bundle/results/public-web-static.json"
+          evidence_dir="$RUNNER_TEMP/approved-bundle/results"
+          mkdir -p "$evidence_dir"
           python3 -I scripts/operations/verify_release_web_static.py verify \
             "$RUNNER_TEMP/verified-candidate-rehearsals/web-static-manifest.json" \
-            "$WEB_STATIC_MANIFEST_SHA256" "$evidence"
-          printf 'sha256=%s\n' "$(sha256sum "$evidence" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+            "$WEB_STATIC_MANIFEST_SHA256" "$evidence_dir/public-web-static.json"
+          # Keep the digest in the same run's immutable artifact. GitHub can suppress hex job outputs.
+          (cd "$evidence_dir" && sha256sum public-web-static.json > public-web-static.sha256)
       - name: Upload public release evidence only
         if: always()
         uses: actions/upload-artifact@v4
@@ -1072,7 +1071,6 @@ jobs:
           CANDIDATE_RECOVERY_SHA: ${{ needs.verify.outputs.candidate_recovery_sha }}
           MIGRATION_SUMMARY: ${{ needs.deploy.outputs.migration_summary }}
           WEB_STATIC_MANIFEST_SHA256: ${{ needs.verify.outputs.web_static_manifest_sha256 }}
-          WEB_STATIC_EVIDENCE_SHA256: ${{ needs.deploy.outputs.web_static_evidence_sha256 }}
         run: |
           python3 - <<'PYTHON'
           import hashlib,json,os,pathlib
@@ -1116,9 +1114,11 @@ jobs:
           web_manifest_bytes=web_manifest_path.read_bytes()
           web_manifest_sha256=hashlib.sha256(web_manifest_bytes).hexdigest()
           assert web_manifest_sha256==os.environ['WEB_STATIC_MANIFEST_SHA256'], 'Web static manifest hash mismatch'
-          web_evidence_bytes=pathlib.Path('evidence/public-web-static.json').read_bytes()
+          web_evidence_path=pathlib.Path('evidence/public-web-static.json')
+          web_evidence_bytes=web_evidence_path.read_bytes()
           web_evidence_sha256=hashlib.sha256(web_evidence_bytes).hexdigest()
-          assert web_evidence_sha256==os.environ['WEB_STATIC_EVIDENCE_SHA256'], 'Public Web evidence hash mismatch'
+          sidecar=web_evidence_path.with_suffix('.sha256').read_bytes()
+          assert sidecar==f'{web_evidence_sha256}  {web_evidence_path.name}\n'.encode('ascii'), 'Public Web evidence hash or sidecar mismatch'
           web_candidate={key:binding[key] for key in ('commitSha','controlSha','runId','webDigest')}
           web_manifest=json.loads(web_manifest_bytes)
           web_paths={'/'+entry['path'] for entry in web_manifest['files']}|{'/'}
