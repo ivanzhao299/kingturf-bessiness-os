@@ -439,6 +439,19 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
       id: string;
     };
     await repo.publish(definition.id, 1, actor, randomUUID());
+    const choices = await repo.listWorkflowChoices(company, { limit: 10 });
+    expect(choices.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: definition.id, code: 'GENERIC_FLOW', version: 1 }),
+      ]),
+    );
+    expect(
+      Object.keys(choices.items.find((item) => item.id === definition.id) ?? {}).sort(),
+    ).toEqual(['code', 'id', 'version']);
+    const subjectVersion = (
+      await db.query<{ version: number }>('SELECT version FROM employees WHERE id=$1', [approver])
+    ).rows[0]?.version;
+    if (!subjectVersion) throw new Error('Expected employee source version');
     expect((await repo.list(company)).items).toEqual([
       expect.objectContaining({ id: definition.id, code: 'GENERIC_FLOW' }),
     ]);
@@ -452,30 +465,96 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
         actor,
         randomUUID(),
         ['COMPANY'],
+        [],
+        1,
+        subjectVersion,
       )) as { id: string };
     expect(
       (
-        (await repo.start(definition.id, 'employee', subject, 'start-key', actor, randomUUID(), [
-          'COMPANY',
-        ])) as { id: string }
+        (await repo.start(
+          definition.id,
+          'employee',
+          subject,
+          'start-key',
+          actor,
+          randomUUID(),
+          ['COMPANY'],
+          [],
+          1,
+          subjectVersion,
+        )) as { id: string }
       ).id,
     ).toBe(started.id);
     await expect(
-      repo.start(definition.id, 'unregistered', subject, 'unknown-type', actor, randomUUID(), [
-        'COMPANY',
-      ]),
+      repo.start(
+        definition.id,
+        'unregistered',
+        subject,
+        'unknown-type',
+        actor,
+        randomUUID(),
+        ['COMPANY'],
+        [],
+        1,
+        subjectVersion,
+      ),
     ).rejects.toMatchObject({ code: 'not_found' });
     await expect(
-      repo.start(definition.id, 'employee', approver, 'out-of-scope', actor, randomUUID(), [
-        'SELF',
-      ]),
+      repo.start(
+        definition.id,
+        'employee',
+        approver,
+        'out-of-scope',
+        actor,
+        randomUUID(),
+        ['SELF'],
+        [],
+        1,
+        subjectVersion,
+      ),
     ).rejects.toMatchObject({ code: 'not_found' });
-    const task = (await repo.listTasks(approverActor)).items[0] as { id: string } | undefined;
+    const sourcePage = await repo.listWorkflowEmployees(actor, ['COMPANY'], [], { limit: 50 });
+    expect(sourcePage.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: approver, employeeNumber: 'APR', version: subjectVersion }),
+      ]),
+    );
+    const task = (await repo.listTasks(approverActor, { limit: 50 }, ['COMPANY'])).items[0] as
+      | { id: string }
+      | undefined;
     expect(task).toBeTruthy();
     if (!task) throw new Error('Expected workflow task');
-    expect((await repo.listTasks({ companyId: otherCompany, employeeId: outsider })).items).toEqual(
-      [],
+    const secondRequester = randomUUID();
+    await db.query(
+      "INSERT INTO employees(id,company_id,organization_id,employee_number,display_name,normalized_email) VALUES($1,$2,$3,'REQ-2','Requester 2','req2@example.test')",
+      [secondRequester, company, organization],
     );
+    const secondActorStart = (await repo.start(
+      definition.id,
+      'employee',
+      requester,
+      'start-key',
+      { companyId: company, employeeId: secondRequester },
+      randomUUID(),
+      ['COMPANY'],
+      [],
+      1,
+      1,
+    )) as { id: string };
+    expect(secondActorStart.id).not.toBe(started.id);
+    const selfScopedTasks = await repo.listTasks(approverActor, { limit: 1 }, ['SELF']);
+    expect(selfScopedTasks.items).toHaveLength(1);
+    expect(selfScopedTasks.items[0]).toMatchObject({
+      subject_id: approver,
+      sourceVersion: subjectVersion,
+    });
+    expect(
+      (
+        await repo.listTasks({ companyId: otherCompany, employeeId: outsider }, { limit: 50 }, [
+          'COMPANY',
+        ])
+      ).items,
+    ).toEqual([]);
     await expect(
       repo.start(
         definition.id,
@@ -484,6 +563,10 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
         'foreign-start',
         { companyId: otherCompany, employeeId: outsider },
         randomUUID(),
+        [],
+        [],
+        1,
+        1,
       ),
     ).rejects.toThrow();
     await expect(
@@ -531,6 +614,103 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
         ])
       ).rows[0]?.state,
     ).toBe('APPROVED');
+    await db.query(
+      `UPDATE workflow_tasks SET created_at=created_at-interval '1 day'
+        WHERE instance_id=$1`,
+      [secondActorStart.id],
+    );
+    await repo.start(
+      definition.id,
+      'employee',
+      requester,
+      'cursor-a',
+      { companyId: company, employeeId: secondRequester },
+      randomUUID(),
+      ['COMPANY'],
+      [],
+      1,
+      1,
+    );
+    await repo.start(
+      definition.id,
+      'employee',
+      requester,
+      'cursor-b',
+      { companyId: company, employeeId: secondRequester },
+      randomUUID(),
+      ['COMPANY'],
+      [],
+      1,
+      1,
+    );
+    const firstSlice = await repo.listTasks(approverActor, { limit: 1 }, ['COMPANY']);
+    expect(firstSlice.items).toHaveLength(1);
+    expect(firstSlice.nextCursor).toBeTruthy();
+    const cursorTask = firstSlice.items[0] as { id: string; version: number } | undefined;
+    if (!cursorTask || !firstSlice.nextCursor)
+      throw new Error('Expected a second workflow task page');
+    await repo.decide(
+      cursorTask.id,
+      'approve',
+      null,
+      'cursor-page-decision',
+      cursorTask.version,
+      approverActor,
+      randomUUID(),
+      ['COMPANY'],
+    );
+    const nextSlice = await repo.listTasks(
+      approverActor,
+      { limit: 1, cursor: firstSlice.nextCursor },
+      ['COMPANY'],
+    );
+    expect(nextSlice.items).toHaveLength(1);
+    expect(nextSlice.items[0]).not.toMatchObject({ id: cursorTask.id });
+    await db.query('UPDATE employees SET version=version+1 WHERE id=$1', [requester]);
+    await expect(
+      repo.decide(
+        (await repo.listTasks(approverActor, { limit: 50 }, ['COMPANY'])).items.find(
+          (item) => (item as { instance_id?: string }).instance_id === secondActorStart.id,
+        )?.id as string,
+        'approve',
+        null,
+        'stale-source-decision',
+        1,
+        approverActor,
+        randomUUID(),
+        ['COMPANY'],
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(
+      (
+        (await repo.start(
+          definition.id,
+          'employee',
+          requester,
+          'start-key',
+          { companyId: company, employeeId: secondRequester },
+          randomUUID(),
+          ['COMPANY'],
+          [],
+          1,
+          1,
+        )) as { id: string }
+      ).id,
+    ).toBe(secondActorStart.id);
+    await expect(
+      repo.start(
+        definition.id,
+        'employee',
+        requester,
+        'start-key',
+        actor,
+        randomUUID(),
+        ['COMPANY'],
+        [],
+        1,
+        1,
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
     await expect(
       db.query('DELETE FROM workflow_decisions WHERE id=$1', [decision.id]),
     ).rejects.toThrow(/immutable/u);
@@ -557,6 +737,461 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
         definition.id,
       ]),
     ).rejects.toThrow(/immutable/u);
+    await repo.createVersion(definition.id, spec, actor, randomUUID());
+    await repo.publish(definition.id, 2, actor, randomUUID());
+    expect(
+      (await repo.listWorkflowChoices(company, { limit: 10 })).items.find(
+        (item) => item.id === definition.id,
+      ),
+    ).toMatchObject({ id: definition.id, code: 'GENERIC_FLOW', version: 2 });
+    const approvedV1Retry = (await repo.start(
+      definition.id,
+      'employee',
+      approver,
+      'start-key',
+      actor,
+      randomUUID(),
+      ['COMPANY'],
+      [],
+      1,
+      subjectVersion,
+    )) as { id: string };
+    expect(approvedV1Retry.id).toBe(started.id);
+    const definitionV2Id = (
+      await db.query<{ id: string }>(
+        'SELECT id FROM workflow_definition_versions WHERE definition_id=$1 AND version=2',
+        [definition.id],
+      )
+    ).rows[0]?.id;
+    if (!definitionV2Id) throw new Error('Expected published workflow v2');
+    const concurrentStarts = (await Promise.all(
+      Array.from({ length: 2 }, () =>
+        repo.start(
+          definition.id,
+          'employee',
+          approver,
+          'concurrent-start-key',
+          actor,
+          randomUUID(),
+          ['COMPANY'],
+          [],
+          2,
+          subjectVersion,
+        ),
+      ),
+    )) as { id: string }[];
+    expect(concurrentStarts[0]?.id).toBeTruthy();
+    expect(concurrentStarts[1]?.id).toBe(concurrentStarts[0]?.id);
+    const startReceiptCount = await db.query<{ count: string }>(
+      `SELECT count(*)::text count FROM workflow_start_receipts
+        WHERE tenant_id=$1 AND actor_id=$2 AND action='workflow.instance.start' AND idempotency_key='concurrent-start-key'`,
+      [company, requester],
+    );
+    expect(startReceiptCount.rows[0]?.count).toBe('1');
+    const concurrentAuditCount = await db.query<{ count: string }>(
+      `SELECT count(*)::text count FROM audit_events
+        WHERE action='workflow.instance.start' AND target_id=$1`,
+      [concurrentStarts[0]?.id],
+    );
+    expect(concurrentAuditCount.rows[0]?.count).toBe('1');
+    await expect(
+      repo.start(
+        definition.id,
+        'employee',
+        requester,
+        'concurrent-start-key',
+        actor,
+        randomUUID(),
+        ['COMPANY'],
+        [],
+        2,
+        2,
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    const concurrentInstanceCount = await db.query<{ count: string }>(
+      `SELECT count(DISTINCT i.id)::text count FROM workflow_instances i
+        JOIN workflow_start_receipts r ON r.instance_id=i.id AND r.tenant_id=i.tenant_id
+        WHERE r.tenant_id=$1 AND r.actor_id=$2 AND r.action='workflow.instance.start'
+          AND r.idempotency_key='concurrent-start-key' AND i.definition_version_id=$3`,
+      [company, requester, definitionV2Id],
+    );
+    expect(concurrentInstanceCount.rows[0]?.count).toBe('1');
+  });
+
+  it('rebinds an in-progress legacy employee task only by explicit audited action', async () => {
+    let objectDefinitionId = (
+      await db.query<{ id: string }>(
+        "SELECT id FROM business_object_definitions WHERE tenant_id=$1 AND lower(code)='employee' AND deleted_at IS NULL",
+        [company],
+      )
+    ).rows[0]?.id;
+    if (!objectDefinitionId) {
+      objectDefinitionId = randomUUID();
+      await db.query(
+        "INSERT INTO business_object_definitions(id,tenant_id,code,name,created_by) VALUES($1,$2,'EMPLOYEE','Employee',$3)",
+        [objectDefinitionId, company, requester],
+      );
+    }
+    const published = await db.query(
+      "SELECT id FROM business_object_versions WHERE tenant_id=$1 AND definition_id=$2 AND status='PUBLISHED' LIMIT 1",
+      [company, objectDefinitionId],
+    );
+    if (!published.rowCount)
+      await db.query(
+        "INSERT INTO business_object_versions(id,tenant_id,definition_id,version,status,schema,created_by,published_at) VALUES($1,$2,$3,1,'PUBLISHED','{}'::jsonb,$4,now())",
+        [randomUUID(), company, objectDefinitionId, requester],
+      );
+    const objectAccess = new PostgresRegistryObjectAccessAuthorizer(
+      db,
+      new Map([
+        ['employee', new EmployeeObjectInstanceResolver(new PostgresEmployeeRepository(db))],
+      ]),
+    );
+    const repo = new PostgresWorkflowRepository(db, undefined, objectAccess);
+    const definition = (await repo.create(
+      { code: 'GENERIC_REBIND', spec },
+      actor,
+      randomUUID(),
+    )) as {
+      id: string;
+    };
+    await repo.publish(definition.id, 1, actor, randomUUID());
+    const definitionVersionId = (
+      await db.query<{ id: string }>(
+        'SELECT id FROM workflow_definition_versions WHERE definition_id=$1 AND version=1',
+        [definition.id],
+      )
+    ).rows[0]?.id;
+    if (!definitionVersionId) throw new Error('Expected published workflow version');
+    const instanceId = randomUUID();
+    const taskId = randomUUID();
+    await db.query(
+      `INSERT INTO workflow_instances(id,tenant_id,definition_version_id,state,requester_id,subject_type,subject_id,idempotency_key,correlation_id)
+       VALUES($1,$2,$3,'PENDING',$4,'employee',$5,'legacy-start-key',$6)`,
+      [instanceId, company, definitionVersionId, requester, approver, randomUUID()],
+    );
+    await db.query(
+      `INSERT INTO workflow_tasks(id,tenant_id,instance_id,step_key,status,assigned_actor_id,assigned_role_code)
+       VALUES($1,$2,$3,'review','OPEN',$4,NULL)`,
+      [taskId, company, instanceId, approver],
+    );
+    const legacyRetry = (await repo.start(
+      definition.id,
+      'employee',
+      approver,
+      'legacy-start-key',
+      actor,
+      randomUUID(),
+      ['COMPANY'],
+    )) as { id: string; sourceVersion: number | null };
+    expect(legacyRetry).toMatchObject({ id: instanceId, sourceVersion: null });
+    await expect(
+      repo.start(
+        definition.id,
+        'employee',
+        requester,
+        'new-unversioned-start',
+        actor,
+        randomUUID(),
+        ['COMPANY'],
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
+    await expect(
+      repo.decide(taskId, 'approve', null, 'legacy-decision', 1, approverActor, randomUUID(), [
+        'COMPANY',
+      ]),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    const sourceVersion = (
+      await db.query<{ version: number }>('SELECT version FROM employees WHERE id=$1', [approver])
+    ).rows[0]?.version;
+    if (!sourceVersion) throw new Error('Expected employee source version');
+    const rebound = await repo.rebindSourceVersion(
+      taskId,
+      'employee',
+      approver,
+      sourceVersion,
+      1,
+      1,
+      'legacy-rebind-key',
+      approverActor,
+      ['COMPANY'],
+      [],
+      randomUUID(),
+    );
+    expect(rebound).toMatchObject({
+      sourceVersion,
+      taskVersion: 2,
+      instanceVersion: 2,
+      replayed: false,
+    });
+    const secondInstanceId = randomUUID();
+    const secondTaskId = randomUUID();
+    await db.query(
+      `INSERT INTO workflow_instances(id,tenant_id,definition_version_id,state,requester_id,subject_type,subject_id,idempotency_key,correlation_id)
+       VALUES($1,$2,$3,'PENDING',$4,'employee',$5,'second-legacy-start-key',$6)`,
+      [secondInstanceId, company, definitionVersionId, requester, approver, randomUUID()],
+    );
+    await db.query(
+      `INSERT INTO workflow_tasks(id,tenant_id,instance_id,step_key,status,assigned_actor_id,assigned_role_code)
+       VALUES($1,$2,$3,'review','OPEN',$4,NULL)`,
+      [secondTaskId, company, secondInstanceId, approver],
+    );
+    await expect(
+      repo.rebindSourceVersion(
+        secondTaskId,
+        'employee',
+        approver,
+        sourceVersion,
+        1,
+        1,
+        'legacy-rebind-key',
+        approverActor,
+        ['COMPANY'],
+        [],
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    await expect(
+      db.query<{ version: number }>('SELECT version FROM workflow_tasks WHERE id=$1', [
+        secondTaskId,
+      ]),
+    ).resolves.toMatchObject({ rows: [{ version: 1 }] });
+    await expect(
+      db.query<{ version: number }>('SELECT version FROM workflow_instances WHERE id=$1', [
+        secondInstanceId,
+      ]),
+    ).resolves.toMatchObject({ rows: [{ version: 1 }] });
+    await expect(
+      db.query(
+        "SELECT id FROM audit_events WHERE action='workflow.instance.source.rebind' AND target_id=$1",
+        [secondInstanceId],
+      ),
+    ).resolves.toMatchObject({ rowCount: 0 });
+    await expect(
+      db.query(
+        "SELECT 1 FROM workflow_start_receipts WHERE tenant_id=$1 AND actor_id=$2 AND action='workflow.instance.source.rebind' AND idempotency_key='legacy-rebind-key'",
+        [company, approver],
+      ),
+    ).resolves.toMatchObject({ rowCount: 1 });
+    await expect(
+      db.query('UPDATE workflow_instances SET subject_id=$2 WHERE id=$1', [instanceId, outsider]),
+    ).rejects.toThrow(/workflow source tenant boundary violation/u);
+    expect(
+      await repo.rebindSourceVersion(
+        taskId,
+        'employee',
+        approver,
+        sourceVersion,
+        1,
+        1,
+        'legacy-rebind-key',
+        approverActor,
+        ['COMPANY'],
+        [],
+        randomUUID(),
+      ),
+    ).toMatchObject({ sourceVersion, taskVersion: 2, instanceVersion: 2, replayed: true });
+    const history = await repo.taskHistory(taskId, approverActor, ['COMPANY']);
+    expect(history).toMatchObject({
+      sourceVersion,
+      task: { sourceVersion, sourceReboundBy: approver },
+    });
+    expect(
+      'sourceReboundAt' in history.task && typeof history.task.sourceReboundAt === 'string',
+    ).toBe(true);
+    await expect(
+      db.query(
+        "SELECT id FROM audit_events WHERE action='workflow.instance.source.rebind' AND target_id=$1",
+        [instanceId],
+      ),
+    ).resolves.toMatchObject({ rowCount: 1 });
+    await db.query('UPDATE employees SET version=version+1 WHERE id=$1', [approver]);
+    const nextSourceVersion = (
+      await db.query<{ version: number }>('SELECT version FROM employees WHERE id=$1', [approver])
+    ).rows[0]?.version;
+    if (!nextSourceVersion) throw new Error('Expected updated employee source version');
+    await expect(
+      repo.decide(
+        taskId,
+        'approve',
+        null,
+        'stale-source-decision',
+        2,
+        approverActor,
+        randomUUID(),
+        ['COMPANY'],
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    const refreshed = await repo.rebindSourceVersion(
+      taskId,
+      'employee',
+      approver,
+      nextSourceVersion,
+      2,
+      2,
+      'stale-source-rebind-key',
+      approverActor,
+      ['COMPANY'],
+      [],
+      randomUUID(),
+    );
+    expect(refreshed).toMatchObject({
+      sourceVersion: nextSourceVersion,
+      taskVersion: 3,
+      instanceVersion: 3,
+    });
+    const refreshedHistory = await repo.taskHistory(taskId, approverActor, ['COMPANY']);
+    expect(refreshedHistory).toMatchObject({
+      sourceVersion: nextSourceVersion,
+      sourceCurrentVersion: nextSourceVersion,
+      sourceStale: false,
+      task: { instanceVersion: 3 },
+    });
+    await expect(
+      db.query(
+        "SELECT id FROM audit_events WHERE action='workflow.instance.source.rebind' AND target_id=$1",
+        [instanceId],
+      ),
+    ).resolves.toMatchObject({ rowCount: 2 });
+    await expect(
+      repo.decide(taskId, 'approve', null, 'legacy-decision', 3, approverActor, randomUUID(), [
+        'COMPANY',
+      ]),
+    ).resolves.toMatchObject({ decision: 'approve' });
+    expect(
+      await repo.rebindSourceVersion(
+        taskId,
+        'employee',
+        approver,
+        sourceVersion,
+        1,
+        1,
+        'legacy-rebind-key',
+        approverActor,
+        ['COMPANY'],
+        [],
+        randomUUID(),
+      ),
+    ).toMatchObject({
+      sourceVersion,
+      taskVersion: 2,
+      instanceVersion: 2,
+      replayed: true,
+    });
+    await expect(
+      db.query(
+        "SELECT id FROM audit_events WHERE action='workflow.instance.source.rebind' AND target_id=$1",
+        [instanceId],
+      ),
+    ).resolves.toMatchObject({ rowCount: 2 });
+    await db.query('UPDATE employees SET active=false WHERE id=$1', [approver]);
+    await expect(repo.taskHistory(taskId, actor, ['COMPANY'])).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const historicalSummary = await repo.taskHistory(taskId, actor, ['COMPANY'], [], ['COMPANY']);
+    if (!('summary' in historicalSummary)) throw new Error('Expected an audit history summary');
+    expect(historicalSummary.task).toMatchObject({ id: taskId, status: 'DECIDED' });
+    expect(historicalSummary.sourceResolved).toBe(false);
+    expect(
+      historicalSummary.summary.some(
+        (event) =>
+          event.action === 'workflow.instance.source.rebind' && event.outcome === 'SUCCESS',
+      ),
+    ).toBe(true);
+    expect(
+      historicalSummary.summary.some(
+        (event) =>
+          event.action === 'workflow.task.decide' &&
+          event.outcome === 'SUCCESS' &&
+          event.decision === 'approve',
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(historicalSummary)).not.toMatch(
+      /comment|actorId|subjectId|displayName|email|reason/iu,
+    );
+    const auditReader = randomUUID();
+    await db.query(
+      "INSERT INTO employees(id,company_id,organization_id,employee_number,display_name,normalized_email) VALUES($1,$2,$3,'AUD-HISTORY','Audit history reader','audit-history@example.test')",
+      [auditReader, company, organization],
+    );
+    await expect(
+      repo.taskHistory(
+        taskId,
+        { companyId: company, employeeId: auditReader },
+        [],
+        [],
+        ['COMPANY'],
+        [],
+        true,
+      ),
+    ).resolves.toMatchObject({ sourceResolved: false, task: { id: taskId, status: 'DECIDED' } });
+    await expect(
+      repo.taskHistory(
+        taskId,
+        { companyId: company, employeeId: auditReader },
+        [],
+        [],
+        [],
+        [],
+        true,
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const auditAndWorkflowSummary = await repo.taskHistory(
+      taskId,
+      { companyId: company, employeeId: auditReader },
+      ['COMPANY'],
+      [],
+      ['COMPANY'],
+      [],
+      true,
+    );
+    expect(auditAndWorkflowSummary).toMatchObject({ sourceResolved: false, task: { id: taskId } });
+    await expect(
+      repo.taskHistory(
+        taskId,
+        actor,
+        ['COMPANY'],
+        [{ scope: 'TEAM', organizationId: organization }],
+        ['TEAM'],
+        [],
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      repo.taskHistory(
+        taskId,
+        { companyId: otherCompany, employeeId: outsider },
+        ['COMPANY'],
+        [],
+        ['COMPANY'],
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const resolvableInstanceId = randomUUID();
+    const resolvableTaskId = randomUUID();
+    await db.query(
+      `INSERT INTO workflow_instances(id,tenant_id,definition_version_id,state,requester_id,subject_type,subject_id,source_version,idempotency_key,correlation_id)
+       VALUES($1,$2,$3,'APPROVED',$4,'employee',$4,1,'resolvable-legacy-start',$5)`,
+      [resolvableInstanceId, company, definitionVersionId, requester, randomUUID()],
+    );
+    await db.query(
+      `INSERT INTO workflow_tasks(id,tenant_id,instance_id,step_key,status,assigned_actor_id,assigned_role_code)
+       VALUES($1,$2,$3,'review','DECIDED',$4,NULL)`,
+      [resolvableTaskId, company, resolvableInstanceId, approver],
+    );
+    await expect(
+      repo.taskHistory(resolvableTaskId, actor, [], [], ['COMPANY']),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      repo.taskHistory(
+        resolvableTaskId,
+        { companyId: company, employeeId: auditReader },
+        ['COMPANY'],
+        [],
+        ['COMPANY'],
+        [],
+        true,
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await db.query('UPDATE employees SET active=true WHERE id=$1', [approver]);
   });
 
   it('applies the audit DataScope security matrix to list and find', async () => {

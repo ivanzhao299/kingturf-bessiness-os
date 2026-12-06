@@ -92,6 +92,8 @@ export class GovernanceController {
     const replayable =
       path === '/api/v1/tenant-settings' ||
       path === '/api/v1/tenant-settings/publish' ||
+      /^\/api\/v1\/workflows\/[^/]+\/instances$/u.test(path) ||
+      /^\/api\/v1\/workflow-tasks\/[^/]+\/source-rebind$/u.test(path) ||
       /^\/api\/v1\/(number-definitions|rules)\/[^/]+\/(allocate|evaluate)$/u.test(path);
     const intent = replayable ? JSON.stringify([method, path, payload]) : '';
     const key = this.pendingCommands.get(intent) ?? requestId();
