@@ -16,6 +16,7 @@ import { VersionCompare } from './version-compare';
 import { createVersionCompare } from './version-compare-state';
 import type { VersionSpec } from './version-model';
 import { WorkflowTaskRebind } from './workflow-task-rebind';
+import { WorkflowTaskHistory, workflowTaskHistoryFailure } from './workflow-task-history';
 
 // UI-M2b：六配置页（master-data/numbering/rules/workflow/notifications/system）通用
 // 控制台——配置页解剖=结构化表单（FormSection 弹层）+ 版本侧栏（选中行只读摘要）。
@@ -26,81 +27,47 @@ type Row = Readonly<Record<string, unknown>>;
 const displayField = (v: unknown): string =>
   v == null ? '—' : typeof v === 'string' ? v : JSON.stringify(v);
 
-function workflowTaskHistory(detail: Row) {
-  const decisions = Array.isArray(detail.decisions) ? detail.decisions : [];
-  const transitions = Array.isArray(detail.transitions) ? detail.transitions : [];
-  const summary = Array.isArray(detail.summary) ? detail.summary : [];
-  const task = recordOf(detail.task);
-  return (
-    <section aria-label="工作流决定历史" data-testid="kt-workflow-task-history">
-      <h3>决定与状态回执</h3>
-      {detail.sourceResolved === false ? (
-        <>
-          <p role="status">来源员工已停用或删除；当前账号仅可查看最小审计摘要。</p>
-          {summary.length > 0 ? (
-            <ol aria-label="最小审计摘要">
-              {summary.map((entry) => {
-                const item = recordOf(entry);
-                return (
-                  <li>
-                    {textOf(item.action, '操作')} · {textOf(item.outcome, '结果')} ·{' '}
-                    {textOf(item.occurredAt, '时间')}
-                    {item.decision ? ` · ${textOf(item.decision)}` : ''}
-                  </li>
-                );
-              })}
-            </ol>
-          ) : (
-            <p>当前没有可显示的最小审计摘要。</p>
-          )}
-        </>
-      ) : (
-        <>
-          <p>
-            来源版本：
-            {detail.sourceVersion === null
-              ? '旧记录未绑定版本'
-              : displayField(detail.sourceVersion)}
-            {detail.sourceReboundAt ? ` · 最近重绑 ${textOf(detail.sourceReboundAt)}` : ''}
-          </p>
-          {task.sourceReboundAt ? (
-            <p>
-              重新绑定审计：{textOf(task.sourceReboundBy, '操作者')} ·{' '}
-              {textOf(task.sourceReboundAt)}
-            </p>
-          ) : null}
-          {decisions.length > 0 ? (
-            decisions.map((entry) => {
-              const decision = recordOf(entry);
-              return (
-                <p>
-                  {textOf(decision.decision, '决定')} · {textOf(decision.actorId, '操作者')} ·{' '}
-                  {textOf(decision.decidedAt, '时间')}
-                  {decision.comment ? ` · ${textOf(decision.comment)}` : ''}
-                </p>
-              );
-            })
-          ) : (
-            <p>该任务还没有决定记录。</p>
-          )}
-          {transitions.length > 0 ? (
-            <ol>
-              {transitions.map((entry) => {
-                const transition = recordOf(entry);
-                return (
-                  <li>
-                    {textOf(transition.fromState, '开始')} → {textOf(transition.toState)} ·{' '}
-                    {textOf(transition.reason)}
-                  </li>
-                );
-              })}
-            </ol>
-          ) : null}
-        </>
-      )}
-    </section>
-  );
-}
+type DecisionReceipt = Readonly<{
+  taskId: string;
+  detail: Row | null;
+  loading: boolean;
+  error: string;
+}>;
+
+const WorkflowDecisionReceipt = ({
+  receipt,
+  onRead,
+}: Readonly<{ receipt: DecisionReceipt; onRead: (taskId: string) => void }>) => (
+  <section data-testid="kt-workflow-decision-receipt">
+    <p role="status">审批决定已提交；任务可能已从待办列表移出。</p>
+    <button
+      class="secondary compact"
+      type="button"
+      data-testid="kt-workflow-decision-receipt-open"
+      disabled={receipt.loading}
+      onClick={() => {
+        onRead(receipt.taskId);
+      }}
+    >
+      {receipt.loading ? '正在读取审批回执…' : '查看审批回执'}
+    </button>
+    {receipt.error ? (
+      <p role="alert">
+        {receipt.error}{' '}
+        <button
+          class="secondary compact"
+          type="button"
+          onClick={() => {
+            onRead(receipt.taskId);
+          }}
+        >
+          重试读取审批回执
+        </button>
+      </p>
+    ) : null}
+    {receipt.detail ? <WorkflowTaskHistory detail={receipt.detail} /> : null}
+  </section>
+);
 
 export type ConfigActionSubmit = Readonly<{
   path: string;
@@ -207,6 +174,8 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
   const detail = signal<Row | null>(null);
   const detailError = signal('');
   let detailRequest = 0;
+  const decisionReceipt = signal<DecisionReceipt | null>(null);
+  let decisionReceiptRequest = 0;
   const tables = new Map(
     [spec.entity, ...(spec.extraEntities ?? [])].map((entity) => [
       entity.path,
@@ -263,6 +232,26 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
     selectedId.value = null;
     compare.clear();
   }
+  async function readDecisionReceipt(taskId: string | null | undefined): Promise<void> {
+    if (!taskId || decisionReceipt.value?.loading) return;
+    const request = ++decisionReceiptRequest;
+    decisionReceipt.value = { taskId, detail: null, loading: true, error: '' };
+    try {
+      const history = await ports.fetchRecord(
+        `/api/v1/workflow-tasks/${encodeURIComponent(taskId)}/history`,
+      );
+      if (request === decisionReceiptRequest)
+        decisionReceipt.value = { taskId, detail: history, loading: false, error: '' };
+    } catch (error) {
+      if (request === decisionReceiptRequest)
+        decisionReceipt.value = {
+          taskId,
+          detail: null,
+          loading: false,
+          error: workflowTaskHistoryFailure(error),
+        };
+    }
+  }
   async function markNotification(row: Row) {
     const path = spec.entity.path + '/' + textOf(row.id) + '/' + (row.readAt ? 'unread' : 'read');
     try {
@@ -286,6 +275,10 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
       actionError.value = failureMessage(error, '输入无法解析');
       return;
     }
+    const decisionTaskId =
+      action.id === 'decide'
+        ? /^\/api\/v1\/workflow-tasks\/([^/]+)\/decisions$/u.exec(submit.path)?.[1]
+        : undefined;
     if (action.confirmation) {
       const accepted = await new Promise<boolean>((settle) => {
         confirm.value = { action, target: submit.target ?? '', settle };
@@ -299,7 +292,16 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
         notice.value = commandReceipt(action.id, submit, result);
       } else {
         await ports.submit(submit.path, submit.payload, submit.method);
-        notice.value = `${action.submitLabel}成功`;
+        if (decisionTaskId) {
+          ++decisionReceiptRequest;
+          decisionReceipt.value = {
+            taskId: decisionTaskId,
+            detail: null,
+            loading: false,
+            error: '',
+          };
+          notice.value = '审批决定已提交；任务可能已从待办列表移出。';
+        } else notice.value = `${action.submitLabel}成功`;
       }
     } catch (error) {
       actionError.value = failureMessage(error, '配置操作失败');
@@ -321,6 +323,8 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
     detailError,
     closeDetail,
     markNotification,
+    decisionReceipt,
+    readDecisionReceipt,
     notice,
     activeAction,
     actionError,
@@ -549,6 +553,8 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
       detailError,
       closeDetail,
       markNotification,
+      decisionReceipt,
+      readDecisionReceipt,
       notice,
       activeAction,
       actionError,
@@ -566,6 +572,7 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
     const View = () => {
       const rows = rowsOf(spec.entity.path);
       const selected = rows.find((row) => spec.entity.rowId(row) === selectedId.value) ?? null;
+      const receipt = decisionReceipt.value;
       const action = activeAction.value;
       const confirmation = confirm.value;
       const comparison = compare.current();
@@ -595,6 +602,14 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
                 activeAction.value = item;
                 actionError.value = '';
                 notice.value = '';
+              }}
+            />
+          ) : null}
+          {spec.route === 'governance/tasks' && receipt ? (
+            <WorkflowDecisionReceipt
+              receipt={receipt}
+              onRead={(taskId) => {
+                void readDecisionReceipt(taskId);
               }}
             />
           ) : null}
@@ -642,9 +657,9 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
               {detail.value && spec.route === 'governance/system' && (
                 <pre>{JSON.stringify(detail.value, null, 2)}</pre>
               )}
-              {detail.value && spec.route === 'governance/tasks'
-                ? workflowTaskHistory(detail.value)
-                : null}
+              {detail.value && spec.route === 'governance/tasks' ? (
+                <WorkflowTaskHistory detail={detail.value} />
+              ) : null}
               {detail.value && RebindTask ? <RebindTask /> : null}
               {spec.route === 'governance/notifications' && (
                 <>

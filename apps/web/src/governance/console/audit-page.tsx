@@ -2,6 +2,7 @@ import { signal } from '@preact/signals';
 import { DataTable, DetailDrawer, StatusBadge, type DataTableColumn } from '@kingturf/ui';
 import { recordOf, textOf, type ConsolePorts } from './ports';
 import { AuditTimeline, groupAuditByDay } from './audit-timeline';
+import { WorkflowTaskHistory, workflowTaskHistoryFailure } from './workflow-task-history';
 
 // UI-M2 审计页：查询工作台——筛选区（关键字/结果 + 本批新增 from/to 时间参数，
 // 服务端过滤沿用 M3 契约）+ DataTable 全量分页 + CSV 导出（保留 B2 分页循环语义
@@ -11,6 +12,19 @@ import { AuditTimeline, groupAuditByDay } from './audit-timeline';
 // G5 拆分：筛选/视图切换工具条与表格列定义为模块级纯展示组件，工厂只持状态与动作。
 type Row = Readonly<Record<string, unknown>>;
 const EXPORT_ROW_CAP = 10_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+const workflowTaskIdFromAudit = (event: Row): string | null => {
+  const action = textOf(event.action);
+  const targetType = textOf(event.targetType);
+  const candidate =
+    action === 'workflow.task.decide' && targetType === 'workflow-task'
+      ? textOf(event.targetId)
+      : action === 'workflow.instance.source.rebind' && targetType === 'workflow-instance'
+        ? textOf(recordOf(event.metadata).taskId)
+        : '';
+  return UUID.test(candidate) ? candidate : null;
+};
 
 const csvText = (value: unknown): string => `"${textOf(value, '').replaceAll('"', '""')}"`;
 
@@ -84,6 +98,49 @@ type ToolbarProps = Readonly<{
 const inputReader = (handler: (value: string) => void) => (event: Event) => {
   handler((event.target as unknown as { value: string }).value);
 };
+
+const AuditWorkflowReceipt = ({
+  taskId,
+  history,
+  error,
+  loading,
+  onRead,
+}: Readonly<{
+  taskId: string;
+  history: Row | null;
+  error: string;
+  loading: boolean;
+  onRead: (taskId: string) => void;
+}>) => (
+  <section data-testid="kt-audit-workflow-receipt">
+    <button
+      class="secondary compact"
+      type="button"
+      data-testid="kt-audit-workflow-receipt-open"
+      disabled={loading}
+      onClick={() => {
+        onRead(taskId);
+      }}
+    >
+      {loading ? '正在读取流程回执…' : '查看流程回执'}
+    </button>
+    {error ? (
+      <p role="alert">
+        {error}{' '}
+        <button
+          class="secondary compact"
+          type="button"
+          onClick={() => {
+            onRead(taskId);
+          }}
+        >
+          重试读取流程回执
+        </button>
+      </p>
+    ) : null}
+    {history ? <WorkflowTaskHistory detail={history} /> : null}
+  </section>
+);
 
 // 筛选区 + 视图切换（data-testid 与原版逐字一致；两视图共用同一工具条）。
 const AuditToolbar = (props: ToolbarProps) => (
@@ -186,16 +243,41 @@ function auditState(ports: ConsolePorts) {
 
   const detail = signal<Row | null>(null);
   const detailError = signal('');
+  const workflowTaskHistory = signal<Row | null>(null);
+  const workflowTaskHistoryError = signal('');
+  const workflowTaskHistoryLoading = signal(false);
   let detailRequest = 0;
+  let workflowTaskHistoryRequest = 0;
   async function openDetail(row: Row) {
     const request = ++detailRequest;
+    ++workflowTaskHistoryRequest;
     detail.value = row;
     detailError.value = '';
+    workflowTaskHistory.value = null;
+    workflowTaskHistoryError.value = '';
+    workflowTaskHistoryLoading.value = false;
     try {
       const result = await ports.fetchRecord('/api/v1/audit-events/' + textOf(row.id));
       if (request === detailRequest) detail.value = result;
     } catch {
       if (request === detailRequest) detailError.value = '事件详情读取失败，请重试';
+    }
+  }
+  async function openWorkflowTaskHistory(taskId: string): Promise<void> {
+    const request = ++workflowTaskHistoryRequest;
+    workflowTaskHistory.value = null;
+    workflowTaskHistoryError.value = '';
+    workflowTaskHistoryLoading.value = true;
+    try {
+      const result = await ports.fetchRecord(
+        `/api/v1/workflow-tasks/${encodeURIComponent(taskId)}/history`,
+      );
+      if (request === workflowTaskHistoryRequest) workflowTaskHistory.value = result;
+    } catch (error) {
+      if (request === workflowTaskHistoryRequest)
+        workflowTaskHistoryError.value = workflowTaskHistoryFailure(error);
+    } finally {
+      if (request === workflowTaskHistoryRequest) workflowTaskHistoryLoading.value = false;
     }
   }
   const filters = (): Readonly<Record<string, string | undefined>> => ({
@@ -287,7 +369,11 @@ function auditState(ports: ConsolePorts) {
 
   function closeDetail() {
     ++detailRequest;
+    ++workflowTaskHistoryRequest;
     detail.value = null;
+    workflowTaskHistory.value = null;
+    workflowTaskHistoryError.value = '';
+    workflowTaskHistoryLoading.value = false;
   }
   return {
     page,
@@ -302,7 +388,11 @@ function auditState(ports: ConsolePorts) {
     view,
     detail,
     detailError,
+    workflowTaskHistory,
+    workflowTaskHistoryError,
+    workflowTaskHistoryLoading,
     openDetail,
+    openWorkflowTaskHistory,
     reload,
     loadMore,
     exportCsv,
@@ -324,7 +414,11 @@ export function AuditConsolePage(ports: ConsolePorts) {
     view,
     detail,
     detailError,
+    workflowTaskHistory,
+    workflowTaskHistoryError,
+    workflowTaskHistoryLoading,
     openDetail,
+    openWorkflowTaskHistory,
     reload,
     loadMore,
     exportCsv,
@@ -333,6 +427,7 @@ export function AuditConsolePage(ports: ConsolePorts) {
   const Page = () => {
     const rows = page.value.items.map(recordOf);
     const hasMore = page.value.nextCursor !== null;
+    const workflowTaskId = detail.value ? workflowTaskIdFromAudit(detail.value) : null;
     return (
       <div class="console-page" data-testid="kt-audit-page">
         <AuditToolbar
@@ -412,6 +507,17 @@ export function AuditConsolePage(ports: ConsolePorts) {
         )}
         {detail.value && (
           <DetailDrawer title="审计事件详情" onClose={closeDetail}>
+            {workflowTaskId ? (
+              <AuditWorkflowReceipt
+                taskId={workflowTaskId}
+                history={workflowTaskHistory.value}
+                error={workflowTaskHistoryError.value}
+                loading={workflowTaskHistoryLoading.value}
+                onRead={(taskId) => {
+                  void openWorkflowTaskHistory(taskId);
+                }}
+              />
+            ) : null}
             <dl>
               {Object.entries({
                 时间: detail.value.occurredAt,
@@ -440,7 +546,7 @@ export function AuditConsolePage(ports: ConsolePorts) {
                   重试
                 </button>
               </p>
-            ) : (
+            ) : workflowTaskId ? null : (
               <pre>{JSON.stringify(detail.value.metadata, null, 2)}</pre>
             )}
           </DetailDrawer>
