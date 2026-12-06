@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { createQuoteApprovalActions } from './quote-console-approval-actions';
 import type { QuoteConsolePorts } from './quote-ports';
 
-const setup = (loadQuoteRevision: NonNullable<QuoteConsolePorts['loadQuoteRevision']>) => {
+const setup = (
+  loadQuoteRevision: NonNullable<QuoteConsolePorts['loadQuoteRevision']>,
+  loadTasks: NonNullable<QuoteConsolePorts['loadApprovalTasks']> = vi.fn(),
+) => {
   const state = {
     selected: signal<Record<string, unknown> | null>(null),
     activeForm: signal<'create' | 'revise' | 'approve' | 'issue' | null>(null),
@@ -21,7 +24,7 @@ const setup = (loadQuoteRevision: NonNullable<QuoteConsolePorts['loadQuoteRevisi
     loadQuoteRevision,
     textValue: (value: unknown, fallback = '') =>
       typeof value === 'string' || typeof value === 'number' ? String(value) : fallback,
-    loadApprovalTasks: vi.fn(),
+    loadApprovalTasks: loadTasks,
   } as unknown as QuoteConsolePorts;
   return { state, ...createQuoteApprovalActions(ports, state) };
 };
@@ -80,5 +83,80 @@ describe('quote approval task detail handoff', () => {
     expect(state.selected.value).toBeNull();
     expect(state.activeForm.value).toBeNull();
     expect(state.error.value).toContain('授权字段不足');
+  });
+
+  it('keeps the latest exact-detail intent when older reads finish afterward', async () => {
+    let resolveOld!: (value: Record<string, unknown>) => void;
+    let resolveLatest!: (value: Record<string, unknown>) => void;
+    const read = vi.fn((revisionId: string) => new Promise<Record<string, unknown>>((resolve) => {
+      if (revisionId === 'revision-old') resolveOld = resolve;
+      else resolveLatest = resolve;
+    }));
+    const { state, openApprovalTask } = setup(read);
+    const oldRead = openApprovalTask({ ...summary, id: 'revision-old' });
+    const latestRead = openApprovalTask({ ...summary, id: 'revision-latest' });
+    resolveLatest({
+      ...summary,
+      id: 'revision-latest',
+      quoteId: 'quote-latest',
+      approvalRequired: true,
+      currency: 'CNY',
+      total: '2000',
+      lines: [{ description: 'Latest turf', total: '2000' }],
+    });
+    await latestRead;
+    resolveOld({
+      ...summary,
+      id: 'revision-old',
+      quoteId: 'quote-old',
+      approvalRequired: true,
+      currency: 'CNY',
+      total: '1000',
+      lines: [{ description: 'Old turf', total: '1000' }],
+    });
+    await oldRead;
+    expect(state.selected.value).toMatchObject({ id: 'revision-latest', quoteId: 'quote-latest' });
+    expect(state.activeForm.value).toBe('approve');
+    expect(state.error.value).toBe('');
+  });
+
+  it('ignores an older deep-link task page after a newer requested revision wins', async () => {
+    let resolveOld!: (value: { items: Record<string, unknown>[]; total: number; nextCursor: null }) => void;
+    let resolveLatest!: (value: { items: Record<string, unknown>[]; total: number; nextCursor: null }) => void;
+    const loadTasks = vi.fn(({ query }: Readonly<{ query?: string }>) =>
+      new Promise<{ items: Record<string, unknown>[]; total: number; nextCursor: null }>((resolve) => {
+        if (query === 'revision-old') resolveOld = resolve;
+        else resolveLatest = resolve;
+      }),
+    );
+    const read = vi.fn(async (revisionId: string) => ({
+      ...summary,
+      id: revisionId,
+      quoteNumber: revisionId,
+      quoteId: `quote-${revisionId}`,
+      approvalRequired: true,
+      currency: 'CNY',
+      total: '1000',
+      lines: [{ description: 'Turf', total: '1000' }],
+    }));
+    const { state, loadApprovalTasks } = setup(read, loadTasks);
+    const oldPage = loadApprovalTasks(false, 'revision-old');
+    const latestPage = loadApprovalTasks(false, 'revision-latest');
+    resolveLatest({
+      items: [{ ...summary, id: 'revision-latest', quoteNumber: 'revision-latest' }],
+      total: 1,
+      nextCursor: null,
+    });
+    await latestPage;
+    resolveOld({
+      items: [{ ...summary, id: 'revision-old', quoteNumber: 'revision-old' }],
+      total: 1,
+      nextCursor: null,
+    });
+    await oldPage;
+    expect(read).toHaveBeenCalledExactlyOnceWith('revision-latest');
+    expect(state.tasks.value.map((task) => task.id)).toEqual(['revision-latest']);
+    expect(state.selected.value).toMatchObject({ id: 'revision-latest' });
+    expect(state.error.value).toBe('');
   });
 });

@@ -876,7 +876,8 @@
             },
             {
               "id": "task-source.permission-matrix",
-              "outcomes": ["observed", "observed", "observed", "observed", "observed", "observed"],
+              "outcomes": ["observed", "observed", "observed", "rejected", "observed", "observed"],
+              "errorCode": "FORBIDDEN",
               "actorRoles": [
                 "KT_SYSTEM_AUDITOR",
                 "KT_EXECUTIVE_VIEWER",
@@ -889,6 +890,7 @@
                 "quote_only_quote_task_http_status",
                 "quote_only_workflow_request_absent",
                 "quote_only_quote_task_rendered",
+                "quote_only_explicit_no_detail_feedback",
                 "workflow_only_workflow_http_status",
                 "workflow_only_quote_request_absent",
                 "workflow_only_quote_task_rendered",
@@ -985,7 +987,7 @@
                 "order_pins_signed_plan",
                 "order_uses_approved_credit",
                 "order_lines_preserve_quote_lineage",
-                "same_finished_good_demands_total_ten"
+                "order_lines_match_approved_quote_quantities"
               ]
             },
             {
@@ -5310,7 +5312,8 @@
             },
             {
               "id": "task-source.permission-matrix",
-              "outcomes": ["observed", "observed", "observed", "observed", "observed", "observed"],
+              "outcomes": ["observed", "observed", "observed", "rejected", "observed", "observed"],
+              "errorCode": "FORBIDDEN",
               "actorRoles": [
                 "KT_SYSTEM_AUDITOR",
                 "KT_EXECUTIVE_VIEWER",
@@ -5323,6 +5326,7 @@
                 "quote_only_quote_task_http_status",
                 "quote_only_workflow_request_absent",
                 "quote_only_quote_task_rendered",
+                "quote_only_explicit_no_detail_feedback",
                 "workflow_only_workflow_http_status",
                 "workflow_only_quote_request_absent",
                 "workflow_only_quote_task_rendered",
@@ -5419,7 +5423,7 @@
                 "order_pins_signed_plan",
                 "order_uses_approved_credit",
                 "order_lines_preserve_quote_lineage",
-                "same_finished_good_demands_total_ten"
+                "order_lines_match_approved_quote_quantities"
               ]
             },
             {

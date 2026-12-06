@@ -237,8 +237,10 @@ async function quotePermissionMatrix(
       quoteStatus: number | null;
       workflowStatus: number | null;
       quoteRendered: boolean;
+      noDetailFeedback: boolean;
       workflowRendered: boolean;
       deniedQuoteStatus: number | null;
+      deniedErrorCode: string | null;
       exactDetailStatus: number | null;
       projectionFieldCount: number | null;
       approvalCommandCount: number;
@@ -275,12 +277,17 @@ async function quotePermissionMatrix(
       let projectionFieldCount: number | null = null;
       let approvalCommandCount = 0;
       let approvalFormOpened = false;
+      let noDetailFeedback = false;
       if (expectedDetail) {
         await expect(page.getByTestId('kt-my-work-quotes')).toBeVisible();
         const canReadQuote = ['KT_QUOTE_APPROVER', selectedNarrowRole, fieldRoleKey].includes(
           roleKey,
         );
         await expect(page.getByTestId('kt-my-work-open-quote')).toHaveCount(canReadQuote ? 1 : 0);
+        if (roleKey === 'KT_SYSTEM_AUDITOR') {
+          await expect(page.getByTestId('kt-my-work-quotes')).toContainText('没有报价详情读取权限');
+          noDetailFeedback = true;
+        }
       }
       if (expectWorkflow)
         await expect(
@@ -351,6 +358,7 @@ async function quotePermissionMatrix(
         approvalCommandCount = approveCommands.length;
       }
       let deniedQuoteStatus: number | null = null;
+      let deniedErrorCode: string | null = null;
       let evidenceResponse = expectWorkflow ? workflowResponse : quoteResponse;
       if (roleKey === 'KT_CUSTOMER_STEWARD') {
         expect(quoteResponse, 'neither-role navigation must not request quote tasks').toBeNull();
@@ -364,6 +372,12 @@ async function quotePermissionMatrix(
           '/api/v1/quote-approval-tasks?view=summary',
         );
         deniedQuoteStatus = denied.status;
+        const deniedBody = denied.body as { error?: { code?: unknown } } | null;
+        deniedErrorCode =
+          typeof deniedBody?.error?.code === 'string' ? deniedBody.error.code.toUpperCase() : null;
+        expect(deniedErrorCode, 'denied quote task source must expose its domain error code').toBe(
+          'FORBIDDEN',
+        );
         expect(denied.status, 'neither-role quote task endpoint must deny access').toBe(403);
         evidenceResponse = seen.get('/api/v1/quote-approval-tasks') ?? null;
         expect(evidenceResponse?.status()).toBe(denied.status);
@@ -387,8 +401,10 @@ async function quotePermissionMatrix(
         quoteStatus: quoteResponse?.status() ?? null,
         workflowStatus: workflowResponse?.status() ?? null,
         quoteRendered,
+        noDetailFeedback,
         workflowRendered,
         deniedQuoteStatus,
+        deniedErrorCode,
         exactDetailStatus,
         projectionFieldCount,
         approvalCommandCount,
@@ -421,17 +437,29 @@ async function quotePermissionMatrix(
     ] as const;
     context.recordStep(
       'task-source.permission-matrix',
-      outcomes.map(([actorRole, item]) => ({
-        outcome: 'observed' as const,
-        actorRole,
-        objectId: item.employeeId,
-        requestId: responseCorrelation(item.response as Response),
-        statusCode: item.response.status(),
-      })),
+      outcomes.map(([actorRole, item]) =>
+        actorRole === 'KT_CUSTOMER_STEWARD'
+          ? {
+              outcome: 'rejected' as const,
+              actorRole,
+              objectId: item.employeeId,
+              requestId: responseCorrelation(item.response as Response),
+              statusCode: item.response.status(),
+              errorCode: item.deniedErrorCode ?? '',
+            }
+          : {
+              outcome: 'observed' as const,
+              actorRole,
+              objectId: item.employeeId,
+              requestId: responseCorrelation(item.response as Response),
+              statusCode: item.response.status(),
+            },
+      ),
       [
         assertion('quote_only_quote_task_http_status', 200, quoteOnly.quoteStatus),
         assertion('quote_only_workflow_request_absent', null, quoteOnly.workflowStatus),
         assertion('quote_only_quote_task_rendered', true, quoteOnly.quoteRendered),
+        assertion('quote_only_explicit_no_detail_feedback', true, quoteOnly.noDetailFeedback),
         assertion('workflow_only_workflow_http_status', 200, workflowOnly.workflowStatus),
         assertion('workflow_only_quote_request_absent', null, workflowOnly.quoteStatus),
         assertion('workflow_only_quote_task_rendered', false, workflowOnly.quoteRendered),
