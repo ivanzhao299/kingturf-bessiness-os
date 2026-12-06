@@ -254,17 +254,18 @@ export function appendWorkspaceDashboard(
             ),
           );
         }
-        if (permissions.has('quote:read')) {
-          const link = el(
-            'a',
-            'secondary compact',
-            total > 3 ? `查看全部 ${String(total)} 条` : '进入报价审批',
-          );
-          link.href = '#/quotes';
-          queue.append(link);
-        } else if (total > 0) {
+        const canReadQuote = permissions.has('quote:read');
+        if (!canReadQuote && total > 0) {
           queue.append(el('p', '', '缺少报价读取权限，无法打开报价详情。'));
         }
+        if (!canReadQuote) return;
+        const link = el(
+          'a',
+          'secondary compact',
+          total > 3 ? `查看全部 ${String(total)} 条` : '进入报价审批',
+        );
+        link.href = '#/quotes';
+        queue.append(link);
       } catch {
         queue.replaceChildren(el('p', '', '报价审批待办读取失败，请重试。'));
         const retry = el('button', 'secondary compact', '重试读取');
