@@ -3,7 +3,7 @@ import { ObjectCommands, readDirectory } from './object-commands';
 import { useEffect, useState } from 'preact/hooks';
 import { loadCompleteDirectory } from './paged-source';
 import { peopleDirectory, DirectoryToolbar, type Directory } from './people-directory';
-import { signal } from '@preact/signals';
+import { signal, type Signal } from '@preact/signals';
 import {
   ActionBar,
   ConfirmDialog,
@@ -560,53 +560,82 @@ export function IdentityConsolePage(ports: ConsolePorts) {
       },
       runAction,
     });
-  const Page = () => (
-    <>
-      {ports.loaded('/api/v1/roles') && (
-        <nav class="action-bar" aria-label="访问管理目录">
-          {mayReadProfiles && (
-            <button
-              class="secondary compact"
-              type="button"
-              aria-pressed={!roleTab.value}
-              onClick={() => {
-                roleTab.value = false;
-              }}
-            >
-              登录账号
-            </button>
-          )}
+  return () => (
+    <IdentityDirectoryTabs
+      ports={ports}
+      mayReadProfiles={mayReadProfiles}
+      roleTab={roleTab}
+      roleCatalog={roleCatalog}
+      roleError={roleError}
+      roles={roles}
+      AccountView={AccountView}
+    />
+  );
+}
+
+type IdentityDirectoryTabsProps = Readonly<{
+  ports: ConsolePorts;
+  mayReadProfiles: boolean;
+  roleTab: Signal<boolean>;
+  roleCatalog: Signal<readonly ProfileRow[]>;
+  roleError: Signal<string>;
+  roles: ProfileRow[];
+  AccountView: () => ReturnType<typeof IdentityView>;
+}>;
+
+const IdentityDirectoryTabs = ({
+  ports,
+  mayReadProfiles,
+  roleTab,
+  roleCatalog,
+  roleError,
+  roles,
+  AccountView,
+}: IdentityDirectoryTabsProps) => (
+  <>
+    {ports.loaded('/api/v1/roles') && (
+      <nav class="action-bar" aria-label="访问管理目录">
+        {mayReadProfiles && (
           <button
             class="secondary compact"
             type="button"
-            aria-pressed={roleTab.value}
+            aria-pressed={!roleTab.value}
             onClick={() => {
-              roleTab.value = true;
+              roleTab.value = false;
             }}
           >
-            角色与权限
+            登录账号
           </button>
-        </nav>
-      )}
-      {roleTab.value ? (
-        <RoleDirectory
-          ports={ports}
-          rows={roleCatalog.value}
-          error={roleError.value}
-          refreshRoles={async () => {
-            if (ports.loaded('/api/v1/roles')) {
-              roleCatalog.value = await readDirectory(ports, '/api/v1/roles');
-              mergeRoles(roles, roleCatalog.value);
-            }
+        )}
+        <button
+          class="secondary compact"
+          type="button"
+          aria-pressed={roleTab.value}
+          onClick={() => {
+            roleTab.value = true;
           }}
-        />
-      ) : (
-        <AccountView />
-      )}
-    </>
-  );
-  return Page;
-}
+        >
+          角色与权限
+        </button>
+      </nav>
+    )}
+    {roleTab.value ? (
+      <RoleDirectory
+        ports={ports}
+        rows={roleCatalog.value}
+        error={roleError.value}
+        refreshRoles={async () => {
+          if (ports.loaded('/api/v1/roles')) {
+            roleCatalog.value = await readDirectory(ports, '/api/v1/roles');
+            mergeRoles(roles, roleCatalog.value);
+          }
+        }}
+      />
+    ) : (
+      <AccountView />
+    )}
+  </>
+);
 
 const IdentitySummary = ({ row }: Readonly<{ row: ProfileRow }>) => (
   <div class="console-summary" data-testid="kt-identity-summary">
