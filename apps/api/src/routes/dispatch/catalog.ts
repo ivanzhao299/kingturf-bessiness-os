@@ -55,6 +55,9 @@ import {
   workflowRuntimeStartRoutes,
   workflowRuntimeTaskHistoryRoutes,
   workflowRuntimeTaskListRoutes,
+  workflowRuntimeSourceListRoutes,
+  workflowRuntimeChoiceRoutes,
+  workflowRuntimeRebindRoutes,
 } from '../workflow-runtime.ts';
 import {
   directReply,
@@ -450,7 +453,18 @@ function* catalogPart2(scope: RouteDispatchContext): RouteAttempts {
   }
 }
 function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
-  const { request, dependencies, context, correlationId } = scope;
+  yield* catalogRuleVersion(scope);
+  yield* catalogWorkflowDefinitions(scope);
+  yield* catalogWorkflowStart(scope);
+  yield* catalogWorkflowReads(scope);
+  yield* catalogWorkflowCommands(scope);
+}
+function* catalogRuleVersion({
+  request,
+  dependencies,
+  context,
+  correlationId,
+}: RouteDispatchContext): RouteAttempts {
   const ruleVersion = /^\/api\/v1\/rules\/([0-9a-f-]+)\/versions$/u.exec(request.pathname);
   if (ruleVersion && request.method === 'POST') {
     authorizeQuery(context, 'rule:update');
@@ -470,12 +484,19 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
       ),
     );
   }
+}
+function unavailableWorkflow(correlationId: string) {
+  return directReply(
+    error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
+  );
+}
+
+function* catalogWorkflowDefinitions(scope: RouteDispatchContext): RouteAttempts {
+  const { request, dependencies, context, correlationId } = scope;
   if (request.pathname === '/api/v1/workflows' && request.method === 'GET') {
     authorizeQuery(context, 'workflow:read');
     if (!dependencies.workflows) {
-      yield directReply(
-        error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
-      );
+      yield unavailableWorkflow(correlationId);
       return;
     }
     yield routeReply(
@@ -491,9 +512,7 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
   if (request.pathname === '/api/v1/workflows' && request.method === 'POST') {
     authorizeQuery(context, 'workflow:create');
     if (!dependencies.workflows) {
-      yield directReply(
-        error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
-      );
+      yield unavailableWorkflow(correlationId);
       return;
     }
     yield routeReply(
@@ -512,9 +531,7 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
   if (workflowVersion && request.method === 'POST') {
     authorizeQuery(context, 'workflow:update');
     if (!dependencies.workflows) {
-      yield directReply(
-        error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
-      );
+      yield unavailableWorkflow(correlationId);
       return;
     }
     yield routeReply(
@@ -533,9 +550,7 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
   if (workflowPublish && request.method === 'POST') {
     authorizeQuery(context, 'workflow:update');
     if (!dependencies.workflows) {
-      yield directReply(
-        error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
-      );
+      yield unavailableWorkflow(correlationId);
       return;
     }
     yield routeReply(
@@ -550,13 +565,14 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
       ),
     );
   }
+}
+function* catalogWorkflowStart(scope: RouteDispatchContext): RouteAttempts {
+  const { request, dependencies, context, correlationId } = scope;
   const workflowStart = /^\/api\/v1\/workflows\/([0-9a-f-]+)\/instances$/u.exec(request.pathname);
   if (workflowStart && request.method === 'POST') {
     const grant = authorizeQuery(context, 'workflow:start');
     if (!dependencies.workflows) {
-      yield directReply(
-        error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
-      );
+      yield unavailableWorkflow(correlationId);
       return;
     }
     yield routeReply(
@@ -567,7 +583,7 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
           scopes: grant.scopes,
           anchors: grant.anchors,
           correlationId,
-          parsers: { objectBody, allow, uuid, string },
+          parsers: { objectBody, allow, uuid, string, version },
           missingKey: (): never => {
             throw new DomainError('invalid_request', 'Idempotency-Key header is required');
           },
@@ -576,36 +592,18 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
       ),
     );
   }
+}
+function* catalogWorkflowReads(scope: RouteDispatchContext): RouteAttempts {
+  const { request, dependencies, context, correlationId } = scope;
   if (request.pathname === '/api/v1/workflow-tasks' && request.method === 'GET') {
-    authorizeQuery(context, 'workflow:decide');
+    const grant = authorizeQuery(context, 'workflow:decide');
     if (!dependencies.workflows) {
-      yield directReply(
-        error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
-      );
+      yield unavailableWorkflow(correlationId);
       return;
     }
     yield routeReply(
       dispatchRoutes(
         workflowRuntimeTaskListRoutes({
-          repository: dependencies.workflows,
-          actor: context.actor,
-        }),
-        request,
-      ),
-    );
-  }
-  const taskHistory = /^\/api\/v1\/workflow-tasks\/([0-9a-f-]+)\/history$/u.exec(request.pathname);
-  if (taskHistory && request.method === 'GET') {
-    const grant = authorizeQuery(context, 'workflow:decide');
-    if (!dependencies.workflows) {
-      yield directReply(
-        error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
-      );
-      return;
-    }
-    yield routeReply(
-      dispatchRoutes(
-        workflowRuntimeTaskHistoryRoutes({
           repository: dependencies.workflows,
           actor: context.actor,
           scopes: grant.scopes,
@@ -616,18 +614,108 @@ function* catalogPart3(scope: RouteDispatchContext): RouteAttempts {
       ),
     );
   }
+  if (request.pathname === '/api/v1/workflow-sources/employees' && request.method === 'GET') {
+    const grant = authorizeQuery(context, 'workflow:start');
+    if (!dependencies.workflows) {
+      yield unavailableWorkflow(correlationId);
+      return;
+    }
+    yield routeReply(
+      dispatchRoutes(
+        workflowRuntimeSourceListRoutes({
+          repository: dependencies.workflows,
+          actor: context.actor,
+          scopes: grant.scopes,
+          anchors: grant.anchors,
+          parsers: { uuid },
+        }),
+        request,
+      ),
+    );
+  }
+  if (request.pathname === '/api/v1/workflow-sources/definitions' && request.method === 'GET') {
+    authorizeQuery(context, 'workflow:start');
+    if (!dependencies.workflows) {
+      yield unavailableWorkflow(correlationId);
+      return;
+    }
+    yield routeReply(
+      dispatchRoutes(
+        workflowRuntimeChoiceRoutes({
+          repository: dependencies.workflows,
+          actor: context.actor,
+          parsers: { uuid },
+        }),
+        request,
+      ),
+    );
+  }
+  const taskHistory = /^\/api\/v1\/workflow-tasks\/([0-9a-f-]+)\/history$/u.exec(request.pathname);
+  if (taskHistory && request.method === 'GET') {
+    const workflowGrant = context.permissions.has('workflow:decide')
+      ? authorizeQuery(context, 'workflow:decide')
+      : null;
+    const auditGrant = context.permissions.has('audit:read')
+      ? authorizeQuery(context, 'audit:read')
+      : null;
+    if (!workflowGrant && !auditGrant) authorizeQuery(context, 'workflow:decide');
+    if (!dependencies.workflows) {
+      yield unavailableWorkflow(correlationId);
+      return;
+    }
+    yield routeReply(
+      dispatchRoutes(
+        workflowRuntimeTaskHistoryRoutes({
+          repository: dependencies.workflows,
+          actor: context.actor,
+          scopes: workflowGrant?.scopes ?? [],
+          anchors: workflowGrant?.anchors ?? [],
+          auditScopes: auditGrant?.scopes ?? [],
+          auditAnchors: auditGrant?.anchors ?? [],
+          allowAuditFallback: Boolean(auditGrant),
+          parsers: { uuid },
+        }),
+        request,
+      ),
+    );
+  }
+}
+function* catalogWorkflowCommands(scope: RouteDispatchContext): RouteAttempts {
+  const { request, dependencies, context, correlationId } = scope;
   const decide = /^\/api\/v1\/workflow-tasks\/([0-9a-f-]+)\/decisions$/u.exec(request.pathname);
   if (decide && request.method === 'POST') {
     const grant = authorizeQuery(context, 'workflow:decide');
     if (!dependencies.workflows) {
-      yield directReply(
-        error(503, 'internal_error', 'Workflow repository unavailable', correlationId),
-      );
+      yield unavailableWorkflow(correlationId);
       return;
     }
     yield routeReply(
       dispatchRoutes(
         workflowRuntimeDecisionRoutes({
+          repository: dependencies.workflows,
+          actor: context.actor,
+          scopes: grant.scopes,
+          anchors: grant.anchors,
+          correlationId,
+          parsers: { objectBody, allow, uuid, string, version },
+          missingKey: (): never => {
+            throw new DomainError('invalid_request', 'Idempotency-Key header is required');
+          },
+        }),
+        request,
+      ),
+    );
+  }
+  const rebind = /^\/api\/v1\/workflow-tasks\/([0-9a-f-]+)\/source-rebind$/u.exec(request.pathname);
+  if (rebind && request.method === 'POST') {
+    const grant = authorizeQuery(context, 'workflow:decide');
+    if (!dependencies.workflows) {
+      yield unavailableWorkflow(correlationId);
+      return;
+    }
+    yield routeReply(
+      dispatchRoutes(
+        workflowRuntimeRebindRoutes({
           repository: dependencies.workflows,
           actor: context.actor,
           scopes: grant.scopes,
@@ -692,7 +780,6 @@ function* catalogPart4(scope: RouteDispatchContext): RouteAttempts {
     );
   }
 }
-
 export function* catalogAttempts(scope: RouteDispatchContext): RouteAttempts {
   yield* catalogPart1(scope);
   yield* catalogPart2(scope);

@@ -25,7 +25,9 @@ export class GovernanceController {
     const fresh = await Promise.all(
       paths.map(async (path): Promise<GovernanceView> => {
         try {
-          return { path, value: await json<unknown>(path, this.context) };
+          const requestPath =
+            path === '/api/v1/quote-approval-tasks' ? `${path}?view=summary` : path;
+          return { path, value: await json<unknown>(requestPath, this.context) };
         } catch (error) {
           return {
             path,
@@ -49,7 +51,7 @@ export class GovernanceController {
     if (nextCursor === null) return;
     try {
       const fetched = await json<{ items: readonly unknown[]; nextCursor: string | null }>(
-        `${path}?limit=50&cursor=${encodeURIComponent(nextCursor)}`,
+        `${path}?limit=50&cursor=${encodeURIComponent(nextCursor)}${path === '/api/v1/quote-approval-tasks' ? '&view=summary' : ''}`,
         this.context,
       );
       const merged = {
@@ -92,6 +94,8 @@ export class GovernanceController {
     const replayable =
       path === '/api/v1/tenant-settings' ||
       path === '/api/v1/tenant-settings/publish' ||
+      /^\/api\/v1\/workflows\/[^/]+\/instances$/u.test(path) ||
+      /^\/api\/v1\/workflow-tasks\/[^/]+\/source-rebind$/u.test(path) ||
       /^\/api\/v1\/(number-definitions|rules)\/[^/]+\/(allocate|evaluate)$/u.test(path);
     const intent = replayable ? JSON.stringify([method, path, payload]) : '';
     const key = this.pendingCommands.get(intent) ?? requestId();

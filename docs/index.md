@@ -2,11 +2,19 @@
 
 [KingTurf 业务操作与系统管理手册](runbooks/kingturf-user-guide.md) 说明现行生产版的业务页面、跨岗位交接、账号自助、组织与授权、配置发布及常见问题处理。
 
+[账号自助与密码规则更新日志（用户版）](release-notes/account-self-service-user-2026-12-06.md) 说明主动改密、个人资料及新密码规则。[运维版](release-notes/account-self-service-operations-2026-12-06.md) 记录两次生产发布、迁移和兼容验收。
+
+[账号自助密码规则零迁移发布回执](evidence/password-policy-production-release-2026-12-06.md) 记录生产版本 `811ae52c` 的上线、105 条迁移登记复核、镜像与 Web 字节验收，并收录正式机器回执。
+
+[唯一管理员账号应急恢复作业](runbooks/sole-administrator-account-recovery.md) 说明单次授权、目标核对、临时凭据与隔离演练。
+
 [基础业务台账最小闭环](tasks/business-data-mvp.md) 记录台账权限、历史资料暂存和本地验收。
 
 [全系统 MVP 最终设计方案](tasks/all-modules-mvp-review-2026-12-01.md) 是首版设计入口，覆盖 48 条路由、10 项上下游交接和 8 项已采纳裁定。[分阶段实施方案](tasks/all-modules-mvp-implementation-2026-12-02.md) 将问题落实到开发包、依赖和 7 组验收样单；[六组独立终审记录](evidence/all-modules-review-2026-12-01.md) 可查问题依据与修订去向。[CI 实施与发布放行](tasks/all-modules-mvp-implementation-2026-12-02.md#ci-实施与发布放行) 定义日常检查、候选复验和部署依赖。 [实施与验收记录](evidence/all-modules-mvp-delivery-2026-12-02.md) 追踪各 PR、真库和浏览器实测。
 
 [全系统 MVP 后续实施与上线方案](tasks/all-modules-mvp-post-release-plan-2026-12-03.md) 已获批准，覆盖人工放行、精确制品、存量迁移、联合恢复点、首轮 C1/C2 和限定试用。[分步骤实施细则](tasks/all-modules-mvp-post-release-execution-2026-12-04.md) 明确 11 步派工、验收与部署顺序。
+
+[账号自助与系统管理下一阶段最终实施方案](tasks/account-governance-next-stage-2026-12-06.md) 收录独立复核后的末位管理员保护、停复职会话、账号持续验收及审批上下游分批实施方案。
 
 [个人资料与密码自助 MVP 实施记录](tasks/account-self-service-mvp-2026-12-05.md) 收录主动改密和个人资料两批的交付与验收约定。
 

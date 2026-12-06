@@ -1,10 +1,11 @@
 import { el } from '../dom';
 import { APP_ROUTE_LABELS, type AppRoute } from '../shared/navigation';
-import type { GovernanceController, GovernanceView } from './controller';
+import type { GovernanceController } from './controller';
 import { governanceRoutes, visibleGovernanceSurfaces } from './surfaces';
 import { managementGroups } from './menu';
 import type { GovernanceWorkspacePorts } from './workspace-types';
-import { governancePage } from './presentation';
+import { createGovernanceHeading } from './workspace-heading';
+import { upgradeGovernanceDashboard } from './dashboard-upgrade';
 
 function routeLink(route: AppRoute, label: string, suffix = '') {
   const link = el('a', 'gov-card-link', label);
@@ -12,10 +13,24 @@ function routeLink(route: AppRoute, label: string, suffix = '') {
   link.setAttribute('aria-label', '进入' + label);
   return link;
 }
-function taskSummary(view: GovernanceView | undefined) {
-  if (!view || view.error) return '待办数量暂不可用';
-  const page = governancePage(view.value);
-  return '我的待办 ' + String(page.items.length) + (page.nextCursor ? ' 条以上' : ' 条');
+
+function taskSourceSummary(controller: GovernanceController, quoteSource: boolean): string {
+  const label = quoteSource ? '报价审批待办' : '工作流待办';
+  const path = quoteSource ? '/api/v1/quote-approval-tasks' : '/api/v1/workflow-tasks';
+  const view = controller.views.find((item) => item.path === path);
+  if (!view || view.error) return `${label}数量暂不可用`;
+  const record =
+    typeof view.value === 'object' && view.value !== null
+      ? (view.value as { items?: unknown[]; nextCursor?: string | null; total?: number })
+      : {};
+  const count =
+    quoteSource && typeof record.total === 'number'
+      ? record.total
+      : Array.isArray(record.items)
+        ? record.items.length
+        : 0;
+  const more = !quoteSource && record.nextCursor !== null && record.nextCursor !== undefined;
+  return `${label} ${more ? '至少 ' : ''}${String(count)} 条`;
 }
 
 export function createGovernanceWorkspace(
@@ -23,19 +38,20 @@ export function createGovernanceWorkspace(
 ) {
   void _ports;
   return (controller: GovernanceController): HTMLElement => {
-    const workspace = el('section', 'governance-workspace');
-    workspace.setAttribute('data-route-view', 'governance');
+    const { workspace, visible } = createGovernanceHeading(controller);
+    // Defer until the route host attaches the workspace; the lazy upgrade checks isConnected.
+    queueMicrotask(() => {
+      upgradeGovernanceDashboard(workspace, controller);
+    });
     const available = new Set(governanceRoutes(controller.permissions));
     const grid = el('section', 'governance-grid');
-    workspace.append(el('h2', '', '治理工作台'));
     const summary = el('div', 'action-bar');
-    if (available.has('governance/tasks'))
-      summary.append(
-        routeLink(
-          'governance/tasks',
-          taskSummary(controller.views.find((v) => v.path === '/api/v1/workflow-tasks')),
-        ),
-      );
+    for (const source of visible.filter(
+      (surface) => surface.id === 'tasks' || surface.id === 'quote-approval-tasks',
+    )) {
+      const quoteSource = source.id === 'quote-approval-tasks';
+      summary.append(routeLink('governance/tasks', taskSourceSummary(controller, quoteSource)));
+    }
     if (available.has('governance/notifications')) {
       const source = controller.views.find((v) => v.path === '/api/v1/notifications/unread-count');
       const value = (source?.value as { count?: number } | null)?.count;

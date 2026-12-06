@@ -11,6 +11,7 @@ import { OrganizationConsolePage } from './organization-page';
 import { AuditConsolePage } from './audit-page';
 import { configConsoleFor } from './config-specs';
 import type { ConsolePorts } from './ports';
+import { RequestError } from '../../http';
 
 const flush = (): Promise<void> =>
   new Promise((resolve) => {
@@ -63,6 +64,7 @@ const portsFor = (
     });
   }),
   fetchRecord: vi.fn().mockResolvedValue({}),
+  refresh: vi.fn().mockResolvedValue(undefined),
   submit: vi.fn().mockResolvedValue(undefined),
   ...overrides,
 });
@@ -101,7 +103,7 @@ const profileRow = {
 };
 
 describe('UI-M2 身份与授权控制台', () => {
-  it('主列表渲染员工/登录名/状态/角色数/活跃会话，不含组织树（域隔离）', () => {
+  it('主列表渲染员工/登录名/状态/角色数及未过期未撤销会话数，不含组织树（域隔离）', () => {
     const host = mount(
       IdentityConsolePage,
       portsFor('governance/identity', {
@@ -110,6 +112,7 @@ describe('UI-M2 身份与授权控制台', () => {
     );
     expect(host.textContent).toContain('王小明');
     expect(host.textContent).toContain('wang');
+    expect(host.textContent).toContain('未过期且未撤销的会话');
     expect(host.textContent).toContain('已启用');
     expect(host.textContent).toContain('2');
     expect(host.querySelector('.data-table table')).not.toBeNull();
@@ -127,6 +130,8 @@ describe('UI-M2 身份与授权控制台', () => {
     await flush();
     const drawer = host.querySelector('[data-testid="kt-identity-summary"]');
     expect(drawer?.textContent).toContain('KT_SALES');
+    expect(drawer?.textContent).toContain('未过期且未撤销的会话');
+    expect(drawer?.textContent).toContain('2');
     expect(drawer?.textContent).toContain('2 项');
     expect(host.textContent).toContain('用户 360 · 王小明');
   });
@@ -148,7 +153,7 @@ describe('UI-M2 身份与授权控制台', () => {
   // GOV-UX ①：授权/撤销角色的行为断言（矩阵勾选即分配、取消勾选经内联确认后 DELETE）
   // 随「逐个弹窗表单退役」迁至 gov-ux.test.tsx 角色矩阵用例族。
 
-  it('启停表单提交文案含「停用」→ 敏感词确认勾选出现（B3 语义）', async () => {
+  it('启停表单说明启用也会撤销旧会话并展示当前会话数', async () => {
     const ports = portsFor(
       'governance/identity',
       {
@@ -161,9 +166,56 @@ describe('UI-M2 身份与授权控制台', () => {
     await flush();
     element(host.querySelector('[data-testid="kt-identity-action-state"]')).click();
     await flush();
+    expect(host.querySelector('[data-testid="kt-identity-form-state"]')?.textContent).toContain(
+      '列表加载时显示 2 个未过期且未撤销的会话',
+    );
     expect(
       host.querySelector('[data-testid="kt-identity-form-state"] [data-confirmation]'),
     ).not.toBeNull();
+    expect(
+      host.querySelector('[data-testid="kt-identity-form-state"] [name="revokeSessions"]'),
+    ).toBeNull();
+  });
+
+  it('身份状态同值提交不确认也不请求，切换真实状态仍确认并撤销会话', async () => {
+    const ports = portsFor(
+      'governance/identity',
+      {
+        '/api/v1/user-access-profiles': [profileRow],
+      },
+      ['identity:manage'],
+    );
+    const host = mount(IdentityConsolePage, ports);
+    element(host.querySelector('[data-testid="kt-identity-open"]')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-identity-action-state"]')).click();
+    await flush();
+    const form = element(host.querySelector('[data-testid="kt-identity-form-state"]'));
+    const status = element(form.querySelector('[name="active"]'));
+    element(form.querySelector('[data-confirmation]')).click();
+    await flush();
+
+    status.value = 'true';
+    status.dispatchEvent(new Event('input', { bubbles: true }));
+    await submitForm(form);
+
+    expect(ports.submit).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(host.textContent).toContain('账号状态未变，无需提交');
+
+    status.value = 'false';
+    status.dispatchEvent(new Event('input', { bubbles: true }));
+    await submitForm(form);
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(ports.submit).not.toHaveBeenCalled();
+    element(host.querySelector('[role="alertdialog"] button.primary')).click();
+    await flush();
+
+    expect(ports.submit).toHaveBeenCalledWith(
+      '/api/v1/identities/i-1/state',
+      { expectedVersion: 1, active: false, revokeSessions: true },
+      'PATCH',
+    );
   });
 
   it('配置账号表单提示首登强制改密（B1 语义保留）', async () => {
@@ -467,6 +519,439 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
       '提交的内容不符合要求，请检查后重试',
     );
     expect(ports.fetchPage).not.toHaveBeenCalled();
+  });
+
+  it('员工版本冲突后刷新候选、要求重新选择再发起版本化流程', async () => {
+    const definition = {
+      id: 'workflow-1',
+      code: 'EMPLOYEE-REVIEW',
+      version: 2,
+    };
+    const employee = {
+      id: 'employee-1',
+      employeeNumber: 'E001',
+      displayName: '员工甲',
+      organizationId: 'org-1',
+      version: 4,
+    };
+    let sourceReads = 0;
+    const ports = portsFor(
+      'governance/workflow',
+      {
+        '/api/v1/workflows': [definition],
+        '/api/v1/workflow-sources/definitions': [definition],
+      },
+      ['workflow:start'],
+      {
+        fetchPage: vi.fn((path: string) => {
+          if (path === '/api/v1/workflow-sources/employees') {
+            sourceReads += 1;
+            return Promise.resolve({
+              items: [{ ...employee, version: sourceReads === 1 ? 4 : 5 }],
+              nextCursor: null,
+            });
+          }
+          return Promise.resolve({ items: [definition], nextCursor: null });
+        }),
+      },
+    );
+    const workflowPage = configConsoleFor('governance/workflow');
+    if (!workflowPage) throw new Error('workflow console was not registered');
+    const host = mount(workflowPage, ports);
+    await flush();
+    const panel = element(host.querySelector('[data-testid="kt-workflow-start-panel"]'));
+    expect(host.querySelector('.data-table')).toBeNull();
+    expect(panel.querySelector('[name="subjectId"]')).toBeNull();
+    const workflow = element(panel.querySelector('[name="definitionVersion"]'));
+    expect(workflow.tagName.toLowerCase()).toBe('select');
+    workflow.value = 'workflow-1:2';
+    workflow.dispatchEvent(new Event('change', { bubbles: true }));
+    const source = element(panel.querySelector('[name="sourceEmployee"]'));
+    // Native select controls remain keyboard operable and are wrapped by an explicit label.
+    expect(source.tagName.toLowerCase()).toBe('select');
+    expect(source.parentNode?.textContent).toContain('员工');
+    const refreshedSource = element(panel.querySelector('[name="sourceEmployee"]'));
+    refreshedSource.value = 'employee-1';
+    refreshedSource.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    await flush();
+    const startButton = element(panel.querySelector('[data-testid="kt-workflow-start-submit"]'));
+    expect(startButton.disabled).toBe(false);
+    startButton.click();
+    await flush();
+    await flush();
+    await flush();
+    expect(ports.submit).not.toHaveBeenCalled();
+    expect(panel.textContent).toContain('列表已刷新，请重新选择员工');
+    const reselectedSource = element(panel.querySelector('[name="sourceEmployee"]'));
+    reselectedSource.value = 'employee-1';
+    reselectedSource.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    element(panel.querySelector('[data-testid="kt-workflow-start-submit"]')).click();
+    await flush();
+    await flush();
+    expect(ports.submit).toHaveBeenCalledWith(
+      '/api/v1/workflows/workflow-1/instances',
+      {
+        subjectType: 'employee',
+        subjectId: 'employee-1',
+        definitionVersion: 2,
+        subjectVersion: 5,
+      },
+      'POST',
+    );
+  });
+
+  it('旧版待办只提供显式来源重绑，并带员工版本和任务版本', async () => {
+    const task = {
+      id: 'task-legacy',
+      step_key: 'manager-review',
+      status: 'OPEN',
+      subject_type: 'employee',
+      subject_id: 'employee-old',
+      sourceVersion: null,
+      sourceCurrentVersion: 7,
+      sourceStale: true,
+      taskVersion: 3,
+      instanceVersion: 2,
+      version: 3,
+      instance_id: 'instance-1',
+    };
+    const ports = portsFor(
+      'governance/tasks',
+      { '/api/v1/workflow-tasks': [task] },
+      ['workflow:decide'],
+      {
+        fetchRecord: vi.fn().mockResolvedValue({
+          task: {
+            id: task.id,
+            version: task.version,
+            instanceVersion: task.instanceVersion,
+            sourceVersion: null,
+            sourceCurrentVersion: task.sourceCurrentVersion,
+            sourceStale: true,
+          },
+          sourceVersion: null,
+          sourceCurrentVersion: task.sourceCurrentVersion,
+          sourceStale: true,
+          decisions: [],
+          transitions: [],
+        }),
+        fetchPage: vi.fn(() => Promise.resolve({ items: [task], nextCursor: null })),
+      },
+    );
+    const taskPage = configConsoleFor('governance/tasks');
+    if (!taskPage) throw new Error('workflow task console was not registered');
+    const host = mount(taskPage, ports);
+    element(host.querySelector('[data-testid="kt-cfg-open"]')).click();
+    await flush();
+    await flush();
+    const rebind = element(host.querySelector('[data-testid="kt-workflow-task-rebind"]'));
+    expect(rebind.textContent).toContain('原员工 employee-old');
+    expect(rebind.querySelector('[name="sourceEmployee"]')).toBeNull();
+    element(rebind.querySelector('button[type="button"]')).click();
+    await flush();
+    await flush();
+    expect(ports.submit).toHaveBeenCalledWith(
+      '/api/v1/workflow-tasks/task-legacy/source-rebind',
+      {
+        subjectType: 'employee',
+        subjectId: 'employee-old',
+        subjectVersion: 7,
+        taskVersion: 3,
+        instanceVersion: 2,
+      },
+      'POST',
+    );
+  });
+
+  it('来源已失效的终态任务显示最小审计摘要而非空历史', async () => {
+    const task = {
+      id: 'task-terminal',
+      step_key: 'manager-review',
+      status: 'DECIDED',
+      subject_type: 'employee',
+      subject_id: 'employee-deleted',
+      sourceVersion: null,
+      taskVersion: 4,
+      instanceVersion: 3,
+      version: 4,
+      instance_id: 'instance-terminal',
+    };
+    const ports = portsFor(
+      'governance/tasks',
+      { '/api/v1/workflow-tasks': [task] },
+      ['workflow:decide'],
+      {
+        fetchRecord: vi.fn().mockResolvedValue({
+          task: { id: task.id, status: 'DECIDED' },
+          sourceResolved: false,
+          summary: [
+            {
+              action: 'decision',
+              outcome: 'committed',
+              occurredAt: '2026-12-06T00:00:00Z',
+              decision: 'approve',
+            },
+          ],
+        }),
+      },
+    );
+    const taskPage = configConsoleFor('governance/tasks');
+    if (!taskPage) throw new Error('workflow task console was not registered');
+    const host = mount(taskPage, ports);
+    element(host.querySelector('[data-testid="kt-cfg-open"]')).click();
+    await flush();
+    await flush();
+    const history = element(host.querySelector('[data-testid="kt-workflow-task-history"]'));
+    expect(history.textContent).toContain('来源员工已停用或删除');
+    expect(history.textContent).toContain('最小审计摘要');
+    expect(history.textContent).toContain('decision · committed');
+    expect(history.textContent).not.toContain('该任务还没有决定记录');
+  });
+
+  it('审批成功后任务离开待办列表仍可独立读取审批回执', async () => {
+    const task = {
+      id: '123e4567-e89b-42d3-a456-426614174000',
+      step_key: 'manager-review',
+      status: 'OPEN',
+      subject_type: 'employee',
+      subject_id: 'employee-1',
+      version: 4,
+    };
+    const fetchRecord = vi.fn().mockResolvedValue({
+      task: { id: task.id, status: 'DECIDED' },
+      sourceResolved: true,
+      sourceVersion: 2,
+      decisions: [
+        { decision: 'approve', actorId: 'approver-1', decidedAt: '2026-12-06T00:00:00Z' },
+      ],
+      transitions: [],
+    });
+    const ports = portsFor(
+      'governance/tasks',
+      { '/api/v1/workflow-tasks': [task] },
+      ['workflow:decide'],
+      {
+        fetchPage: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+        fetchRecord,
+      },
+    );
+    const taskPage = configConsoleFor('governance/tasks');
+    if (!taskPage) throw new Error('workflow task console was not registered');
+    const host = mount(taskPage, ports);
+    element(host.querySelector('[data-testid="kt-cfg-action-decide"]')).click();
+    await flush();
+    const form = element(host.querySelector('[data-testid="kt-cfg-form-decide"]'));
+    fill(form, 'taskId', task.id);
+    fill(form, 'decision', 'approve');
+    await submitForm(form);
+    element(host.querySelector('[role="alertdialog"] button.primary')).click();
+    await flush();
+    await flush();
+
+    expect(host.querySelector('[data-testid="kt-cfg-open"]')).toBeNull();
+    expect(host.textContent).toContain('审批决定已提交；任务可能已从待办列表移出。');
+    const openReceipt = element(
+      host.querySelector('[data-testid="kt-workflow-decision-receipt-open"]'),
+    );
+    expect(openReceipt.textContent).toBe('查看审批回执');
+    openReceipt.click();
+    await flush();
+    await flush();
+
+    expect(fetchRecord).toHaveBeenCalledExactlyOnceWith(
+      `/api/v1/workflow-tasks/${task.id}/history`,
+    );
+    expect(host.querySelector('[data-testid="kt-workflow-task-history"]')?.textContent).toContain(
+      'approve',
+    );
+    expect(ports.submit).toHaveBeenCalledExactlyOnceWith(
+      `/api/v1/workflow-tasks/${task.id}/decisions`,
+      { decision: 'approve', comment: null, version: 4 },
+      'POST',
+    );
+  });
+
+  it('仅有 audit:read 的用户可从任务审计事件读取最小流程摘要且没有审批写操作', async () => {
+    const taskId = '123e4567-e89b-42d3-a456-426614174001';
+    const auditRow = {
+      id: 'audit-1',
+      occurredAt: '2026-12-06T00:00:00Z',
+      outcome: 'SUCCESS',
+      action: 'workflow.task.decide',
+      actorId: 'approver-1',
+      targetType: 'workflow-task',
+      targetId: taskId,
+      correlationId: 'corr-1',
+    };
+    const fetchRecord = vi
+      .fn()
+      .mockResolvedValueOnce({ ...auditRow, metadata: { hidden: 'private-field' } })
+      .mockResolvedValueOnce({
+        task: { id: taskId, status: 'DECIDED' },
+        sourceResolved: false,
+        summary: [
+          {
+            action: 'workflow.task.decide',
+            outcome: 'committed',
+            occurredAt: '2026-12-06T00:00:00Z',
+            decision: 'approve',
+          },
+        ],
+      });
+    const ports = portsFor('governance/audit', { '/api/v1/audit-events': [auditRow] }, [], {
+      permissions: new Set(['audit:read']),
+      fetchRecord,
+    });
+    const host = mount(AuditConsolePage, ports);
+    element(host.querySelector('[data-testid="kt-audit-event"] button')).click();
+    await flush();
+    await flush();
+    const openReceipt = element(
+      host.querySelector('[data-testid="kt-audit-workflow-receipt-open"]'),
+    );
+    expect(openReceipt.textContent).toBe('查看流程回执');
+    expect(host.textContent).not.toContain('private-field');
+    openReceipt.click();
+    await flush();
+    await flush();
+
+    expect(fetchRecord).toHaveBeenLastCalledWith(`/api/v1/workflow-tasks/${taskId}/history`);
+    const history = element(host.querySelector('[data-testid="kt-workflow-task-history"]'));
+    expect(history.textContent).toContain('最小审计摘要');
+    expect(history.textContent).toContain('workflow.task.decide · committed ·');
+    expect(host.querySelector('[data-testid="kt-cfg-form-decide"]')).toBeNull();
+    expect(ports.submit).not.toHaveBeenCalled();
+  });
+
+  it('仅对来源重绑事件采用投影的 metadata.taskId 打开流程回执', async () => {
+    const taskId = '123e4567-e89b-42d3-a456-426614174003';
+    const event = {
+      id: 'audit-rebind',
+      occurredAt: '2026-12-06T00:00:00Z',
+      outcome: 'SUCCESS',
+      action: 'workflow.instance.source.rebind',
+      targetType: 'workflow-instance',
+      targetId: '123e4567-e89b-42d3-a456-426614174004',
+    };
+    const fetchRecord = vi
+      .fn()
+      .mockResolvedValueOnce({ ...event, metadata: { taskId, hidden: 'private-field' } })
+      .mockResolvedValueOnce({
+        task: { id: taskId, status: 'DECIDED' },
+        sourceResolved: false,
+        summary: [
+          {
+            action: 'workflow.task.decide',
+            outcome: 'committed',
+            occurredAt: '2026-12-06T00:00:00Z',
+            decision: 'approve',
+          },
+        ],
+      });
+    const ports = portsFor('governance/audit', { '/api/v1/audit-events': [event] }, [], {
+      permissions: new Set(['audit:read']),
+      fetchRecord,
+    });
+    const host = mount(AuditConsolePage, ports);
+    element(host.querySelector('[data-testid="kt-audit-event"] button')).click();
+    await flush();
+    await flush();
+    expect(host.querySelector('[data-testid="kt-audit-workflow-receipt-open"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('private-field');
+    element(host.querySelector('[data-testid="kt-audit-workflow-receipt-open"]')).click();
+    await flush();
+    await flush();
+
+    expect(fetchRecord).toHaveBeenLastCalledWith(`/api/v1/workflow-tasks/${taskId}/history`);
+    expect(host.querySelector('[data-testid="kt-workflow-task-history"]')?.textContent).toContain(
+      '最小审计摘要',
+    );
+    expect(ports.submit).not.toHaveBeenCalled();
+  });
+
+  it('仅在来源重绑审计事件中使用投影的 metadata.taskId 读取流程回执', async () => {
+    const taskId = '123e4567-e89b-42d3-a456-426614174003';
+    const event = {
+      id: 'audit-rebind',
+      occurredAt: '2026-12-06T00:00:00Z',
+      outcome: 'SUCCESS',
+      action: 'workflow.instance.source.rebind',
+      targetType: 'workflow-instance',
+      targetId: '123e4567-e89b-42d3-a456-426614174004',
+    };
+    const fetchRecord = vi
+      .fn()
+      .mockResolvedValueOnce({ ...event, metadata: { taskId, hidden: 'private-field' } })
+      .mockResolvedValueOnce({
+        task: { id: taskId, status: 'DECIDED' },
+        sourceResolved: false,
+        summary: [
+          {
+            action: 'workflow.task.decide',
+            outcome: 'committed',
+            occurredAt: '2026-12-06T00:00:00Z',
+            decision: 'approve',
+          },
+        ],
+      });
+    const ports = portsFor('governance/audit', { '/api/v1/audit-events': [event] }, [], {
+      permissions: new Set(['audit:read']),
+      fetchRecord,
+    });
+    const host = mount(AuditConsolePage, ports);
+    element(host.querySelector('[data-testid="kt-audit-event"] button')).click();
+    await flush();
+    await flush();
+    expect(host.querySelector('[data-testid="kt-audit-workflow-receipt-open"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('private-field');
+    element(host.querySelector('[data-testid="kt-audit-workflow-receipt-open"]')).click();
+    await flush();
+    await flush();
+
+    expect(fetchRecord).toHaveBeenLastCalledWith(`/api/v1/workflow-tasks/${taskId}/history`);
+    expect(host.querySelector('[data-testid="kt-workflow-task-history"]')?.textContent).toContain(
+      '最小审计摘要',
+    );
+    expect(ports.submit).not.toHaveBeenCalled();
+  });
+
+  it('流程回执读取区分权限拒绝与网络失败并可重试', async () => {
+    const taskId = '123e4567-e89b-42d3-a456-426614174002';
+    const auditRow = {
+      id: 'audit-2',
+      occurredAt: '2026-12-06T00:00:00Z',
+      outcome: 'SUCCESS',
+      action: 'workflow.task.decide',
+      targetType: 'workflow-task',
+      targetId: taskId,
+    };
+    const fetchRecord = vi
+      .fn()
+      .mockResolvedValueOnce(auditRow)
+      .mockRejectedValueOnce(new RequestError('Forbidden', 403))
+      .mockRejectedValueOnce(new Error('network unavailable'));
+    const ports = portsFor('governance/audit', { '/api/v1/audit-events': [auditRow] }, [], {
+      permissions: new Set(['audit:read']),
+      fetchRecord,
+    });
+    const host = mount(AuditConsolePage, ports);
+    element(host.querySelector('[data-testid="kt-audit-event"] button')).click();
+    await flush();
+    await flush();
+    element(host.querySelector('[data-testid="kt-audit-workflow-receipt-open"]')).click();
+    await flush();
+    await flush();
+    expect(host.textContent).toContain('当前账号没有查看此流程回执的权限（403）');
+
+    element(
+      host.querySelector('[data-testid="kt-audit-workflow-receipt"] [role="alert"] button'),
+    ).click();
+    await flush();
+    await flush();
+    expect(host.textContent).toContain('网络连接失败，暂时无法读取流程回执');
+    expect(ports.submit).not.toHaveBeenCalled();
   });
 
   it('六页宿主 spec 全部注册（master-data/numbering/rules/workflow/notifications/system）', () => {

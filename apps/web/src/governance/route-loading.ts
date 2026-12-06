@@ -1,4 +1,5 @@
 import { appRouteFromHash, type AppRoute } from '../shared/navigation';
+import { upgradeGovernanceDashboard } from './dashboard-upgrade';
 import type { GovernanceController, GovernanceView } from './controller';
 import {
   GOVERNANCE_ROUTE_ORDER,
@@ -22,7 +23,9 @@ const surfacesForGovernanceRoute = (
 ): readonly GovernanceSurface[] =>
   route === 'governance'
     ? visibleGovernanceSurfaces(permissions)
-        .filter((s) => s.id === 'tasks' || s.id === 'notifications')
+        .filter(
+          (s) => s.id === 'tasks' || s.id === 'quote-approval-tasks' || s.id === 'notifications',
+        )
         .map((s) =>
           s.id === 'notifications' ? { ...s, paths: ['/api/v1/notifications/unread-count'] } : s,
         )
@@ -94,8 +97,11 @@ export function installGovernanceRouteLoading(
     // ready subpage again: the console owns transient state such as an in-progress search query.
     const hostMounted = host?.dataset.governanceMounted === 'true';
     const mountPending = host?.dataset.governanceMountState === 'loading';
-    if (host && (forceRefresh || (!hostMounted && !mountPending)))
-      ports.replaceRouteView(host, rebuild(route));
+    if (host && (forceRefresh || (!hostMounted && !mountPending))) {
+      const replacement = rebuild(route);
+      ports.replaceRouteView(host, replacement);
+      if (route === 'governance') upgradeGovernanceDashboard(replacement, controller);
+    }
   };
   const onHashChange = (): void => {
     const route = appRouteFromHash(globalThis.location.hash);
@@ -118,12 +124,14 @@ export function mountGovernanceViews(
   ports: RouteLoadingPorts & Readonly<{ onDispose: (dispose: () => void) => void }>,
 ): void {
   if (!controller) return;
+  const workspace = ports.governanceWorkspace(controller);
   shell
     .querySelector<HTMLElement>('.workspace')
     ?.append(
-      ports.governanceWorkspace(controller),
+      workspace,
       ...GOVERNANCE_ROUTE_ORDER.map((route) => ports.governanceSubpage(controller, route)),
     );
+  upgradeGovernanceDashboard(workspace, controller);
   const loading = installGovernanceRouteLoading(controller, ports);
   ports.onDispose(loading.dispose);
   // A deep link can change while login is loading the shell, before its hash listener exists.

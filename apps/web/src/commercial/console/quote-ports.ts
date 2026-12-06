@@ -40,5 +40,6 @@ export type QuoteConsolePorts = Readonly<{
   loadApprovalTasks?: (
     input: Readonly<{ query?: string; cursor?: string }>,
   ) => Promise<QuoteApprovalTaskPage>;
+  loadQuoteRevision?: (revisionId: string) => Promise<QuoteRow>;
   loadQuotePreparationCtrs?: (opportunityId: string) => Promise<readonly QuoteRow[]>;
 }>;

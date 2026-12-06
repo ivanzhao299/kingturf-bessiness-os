@@ -173,7 +173,24 @@ export function validateBusinessObjectSchema(value: unknown): BusinessObjectSche
   return schema;
 }
 
-export type Actor = Readonly<{ employeeId: Identifier; companyId: Identifier }>;
+export type ActorAuthorizationSnapshot = Readonly<{
+  permissions: ReadonlyMap<
+    PermissionKey,
+    Readonly<{ fields: readonly string[] | null; scopes: readonly DataScope[] }>
+  >;
+  scopeAnchors: ReadonlyMap<
+    PermissionKey,
+    readonly Readonly<{ scope: DataScope; organizationId: Identifier | null }>[]
+  >;
+}>;
+export type Actor = Readonly<{
+  employeeId: Identifier;
+  companyId: Identifier;
+  sessionId?: Identifier;
+  sessionIdleSeconds?: number;
+  authenticatedOrganizationId?: Identifier;
+  authorizationSnapshot?: ActorAuthorizationSnapshot;
+}>;
 // B2（TD-API-003）：治理列表统一 cursor 分页契约（limit 1-100 默认 50 + opaque cursor）。
 export type ListPageFilter = Readonly<{ limit: number; cursor?: string }>;
 export type PeopleFilter = ListPageFilter &

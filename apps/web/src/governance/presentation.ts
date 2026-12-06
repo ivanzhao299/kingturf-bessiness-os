@@ -86,7 +86,7 @@ export const GOVERNANCE_FIELD_LABELS: Readonly<Record<string, string>> = {
   loginName: '登录名',
   employeeActive: '员工状态',
   identityActive: '账号状态',
-  activeSessionCount: '活动会话',
+  activeSessionCount: '未过期且未撤销的会话',
   passwordChangedAt: '密码更新时间',
   roles: '原子角色',
   capabilities: '有效能力',

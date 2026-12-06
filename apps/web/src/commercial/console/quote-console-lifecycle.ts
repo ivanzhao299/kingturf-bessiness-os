@@ -1,5 +1,8 @@
 import { useEffect } from 'preact/hooks';
 
+export const quoteApprovalFocusId = (hash: string): string | undefined =>
+  new URLSearchParams(hash.split('?')[1] ?? '').get('approval') ?? undefined;
+
 /** Keep route-level refresh and source-task deep-link handling outside the quote page factory. */
 export function useQuoteConsoleLifecycle(
   hasApprovalPermission: boolean,
@@ -17,13 +20,14 @@ export function useQuoteConsoleLifecycle(
       }
     ).window;
     const hash = browser?.location?.hash ?? '';
-    const focus = new URLSearchParams(hash.split('?')[1] ?? '').get('approval');
+    const focus = quoteApprovalFocusId(hash);
     if (hasApprovalPermission) void loadApprovalTasks(false, focus ?? undefined);
     if (typeof browser?.addEventListener !== 'function') return;
     const refreshOnQuoteRoute = () => {
       if ((browser.location?.hash ?? '').replace(/^#\/?/u, '').startsWith('quotes')) {
         void runRefresh();
-        if (hasApprovalPermission) void loadApprovalTasks();
+        if (hasApprovalPermission)
+          void loadApprovalTasks(false, quoteApprovalFocusId(browser.location?.hash ?? ''));
       }
     };
     browser.addEventListener('hashchange', refreshOnQuoteRoute);

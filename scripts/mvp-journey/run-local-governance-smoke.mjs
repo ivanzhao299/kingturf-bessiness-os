@@ -72,6 +72,7 @@ const browserStatus = run(
     '--skip-seed',
     '--',
     'tests/e2e/mvp-governance-smoke.spec.ts',
+    'tests/e2e/mvp-d1-workflow.spec.ts',
     '--reporter=line,./scripts/mvp-journey/evidence-reporter.mjs',
   ],
   journeyEnv,

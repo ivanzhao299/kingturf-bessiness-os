@@ -32,6 +32,7 @@ import type {
 import type { CredentialStore } from './security.ts';
 import { employeeScopedPredicate } from './scope-sql.ts';
 import { writeAuthorizationAudit, writeTransactionalAudit } from './audit-outbox.ts';
+import { withAdminReadinessGuard } from './admin-readiness.ts';
 
 type OrganizationRow = {
   id: string;
@@ -63,6 +64,16 @@ type EmployeeSelfProfileRow = {
   version: number;
 };
 type TransactionalDatabase = SqlClient & Pick<Database, 'transaction'>;
+async function hasAssignedSystemAdmin(
+  client: SqlClient,
+  actor: Pick<Actor, 'employeeId' | 'companyId'>,
+): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    "SELECT EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.deleted_at IS NULL WHERE era.employee_id=$1 AND r.organization_id=$2 AND r.code='SYSTEM_ADMIN') AS present",
+    [actor.employeeId, actor.companyId],
+  );
+  return result.rows[0]?.present === true;
+}
 const organization = (row: OrganizationRow): OrganizationDto => ({
   id: row.id,
   ownerOrganizationId: row.owner_organization_id,
@@ -113,28 +124,44 @@ export class PostgresOrganizationRepository implements OrganizationRepository {
   ): Promise<OrganizationDto> {
     if (input.ownerOrganizationId !== actor.companyId)
       throw new DomainError('forbidden', 'Organization ownership must match the actor company');
-    return this.db.transaction(async (tx) => {
-      const result = await tx.query<OrganizationRow>(
-        'INSERT INTO organizations(owner_organization_id,parent_id,code,name,organization_type,locale,currency,active,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING *',
-        [
-          input.ownerOrganizationId,
-          input.parentId,
-          input.code,
-          input.name,
-          input.parentId ? 'DEPARTMENT' : 'COMPANY',
-          input.locale,
-          input.currency,
-          input.active,
-          actor.employeeId,
-        ],
-      );
-      const created = result.rows[0];
-      if (!created) throw new DomainError('invalid_request', 'Organization could not be created');
-      await auditTx(tx, 'organization.create', actor, 'organization', created.id, correlationId, {
-        parentId: created.parent_id,
-      });
-      return organization(created);
-    });
+    return this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
+        tx,
+        actor.companyId,
+        async () => {
+          const result = await tx.query<OrganizationRow>(
+            'INSERT INTO organizations(owner_organization_id,parent_id,code,name,organization_type,locale,currency,active,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING *',
+            [
+              input.ownerOrganizationId,
+              input.parentId,
+              input.code,
+              input.name,
+              input.parentId ? 'DEPARTMENT' : 'COMPANY',
+              input.locale,
+              input.currency,
+              input.active,
+              actor.employeeId,
+            ],
+          );
+          const created = result.rows[0];
+          if (!created)
+            throw new DomainError('invalid_request', 'Organization could not be created');
+          await auditTx(
+            tx,
+            'organization.create',
+            actor,
+            'organization',
+            created.id,
+            correlationId,
+            { parentId: created.parent_id },
+          );
+          return organization(created);
+        },
+        actor,
+        false,
+        false,
+      ),
+    );
   }
   public async findById(id: string, companyId: string): Promise<OrganizationDto | null> {
     const result = await this.db.query<OrganizationRow>(
@@ -171,30 +198,76 @@ export class PostgresOrganizationRepository implements OrganizationRepository {
     correlationId: string,
   ): Promise<OrganizationDto> {
     if (companyId !== actor.companyId) throw new DomainError('forbidden', 'Company mismatch');
-    return this.db.transaction(async (tx) => {
-      const result = await tx.query<OrganizationRow>(
-        'UPDATE organizations SET name=COALESCE($3,name),parent_id=CASE WHEN $10 THEN $4 ELSE parent_id END,active=COALESCE($5,active),locale=COALESCE($6,locale),currency=COALESCE($7,currency),version=version+1,updated_at=now(),updated_by=$8 WHERE id=$1 AND owner_organization_id=$2 AND version=$9 AND deleted_at IS NULL RETURNING *',
-        [
-          id,
-          companyId,
-          patch.name ?? null,
-          patch.parentId ?? null,
-          patch.active ?? null,
-          patch.locale ?? null,
-          patch.currency ?? null,
-          actor.employeeId,
-          version,
-          Object.hasOwn(patch, 'parentId'),
-        ],
-      );
-      const updated = result.rows[0];
-      if (!updated)
-        throw new DomainError('conflict', 'Organization version is stale or record is unavailable');
-      await auditTx(tx, 'organization.update', actor, 'organization', id, correlationId, {
-        fields: Object.keys(patch).sort(),
-      });
-      return organization(updated);
-    });
+    const readinessRequested = Object.hasOwn(patch, 'active') || Object.hasOwn(patch, 'parentId');
+    let previousOrganizationState: { active: boolean; parent_id: string | null } | undefined;
+    return this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
+        tx,
+        companyId,
+        async () => {
+          const result = await tx.query<OrganizationRow>(
+            'UPDATE organizations SET name=COALESCE($3,name),parent_id=CASE WHEN $10 THEN $4 ELSE parent_id END,active=COALESCE($5,active),locale=COALESCE($6,locale),currency=COALESCE($7,currency),version=version+1,updated_at=now(),updated_by=$8 WHERE id=$1 AND owner_organization_id=$2 AND version=$9 AND deleted_at IS NULL RETURNING *',
+            [
+              id,
+              companyId,
+              patch.name ?? null,
+              patch.parentId ?? null,
+              patch.active ?? null,
+              patch.locale ?? null,
+              patch.currency ?? null,
+              actor.employeeId,
+              version,
+              Object.hasOwn(patch, 'parentId'),
+            ],
+          );
+          const updated = result.rows[0];
+          if (!updated)
+            throw new DomainError(
+              'conflict',
+              'Organization version is stale or record is unavailable',
+            );
+          let sessionsRevoked = 0;
+          const readinessChanged =
+            previousOrganizationState !== undefined &&
+            (updated.active !== previousOrganizationState.active ||
+              updated.parent_id !== previousOrganizationState.parent_id);
+          if (readinessChanged) {
+            const revoked = await tx.query(
+              'UPDATE sessions s SET revoked_at=coalesce(s.revoked_at,clock_timestamp()) FROM identities i JOIN employees e ON e.id=i.employee_id WHERE s.identity_id=i.id AND e.company_id=$1 AND e.deleted_at IS NULL AND (e.organization_id=$2 OR $2=$1 OR EXISTS(SELECT 1 FROM organization_scope_relationships rel WHERE rel.ancestor_id=$2 AND rel.descendant_id=e.organization_id)) AND s.revoked_at IS NULL RETURNING s.id',
+              [companyId, id],
+            );
+            sessionsRevoked = revoked.rowCount ?? revoked.rows.length;
+          }
+          await auditTx(tx, 'organization.update', actor, 'organization', id, correlationId, {
+            fields: Object.keys(patch).sort(),
+            sessionsRevoked,
+          });
+          return organization(updated);
+        },
+        actor,
+        false,
+        async () => {
+          if (!readinessRequested) return false;
+          const previous = await tx.query<{
+            active: boolean;
+            parent_id: string | null;
+          }>(
+            'SELECT active,parent_id FROM organizations WHERE id=$1 AND owner_organization_id=$2 AND version=$3 AND deleted_at IS NULL FOR UPDATE',
+            [id, companyId, version],
+          );
+          previousOrganizationState = previous.rows[0];
+          if (!previousOrganizationState) return false;
+          const nextActive = patch.active ?? previousOrganizationState.active;
+          const nextParentId = Object.hasOwn(patch, 'parentId')
+            ? (patch.parentId ?? null)
+            : previousOrganizationState.parent_id;
+          return (
+            nextActive !== previousOrganizationState.active ||
+            nextParentId !== previousOrganizationState.parent_id
+          );
+        },
+      ),
+    );
   }
 }
 export class PostgresEmployeeRepository implements EmployeeRepository {
@@ -205,30 +278,39 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
     correlationId: string,
   ): Promise<EmployeeDto> {
     if (input.companyId !== actor.companyId) throw new DomainError('forbidden', 'Company mismatch');
-    return this.db.transaction(async (tx) => {
-      const result = await tx.query<EmployeeRow>(
-        'INSERT INTO employees(company_id,organization_id,employee_number,display_name,normalized_email,active,created_by,updated_by) SELECT $1,$2,$3,$4,$5,$6,$7,$7 WHERE EXISTS(SELECT 1 FROM organizations WHERE id=$2 AND owner_organization_id=$1 AND active AND deleted_at IS NULL) RETURNING *',
-        [
-          input.companyId,
-          input.organizationId,
-          input.employeeNumber,
-          input.displayName,
-          normalizeEmail(input.email),
-          input.active,
-          actor.employeeId,
-        ],
-      );
-      const created = result.rows[0];
-      if (!created)
-        throw new DomainError(
-          'invalid_request',
-          'Organization is not an active member of the company',
-        );
-      await auditTx(tx, 'employee.create', actor, 'employee', created.id, correlationId, {
-        organizationId: created.organization_id,
-      });
-      return employee(created);
-    });
+    return this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
+        tx,
+        actor.companyId,
+        async () => {
+          const result = await tx.query<EmployeeRow>(
+            'INSERT INTO employees(company_id,organization_id,employee_number,display_name,normalized_email,active,created_by,updated_by) SELECT $1,$2,$3,$4,$5,$6,$7,$7 WHERE EXISTS(SELECT 1 FROM organizations WHERE id=$2 AND owner_organization_id=$1 AND active AND deleted_at IS NULL) RETURNING *',
+            [
+              input.companyId,
+              input.organizationId,
+              input.employeeNumber,
+              input.displayName,
+              normalizeEmail(input.email),
+              input.active,
+              actor.employeeId,
+            ],
+          );
+          const created = result.rows[0];
+          if (!created)
+            throw new DomainError(
+              'invalid_request',
+              'Organization is not an active member of the company',
+            );
+          await auditTx(tx, 'employee.create', actor, 'employee', created.id, correlationId, {
+            organizationId: created.organization_id,
+          });
+          return employee(created);
+        },
+        actor,
+        false,
+        false,
+      ),
+    );
   }
   #scoped(
     scopes: readonly DataScope[],
@@ -263,42 +345,51 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
     expectedVersion: number,
     correlationId: string,
   ): Promise<EmployeeSelfProfileDto> {
-    return this.db.transaction(async (tx) => {
-      const current = await tx.query<{ version: number; preferred_name: string | null }>(
-        "SELECT e.version,e.preferred_name FROM employees e JOIN organizations c ON c.id=e.company_id AND c.organization_type='COMPANY' AND c.active AND c.deleted_at IS NULL JOIN organizations o ON o.id=e.organization_id AND o.owner_organization_id=e.company_id AND o.active AND o.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE e.id=$1 AND e.company_id=$2 AND e.active AND e.deleted_at IS NULL FOR UPDATE OF e",
-        [actor.employeeId, actor.companyId],
-      );
-      const row = current.rows[0];
-      if (!row) throw new DomainError('not_found', 'Active employee profile not found');
-      if (row.version !== expectedVersion)
-        throw new DomainError('conflict', 'Employee profile changed. Refresh before saving');
-      if (row.preferred_name === preferredName) {
-        const profile = await findEmployeeSelfProfile(tx, actor);
-        if (!profile) throw new DomainError('not_found', 'Active employee profile not found');
-        return profile;
-      }
-
-      const updated = await tx.query<{ version: number }>(
-        'UPDATE employees SET preferred_name=$3,version=version+1,updated_at=clock_timestamp(),updated_by=$4 WHERE id=$1 AND company_id=$2 AND version=$5 RETURNING version',
-        [actor.employeeId, actor.companyId, preferredName, actor.employeeId, expectedVersion],
-      );
-      if (!updated.rows[0])
-        throw new DomainError('conflict', 'Employee profile changed. Refresh before saving');
-      await auditTx(
+    return this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
         tx,
-        'employee.profile_update',
-        actor,
-        'employee',
-        actor.employeeId,
-        correlationId,
-        {
-          fields: ['preferredName'],
+        actor.companyId,
+        async () => {
+          const current = await tx.query<{ version: number; preferred_name: string | null }>(
+            "SELECT e.version,e.preferred_name FROM employees e JOIN organizations c ON c.id=e.company_id AND c.organization_type='COMPANY' AND c.active AND c.deleted_at IS NULL JOIN organizations o ON o.id=e.organization_id AND o.owner_organization_id=e.company_id AND o.active AND o.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE e.id=$1 AND e.company_id=$2 AND e.active AND e.deleted_at IS NULL FOR UPDATE OF e",
+            [actor.employeeId, actor.companyId],
+          );
+          const row = current.rows[0];
+          if (!row) throw new DomainError('not_found', 'Active employee profile not found');
+          if (row.version !== expectedVersion)
+            throw new DomainError('conflict', 'Employee profile changed. Refresh before saving');
+          if (row.preferred_name === preferredName) {
+            const profile = await findEmployeeSelfProfile(tx, actor);
+            if (!profile) throw new DomainError('not_found', 'Active employee profile not found');
+            return profile;
+          }
+
+          const updated = await tx.query<{ version: number }>(
+            'UPDATE employees SET preferred_name=$3,version=version+1,updated_at=clock_timestamp(),updated_by=$4 WHERE id=$1 AND company_id=$2 AND version=$5 RETURNING version',
+            [actor.employeeId, actor.companyId, preferredName, actor.employeeId, expectedVersion],
+          );
+          if (!updated.rows[0])
+            throw new DomainError('conflict', 'Employee profile changed. Refresh before saving');
+          await auditTx(
+            tx,
+            'employee.profile_update',
+            actor,
+            'employee',
+            actor.employeeId,
+            correlationId,
+            {
+              fields: ['preferredName'],
+            },
+          );
+          const profile = await findEmployeeSelfProfile(tx, actor);
+          if (!profile) throw new DomainError('not_found', 'Active employee profile not found');
+          return profile;
         },
-      );
-      const profile = await findEmployeeSelfProfile(tx, actor);
-      if (!profile) throw new DomainError('not_found', 'Active employee profile not found');
-      return profile;
-    });
+        actor,
+        false,
+        false,
+      ),
+    );
   }
   public async list(
     companyId: string,
@@ -342,37 +433,99 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
     correlationId: string,
   ): Promise<EmployeeDto> {
     const scoped = this.#scoped(scopes, actor.employeeId, companyId, anchors, 9);
-    return this.db.transaction(async (tx) => {
-      const result = await tx.query<EmployeeRow>(
-        `UPDATE employees e SET display_name=COALESCE($3,e.display_name),normalized_email=COALESCE($4,e.normalized_email),organization_id=COALESCE($5,e.organization_id),active=COALESCE($6,e.active),version=e.version+1,updated_at=now(),updated_by=$7 WHERE e.id=$1 AND e.company_id=$2 AND e.version=$8 AND e.deleted_at IS NULL AND ${scoped.predicate} AND ($5::uuid IS NULL OR EXISTS(SELECT 1 FROM organizations o WHERE o.id=$5 AND o.owner_organization_id=$2 AND o.active AND o.deleted_at IS NULL)) RETURNING e.*`,
-        [
-          id,
-          companyId,
-          patch.displayName ?? null,
-          patch.email ? normalizeEmail(patch.email) : null,
-          patch.organizationId ?? null,
-          patch.active ?? null,
-          actor.employeeId,
-          version,
-          ...scoped.values,
-        ],
-      );
-      const updated = result.rows[0];
-      if (!updated)
-        throw new DomainError(
-          'conflict',
-          'Employee version is stale, outside the granted data scope, or record is unavailable',
-        );
-      await auditTx(tx, 'employee.update', actor, 'employee', id, correlationId, {
-        fields: Object.keys(patch).sort(),
-      });
-      return employee(updated);
-    });
+    const readinessRequested =
+      Object.hasOwn(patch, 'active') || Object.hasOwn(patch, 'organizationId');
+    let previousEmployeeState: { active: boolean; organization_id: string } | undefined;
+    return this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
+        tx,
+        companyId,
+        async () => {
+          const result = await tx.query<EmployeeRow>(
+            `UPDATE employees e SET display_name=COALESCE($3,e.display_name),normalized_email=COALESCE($4,e.normalized_email),organization_id=COALESCE($5,e.organization_id),active=COALESCE($6,e.active),version=e.version+1,updated_at=now(),updated_by=$7 WHERE e.id=$1 AND e.company_id=$2 AND e.version=$8 AND e.deleted_at IS NULL AND ${scoped.predicate} AND ($5::uuid IS NULL OR EXISTS(SELECT 1 FROM organizations o WHERE o.id=$5 AND o.owner_organization_id=$2 AND o.active AND o.deleted_at IS NULL)) RETURNING e.*`,
+            [
+              id,
+              companyId,
+              patch.displayName ?? null,
+              patch.email ? normalizeEmail(patch.email) : null,
+              patch.organizationId ?? null,
+              patch.active ?? null,
+              actor.employeeId,
+              version,
+              ...scoped.values,
+            ],
+          );
+          const updated = result.rows[0];
+          if (!updated)
+            throw new DomainError(
+              'conflict',
+              'Employee version is stale, outside the granted data scope, or record is unavailable',
+            );
+          let sessionsRevoked = 0;
+          const readinessChanged =
+            previousEmployeeState !== undefined &&
+            (updated.active !== previousEmployeeState.active ||
+              updated.organization_id !== previousEmployeeState.organization_id);
+          if (readinessChanged) {
+            const revoked = await tx.query(
+              'UPDATE sessions s SET revoked_at=coalesce(s.revoked_at,clock_timestamp()) FROM identities i WHERE s.identity_id=i.id AND i.employee_id=$1 AND s.revoked_at IS NULL RETURNING s.id',
+              [id],
+            );
+            sessionsRevoked = revoked.rowCount ?? revoked.rows.length;
+          }
+          await auditTx(tx, 'employee.update', actor, 'employee', id, correlationId, {
+            fields: Object.keys(patch).sort(),
+            sessionsRevoked,
+          });
+          return employee(updated);
+        },
+        actor,
+        false,
+        async () => {
+          if (!readinessRequested) return false;
+          const scoped = this.#scoped(scopes, actor.employeeId, companyId, anchors, 4);
+          const previous = await tx.query<{
+            active: boolean;
+            organization_id: string;
+          }>(
+            `SELECT e.active,e.organization_id FROM employees e WHERE e.id=$1 AND e.company_id=$2 AND e.version=$3 AND e.deleted_at IS NULL AND ${scoped.predicate} FOR NO KEY UPDATE`,
+            [id, companyId, version, ...scoped.values],
+          );
+          previousEmployeeState = previous.rows[0];
+          if (!previousEmployeeState) return false;
+          const nextActive = patch.active ?? previousEmployeeState.active;
+          const nextOrganizationId = patch.organizationId ?? previousEmployeeState.organization_id;
+          return (
+            nextActive !== previousEmployeeState.active ||
+            nextOrganizationId !== previousEmployeeState.organization_id
+          );
+        },
+      ),
+    );
   }
 }
 
 export class PostgresSecurityStore implements CredentialStore, AuditSink {
   public constructor(private readonly database: Database) {}
+  public async findRecoveryIdentityTarget(employeeId: string, companyId: string) {
+    const result = await this.database.query<{
+      employee_id: string;
+      company_id: string;
+      identity_id: string;
+      login_name: string;
+      identity_version: number;
+      identity_active: boolean;
+      employee_active: boolean;
+      membership_active: boolean;
+      company_active: boolean;
+      employee_organization_active: boolean;
+      system_admin: boolean;
+    }>(
+      "SELECT e.id employee_id,e.company_id,i.id identity_id,i.login_name,i.version identity_version,i.active identity_active,e.active employee_active,COALESCE(om.active,false) membership_active,(c.active AND c.deleted_at IS NULL AND c.organization_type='COMPANY') company_active,COALESCE(employee_org.active AND employee_org.deleted_at IS NULL AND employee_org.owner_organization_id=e.company_id,false) employee_organization_active,EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=e.company_id AND r.code='SYSTEM_ADMIN' AND r.deleted_at IS NULL WHERE era.employee_id=e.id) system_admin FROM employees e JOIN organizations c ON c.id=e.company_id LEFT JOIN organizations employee_org ON employee_org.id=e.organization_id LEFT JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id JOIN identities i ON i.employee_id=e.id WHERE e.id=$1 AND e.company_id=$2 AND i.deleted_at IS NULL",
+      [employeeId, companyId],
+    );
+    return result.rows[0] ?? null;
+  }
   public async findForLogin(login: string) {
     const result = await this.database.query<{
       identity_id: string;
@@ -467,21 +620,26 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
   ): Promise<AuthorizationContext | null> {
     return this.database.transaction(async (tx) => {
       const base = await tx.query<{
+        session_id: string;
         employee_id: string;
         company_id: string;
+        organization_id: string;
         must_change: boolean;
       }>(
-        "SELECT e.id employee_id,e.company_id,COALESCE(pc.must_change_password,false) must_change FROM sessions s JOIN identities i ON i.id=s.identity_id AND i.active AND i.deleted_at IS NULL LEFT JOIN password_credentials pc ON pc.identity_id=i.id JOIN employees e ON e.id=i.employee_id AND e.active AND e.deleted_at IS NULL JOIN organizations company ON company.id=e.company_id AND company.organization_type='COMPANY' AND company.active AND company.deleted_at IS NULL JOIN organizations employee_org ON employee_org.id=e.organization_id AND employee_org.owner_organization_id=e.company_id AND employee_org.active AND employee_org.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>$2 AND s.last_seen_at>$3 AND s.organization_id=e.company_id LIMIT 1",
+        "SELECT s.id session_id,e.id employee_id,e.company_id,e.organization_id,COALESCE(pc.must_change_password,false) must_change FROM sessions s JOIN identities i ON i.id=s.identity_id AND i.active AND i.deleted_at IS NULL LEFT JOIN password_credentials pc ON pc.identity_id=i.id JOIN employees e ON e.id=i.employee_id AND e.active AND e.deleted_at IS NULL JOIN organizations company ON company.id=e.company_id AND company.organization_type='COMPANY' AND company.active AND company.deleted_at IS NULL JOIN organizations employee_org ON employee_org.id=e.organization_id AND employee_org.owner_organization_id=e.company_id AND employee_org.active AND employee_org.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>$2 AND s.last_seen_at>$3 AND s.organization_id=e.company_id LIMIT 1",
         [hash, now, idleCutoff],
       );
       const actor = base.rows[0];
       if (!actor) return null;
-      // A2-F5: keep last_seen_at fresh, but throttle the write-back to at most
-      // one update per minute per session.
-      await tx.query(
-        "UPDATE sessions SET last_seen_at=now() WHERE token_hash=$1 AND last_seen_at<=now()-interval '60 seconds'",
-        [hash],
+      // Record each successful activity so the configured idle deadline means
+      // actual inactivity. GREATEST prevents concurrent requests from moving
+      // the timestamp backwards; the dynamic cutoff prevents a request that
+      // waited inside this transaction from refreshing an already idle session.
+      const activity = await tx.query(
+        "UPDATE sessions SET last_seen_at=GREATEST(last_seen_at,clock_timestamp()) WHERE id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND last_seen_at>clock_timestamp()-($2::integer * interval '1 second') RETURNING id",
+        [actor.session_id, (now.getTime() - idleCutoff.getTime()) / 1000],
       );
+      if (!activity.rowCount) return null;
       const grants = await tx.query<{
         capability: PermissionKey;
         field_allowlist: string[] | null;
@@ -523,7 +681,14 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
         ]);
       }
       return {
-        actor: { employeeId: actor.employee_id, companyId: actor.company_id },
+        actor: {
+          employeeId: actor.employee_id,
+          companyId: actor.company_id,
+          sessionId: actor.session_id,
+          sessionIdleSeconds: (now.getTime() - idleCutoff.getTime()) / 1000,
+          authenticatedOrganizationId: actor.organization_id,
+          authorizationSnapshot: { permissions, scopeAnchors },
+        },
         permissions,
         scopeAnchors,
         credentialState: actor.must_change ? 'MUST_CHANGE' : 'OK',
@@ -550,115 +715,191 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
   public async replacePasswordForEmployee(
     input: Parameters<CredentialStore['replacePasswordForEmployee']>[0],
   ): Promise<void> {
-    await this.database.transaction(async (tx) => {
-      const employee = await tx.query(
-        'SELECT id FROM employees WHERE id=$1 AND company_id=$2 AND active AND deleted_at IS NULL FOR NO KEY UPDATE',
-        [input.employeeId, input.companyId],
-      );
-      if (!employee.rows[0]) throw new DomainError('not_found', 'Active employee not found');
-      const identity = await tx.query<{ identity_id: string }>(
-        'SELECT id identity_id FROM identities WHERE employee_id=$1 AND active AND deleted_at IS NULL FOR UPDATE',
-        [input.employeeId],
-      );
-      const identityId = identity.rows[0]?.identity_id;
-      if (!identityId) throw new DomainError('conflict', 'Credential changed; authenticate again');
-      const credential = await tx.query<{ password_hash: string }>(
-        'SELECT password_hash FROM password_credentials WHERE identity_id=$1 FOR UPDATE',
-        [identityId],
-      );
-      if (credential.rows[0]?.password_hash !== input.expectedPasswordHash)
-        throw new DomainError('conflict', 'Credential changed; authenticate again');
-      const session = await tx.query(
-        'SELECT 1 FROM sessions WHERE identity_id=$1 AND organization_id=$2 AND token_hash=$3 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE',
-        [identityId, input.companyId, input.tokenHash],
-      );
-      if (!session.rows[0]) throw new DomainError('forbidden', 'Session is no longer active');
-      // A1：自助改密成功即清位（同事务）；MUST_CHANGE 门随之解除。
-      await tx.query(
-        'UPDATE password_credentials SET password_hash=$2,must_change_password=false,changed_at=clock_timestamp(),updated_by=$3 WHERE identity_id=$1',
-        [identityId, input.passwordHash, input.employeeId],
-      );
-      await tx.query(
-        'UPDATE sessions SET revoked_at=clock_timestamp() WHERE identity_id=$1 AND revoked_at IS NULL',
-        [identityId],
-      );
-      await auditTx(
+    await this.database.transaction(async (tx) =>
+      withAdminReadinessGuard(
         tx,
-        'auth.password_change',
-        { employeeId: input.employeeId, companyId: input.companyId },
-        'employee',
-        input.employeeId,
-        input.correlationId,
-        { must_change_cleared: true },
-      );
-    });
+        input.companyId,
+        async () => {
+          const employee = await tx.query(
+            'SELECT id FROM employees WHERE id=$1 AND company_id=$2 AND active AND deleted_at IS NULL FOR NO KEY UPDATE',
+            [input.employeeId, input.companyId],
+          );
+          if (!employee.rows[0]) throw new DomainError('not_found', 'Active employee not found');
+          const identity = await tx.query<{ identity_id: string }>(
+            'SELECT id identity_id FROM identities WHERE employee_id=$1 AND active AND deleted_at IS NULL FOR UPDATE',
+            [input.employeeId],
+          );
+          const identityId = identity.rows[0]?.identity_id;
+          if (!identityId)
+            throw new DomainError('conflict', 'Credential changed; authenticate again');
+          const credential = await tx.query<{ password_hash: string }>(
+            'SELECT password_hash FROM password_credentials WHERE identity_id=$1 FOR UPDATE',
+            [identityId],
+          );
+          if (credential.rows[0]?.password_hash !== input.expectedPasswordHash)
+            throw new DomainError('conflict', 'Credential changed; authenticate again');
+          const session = await tx.query(
+            'SELECT 1 FROM sessions WHERE identity_id=$1 AND organization_id=$2 AND token_hash=$3 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE',
+            [identityId, input.companyId, input.tokenHash],
+          );
+          if (!session.rows[0]) throw new DomainError('forbidden', 'Session is no longer active');
+          // A1：自助改密成功即清位（同事务）；MUST_CHANGE 门随之解除。
+          await tx.query(
+            'UPDATE password_credentials SET password_hash=$2,must_change_password=false,changed_at=clock_timestamp(),updated_by=$3 WHERE identity_id=$1',
+            [identityId, input.passwordHash, input.employeeId],
+          );
+          await tx.query(
+            'UPDATE sessions SET revoked_at=clock_timestamp() WHERE identity_id=$1 AND revoked_at IS NULL',
+            [identityId],
+          );
+          await auditTx(
+            tx,
+            'auth.password_change',
+            { employeeId: input.employeeId, companyId: input.companyId },
+            'employee',
+            input.employeeId,
+            input.correlationId,
+            { must_change_cleared: true },
+          );
+        },
+        undefined,
+        false,
+        false,
+      ),
+    );
   }
   public async provisionIdentity(
     input: Readonly<{
       createOnly?: boolean;
+      operatorRecovery?: boolean;
+      authorizationExpiresAt?: Date;
+      expectedIdentityId?: string;
       expectedIdentityVersion?: number;
       employeeId: string;
       companyId: string;
+      actorContext?: Actor;
       login: string;
       passwordHash: string;
       actorId: string;
       correlationId: string;
+      auditMetadata?: Readonly<Record<string, unknown>>;
     }>,
   ): Promise<string> {
-    return this.database.transaction(async (tx) => {
-      const employee = await tx.query<{ id: string }>(
-        'SELECT id FROM employees WHERE id=$1 AND company_id=$2 AND active AND deleted_at IS NULL FOR NO KEY UPDATE',
-        [input.employeeId, input.companyId],
+    if (
+      input.operatorRecovery &&
+      (!input.expectedIdentityId ||
+        input.expectedIdentityVersion === undefined ||
+        !input.authorizationExpiresAt ||
+        input.auditMetadata?.operator_recovery !== true ||
+        typeof input.auditMetadata.approval_reference !== 'string' ||
+        typeof input.auditMetadata.approver_id !== 'string' ||
+        typeof input.auditMetadata.operator_id !== 'string' ||
+        typeof input.auditMetadata.release_sha !== 'string')
+    )
+      throw new DomainError(
+        'invalid_request',
+        'Operator recovery requires an exact identity version and approval expiry',
       );
-      if (!employee.rows[0]) throw new DomainError('not_found', 'Active employee not found');
-      if (input.expectedIdentityVersion !== undefined) {
-        const identity = await tx.query(
-          'SELECT id FROM identities WHERE employee_id=$1 AND version=$2 AND login_name=$3 AND deleted_at IS NULL FOR UPDATE',
-          [input.employeeId, input.expectedIdentityVersion, input.login],
-        );
-        if (!identity.rowCount)
-          throw new DomainError(
-            'conflict',
-            'Identity changed. Refresh before resetting credentials',
-          );
-      }
-      if (input.createOnly) {
-        const existing = await tx.query('SELECT id FROM identities WHERE employee_id=$1', [
-          input.employeeId,
-        ]);
-        if (existing.rowCount)
-          throw new DomainError('conflict', 'An identity already exists for this employee');
-      }
-      await tx.query(
-        'INSERT INTO organization_memberships(organization_id,employee_id,active,created_by) VALUES($1,$2,true,$3) ON CONFLICT(organization_id,employee_id) DO UPDATE SET active=true',
-        [input.companyId, input.employeeId, input.actorId],
-      );
-      const identity = await tx.query<{ id: string }>(
-        'INSERT INTO identities(employee_id,login_name,created_by,updated_by) VALUES($1,$2,$3,$3) ON CONFLICT(employee_id) DO UPDATE SET login_name=excluded.login_name,active=true,deleted_at=NULL,version=identities.version+1,updated_at=now(),updated_by=$3 RETURNING id',
-        [input.employeeId, input.login, input.actorId],
-      );
-      const identityId = identity.rows[0]?.id;
-      if (!identityId) throw new DomainError('conflict', 'Identity could not be provisioned');
-      // A1（TD-SEC-012→011）：开通/重置写入的临时密码必须首登改密。
-      await tx.query(
-        "INSERT INTO password_credentials(identity_id,algorithm,password_hash,must_change_password,created_by,updated_by) VALUES($1,'scrypt',$2,true,$3,$3) ON CONFLICT(identity_id) DO UPDATE SET password_hash=excluded.password_hash,must_change_password=true,changed_at=now(),updated_by=$3",
-        [identityId, input.passwordHash, input.actorId],
-      );
-      await tx.query(
-        'UPDATE sessions SET revoked_at=clock_timestamp() WHERE identity_id=$1 AND revoked_at IS NULL',
-        [identityId],
-      );
-      await auditTx(
+    return this.database.transaction(async (tx) =>
+      withAdminReadinessGuard(
         tx,
-        'auth.identity_provision',
-        { employeeId: input.actorId, companyId: input.companyId },
-        'identity',
-        identityId,
-        input.correlationId,
-        {},
-      );
-      return identityId;
-    });
+        input.companyId,
+        async () => {
+          const employee = input.operatorRecovery
+            ? await tx.query<{ id: string }>(
+                "SELECT e.id FROM employees e JOIN organizations c ON c.id=e.company_id AND c.organization_type='COMPANY' AND c.active AND c.deleted_at IS NULL JOIN organizations employee_org ON employee_org.id=e.organization_id AND employee_org.owner_organization_id=e.company_id AND employee_org.active AND employee_org.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE e.id=$1 AND e.company_id=$2 AND e.active AND e.deleted_at IS NULL FOR NO KEY UPDATE OF e,c,employee_org,om",
+                [input.employeeId, input.companyId],
+              )
+            : await tx.query<{ id: string }>(
+                'SELECT id FROM employees WHERE id=$1 AND company_id=$2 AND active AND deleted_at IS NULL FOR NO KEY UPDATE',
+                [input.employeeId, input.companyId],
+              );
+          if (!employee.rows[0]) throw new DomainError('not_found', 'Active employee not found');
+          if (input.operatorRecovery) {
+            const systemAdmin = await tx.query(
+              "SELECT r.id FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=$2 AND r.code='SYSTEM_ADMIN' AND r.deleted_at IS NULL WHERE era.employee_id=$1 FOR UPDATE OF era,r",
+              [input.employeeId, input.companyId],
+            );
+            if (!systemAdmin.rowCount)
+              throw new DomainError('conflict', 'Approved target is not an active SYSTEM_ADMIN');
+          }
+          if (input.expectedIdentityVersion !== undefined) {
+            const identity = await tx.query(
+              'SELECT id FROM identities WHERE employee_id=$1 AND version=$2 AND login_name=$3 AND ($4::uuid IS NULL OR id=$4) AND deleted_at IS NULL AND (NOT $5::boolean OR active) FOR UPDATE',
+              [
+                input.employeeId,
+                input.expectedIdentityVersion,
+                input.login,
+                input.expectedIdentityId ?? null,
+                input.operatorRecovery === true,
+              ],
+            );
+            if (!identity.rowCount)
+              throw new DomainError(
+                'conflict',
+                'Identity changed. Refresh before resetting credentials',
+              );
+          }
+          if (input.operatorRecovery) {
+            const withinWindow = await tx.query<{ active: boolean }>(
+              'SELECT clock_timestamp() < $1::timestamptz AS active',
+              [input.authorizationExpiresAt],
+            );
+            if (!withinWindow.rows[0]?.active)
+              throw new DomainError(
+                'forbidden',
+                'Recovery approval expired before transaction write',
+              );
+          }
+          if (input.createOnly) {
+            const existing = await tx.query('SELECT id FROM identities WHERE employee_id=$1', [
+              input.employeeId,
+            ]);
+            if (existing.rowCount)
+              throw new DomainError('conflict', 'An identity already exists for this employee');
+          }
+          if (!input.operatorRecovery)
+            await tx.query(
+              'INSERT INTO organization_memberships(organization_id,employee_id,active,created_by) VALUES($1,$2,true,$3) ON CONFLICT(organization_id,employee_id) DO UPDATE SET active=true',
+              [input.companyId, input.employeeId, input.actorId],
+            );
+          const identity = await tx.query<{ id: string }>(
+            'INSERT INTO identities(employee_id,login_name,created_by,updated_by) VALUES($1,$2,$3,$3) ON CONFLICT(employee_id) DO UPDATE SET login_name=excluded.login_name,active=true,deleted_at=NULL,version=identities.version+1,updated_at=now(),updated_by=$3 RETURNING id',
+            [input.employeeId, input.login, input.actorId],
+          );
+          const identityId = identity.rows[0]?.id;
+          if (!identityId) throw new DomainError('conflict', 'Identity could not be provisioned');
+          // A1（TD-SEC-012→011）：开通/重置写入的临时密码必须首登改密。
+          await tx.query(
+            "INSERT INTO password_credentials(identity_id,algorithm,password_hash,must_change_password,created_by,updated_by) VALUES($1,'scrypt',$2,true,$3,$3) ON CONFLICT(identity_id) DO UPDATE SET password_hash=excluded.password_hash,must_change_password=true,changed_at=now(),updated_by=$3",
+            [identityId, input.passwordHash, input.actorId],
+          );
+          await tx.query(
+            'UPDATE sessions SET revoked_at=clock_timestamp() WHERE identity_id=$1 AND revoked_at IS NULL',
+            [identityId],
+          );
+          await auditTx(
+            tx,
+            'auth.identity_provision',
+            { employeeId: input.actorId, companyId: input.companyId },
+            'identity',
+            identityId,
+            input.correlationId,
+            input.auditMetadata ?? {},
+          );
+          return identityId;
+        },
+        input.operatorRecovery ? undefined : input.actorContext,
+        input.operatorRecovery === true,
+        input.operatorRecovery
+          ? true
+          : () =>
+              hasAssignedSystemAdmin(tx, {
+                employeeId: input.employeeId,
+                companyId: input.companyId,
+              }),
+      ),
+    );
   }
   public async record(event: AuditEvent): Promise<void> {
     await writeAuthorizationAudit(this.database, {
@@ -770,60 +1011,90 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     correlationId: string,
     expectedVersion?: number,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const result = await tx.query(
-        `UPDATE identities i SET active=$2,version=i.version+1,updated_at=now(),updated_by=$3 FROM employees e WHERE i.id=$1 AND e.id=i.employee_id AND e.company_id=$4 AND i.deleted_at IS NULL AND ($5::integer IS NULL OR i.version=$5)`,
-        [identityId, active, actor.employeeId, actor.companyId, expectedVersion ?? null],
-      );
-      if (result.rowCount !== 1 && expectedVersion !== undefined)
-        throw new DomainError('conflict', 'Identity changed. Refresh and try again');
-      if (result.rowCount !== 1) throw new DomainError('not_found', 'Login identity not found');
-      if (revokeSessions || !active)
-        await tx.query(
-          'UPDATE sessions SET revoked_at=coalesce(revoked_at,now()) WHERE identity_id=$1 AND revoked_at IS NULL',
-          [identityId],
-        );
-      await auditTx(
+    let previousIdentityActive: boolean | undefined;
+    await this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
         tx,
-        active ? 'identity.enabled' : 'identity.disabled',
+        actor.companyId,
+        async () => {
+          const result = await tx.query(
+            `UPDATE identities i SET active=$2,version=i.version+1,updated_at=now(),updated_by=$3 FROM employees e WHERE i.id=$1 AND e.id=i.employee_id AND e.company_id=$4 AND i.deleted_at IS NULL AND ($5::integer IS NULL OR i.version=$5)`,
+            [identityId, active, actor.employeeId, actor.companyId, expectedVersion ?? null],
+          );
+          if (result.rowCount !== 1 && expectedVersion !== undefined)
+            throw new DomainError('conflict', 'Identity changed. Refresh and try again');
+          if (result.rowCount !== 1) throw new DomainError('not_found', 'Login identity not found');
+          // Deactivation and an actual transition in either direction revoke
+          // outstanding sessions. A same-state enable preserves them unless
+          // the caller explicitly requested revocation.
+          let sessionsRevoked = 0;
+          if (revokeSessions || !active || previousIdentityActive !== active) {
+            const sessions = await tx.query(
+              'UPDATE sessions SET revoked_at=coalesce(revoked_at,clock_timestamp()) WHERE identity_id=$1 AND revoked_at IS NULL RETURNING id',
+              [identityId],
+            );
+            sessionsRevoked = sessions.rowCount ?? sessions.rows.length;
+          }
+          await auditTx(
+            tx,
+            active ? 'identity.enabled' : 'identity.disabled',
+            actor,
+            'identity',
+            identityId,
+            correlationId,
+            { active, sessionsRevoked },
+          );
+        },
         actor,
-        'identity',
-        identityId,
-        correlationId,
-        { active, sessionsRevoked: revokeSessions || !active },
-      );
-    });
+        false,
+        async () => {
+          const current = await tx.query<{ active: boolean }>(
+            'SELECT i.active FROM identities i JOIN employees e ON e.id=i.employee_id WHERE i.id=$1 AND e.company_id=$2 AND i.deleted_at IS NULL AND ($3::integer IS NULL OR i.version=$3) FOR UPDATE OF i',
+            [identityId, actor.companyId, expectedVersion ?? null],
+          );
+          previousIdentityActive = current.rows[0]?.active;
+          return previousIdentityActive !== undefined && previousIdentityActive !== active;
+        },
+      ),
+    );
   }
   public async createRole(
     input: { code: string; name: string },
     actor: { employeeId: string; companyId: string },
     correlationId: string,
   ): Promise<RoleRecord> {
-    return this.db.transaction(async (tx) => {
-      const r = (
-        await tx.query<{
-          id: string;
-          organization_id: string;
-          code: string;
-          name: string;
-          version: number;
-        }>(
-          'INSERT INTO roles(organization_id,code,name,created_by,updated_by) VALUES($1,$2,$3,$4,$4) RETURNING id,organization_id,code,name,version',
-          [actor.companyId, input.code, input.name, actor.employeeId],
-        )
-      ).rows[0];
-      if (!r) throw new DomainError('conflict', 'Role already exists');
-      await auditTx(tx, 'authorization.role.create', actor, 'role', r.id, correlationId, {
-        code: r.code,
-      });
-      return {
-        id: r.id,
-        organizationId: r.organization_id,
-        code: r.code,
-        name: r.name,
-        version: r.version,
-      };
-    });
+    return this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
+        tx,
+        actor.companyId,
+        async () => {
+          const r = (
+            await tx.query<{
+              id: string;
+              organization_id: string;
+              code: string;
+              name: string;
+              version: number;
+            }>(
+              'INSERT INTO roles(organization_id,code,name,created_by,updated_by) VALUES($1,$2,$3,$4,$4) RETURNING id,organization_id,code,name,version',
+              [actor.companyId, input.code, input.name, actor.employeeId],
+            )
+          ).rows[0];
+          if (!r) throw new DomainError('conflict', 'Role already exists');
+          await auditTx(tx, 'authorization.role.create', actor, 'role', r.id, correlationId, {
+            code: r.code,
+          });
+          return {
+            id: r.id,
+            organizationId: r.organization_id,
+            code: r.code,
+            name: r.name,
+            version: r.version,
+          };
+        },
+        actor,
+      ),
+    );
   }
   public async listPermissions(
     filter: PageFilter = { limit: 50 },
@@ -845,42 +1116,52 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
   }
   public async createPermission(
     input: { capability: PermissionKey; description: string },
-    actor: { employeeId: string; companyId: string },
+    actor: Actor,
     correlationId: string,
   ): Promise<PermissionRecord> {
-    return this.db.transaction(async (tx) => {
-      const r = (
-        await tx.query<{ id: string; capability: PermissionKey; description: string }>(
-          'INSERT INTO permissions(capability,description,created_by) VALUES($1,$2,$3) RETURNING id,capability,description',
-          [input.capability, input.description, actor.employeeId],
-        )
-      ).rows[0];
-      if (!r) throw new DomainError('conflict', 'Permission already exists');
-      await auditTx(
+    return this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
         tx,
-        'authorization.permission.create',
+        actor.companyId,
+        async () => {
+          // The route keeps its fast preflight, but a real HTTP actor must still
+          // hold the reserved role after waiting for this tenant lock. Permission
+          // catalog entries are unassigned, so this write is readiness-neutral.
+          if (actor.sessionId && !(await hasAssignedSystemAdmin(tx, actor)))
+            throw new DomainError(
+              'forbidden',
+              'Permission catalog writes require the SYSTEM_ADMIN role',
+            );
+          const r = (
+            await tx.query<{ id: string; capability: PermissionKey; description: string }>(
+              'INSERT INTO permissions(capability,description,created_by) VALUES($1,$2,$3) RETURNING id,capability,description',
+              [input.capability, input.description, actor.employeeId],
+            )
+          ).rows[0];
+          if (!r) throw new DomainError('conflict', 'Permission already exists');
+          await auditTx(
+            tx,
+            'authorization.permission.create',
+            actor,
+            'permission',
+            r.id,
+            correlationId,
+            { capability: r.capability },
+          );
+          return r;
+        },
         actor,
-        'permission',
-        r.id,
-        correlationId,
-        { capability: r.capability },
-      );
-      return r;
-    });
+        false,
+        false,
+      ),
+    );
   }
   // A2（TD-SEC-012）：目录写入门禁按角色编码直查，不新增 capability。
   public async isSystemAdministrator(actor: {
     employeeId: string;
     companyId: string;
   }): Promise<boolean> {
-    return (
-      (
-        await this.db.query<{ present: boolean }>(
-          "SELECT EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.deleted_at IS NULL WHERE era.employee_id=$1 AND r.organization_id=$2 AND r.code='SYSTEM_ADMIN') AS present",
-          [actor.employeeId, actor.companyId],
-        )
-      ).rows[0]?.present === true
-    );
+    return hasAssignedSystemAdmin(this.db, actor);
   }
   public async listGrants(companyId: string, filter: PageFilter = { limit: 50 }) {
     const values: unknown[] = [companyId];
@@ -917,26 +1198,36 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     actor: { employeeId: string; companyId: string },
     correlationId: string,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const r = await tx.query(
-        'INSERT INTO role_permission_grants(role_id,permission_id,field_allowlist,data_scopes,created_by,updated_by) SELECT r.id,p.id,$3,$4::data_scope[],$5,$5 FROM roles r CROSS JOIN permissions p WHERE r.id=$1 AND r.organization_id=$6 AND r.deleted_at IS NULL AND p.id=$2 ON CONFLICT(role_id,permission_id) DO UPDATE SET field_allowlist=EXCLUDED.field_allowlist,data_scopes=EXCLUDED.data_scopes,updated_by=EXCLUDED.updated_by WHERE role_permission_grants.field_allowlist IS DISTINCT FROM EXCLUDED.field_allowlist OR role_permission_grants.data_scopes IS DISTINCT FROM EXCLUDED.data_scopes',
-        [
-          input.roleId,
-          input.permissionId,
-          input.fields,
-          input.scopes,
-          actor.employeeId,
-          actor.companyId,
-        ],
-      );
-      if (r.rowCount !== 1)
-        throw new DomainError('not_found', 'Role or permission not found, or grant is unchanged');
-      await auditTx(tx, 'authorization.grant', actor, 'role', input.roleId, correlationId, {
-        permissionId: input.permissionId,
-        scopes: input.scopes,
-        fields: input.fields,
-      });
-    });
+    await this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
+        tx,
+        actor.companyId,
+        async () => {
+          const r = await tx.query(
+            'INSERT INTO role_permission_grants(role_id,permission_id,field_allowlist,data_scopes,created_by,updated_by) SELECT r.id,p.id,$3,$4::data_scope[],$5,$5 FROM roles r CROSS JOIN permissions p WHERE r.id=$1 AND r.organization_id=$6 AND r.deleted_at IS NULL AND p.id=$2 ON CONFLICT(role_id,permission_id) DO UPDATE SET field_allowlist=EXCLUDED.field_allowlist,data_scopes=EXCLUDED.data_scopes,updated_by=EXCLUDED.updated_by WHERE role_permission_grants.field_allowlist IS DISTINCT FROM EXCLUDED.field_allowlist OR role_permission_grants.data_scopes IS DISTINCT FROM EXCLUDED.data_scopes',
+            [
+              input.roleId,
+              input.permissionId,
+              input.fields,
+              input.scopes,
+              actor.employeeId,
+              actor.companyId,
+            ],
+          );
+          if (r.rowCount !== 1)
+            throw new DomainError(
+              'not_found',
+              'Role or permission not found, or grant is unchanged',
+            );
+          await auditTx(tx, 'authorization.grant', actor, 'role', input.roleId, correlationId, {
+            permissionId: input.permissionId,
+            scopes: input.scopes,
+            fields: input.fields,
+          });
+        },
+        actor,
+      ),
+    );
   }
   public async revoke(
     roleId: string,
@@ -944,16 +1235,23 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     actor: { employeeId: string; companyId: string },
     correlationId: string,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const r = await tx.query(
-        'DELETE FROM role_permission_grants g USING roles r WHERE g.role_id=r.id AND g.role_id=$1 AND g.permission_id=$2 AND r.organization_id=$3',
-        [roleId, permissionId, actor.companyId],
-      );
-      if (r.rowCount !== 1) throw new DomainError('not_found', 'Grant not found');
-      await auditTx(tx, 'authorization.revoke', actor, 'role', roleId, correlationId, {
-        permissionId,
-      });
-    });
+    await this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
+        tx,
+        actor.companyId,
+        async () => {
+          const r = await tx.query(
+            'DELETE FROM role_permission_grants g USING roles r WHERE g.role_id=r.id AND g.role_id=$1 AND g.permission_id=$2 AND r.organization_id=$3',
+            [roleId, permissionId, actor.companyId],
+          );
+          if (r.rowCount !== 1) throw new DomainError('not_found', 'Grant not found');
+          await auditTx(tx, 'authorization.revoke', actor, 'role', roleId, correlationId, {
+            permissionId,
+          });
+        },
+        actor,
+      ),
+    );
   }
   public async listAssignments(companyId: string, filter: PageFilter = { limit: 50 }) {
     const values: unknown[] = [companyId];
@@ -981,46 +1279,53 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     actor: { employeeId: string; companyId: string },
     correlationId: string,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      // A2-F4②（A-F1）：指派路径与创建路径对齐——保留管理员角色编码拒绝 API 指派。
-      const reserved = (
-        await tx.query<{ code: string }>(
-          'SELECT code FROM roles WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL',
-          [roleId, actor.companyId],
-        )
-      ).rows[0];
-      if (reserved && RESERVED_ROLE_CODES.has(reserved.code.toUpperCase()))
-        throw new DomainError(
-          'forbidden',
-          'Reserved administrator role codes cannot be assigned through the API',
-        );
-      const conflict = (
-        await tx.query<{ incomingCode: string; existingCode: string; reason: string }>(
-          `SELECT incoming.code AS "incomingCode",existing.code AS "existingCode",c.reason
+    await this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
+        tx,
+        actor.companyId,
+        async () => {
+          // A2-F4②（A-F1）：指派路径与创建路径对齐——保留管理员角色编码拒绝 API 指派。
+          const reserved = (
+            await tx.query<{ code: string }>(
+              'SELECT code FROM roles WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL',
+              [roleId, actor.companyId],
+            )
+          ).rows[0];
+          if (reserved && RESERVED_ROLE_CODES.has(reserved.code.toUpperCase()))
+            throw new DomainError(
+              'forbidden',
+              'Reserved administrator role codes cannot be assigned through the API',
+            );
+          const conflict = (
+            await tx.query<{ incomingCode: string; existingCode: string; reason: string }>(
+              `SELECT incoming.code AS "incomingCode",existing.code AS "existingCode",c.reason
            FROM roles incoming
            JOIN employee_role_assignments era ON era.employee_id=$1
            JOIN roles existing ON existing.id=era.role_id
            JOIN atomic_role_conflicts c ON c.left_role_code=least(incoming.code,existing.code)
              AND c.right_role_code=greatest(incoming.code,existing.code)
            WHERE incoming.id=$2 AND incoming.organization_id=$3 LIMIT 1`,
-          [employeeId, roleId, actor.companyId],
-        )
-      ).rows[0];
-      if (conflict)
-        throw new DomainError(
-          'conflict',
-          `Role assignment violates segregation of duties: ${conflict.incomingCode} conflicts with ${conflict.existingCode} (${conflict.reason})`,
-        );
-      const r = await tx.query(
-        'INSERT INTO employee_role_assignments(employee_id,role_id,created_by) SELECT e.id,r.id,$3 FROM employees e JOIN roles r ON r.id=$2 AND r.organization_id=e.company_id WHERE e.id=$1 AND e.company_id=$4 AND e.deleted_at IS NULL AND r.deleted_at IS NULL ON CONFLICT DO NOTHING',
-        [employeeId, roleId, actor.employeeId, actor.companyId],
-      );
-      if (r.rowCount !== 1)
-        throw new DomainError('conflict', 'Assignment exists or targets are unavailable');
-      await auditTx(tx, 'authorization.assign', actor, 'employee', employeeId, correlationId, {
-        roleId,
-      });
-    });
+              [employeeId, roleId, actor.companyId],
+            )
+          ).rows[0];
+          if (conflict)
+            throw new DomainError(
+              'conflict',
+              `Role assignment violates segregation of duties: ${conflict.incomingCode} conflicts with ${conflict.existingCode} (${conflict.reason})`,
+            );
+          const r = await tx.query(
+            'INSERT INTO employee_role_assignments(employee_id,role_id,created_by) SELECT e.id,r.id,$3 FROM employees e JOIN roles r ON r.id=$2 AND r.organization_id=e.company_id WHERE e.id=$1 AND e.company_id=$4 AND e.deleted_at IS NULL AND r.deleted_at IS NULL ON CONFLICT DO NOTHING',
+            [employeeId, roleId, actor.employeeId, actor.companyId],
+          );
+          if (r.rowCount !== 1)
+            throw new DomainError('conflict', 'Assignment exists or targets are unavailable');
+          await auditTx(tx, 'authorization.assign', actor, 'employee', employeeId, correlationId, {
+            roleId,
+          });
+        },
+        actor,
+      ),
+    );
   }
   public async unassign(
     employeeId: string,
@@ -1028,16 +1333,31 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     actor: { employeeId: string; companyId: string },
     correlationId: string,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const r = await tx.query(
-        'DELETE FROM employee_role_assignments era USING employees e,roles ro WHERE era.employee_id=e.id AND era.role_id=ro.id AND e.id=$1 AND ro.id=$2 AND e.company_id=$3 AND ro.organization_id=$3',
-        [employeeId, roleId, actor.companyId],
-      );
-      if (r.rowCount !== 1) throw new DomainError('not_found', 'Assignment not found');
-      await auditTx(tx, 'authorization.unassign', actor, 'employee', employeeId, correlationId, {
-        roleId,
-      });
-    });
+    await this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
+        tx,
+        actor.companyId,
+        async () => {
+          const r = await tx.query(
+            'DELETE FROM employee_role_assignments era USING employees e,roles ro WHERE era.employee_id=e.id AND era.role_id=ro.id AND e.id=$1 AND ro.id=$2 AND e.company_id=$3 AND ro.organization_id=$3',
+            [employeeId, roleId, actor.companyId],
+          );
+          if (r.rowCount !== 1) throw new DomainError('not_found', 'Assignment not found');
+          await auditTx(
+            tx,
+            'authorization.unassign',
+            actor,
+            'employee',
+            employeeId,
+            correlationId,
+            {
+              roleId,
+            },
+          );
+        },
+        actor,
+      ),
+    );
   }
   public async listScopeGrants(companyId: string, filter: PageFilter = { limit: 50 }) {
     const values: unknown[] = [companyId];
@@ -1074,76 +1394,90 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
     actor: { employeeId: string; companyId: string },
     correlationId: string,
   ) {
-    return this.db.transaction(async (tx) => {
-      const r = (
-        await tx.query<{
-          id: string;
-          employeeId: string;
-          permissionId: string;
-          scope: DataScope;
-          organizationId: string | null;
-        }>(
-          'INSERT INTO data_scope_grants(employee_id,permission_id,scope,scope_organization_id,created_by) SELECT e.id,p.id,$3::data_scope,$4,$5 FROM employees e CROSS JOIN permissions p WHERE e.id=$1 AND e.company_id=$6 AND e.active AND e.deleted_at IS NULL AND p.id=$2 RETURNING id,employee_id AS "employeeId",permission_id AS "permissionId",scope,scope_organization_id AS "organizationId"',
-          [
-            input.employeeId,
-            input.permissionId,
-            input.scope,
-            input.organizationId,
-            actor.employeeId,
-            actor.companyId,
-          ],
-        )
-      ).rows[0];
-      if (!r) throw new DomainError('not_found', 'Employee or permission not found');
-      await auditTx(
+    return this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
         tx,
-        'authorization.scope-grant.create',
-        actor,
-        'employee',
-        input.employeeId,
-        correlationId,
-        {
-          grantId: r.id,
-          permissionId: input.permissionId,
-          scope: input.scope,
-          organizationId: input.organizationId,
+        actor.companyId,
+        async () => {
+          const r = (
+            await tx.query<{
+              id: string;
+              employeeId: string;
+              permissionId: string;
+              scope: DataScope;
+              organizationId: string | null;
+            }>(
+              'INSERT INTO data_scope_grants(employee_id,permission_id,scope,scope_organization_id,created_by) SELECT e.id,p.id,$3::data_scope,$4,$5 FROM employees e CROSS JOIN permissions p WHERE e.id=$1 AND e.company_id=$6 AND e.active AND e.deleted_at IS NULL AND p.id=$2 RETURNING id,employee_id AS "employeeId",permission_id AS "permissionId",scope,scope_organization_id AS "organizationId"',
+              [
+                input.employeeId,
+                input.permissionId,
+                input.scope,
+                input.organizationId,
+                actor.employeeId,
+                actor.companyId,
+              ],
+            )
+          ).rows[0];
+          if (!r) throw new DomainError('not_found', 'Employee or permission not found');
+          await auditTx(
+            tx,
+            'authorization.scope-grant.create',
+            actor,
+            'employee',
+            input.employeeId,
+            correlationId,
+            {
+              grantId: r.id,
+              permissionId: input.permissionId,
+              scope: input.scope,
+              organizationId: input.organizationId,
+            },
+          );
+          return r;
         },
-      );
-      return r;
-    });
+        actor,
+      ),
+    );
   }
   public async revokeScope(
     id: string,
     actor: { employeeId: string; companyId: string },
     correlationId: string,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const r = await tx.query<{
-        employee_id: string;
-        permission_id: string;
-        scope: DataScope;
-        scope_organization_id: string | null;
-      }>(
-        'DELETE FROM data_scope_grants d USING employees e WHERE d.id=$1 AND d.employee_id=e.id AND e.company_id=$2 RETURNING d.employee_id,d.permission_id,d.scope,d.scope_organization_id',
-        [id, actor.companyId],
-      );
-      const removed = r.rows[0];
-      if (!removed) throw new DomainError('not_found', 'Scope grant not found');
-      await auditTx(
+    await this.db.transaction(async (tx) =>
+      withAdminReadinessGuard(
         tx,
-        'authorization.scope-grant.revoke',
-        actor,
-        'employee',
-        removed.employee_id,
-        correlationId,
-        {
-          grantId: id,
-          permissionId: removed.permission_id,
-          scope: removed.scope,
-          organizationId: removed.scope_organization_id,
+        actor.companyId,
+        async () => {
+          const r = await tx.query<{
+            employee_id: string;
+            permission_id: string;
+            scope: DataScope;
+            scope_organization_id: string | null;
+          }>(
+            'DELETE FROM data_scope_grants d USING employees e WHERE d.id=$1 AND d.employee_id=e.id AND e.company_id=$2 RETURNING d.employee_id,d.permission_id,d.scope,d.scope_organization_id',
+            [id, actor.companyId],
+          );
+          const removed = r.rows[0];
+          if (!removed) throw new DomainError('not_found', 'Scope grant not found');
+          await auditTx(
+            tx,
+            'authorization.scope-grant.revoke',
+            actor,
+            'employee',
+            removed.employee_id,
+            correlationId,
+            {
+              grantId: id,
+              permissionId: removed.permission_id,
+              scope: removed.scope,
+              organizationId: removed.scope_organization_id,
+            },
+          );
         },
-      );
-    });
+        actor,
+      ),
+    );
   }
 }
 const auditTx = writeTransactionalAudit;

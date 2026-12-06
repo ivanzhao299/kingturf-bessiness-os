@@ -549,7 +549,7 @@ export async function runPlaywright(context, credentials, options = {}, args = [
     KINGTURF_ADMIN_LOGIN: credentials.admin.login,
     KINGTURF_ADMIN_PASSWORD: credentials.admin.password,
     ...Object.fromEntries(
-      ['tasks', 'events', 'settings', 'notices', 'field', 'other']
+      ['tasks', 'taskAction', 'workflow', 'events', 'settings', 'notices', 'field', 'other']
         .filter((key) => credentials[key])
         .map((key) => ['KINGTURF_GOV_' + key.toUpperCase(), credentials[key].password]),
     ),

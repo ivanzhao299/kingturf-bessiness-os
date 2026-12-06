@@ -17,7 +17,13 @@ const { PasswordHasher } = await import(new URL('../../apps/api/src/security.ts'
 
 export const DEFAULT_CREDS_FILE = '/tmp/kingturf-e2e-local/creds.json';
 export const SYNTHETIC_ACCOUNTS = Object.freeze([
-  { key: 'admin', roleKey: 'KT_TEST_ADMIN', login: 'admin', displayName: '本地 e2e 管理员' },
+  {
+    key: 'admin',
+    roleKey: 'KT_TEST_ADMIN',
+    roleCode: 'SYSTEM_ADMIN',
+    login: 'admin',
+    displayName: '本地 e2e 管理员',
+  },
   {
     key: 'approver',
     roleKey: 'KT_EMPLOYEE_READER',
@@ -75,9 +81,20 @@ export async function bootstrapAccounts(connectionString) {
     for (const account of SYNTHETIC_ACCOUNTS) {
       accounts[account.key] = await seedUser(database, hasher, companyId, account);
     }
+    const governanceWorkflowAcceptance =
+      process.env.E2E_LOCAL_MVP_ACCEPTANCE === '1' && process.env.E2E_LOCAL_MVP_JOURNEYS !== '1';
     if (process.env.E2E_LOCAL_GOVERNANCE === '1') {
+      if (governanceWorkflowAcceptance)
+        accounts.workflowClerk = await seedUser(database, hasher, companyId, {
+          roleKey: 'KT_WORKFLOW_CLERK',
+          login: 'workflow.clerk',
+          displayName: '本地 e2e 工作流经办',
+          permissions: ['workflow:start'],
+        });
       for (const [key, permissions] of Object.entries({
         tasks: ['workflow:decide'],
+        taskAction: ['workflow:decide'],
+        workflow: ['workflow:read'],
         events: ['event:operate'],
         settings: ['tenant-setting:read'],
         notices: ['notification:read', 'notification:manage'],
@@ -85,7 +102,7 @@ export async function bootstrapAccounts(connectionString) {
       })) {
         accounts[key] = await seedUser(database, hasher, companyId, {
           roleKey: `KT_GOV_${key.toUpperCase()}`,
-          login: 'gov.' + key,
+          login: 'gov.' + key.toLowerCase(),
           displayName: '治理验收 ' + key,
           permissions,
         });
@@ -138,26 +155,38 @@ export async function bootstrapAccounts(connectionString) {
         Array.isArray(requiredRoles) && requiredRoles.length > 0,
         `MVP role roster for ${suiteId} is empty`,
       );
-      const templates = await database.query(
-        'SELECT code FROM atomic_role_templates ORDER BY code',
-      );
-      const availableRoles = new Set(templates.rows.map((row) => row.code));
-      const missingRoles = requiredRoles.filter((roleKey) => !availableRoles.has(roleKey));
-      assert.deepEqual(
-        missingRoles,
-        [],
-        'MVP role catalog is missing required least-privilege templates',
-      );
-      for (const roleKey of requiredRoles) {
-        const existing = Object.values(accounts).find((account) => account.roleKey === roleKey);
-        accounts[roleKey] =
-          existing ??
-          (await seedUser(database, hasher, companyId, {
-            roleKey,
-            roleTemplateCode: roleKey,
-            login: `mvp.${roleKey.toLowerCase()}`,
-            displayName: `MVP合成岗位 ${roleKey}`,
-          }));
+      if (suiteId === 'account-self-service') {
+        const availableRoles = new Set(Object.values(accounts).map((account) => account.roleKey));
+        const preseededRoles = requiredRoles.filter(
+          (roleKey) => !['KT_ACCOUNT_RESET_TARGET', 'KT_ACCOUNT_CHANGE_TARGET'].includes(roleKey),
+        );
+        assert.deepEqual(
+          preseededRoles.filter((roleKey) => !availableRoles.has(roleKey)),
+          [],
+          'account self-service suite must have its administrator and limited reader preprovisioned',
+        );
+      } else {
+        const templates = await database.query(
+          'SELECT code FROM atomic_role_templates ORDER BY code',
+        );
+        const availableRoles = new Set(templates.rows.map((row) => row.code));
+        const missingRoles = requiredRoles.filter((roleKey) => !availableRoles.has(roleKey));
+        assert.deepEqual(
+          missingRoles,
+          [],
+          'MVP role catalog is missing required least-privilege templates',
+        );
+        for (const roleKey of requiredRoles) {
+          const existing = Object.values(accounts).find((account) => account.roleKey === roleKey);
+          accounts[roleKey] =
+            existing ??
+            (await seedUser(database, hasher, companyId, {
+              roleKey,
+              roleTemplateCode: roleKey,
+              login: `mvp.${roleKey.toLowerCase()}`,
+              displayName: `MVP合成岗位 ${roleKey}`,
+            }));
+        }
       }
     }
     if (process.env.E2E_LOCAL_MVP_ACCEPTANCE === '1') {
@@ -171,7 +200,10 @@ export async function bootstrapAccounts(connectionString) {
           /^kingturf_test_m0_[a-f0-9]{8}$/u.test(target.pathname.slice(1)),
         'MVP acceptance requires an isolated disposable database',
       );
-      for (const fixture of ['governance-people.sql', 'governance-reads.sql']) {
+      const fixtures =
+        suiteId === 'account-self-service' ? [] : ['governance-people.sql', 'governance-reads.sql'];
+      if (governanceWorkflowAcceptance) fixtures.push('governance-workflow.sql');
+      for (const fixture of fixtures) {
         const sql = await readFile(
           new URL(`../../tests/e2e/fixtures/${fixture}`, import.meta.url),
           'utf8',
@@ -222,7 +254,7 @@ async function seedUser(database, hasher, companyId, account) {
   );
   await database.query(
     "INSERT INTO roles(id,organization_id,code,name) VALUES($1,$2,$3,'本地 e2e 全权限')",
-    [roleId, companyId, `E2E-LOCAL-${randomUUID().slice(0, 8)}`],
+    [roleId, companyId, account.roleCode ?? `E2E-LOCAL-${randomUUID().slice(0, 8)}`],
   );
   await database.query('INSERT INTO employee_role_assignments(employee_id,role_id) VALUES($1,$2)', [
     employeeId,

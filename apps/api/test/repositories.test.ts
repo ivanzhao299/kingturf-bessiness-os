@@ -63,14 +63,14 @@ describe('PostgreSQL authorization repositories', () => {
         rows: [{ employee_id: 'employee', company_id: 'company' }],
         rowCount: 1,
       })
-      .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // A2-F5 throttled last_seen write-back
+      .mockResolvedValueOnce({ rows: [{ id: 'session' }], rowCount: 1 }) // successful activity refresh
       .mockResolvedValueOnce({ rows: [], rowCount: 0 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 });
     const transaction = vi.fn(async (work: (tx: SqlClient) => Promise<unknown>) => work({ query }));
     await new PostgresSecurityStore({ transaction } as unknown as Database).resolveSession(
       'hash',
       new Date(),
-      new Date(),
+      new Date(Date.now() - 60_000),
     );
     expect((query.mock.calls[2] as [string])[0]).toContain('g.data_scopes::text[] data_scopes');
   });
@@ -93,7 +93,11 @@ describe('PostgreSQL authorization repositories', () => {
   });
 
   it('includes DataScope and destination organization ownership in employee updates', async () => {
-    const query = vi.fn().mockResolvedValueOnce({ rows: [], rowCount: 0 });
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 }) // per-tenant advisory lock
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // no reserved admins in legacy fixture
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // update rejected by version/scope
     const transaction = vi.fn(async (work: (tx: SqlClient) => Promise<unknown>) =>
       work({ query } as SqlClient),
     );
@@ -113,7 +117,8 @@ describe('PostgreSQL authorization repositories', () => {
         '00000000-0000-4000-8000-000000000001',
       ),
     ).rejects.toMatchObject({ code: 'conflict' });
-    const [sql, values] = query.mock.calls[0] as [string, unknown[]];
+    expect(query.mock.calls[0]?.[0]).toContain('pg_advisory_xact_lock');
+    const [sql, values] = query.mock.calls[2] as [string, unknown[]];
     expect(sql).toContain('e.id=$9');
     expect(sql).toContain('o.owner_organization_id=$2');
     expect(values).toEqual([
@@ -140,7 +145,7 @@ describe('PostgreSQL authorization repositories', () => {
             rows: [{ employee_id: 'employee', company_id: 'company' }],
             rowCount: 1,
           })
-          .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // A2-F5 throttled write-back
+          .mockResolvedValueOnce({ rows: [{ id: 'session' }], rowCount: 1 }) // activity refresh
           .mockResolvedValueOnce({
             rows: [
               {
@@ -160,7 +165,8 @@ describe('PostgreSQL authorization repositories', () => {
       }),
     );
     const store = new PostgresSecurityStore({ transaction } as unknown as Database);
-    const result = await store.resolveSession('hash', new Date(), new Date());
+    const now = new Date();
+    const result = await store.resolveSession('hash', now, new Date(now.getTime() - 60_000));
     expect(result?.permissions.get('employee:update')).toEqual({
       fields: ['displayName', 'email'],
       scopes: ['COMPANY', 'SELF'],
@@ -176,7 +182,7 @@ describe('PostgreSQL authorization repositories', () => {
             rows: [{ employee_id: 'employee', company_id: 'company' }],
             rowCount: 1,
           })
-          .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // A2-F5 throttled write-back
+          .mockResolvedValueOnce({ rows: [{ id: 'session' }], rowCount: 1 }) // activity refresh
           .mockResolvedValueOnce({
             rows: [
               {
@@ -193,9 +199,9 @@ describe('PostgreSQL authorization repositories', () => {
     );
     const store = new PostgresSecurityStore({ transaction } as unknown as Database);
     expect(
-      (await store.resolveSession('hash', new Date(), new Date()))?.permissions.get(
-        'employee:read',
-      ),
+      (
+        await store.resolveSession('hash', new Date(), new Date(Date.now() - 60_000))
+      )?.permissions.get('employee:read'),
     ).toEqual({ fields: null, scopes: ['SELF', 'TEAM'] });
   });
 
@@ -208,7 +214,7 @@ describe('PostgreSQL authorization repositories', () => {
             rows: [{ employee_id: 'employee', company_id: 'company' }],
             rowCount: 1,
           })
-          .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // A2-F5 throttled write-back
+          .mockResolvedValueOnce({ rows: [{ id: 'session' }], rowCount: 1 }) // activity refresh
           .mockResolvedValueOnce({
             rows: [{ capability: 'employee:read', field_allowlist: null, data_scopes: ['SELF'] }],
             rowCount: 1,
@@ -221,7 +227,7 @@ describe('PostgreSQL authorization repositories', () => {
     );
     const result = await new PostgresSecurityStore({
       transaction,
-    } as unknown as Database).resolveSession('hash', new Date(), new Date());
+    } as unknown as Database).resolveSession('hash', new Date(), new Date(Date.now() - 60_000));
     expect(result?.permissions.get('employee:read')?.scopes).toEqual(['SELF']);
     expect(result?.scopeAnchors?.get('employee:read')).toEqual([
       { scope: 'TEAM', organizationId: 'team' },
