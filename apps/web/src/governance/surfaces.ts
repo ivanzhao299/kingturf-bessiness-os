@@ -179,6 +179,11 @@ const identitySources: Readonly<Record<string, string>> = {
   '/api/v1/scope-grants': 'data-scope:read',
 };
 
+const identitySourcePathsFor = (
+  paths: readonly string[],
+  permissions: ReadonlySet<string>,
+): string[] => paths.filter((path) => permissions.has(identitySources[path] ?? ''));
+
 export const visibleGovernanceSurfaces = (permissions: ReadonlySet<string>) =>
   GOVERNANCE_SURFACES.filter(
     (surface) =>
@@ -205,7 +210,7 @@ export const visibleGovernanceSurfaces = (permissions: ReadonlySet<string>) =>
         : surface.id === 'identity-access' && !permissions.has('authorization:read')
           ? {
               ...surface,
-              paths: surface.paths.filter((path) => permissions.has(identitySources[path] ?? '')),
+              paths: identitySourcePathsFor(surface.paths, permissions),
             }
           : surface,
   );

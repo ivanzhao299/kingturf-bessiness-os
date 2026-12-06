@@ -498,7 +498,12 @@ describe('old workflow definition contracts', () => {
     expect(
       await f.dispatch(routes[1], {
         pathname: `${base}/${id}/instances`,
-        body: { subjectType: 'generic', subjectId: id },
+        body: {
+          subjectType: 'generic',
+          subjectId: id,
+          definitionVersion: 1,
+          subjectVersion: 1,
+        },
         headers: { 'idempotency-key': 'neighbor-key' },
       }),
     ).toEqual(response(201, { id: 'instance-neighbor' }));
@@ -511,12 +516,19 @@ describe('old workflow definition contracts', () => {
       correlationId,
       ['SELF'],
       [],
+      1,
+      1,
     );
     expect(await f.dispatch(routes[0], { pathname: '/api/v1/workflow-tasks', body: null })).toEqual(
       response(200, { items: [{ id: 'task-neighbor' }], nextCursor: null }),
     );
     // B2（TD-API-003）：治理列表统一 cursor 分页，未传 query 时默认 filter { limit: 50 }。
-    expect(f.repository.listTasks).toHaveBeenCalledExactlyOnceWith(actor, { limit: 50 });
+    expect(f.repository.listTasks).toHaveBeenCalledExactlyOnceWith(
+      actor,
+      { limit: 50 },
+      ['SELF'],
+      [],
+    );
     expect(
       await f.dispatch(routes[1], {
         pathname: `/api/v1/workflow-tasks/${id}/decisions`,

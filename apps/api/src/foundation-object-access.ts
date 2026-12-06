@@ -19,6 +19,24 @@ type TransactionalObjectInstanceResolver = ObjectInstanceResolver & {
   ) => Promise<boolean>;
 };
 
+type VersionedTransactionalObjectInstanceResolver = TransactionalObjectInstanceResolver & {
+  versionInTransaction?: (
+    tx: SqlClient,
+    objectId: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ) => Promise<number | null>;
+};
+
+type WorkflowEmployeeSource = Readonly<{
+  id: string;
+  employeeNumber: string;
+  displayName: string;
+  organizationId: string;
+  version: number;
+}>;
+
 const REGISTRY_SQL = `SELECT 1
   FROM business_object_definitions definition
  WHERE definition.tenant_id=$1
@@ -95,15 +113,7 @@ export class PostgresRegistryObjectAccessAuthorizer implements ObjectAccessAutho
       actor.employeeId,
     ]);
     if (!registered.rowCount)
-      return pageEnvelope<
-        Readonly<{
-          id: string;
-          employeeNumber: string;
-          displayName: string;
-          organizationId: string;
-          version: number;
-        }>
-      >([], filter, (row) => row.id);
+      return pageEnvelope<WorkflowEmployeeSource>([], filter, (row) => row.id);
     const scoped = employeeScopedPredicate(scopes, actor.employeeId, actor.companyId, anchors, 2);
     const values: unknown[] = [actor.companyId, ...scoped.values];
     let keyset = '';
@@ -155,15 +165,7 @@ export class PostgresRegistryObjectAccessAuthorizer implements ObjectAccessAutho
   ): Promise<number | null> {
     if (objectType !== 'employee') return null;
     const resolver = this.resolvers.get(objectType) as
-      | (TransactionalObjectInstanceResolver & {
-          versionInTransaction?: (
-            tx: SqlClient,
-            objectId: string,
-            actor: Actor,
-            scopes: readonly DataScope[],
-            anchors: readonly ScopeAnchor[],
-          ) => Promise<number | null>;
-        })
+      | VersionedTransactionalObjectInstanceResolver
       | undefined;
     if (!resolver?.versionInTransaction) return null;
     const registered = await tx.query(REGISTRY_SQL, [

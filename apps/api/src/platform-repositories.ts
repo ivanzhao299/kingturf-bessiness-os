@@ -1425,35 +1425,45 @@ export class PostgresWorkflowRepository {
     anchors: readonly ScopeAnchor[] = [],
   ) {
     const scoped = employeeScopedPredicate(scopes, actor.employeeId, actor.companyId, anchors, 3);
-    const cursorAssignment = `t.tenant_id=$1 AND (t.assigned_actor_id=$2 OR (t.assigned_role_code IS NOT NULL AND EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id WHERE era.employee_id=$2 AND r.organization_id=$1 AND r.code=t.assigned_role_code AND r.deleted_at IS NULL)))`;
-    const assignment = `${cursorAssignment} AND t.status IN('OPEN','CLAIMED')`;
-    const registered = `EXISTS(SELECT 1 FROM business_object_definitions definition
-      WHERE definition.tenant_id=$1 AND lower(definition.code)='employee' AND definition.deleted_at IS NULL
-        AND EXISTS(SELECT 1 FROM business_object_versions registered_version
-          WHERE registered_version.definition_id=definition.id AND registered_version.tenant_id=definition.tenant_id
-            AND registered_version.status='PUBLISHED'))
-      AND EXISTS(SELECT 1 FROM employees active_actor
-        WHERE active_actor.id=$2 AND active_actor.company_id=$1
-          AND active_actor.active AND active_actor.deleted_at IS NULL)`;
-    const sourceVisible = `w.subject_type='employee' AND ${registered} AND EXISTS(
-      SELECT 1 FROM employees e WHERE e.id=w.subject_id AND e.company_id=$1
-        AND e.active AND e.deleted_at IS NULL AND ${scoped.predicate})`;
     const values: unknown[] = [actor.companyId, actor.employeeId, ...scoped.values];
     let keyset = '';
     if (filter.cursor) {
-      const cursorPosition = values.push(filter.cursor);
+      values.push(filter.cursor);
       const cursorVisible = (
         await this.db.query(
           `SELECT t.id FROM workflow_tasks t
              JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id
              JOIN employees e ON e.id=w.subject_id AND e.company_id=w.tenant_id
-            WHERE ${cursorAssignment} AND ${sourceVisible} AND t.id=$${String(cursorPosition)}::uuid`,
+            WHERE t.tenant_id=$1
+              AND (t.assigned_actor_id=$2 OR (t.assigned_role_code IS NOT NULL AND EXISTS(
+                SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id
+                WHERE era.employee_id=$2 AND r.organization_id=$1
+                  AND r.code=t.assigned_role_code AND r.deleted_at IS NULL
+              )))
+              AND w.subject_type='employee'
+              AND EXISTS(
+                SELECT 1 FROM business_object_definitions definition
+                WHERE definition.tenant_id=$1 AND lower(definition.code)='employee'
+                  AND definition.deleted_at IS NULL AND EXISTS(
+                    SELECT 1 FROM business_object_versions registered_version
+                    WHERE registered_version.definition_id=definition.id
+                      AND registered_version.tenant_id=definition.tenant_id
+                      AND registered_version.status='PUBLISHED'
+                  )
+              )
+              AND EXISTS(
+                SELECT 1 FROM employees active_actor
+                WHERE active_actor.id=$2 AND active_actor.company_id=$1
+                  AND active_actor.active AND active_actor.deleted_at IS NULL
+              )
+              AND e.active AND e.deleted_at IS NULL AND ${scoped.predicate}
+              AND t.id=$${String(values.length)}::uuid`,
           values,
         )
       ).rowCount;
       if (!cursorVisible)
         throw new DomainError('invalid_request', 'Workflow cursor is unavailable');
-      keyset = ` AND (t.created_at,t.id)<(SELECT x.created_at,x.id FROM workflow_tasks x WHERE x.tenant_id=$1 AND x.id=$${String(cursorPosition)}::uuid)`;
+      keyset = ` AND (t.created_at,t.id)<(SELECT x.created_at,x.id FROM workflow_tasks x WHERE x.tenant_id=$1 AND x.id=$${String(values.length)}::uuid)`;
     }
     if (filter.q) {
       values.push(filter.q);
@@ -1468,7 +1478,29 @@ export class PostgresWorkflowRepository {
                 t.version AS "taskVersion"
            FROM workflow_tasks t JOIN workflow_instances w ON w.id=t.instance_id AND w.tenant_id=t.tenant_id
            JOIN employees e ON e.id=w.subject_id AND e.company_id=w.tenant_id
-          WHERE ${assignment} AND ${sourceVisible}${keyset}
+          WHERE t.tenant_id=$1 AND t.status IN('OPEN','CLAIMED')
+            AND (t.assigned_actor_id=$2 OR (t.assigned_role_code IS NOT NULL AND EXISTS(
+              SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id
+              WHERE era.employee_id=$2 AND r.organization_id=$1
+                AND r.code=t.assigned_role_code AND r.deleted_at IS NULL
+            )))
+            AND w.subject_type='employee'
+            AND EXISTS(
+              SELECT 1 FROM business_object_definitions definition
+              WHERE definition.tenant_id=$1 AND lower(definition.code)='employee'
+                AND definition.deleted_at IS NULL AND EXISTS(
+                  SELECT 1 FROM business_object_versions registered_version
+                  WHERE registered_version.definition_id=definition.id
+                    AND registered_version.tenant_id=definition.tenant_id
+                    AND registered_version.status='PUBLISHED'
+                )
+            )
+            AND EXISTS(
+              SELECT 1 FROM employees active_actor
+              WHERE active_actor.id=$2 AND active_actor.company_id=$1
+                AND active_actor.active AND active_actor.deleted_at IS NULL
+            )
+            AND e.active AND e.deleted_at IS NULL AND ${scoped.predicate}${keyset}
           ORDER BY t.created_at DESC,t.id DESC LIMIT $${String(values.length)}`,
         values,
       )
@@ -1557,6 +1589,13 @@ export class PostgresWorkflowRepository {
         )
           throw new DomainError('not_found', 'Workflow task history not found');
         const auditScope = auditScopePredicate(auditScopes, actor.employeeId, auditAnchors, 3);
+        const clauses = [
+          'a.organization_id=$1',
+          auditScope.sql,
+          `((a.action='workflow.task.decide' AND a.target_type='workflow-task' AND a.target_id=$2)
+            OR (a.action='workflow.instance.source.rebind' AND a.target_type='workflow-instance'
+                AND a.target_id=$3 AND a.metadata->>'taskId'=$2::text))`,
+        ];
         const auditEvents = (
           await tx.query<{
             action: string;
@@ -1567,10 +1606,7 @@ export class PostgresWorkflowRepository {
             `SELECT a.action,a.outcome,a.occurred_at AS "occurredAt",
                     CASE WHEN a.action='workflow.task.decide' THEN a.metadata->>'decision' ELSE NULL END AS decision
                FROM audit_events a
-              WHERE a.organization_id=$1 AND ${auditScope.sql}
-                AND ((a.action='workflow.task.decide' AND a.target_type='workflow-task' AND a.target_id=$2)
-                  OR (a.action='workflow.instance.source.rebind' AND a.target_type='workflow-instance'
-                      AND a.target_id=$3 AND a.metadata->>'taskId'=$2::text))
+              WHERE ${clauses.join(' AND ')}
               ORDER BY a.occurred_at,a.id`,
             [actor.companyId, taskId, task.instance_id, ...auditScope.values],
           )

@@ -334,6 +334,65 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
     refresh,
   };
 }
+
+type CachedWorkflowRebind = Readonly<{
+  taskId: string;
+  panel: ReturnType<typeof WorkflowTaskRebind>;
+}>;
+
+function workflowTaskRebindFor(
+  input: Readonly<{
+    spec: ConfigPageSpec;
+    ports: ConsolePorts;
+    selected: Row | null;
+    detail: Row | null;
+    cached: CachedWorkflowRebind | null;
+    refresh: (path?: string) => Promise<void>;
+    rowsOf: (path: string) => readonly Row[];
+    openRow: (row: Row) => Promise<void>;
+  }>,
+): Readonly<{
+  cached: CachedWorkflowRebind | null;
+  component: preact.ComponentType | null;
+}> {
+  const { spec, ports, selected, detail, cached, refresh, rowsOf, openRow } = input;
+  if (
+    spec.route !== 'governance/tasks' ||
+    selected === null ||
+    detail === null ||
+    (detail.sourceVersion !== null && detail.sourceStale !== true) ||
+    !['OPEN', 'CLAIMED'].includes(textOf(selected.status)) ||
+    typeof selected.taskVersion !== 'number' ||
+    typeof selected.instanceVersion !== 'number'
+  )
+    return { cached, component: null };
+
+  const taskId = textOf(selected.id);
+  const rebindProps = {
+    ports,
+    taskId,
+    taskVersion: selected.taskVersion,
+    instanceVersion: selected.instanceVersion,
+    sourceVersion: typeof detail.sourceVersion === 'number' ? detail.sourceVersion : null,
+    sourceCurrentVersion:
+      typeof detail.sourceCurrentVersion === 'number' ? detail.sourceCurrentVersion : 0,
+    sourceId: textOf(selected.subject_id),
+    onComplete: () => {
+      void (async () => {
+        await refresh(spec.entity.path);
+        const latest = rowsOf(spec.entity.path).find(
+          (row) => spec.entity.rowId(row) === spec.entity.rowId(selected),
+        );
+        if (latest) await openRow(latest);
+      })();
+    },
+  };
+  const next =
+    cached?.taskId === taskId ? cached : { taskId, panel: WorkflowTaskRebind(rebindProps) };
+  if (next === cached) next.panel.update(rebindProps);
+  return { cached: next, component: next.panel.component };
+}
+
 function createTable(path: string, ports: ConsolePorts) {
   const initial = ports.initialView(path);
   const rows = signal(initial.items.map(recordOf));
@@ -503,10 +562,7 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
       refresh,
     } = createConfigState(spec, ports);
     const Appendix = spec.appendix?.(ports);
-    let cachedRebind: Readonly<{
-      taskId: string;
-      panel: ReturnType<typeof WorkflowTaskRebind>;
-    }> | null = null;
+    let cachedRebind: CachedWorkflowRebind | null = null;
     const View = () => {
       const rows = rowsOf(spec.entity.path);
       const selected = rows.find((row) => spec.entity.rowId(row) === selectedId.value) ?? null;
@@ -516,44 +572,18 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
       const allowed = spec.actions.filter((item) => ports.permissions.has(item.permission));
       const mayReadEntity =
         spec.route !== 'governance/workflow' || ports.permissions.has('workflow:read');
-      let RebindTask: preact.ComponentType | null = null;
-      if (
-        spec.route === 'governance/tasks' &&
-        selected !== null &&
-        detail.value !== null &&
-        (detail.value.sourceVersion === null || detail.value.sourceStale === true) &&
-        ['OPEN', 'CLAIMED'].includes(textOf(selected.status)) &&
-        typeof selected.taskVersion === 'number' &&
-        typeof selected.instanceVersion === 'number'
-      ) {
-        const taskId = textOf(selected.id);
-        const rebindProps = {
-          ports,
-          taskId,
-          taskVersion: selected.taskVersion,
-          instanceVersion: selected.instanceVersion,
-          sourceVersion:
-            typeof detail.value.sourceVersion === 'number' ? detail.value.sourceVersion : null,
-          sourceCurrentVersion:
-            typeof detail.value.sourceCurrentVersion === 'number'
-              ? detail.value.sourceCurrentVersion
-              : 0,
-          sourceId: textOf(selected.subject_id),
-          onComplete: () => {
-            void (async () => {
-              await refresh(spec.entity.path);
-              const latest = rowsOf(spec.entity.path).find(
-                (row) => spec.entity.rowId(row) === spec.entity.rowId(selected),
-              );
-              if (latest) await openRow(latest);
-            })();
-          },
-        };
-        if (cachedRebind?.taskId !== taskId)
-          cachedRebind = { taskId, panel: WorkflowTaskRebind(rebindProps) };
-        else cachedRebind.panel.update(rebindProps);
-        RebindTask = cachedRebind.panel.component;
-      }
+      const rebind = workflowTaskRebindFor({
+        spec,
+        ports,
+        selected,
+        detail: detail.value,
+        cached: cachedRebind,
+        refresh,
+        rowsOf,
+        openRow,
+      });
+      cachedRebind = rebind.cached;
+      const RebindTask = rebind.component;
       return (
         <div class="console-page" data-testid={spec.pageTestId}>
           {selected === null ? <ConsoleNotice message={notice.value} /> : null}
