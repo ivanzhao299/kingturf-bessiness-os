@@ -84,7 +84,8 @@ async function latestHistory(
   await page.getByRole('button', { name: '查看审批回执', exact: true }).click();
   const response = await responsePromise;
   expect(response.status()).toBe(200);
-  await expect(page.getByTestId('kt-workflow-task-history')).toContainText('approve');
+  const receipt = page.getByTestId('kt-workflow-decision-receipt');
+  await expect(receipt.getByTestId('kt-workflow-task-history')).toContainText('approve');
   return {
     statusCode: response.status(),
     requestId: correlation(response),
@@ -478,7 +479,6 @@ testJourneyAcrossViewports(
     );
 
     // A historical null-version task can only reconfirm its original authorized employee too.
-    await page.getByRole('button', { name: '关闭详情', exact: true }).click();
     const legacyHistoryResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
@@ -528,7 +528,10 @@ testJourneyAcrossViewports(
     expect(legacyRebindResponse.status()).toBe(200);
     const legacyRebound = (await legacyRebindResponse.json()) as { sourceVersion: number };
     expect(legacyRebound.sourceVersion).toBe(updatedEmployee.version);
-    await expect(page.getByTestId('kt-workflow-task-history')).toContainText('重新绑定审计');
+    const legacyDetail = page.getByRole('dialog');
+    await expect(legacyDetail.getByTestId('kt-workflow-task-history')).toContainText(
+      '重新绑定审计',
+    );
     recordStep(
       'workflow.legacy-rebind',
       [
