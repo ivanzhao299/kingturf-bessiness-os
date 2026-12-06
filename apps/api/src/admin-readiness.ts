@@ -115,6 +115,13 @@ function sameAuthorizationSnapshot(
   expected: NonNullable<Actor['authorizationSnapshot']>,
   current: NonNullable<Actor['authorizationSnapshot']>,
 ): boolean {
+  const compareAnchors = (
+    a: { scope: DataScope; organizationId: string | null },
+    b: { scope: DataScope; organizationId: string | null },
+  ): number =>
+    `${a.scope}:${String(a.organizationId)}`.localeCompare(
+      `${b.scope}:${String(b.organizationId)}`,
+    );
   const normalize = (snapshot: NonNullable<Actor['authorizationSnapshot']>): string =>
     JSON.stringify({
       permissions: [...snapshot.permissions]
@@ -128,13 +135,7 @@ function sameAuthorizationSnapshot(
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([capability, anchors]) => ({
           capability,
-          anchors: [...anchors]
-            .map((anchor) => ({ scope: anchor.scope, organizationId: anchor.organizationId }))
-            .sort((a, b) =>
-              `${a.scope}:${String(a.organizationId)}`.localeCompare(
-                `${b.scope}:${String(b.organizationId)}`,
-              ),
-            ),
+          anchors: [...anchors].sort(compareAnchors).map((anchor) => ({ ...anchor })),
         })),
     });
   return normalize(expected) === normalize(current);
@@ -224,85 +225,85 @@ export async function assertAdminReadinessPreserved(
 async function readSnapshot(tx: SqlClient, companyId: string): Promise<Snapshot> {
   const result = await tx.query<AdminReadinessRow>(
     `WITH capability_scopes AS (
-       SELECT era.employee_id,p.capability,
-              bool_or(g.data_scopes && ARRAY['COMPANY'::data_scope,'GROUP'::data_scope]) AS broad_scope,
-              bool_or(g.field_allowlist IS NULL) AS unrestricted_fields,
-              array_agg(DISTINCT fields.field_name) FILTER (WHERE fields.field_name IS NOT NULL) AS allowed_fields
-       FROM employee_role_assignments era
-       JOIN employees e ON e.id=era.employee_id AND e.company_id=$1 AND e.deleted_at IS NULL
-       JOIN roles r ON r.id=era.role_id AND r.organization_id=$1 AND r.deleted_at IS NULL
-       JOIN role_permission_grants g ON g.role_id=r.id
-       JOIN permissions p ON p.id=g.permission_id
-       LEFT JOIN LATERAL unnest(g.field_allowlist) AS fields(field_name) ON true
-       GROUP BY era.employee_id,p.capability
-     ), candidates AS (
-       SELECT e.id employee_id,
-              (c.active AND c.deleted_at IS NULL AND c.organization_type='COMPANY') company_active,
-              e.active employee_active,
-              COALESCE(o.active AND o.deleted_at IS NULL AND o.owner_organization_id=e.company_id,false) employee_org_active,
-              EXISTS(SELECT 1 FROM organization_memberships om WHERE om.employee_id=e.id AND om.organization_id=e.company_id AND om.active) membership_active,
-              COALESCE(i.active AND i.deleted_at IS NULL,false) identity_active,
-              (pc.password_hash IS NOT NULL) has_password,
-              COALESCE(pc.must_change_password,true) must_change_password,
-              EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=e.company_id AND r.code='SYSTEM_ADMIN' AND r.deleted_at IS NULL WHERE era.employee_id=e.id) system_admin,
-              EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:read') THEN 'identity:read' ELSE 'authorization:read' END) identity_read_present,
-              COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:read') THEN 'identity:read' ELSE 'authorization:read' END),false) identity_read_scope,
-              COALESCE((SELECT cs.unrestricted_fields OR cs.allowed_fields @> ARRAY['employeeNumber','displayName','identityId','loginName','identityActive'] FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:read') THEN 'identity:read' ELSE 'authorization:read' END),false) identity_read_fields,
-              EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:manage') THEN 'identity:manage' ELSE 'authorization:manage' END) identity_manage_present,
-              COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:manage') THEN 'identity:manage' ELSE 'authorization:manage' END),false) identity_manage_scope,
-              COALESCE((SELECT cs.unrestricted_fields OR cs.allowed_fields @> ARRAY['active','revokeSessions'] FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:manage') THEN 'identity:manage' ELSE 'authorization:manage' END),false) identity_manage_fields,
-              (COALESCE((SELECT cs.broad_scope AND (cs.unrestricted_fields OR cs.allowed_fields @> ARRAY['employeeNumber','displayName','identityId','loginName','identityActive']) FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:read') THEN 'identity:read' ELSE 'authorization:read' END),false)) identity_read,
-              (COALESCE((SELECT cs.broad_scope AND (cs.unrestricted_fields OR cs.allowed_fields @> ARRAY['active','revokeSessions']) FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:manage') THEN 'identity:manage' ELSE 'authorization:manage' END),false)) identity_manage,
-              EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role:read') THEN 'role:read' ELSE 'authorization:read' END) role_read_present,
-              COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role:read') THEN 'role:read' ELSE 'authorization:read' END),false) role_read,
-              EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role:manage') THEN 'role:manage' ELSE 'authorization:manage' END) role_manage_present,
-              COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role:manage') THEN 'role:manage' ELSE 'authorization:manage' END),false) role_manage,
-              EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role-assignment:read') THEN 'role-assignment:read' ELSE 'authorization:read' END) assignment_read_present,
-              COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role-assignment:read') THEN 'role-assignment:read' ELSE 'authorization:read' END),false) assignment_read,
-              EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role-assignment:manage') THEN 'role-assignment:manage' ELSE 'authorization:manage' END) assignment_manage_present,
-              COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role-assignment:manage') THEN 'role-assignment:manage' ELSE 'authorization:manage' END),false) assignment_manage,
-              EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='data-scope:read') THEN 'data-scope:read' ELSE 'authorization:read' END) scope_read_present,
-              COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='data-scope:read') THEN 'data-scope:read' ELSE 'authorization:read' END),false) scope_read,
-              EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='data-scope:manage') THEN 'data-scope:manage' ELSE 'authorization:manage' END) scope_manage_present,
-              COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='data-scope:manage') THEN 'data-scope:manage' ELSE 'authorization:manage' END),false) scope_manage,
-              EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='permission:read') THEN 'permission:read' ELSE 'authorization:read' END) permission_read_present,
-              COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='permission:read') THEN 'permission:read' ELSE 'authorization:read' END),false) permission_read
-       FROM employees e
-       JOIN organizations c ON c.id=e.company_id
-       LEFT JOIN organizations o ON o.id=e.organization_id
-       LEFT JOIN identities i ON i.employee_id=e.id AND i.deleted_at IS NULL
-       LEFT JOIN password_credentials pc ON pc.identity_id=i.id
-       WHERE e.company_id=$1 AND e.deleted_at IS NULL
-     )
-     SELECT employee_id,company_active,employee_active,employee_org_active,membership_active,
-            identity_active,has_password,must_change_password,system_admin,
-            (identity_read AND identity_manage) AS manages_identity,
-            (role_read AND role_manage AND assignment_read AND assignment_manage AND scope_read AND scope_manage AND permission_read) AS manages_authorization,
-            jsonb_build_object(
-              'identity.read.present',identity_read_present,
-              'identity.read.scope',identity_read_scope,
-              'identity.read.fields',identity_read_fields,
-              'identity.manage.present',identity_manage_present,
-              'identity.manage.scope',identity_manage_scope,
-              'identity.manage.fields',identity_manage_fields,
-              'role.read.present',role_read_present,
-              'role.read.scope',role_read,
-              'role.manage.present',role_manage_present,
-              'role.manage.scope',role_manage,
-              'role-assignment.read.present',assignment_read_present,
-              'role-assignment.read.scope',assignment_read,
-              'role-assignment.manage.present',assignment_manage_present,
-              'role-assignment.manage.scope',assignment_manage,
-              'data-scope.read.present',scope_read_present,
-              'data-scope.read.scope',scope_read,
-              'data-scope.manage.present',scope_manage_present,
-              'data-scope.manage.scope',scope_manage,
-              'permission.read.present',permission_read_present,
-              'permission.read.scope',permission_read
-            ) AS readiness_dimensions,
-            (company_active AND employee_active AND employee_org_active AND membership_active AND identity_active AND has_password AND NOT must_change_password AND system_admin
-             AND identity_read AND identity_manage AND role_read AND role_manage AND assignment_read AND assignment_manage AND scope_read AND scope_manage AND permission_read) AS ready
-     FROM candidates WHERE system_admin`,
+   SELECT era.employee_id,p.capability,
+          bool_or(g.data_scopes && ARRAY['COMPANY'::data_scope,'GROUP'::data_scope]) AS broad_scope,
+          bool_or(g.field_allowlist IS NULL) AS unrestricted_fields,
+          array_agg(DISTINCT fields.field_name) FILTER (WHERE fields.field_name IS NOT NULL) AS allowed_fields
+   FROM employee_role_assignments era
+   JOIN employees e ON e.id=era.employee_id AND e.company_id=$1 AND e.deleted_at IS NULL
+   JOIN roles r ON r.id=era.role_id AND r.organization_id=$1 AND r.deleted_at IS NULL
+   JOIN role_permission_grants g ON g.role_id=r.id
+   JOIN permissions p ON p.id=g.permission_id
+   LEFT JOIN LATERAL unnest(g.field_allowlist) AS fields(field_name) ON true
+   GROUP BY era.employee_id,p.capability
+ ), candidates AS (
+   SELECT e.id employee_id,
+          (c.active AND c.deleted_at IS NULL AND c.organization_type='COMPANY') company_active,
+          e.active employee_active,
+          COALESCE(o.active AND o.deleted_at IS NULL AND o.owner_organization_id=e.company_id,false) employee_org_active,
+          EXISTS(SELECT 1 FROM organization_memberships om WHERE om.employee_id=e.id AND om.organization_id=e.company_id AND om.active) membership_active,
+          COALESCE(i.active AND i.deleted_at IS NULL,false) identity_active,
+          (pc.password_hash IS NOT NULL) has_password,
+          COALESCE(pc.must_change_password,true) must_change_password,
+          EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=e.company_id AND r.code='SYSTEM_ADMIN' AND r.deleted_at IS NULL WHERE era.employee_id=e.id) system_admin,
+          EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:read') THEN 'identity:read' ELSE 'authorization:read' END) identity_read_present,
+          COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:read') THEN 'identity:read' ELSE 'authorization:read' END),false) identity_read_scope,
+          COALESCE((SELECT cs.unrestricted_fields OR cs.allowed_fields @> ARRAY['employeeNumber','displayName','identityId','loginName','identityActive'] FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:read') THEN 'identity:read' ELSE 'authorization:read' END),false) identity_read_fields,
+          EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:manage') THEN 'identity:manage' ELSE 'authorization:manage' END) identity_manage_present,
+          COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:manage') THEN 'identity:manage' ELSE 'authorization:manage' END),false) identity_manage_scope,
+          COALESCE((SELECT cs.unrestricted_fields OR cs.allowed_fields @> ARRAY['active','revokeSessions'] FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:manage') THEN 'identity:manage' ELSE 'authorization:manage' END),false) identity_manage_fields,
+          (COALESCE((SELECT cs.broad_scope AND (cs.unrestricted_fields OR cs.allowed_fields @> ARRAY['employeeNumber','displayName','identityId','loginName','identityActive']) FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:read') THEN 'identity:read' ELSE 'authorization:read' END),false)) identity_read,
+          (COALESCE((SELECT cs.broad_scope AND (cs.unrestricted_fields OR cs.allowed_fields @> ARRAY['active','revokeSessions']) FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='identity:manage') THEN 'identity:manage' ELSE 'authorization:manage' END),false)) identity_manage,
+          EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role:read') THEN 'role:read' ELSE 'authorization:read' END) role_read_present,
+          COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role:read') THEN 'role:read' ELSE 'authorization:read' END),false) role_read,
+          EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role:manage') THEN 'role:manage' ELSE 'authorization:manage' END) role_manage_present,
+          COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role:manage') THEN 'role:manage' ELSE 'authorization:manage' END),false) role_manage,
+          EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role-assignment:read') THEN 'role-assignment:read' ELSE 'authorization:read' END) assignment_read_present,
+          COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role-assignment:read') THEN 'role-assignment:read' ELSE 'authorization:read' END),false) assignment_read,
+          EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role-assignment:manage') THEN 'role-assignment:manage' ELSE 'authorization:manage' END) assignment_manage_present,
+          COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='role-assignment:manage') THEN 'role-assignment:manage' ELSE 'authorization:manage' END),false) assignment_manage,
+          EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='data-scope:read') THEN 'data-scope:read' ELSE 'authorization:read' END) scope_read_present,
+          COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='data-scope:read') THEN 'data-scope:read' ELSE 'authorization:read' END),false) scope_read,
+          EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='data-scope:manage') THEN 'data-scope:manage' ELSE 'authorization:manage' END) scope_manage_present,
+          COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='data-scope:manage') THEN 'data-scope:manage' ELSE 'authorization:manage' END),false) scope_manage,
+          EXISTS(SELECT 1 FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='permission:read') THEN 'permission:read' ELSE 'authorization:read' END) permission_read_present,
+          COALESCE((SELECT cs.broad_scope FROM capability_scopes cs WHERE cs.employee_id=e.id AND cs.capability=CASE WHEN EXISTS(SELECT 1 FROM capability_scopes pref WHERE pref.employee_id=e.id AND pref.capability='permission:read') THEN 'permission:read' ELSE 'authorization:read' END),false) permission_read
+   FROM employees e
+   JOIN organizations c ON c.id=e.company_id
+   LEFT JOIN organizations o ON o.id=e.organization_id
+   LEFT JOIN identities i ON i.employee_id=e.id AND i.deleted_at IS NULL
+   LEFT JOIN password_credentials pc ON pc.identity_id=i.id
+   WHERE e.company_id=$1 AND e.deleted_at IS NULL
+ )
+ SELECT employee_id,company_active,employee_active,employee_org_active,membership_active,
+        identity_active,has_password,must_change_password,system_admin,
+        (identity_read AND identity_manage) AS manages_identity,
+        (role_read AND role_manage AND assignment_read AND assignment_manage AND scope_read AND scope_manage AND permission_read) AS manages_authorization,
+        jsonb_build_object(
+          'identity.read.present',identity_read_present,
+          'identity.read.scope',identity_read_scope,
+          'identity.read.fields',identity_read_fields,
+          'identity.manage.present',identity_manage_present,
+          'identity.manage.scope',identity_manage_scope,
+          'identity.manage.fields',identity_manage_fields,
+          'role.read.present',role_read_present,
+          'role.read.scope',role_read,
+          'role.manage.present',role_manage_present,
+          'role.manage.scope',role_manage,
+          'role-assignment.read.present',assignment_read_present,
+          'role-assignment.read.scope',assignment_read,
+          'role-assignment.manage.present',assignment_manage_present,
+          'role-assignment.manage.scope',assignment_manage,
+          'data-scope.read.present',scope_read_present,
+          'data-scope.read.scope',scope_read,
+          'data-scope.manage.present',scope_manage_present,
+          'data-scope.manage.scope',scope_manage,
+          'permission.read.present',permission_read_present,
+          'permission.read.scope',permission_read
+        ) AS readiness_dimensions,
+        (company_active AND employee_active AND employee_org_active AND membership_active AND identity_active AND has_password AND NOT must_change_password AND system_admin
+         AND identity_read AND identity_manage AND role_read AND role_manage AND assignment_read AND assignment_manage AND scope_read AND scope_manage AND permission_read) AS ready
+ FROM candidates WHERE system_admin`,
     [companyId],
   );
   return new Map(result.rows.map((row) => [row.employee_id, row]));
