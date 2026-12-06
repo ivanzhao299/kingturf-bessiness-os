@@ -8,7 +8,7 @@ const connectionString = process.env.DATABASE_URL;
 if (!connectionString)
   throw new Error('DATABASE_URL is required; PostgreSQL integration tests may not be skipped');
 
-// A2-F5（空闲超时）：last_seen_at 窗口校验 + 节流写回——真实 PostgreSQL 全流。
+// A2-F5（空闲超时）：last_seen_at 窗口校验 + 每次成功活动刷新——真实 PostgreSQL 全流。
 describe('PostgreSQL session idle timeout behavior', () => {
   const schema = `api_idle_${randomUUID().replaceAll('-', '')}`;
   let admin: Database;
@@ -53,14 +53,19 @@ describe('PostgreSQL session idle timeout behavior', () => {
       [company, employeeId],
     );
     passwordHash = await hasher.hash('correct horse battery staple');
-    identityId = await security.provisionIdentity({
-      employeeId,
-      companyId: company,
-      login: identityLogin,
-      passwordHash,
-      actorId: employeeId,
-      correlationId: randomUUID(),
-    });
+    // This suite tests session resolution in a tenant with no reserved admin.
+    // Seed the synthetic identity directly instead of exercising the protected
+    // identity-provisioning API, which correctly refuses ordinary bootstrapping.
+    const identity = await database.query<{ id: string }>(
+      'INSERT INTO identities(employee_id,login_name) VALUES($1,$2) RETURNING id',
+      [employeeId, identityLogin],
+    );
+    identityId = identity.rows[0]?.id ?? '';
+    if (!identityId) throw new Error('idle-test identity seed failed');
+    await database.query(
+      "INSERT INTO password_credentials(identity_id,algorithm,password_hash,must_change_password) VALUES($1,'scrypt',$2,false)",
+      [identityId, passwordHash],
+    );
   }, 60_000);
 
   afterAll(async () => {
@@ -93,7 +98,7 @@ describe('PostgreSQL session idle timeout behavior', () => {
     return row.last_seen_at;
   };
 
-  it('stops resolving a session whose last_seen_at fell behind the idle cutoff', async () => {
+  it('stops resolving a session after 61 seconds without activity under a 60-second idle window', async () => {
     const tokenHash = 'b'.repeat(64);
     await createSession(tokenHash);
     const now = new Date();
@@ -101,30 +106,33 @@ describe('PostgreSQL session idle timeout behavior', () => {
     await expect(security.resolveSession(tokenHash, now, fresh)).resolves.toBeTruthy();
     // Push the session beyond the idle window: the same cutoff style now misses.
     await database.query(
-      "UPDATE sessions SET last_seen_at=now()-interval '2 hours' WHERE token_hash=$1",
+      "UPDATE sessions SET last_seen_at=now()-interval '61 seconds' WHERE token_hash=$1",
       [tokenHash],
     );
     await expect(security.resolveSession(tokenHash, now, fresh)).resolves.toBeNull();
   });
 
-  it('throttles the last_seen_at write-back to one update per minute', async () => {
+  it('refreshes activity at second 59 and stays valid after crossing the previous idle cutoff', async () => {
     const tokenHash = 'c'.repeat(64);
     await createSession(tokenHash);
-    const now = new Date();
-    // The idle cutoff stays an hour back: the session is inside the idle window
-    // on every resolve, so only the 60-second throttle gates the write-back.
-    const fresh = new Date(now.getTime() - 3_600_000);
-    const first = await lastSeen(tokenHash);
-    // A resolve within the throttle window must not move last_seen_at.
-    await expect(security.resolveSession(tokenHash, now, fresh)).resolves.toBeTruthy();
-    expect((await lastSeen(tokenHash)).getTime()).toBe(first.getTime());
-    // Force the throttle window to elapse and resolve again: last_seen advances.
     await database.query(
-      "UPDATE sessions SET last_seen_at=now()-interval '90 seconds' WHERE token_hash=$1",
+      "UPDATE sessions SET last_seen_at=clock_timestamp()-interval '59 seconds' WHERE token_hash=$1",
       [tokenHash],
     );
-    const stale = await lastSeen(tokenHash);
+    const beforeActivity = await lastSeen(tokenHash);
+    const now = new Date();
+    const fresh = new Date(now.getTime() - 60_000);
     await expect(security.resolveSession(tokenHash, now, fresh)).resolves.toBeTruthy();
-    expect((await lastSeen(tokenHash)).getTime()).toBeGreaterThan(stale.getTime());
+    const refreshed = await lastSeen(tokenHash);
+    expect(refreshed.getTime()).toBeGreaterThan(beforeActivity.getTime());
+
+    // Cross the original last_seen_at + 60s deadline. The recent successful
+    // activity must have moved the actual idle window forward.
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    const nextNow = new Date();
+    await expect(
+      security.resolveSession(tokenHash, nextNow, new Date(nextNow.getTime() - 60_000)),
+    ).resolves.toBeTruthy();
+    expect((await lastSeen(tokenHash)).getTime()).toBeGreaterThanOrEqual(refreshed.getTime());
   });
 });
