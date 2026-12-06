@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[A2 管理连续性零迁移生产发布回执](evidence/account-governance-a2-production-release-2026-12-06.md) 记录 `19a9ef25` 的发布授权、105 条迁移登记、实际镜像和 Web 字节复核，以及自动生成的机器回执。
+
 [治理首批零迁移生产发布回执](evidence/account-governance-ba60-production-release-2026-12-06.md) 记录生产版本 `ba60b89e` 的授权、105 条迁移复核、实际镜像、Web 字节对账及重建的机器回执。
 
 [KingTurf 业务操作与系统管理手册](runbooks/kingturf-user-guide.md) 说明现行生产版的业务页面、跨岗位交接、账号自助、组织与授权、配置发布及常见问题处理。
