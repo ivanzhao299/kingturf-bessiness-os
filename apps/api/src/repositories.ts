@@ -373,6 +373,25 @@ export class PostgresEmployeeRepository implements EmployeeRepository {
 
 export class PostgresSecurityStore implements CredentialStore, AuditSink {
   public constructor(private readonly database: Database) {}
+  public async findRecoveryIdentityTarget(employeeId: string, companyId: string) {
+    const result = await this.database.query<{
+      employee_id: string;
+      company_id: string;
+      identity_id: string;
+      login_name: string;
+      identity_version: number;
+      identity_active: boolean;
+      employee_active: boolean;
+      membership_active: boolean;
+      company_active: boolean;
+      employee_organization_active: boolean;
+      system_admin: boolean;
+    }>(
+      "SELECT e.id employee_id,e.company_id,i.id identity_id,i.login_name,i.version identity_version,i.active identity_active,e.active employee_active,COALESCE(om.active,false) membership_active,(c.active AND c.deleted_at IS NULL AND c.organization_type='COMPANY') company_active,COALESCE(employee_org.active AND employee_org.deleted_at IS NULL AND employee_org.owner_organization_id=e.company_id,false) employee_organization_active,EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=e.company_id AND r.code='SYSTEM_ADMIN' AND r.deleted_at IS NULL WHERE era.employee_id=e.id) system_admin FROM employees e JOIN organizations c ON c.id=e.company_id LEFT JOIN organizations employee_org ON employee_org.id=e.organization_id LEFT JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id JOIN identities i ON i.employee_id=e.id WHERE e.id=$1 AND e.company_id=$2 AND i.deleted_at IS NULL",
+      [employeeId, companyId],
+    );
+    return result.rows[0] ?? null;
+  }
   public async findForLogin(login: string) {
     const result = await this.database.query<{
       identity_id: string;
@@ -596,6 +615,9 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
   public async provisionIdentity(
     input: Readonly<{
       createOnly?: boolean;
+      operatorRecovery?: boolean;
+      authorizationExpiresAt?: Date;
+      expectedIdentityId?: string;
       expectedIdentityVersion?: number;
       employeeId: string;
       companyId: string;
@@ -603,24 +625,62 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
       passwordHash: string;
       actorId: string;
       correlationId: string;
+      auditMetadata?: Readonly<Record<string, unknown>>;
     }>,
   ): Promise<string> {
-    return this.database.transaction(async (tx) => {
-      const employee = await tx.query<{ id: string }>(
-        'SELECT id FROM employees WHERE id=$1 AND company_id=$2 AND active AND deleted_at IS NULL FOR NO KEY UPDATE',
-        [input.employeeId, input.companyId],
+    if (
+      input.operatorRecovery &&
+      (!input.expectedIdentityId ||
+        input.expectedIdentityVersion === undefined ||
+        !input.authorizationExpiresAt)
+    )
+      throw new DomainError(
+        'invalid_request',
+        'Operator recovery requires an exact identity version and approval expiry',
       );
+    return this.database.transaction(async (tx) => {
+      const employee = input.operatorRecovery
+        ? await tx.query<{ id: string }>(
+            "SELECT e.id FROM employees e JOIN organizations c ON c.id=e.company_id AND c.organization_type='COMPANY' AND c.active AND c.deleted_at IS NULL JOIN organizations employee_org ON employee_org.id=e.organization_id AND employee_org.owner_organization_id=e.company_id AND employee_org.active AND employee_org.deleted_at IS NULL JOIN organization_memberships om ON om.employee_id=e.id AND om.organization_id=e.company_id AND om.active WHERE e.id=$1 AND e.company_id=$2 AND e.active AND e.deleted_at IS NULL FOR NO KEY UPDATE OF e,c,employee_org,om",
+            [input.employeeId, input.companyId],
+          )
+        : await tx.query<{ id: string }>(
+            'SELECT id FROM employees WHERE id=$1 AND company_id=$2 AND active AND deleted_at IS NULL FOR NO KEY UPDATE',
+            [input.employeeId, input.companyId],
+          );
       if (!employee.rows[0]) throw new DomainError('not_found', 'Active employee not found');
+      if (input.operatorRecovery) {
+        const systemAdmin = await tx.query(
+          "SELECT r.id FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=$2 AND r.code='SYSTEM_ADMIN' AND r.deleted_at IS NULL WHERE era.employee_id=$1 FOR UPDATE OF era,r",
+          [input.employeeId, input.companyId],
+        );
+        if (!systemAdmin.rowCount)
+          throw new DomainError('conflict', 'Approved target is not an active SYSTEM_ADMIN');
+      }
       if (input.expectedIdentityVersion !== undefined) {
         const identity = await tx.query(
-          'SELECT id FROM identities WHERE employee_id=$1 AND version=$2 AND login_name=$3 AND deleted_at IS NULL FOR UPDATE',
-          [input.employeeId, input.expectedIdentityVersion, input.login],
+          'SELECT id FROM identities WHERE employee_id=$1 AND version=$2 AND login_name=$3 AND ($4::uuid IS NULL OR id=$4) AND deleted_at IS NULL AND (NOT $5::boolean OR active) FOR UPDATE',
+          [
+            input.employeeId,
+            input.expectedIdentityVersion,
+            input.login,
+            input.expectedIdentityId ?? null,
+            input.operatorRecovery === true,
+          ],
         );
         if (!identity.rowCount)
           throw new DomainError(
             'conflict',
             'Identity changed. Refresh before resetting credentials',
           );
+      }
+      if (input.operatorRecovery) {
+        const withinWindow = await tx.query<{ active: boolean }>(
+          'SELECT clock_timestamp() < $1::timestamptz AS active',
+          [input.authorizationExpiresAt],
+        );
+        if (!withinWindow.rows[0]?.active)
+          throw new DomainError('forbidden', 'Recovery approval expired before transaction write');
       }
       if (input.createOnly) {
         const existing = await tx.query('SELECT id FROM identities WHERE employee_id=$1', [
@@ -629,10 +689,11 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
         if (existing.rowCount)
           throw new DomainError('conflict', 'An identity already exists for this employee');
       }
-      await tx.query(
-        'INSERT INTO organization_memberships(organization_id,employee_id,active,created_by) VALUES($1,$2,true,$3) ON CONFLICT(organization_id,employee_id) DO UPDATE SET active=true',
-        [input.companyId, input.employeeId, input.actorId],
-      );
+      if (!input.operatorRecovery)
+        await tx.query(
+          'INSERT INTO organization_memberships(organization_id,employee_id,active,created_by) VALUES($1,$2,true,$3) ON CONFLICT(organization_id,employee_id) DO UPDATE SET active=true',
+          [input.companyId, input.employeeId, input.actorId],
+        );
       const identity = await tx.query<{ id: string }>(
         'INSERT INTO identities(employee_id,login_name,created_by,updated_by) VALUES($1,$2,$3,$3) ON CONFLICT(employee_id) DO UPDATE SET login_name=excluded.login_name,active=true,deleted_at=NULL,version=identities.version+1,updated_at=now(),updated_by=$3 RETURNING id',
         [input.employeeId, input.login, input.actorId],
@@ -655,7 +716,7 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
         'identity',
         identityId,
         input.correlationId,
-        {},
+        input.auditMetadata ?? {},
       );
       return identityId;
     });
