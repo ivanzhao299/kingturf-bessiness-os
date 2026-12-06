@@ -1,0 +1,19 @@
+{
+  "approved_at_utc": "2026-12-06T10:07:51+00:00",
+  "approved_suffix": ["0106_workflow_source_version_bindings.sql"],
+  "approver": "KingTurf project owner authorization in Codex (2026-12-06 Singapore), exact candidate 6409feac, only 0106, locked predecessor 19a9ef25 with 105 entries, password minimum 15 Unicode code points; recorded by Codex",
+  "compatible_recovery": {
+    "api_digest": "sha256:073895d71270b548003972f7b3a1f2533ca4c7b533cae5802af03efc499f3df2",
+    "legacy_business_sha": "19a9ef25320afd39642e697e9a48c766ec9c86fa",
+    "recovery_bundle_sha256": "78085dd2cdd9559caf0c3196d25d63ae2834db436ee6bfd563df0616208148cf",
+    "recovery_main_sha": "6409feac67eda7697a39a85ce979af7a4ca747ef",
+    "recovery_release_sha": "4efc4ccc3bb2686632c5bf613d502d865ecc4d25",
+    "report_sha256": "7411e8f4315e00fdcf7f646d90ac4914fb0e70f0a419c593864ff7281e3b06f5",
+    "target_manifest_sha256": "74f19e226246222379e5c9eeb9bc750f7187cae6af13f2f1af9c4083dd5effd7",
+    "web_digest": "sha256:f5f233fdef3622a1a7fa66de4d75dbfb8be36143ea78475fdb182dd5a5075c59"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "6409feac67eda7697a39a85ce979af7a4ca747ef",
+  "transport_source_sha256": "8eaf0aea1e2dbee5a079c60b9b819212735149aa20bece7e19dc3876a85850b8",
+  "window_end_utc": "2026-12-06T16:07:51+00:00"
+}
