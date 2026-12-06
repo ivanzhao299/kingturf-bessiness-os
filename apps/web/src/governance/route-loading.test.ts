@@ -34,7 +34,11 @@ describe('governance route read readiness', () => {
       return Promise.resolve();
     });
     const controller = { ...state, load } as unknown as GovernanceController;
-    const host = { dataset: { governanceMountState: 'waiting' } } as unknown as HTMLElement;
+    const queryWorkspace = vi.fn(() => null);
+    const host = {
+      dataset: { governanceMountState: 'waiting' },
+      querySelector: queryWorkspace,
+    } as unknown as HTMLElement;
     const replaceRouteView = vi.fn();
     const shell = { querySelector: () => ({ append: vi.fn() }) } as unknown as HTMLElement;
     vi.stubGlobal('location', { hash: '#/governance/organization' });
@@ -52,6 +56,9 @@ describe('governance route read readiness', () => {
     await vi.waitFor(() => {
       expect(load).toHaveBeenCalledOnce();
       expect(replaceRouteView).toHaveBeenCalledWith(host, host);
+    });
+    await vi.waitFor(() => {
+      expect(queryWorkspace).toHaveBeenCalledWith('.governance-metrics');
     });
   });
 
