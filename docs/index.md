@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[D1 员工工作流生产发布回执](evidence/account-governance-d1-production-release-2026-12-06.md) 记录 `6409feac` 的发布授权、0106 和 106 条迁移登记、实际镜像和 Web 字节复核，以及自动生成的机器回执。
+
 [A2 管理连续性零迁移生产发布回执](evidence/account-governance-a2-production-release-2026-12-06.md) 记录 `19a9ef25` 的发布授权、105 条迁移登记、实际镜像和 Web 字节复核，以及自动生成的机器回执。
 
 [治理首批零迁移生产发布回执](evidence/account-governance-ba60-production-release-2026-12-06.md) 记录生产版本 `ba60b89e` 的授权、105 条迁移复核、实际镜像、Web 字节对账及重建的机器回执。
