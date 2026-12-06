@@ -26,7 +26,7 @@ export async function withAdminReadinessGuard<T>(
   write: () => Promise<T>,
   actor?: Actor,
   allowApprovedRecoveryWindow = false,
-  protectReadiness = true,
+  protectReadiness: boolean | (() => Promise<boolean>) = true,
 ): Promise<T> {
   await tx.query(
     "SELECT pg_advisory_xact_lock(hashtextextended('admin-readiness:' || $1::text, 0))",
@@ -52,7 +52,14 @@ export async function withAdminReadinessGuard<T>(
     if (!sameAuthorizationSnapshot(actor.authorizationSnapshot, current))
       throw new DomainError('forbidden', '权限已变化，请刷新授权后重试。');
   }
-  const before = protectReadiness ? await readSnapshot(tx, companyId) : undefined;
+  // Some credential writes are provably monotone for reserved-admin readiness
+  // (self-service writes a password and clears MUST_CHANGE), while employee
+  // provisioning is conditional: only a target that is already a reserved
+  // SYSTEM_ADMIN can lose readiness. Evaluate target-sensitive policies after
+  // the tenant lock, before any employee/session row locks.
+  const shouldProtectReadiness =
+    typeof protectReadiness === 'function' ? await protectReadiness() : protectReadiness;
+  const before = shouldProtectReadiness ? await readSnapshot(tx, companyId) : undefined;
   const result = await write();
   if (before && !allowApprovedRecoveryWindow)
     await assertAdminReadinessPreserved(tx, companyId, before);
