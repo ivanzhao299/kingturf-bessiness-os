@@ -1036,7 +1036,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
     const host = mount((p) => OverviewDashboard(p), failing);
     const quoteMetric = host
       .querySelectorAll('[data-testid="kt-gov-kpi"]')
-      .find((node) => node.textContent?.includes('报价审批待办'));
+      .find((node) => node.textContent.includes('报价审批待办'));
     expect(quoteMetric?.querySelector('strong')?.textContent).toBe('—');
     expect((quoteMetric as TestElement | undefined)?.getAttribute('href')).toBe(
       '#/governance/tasks',
@@ -1059,7 +1059,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
     const readHost = mount((p) => OverviewDashboard(p), readable);
     const readMetric = readHost
       .querySelectorAll('[data-testid="kt-gov-kpi"]')
-      .find((node) => node.textContent?.includes('报价审批待办'));
+      .find((node) => node.textContent.includes('报价审批待办'));
     expect(readMetric?.querySelector('strong')?.textContent).toBe('7');
     expect(readHost.textContent).not.toContain('待审批任务');
   });

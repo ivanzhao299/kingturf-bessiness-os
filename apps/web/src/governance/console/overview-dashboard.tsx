@@ -106,9 +106,11 @@ const AlertBar = ({
               type="button"
               class="secondary compact"
               disabled={retrying}
-              onClick={() =>
-                onRetry(alert.id === 'quote-pending-unavailable' ? alert.id : 'pending-unavailable')
-              }
+              onClick={() => {
+                onRetry(
+                  alert.id === 'quote-pending-unavailable' ? alert.id : 'pending-unavailable',
+                );
+              }}
               data-testid={
                 alert.id === 'pending-unavailable'
                   ? 'kt-gov-pending-retry'
