@@ -659,49 +659,56 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
     input: Parameters<CredentialStore['replacePasswordForEmployee']>[0],
   ): Promise<void> {
     await this.database.transaction(async (tx) =>
-      withAdminReadinessGuard(tx, input.companyId, async () => {
-        const employee = await tx.query(
-          'SELECT id FROM employees WHERE id=$1 AND company_id=$2 AND active AND deleted_at IS NULL FOR NO KEY UPDATE',
-          [input.employeeId, input.companyId],
-        );
-        if (!employee.rows[0]) throw new DomainError('not_found', 'Active employee not found');
-        const identity = await tx.query<{ identity_id: string }>(
-          'SELECT id identity_id FROM identities WHERE employee_id=$1 AND active AND deleted_at IS NULL FOR UPDATE',
-          [input.employeeId],
-        );
-        const identityId = identity.rows[0]?.identity_id;
-        if (!identityId)
-          throw new DomainError('conflict', 'Credential changed; authenticate again');
-        const credential = await tx.query<{ password_hash: string }>(
-          'SELECT password_hash FROM password_credentials WHERE identity_id=$1 FOR UPDATE',
-          [identityId],
-        );
-        if (credential.rows[0]?.password_hash !== input.expectedPasswordHash)
-          throw new DomainError('conflict', 'Credential changed; authenticate again');
-        const session = await tx.query(
-          'SELECT 1 FROM sessions WHERE identity_id=$1 AND organization_id=$2 AND token_hash=$3 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE',
-          [identityId, input.companyId, input.tokenHash],
-        );
-        if (!session.rows[0]) throw new DomainError('forbidden', 'Session is no longer active');
-        // A1：自助改密成功即清位（同事务）；MUST_CHANGE 门随之解除。
-        await tx.query(
-          'UPDATE password_credentials SET password_hash=$2,must_change_password=false,changed_at=clock_timestamp(),updated_by=$3 WHERE identity_id=$1',
-          [identityId, input.passwordHash, input.employeeId],
-        );
-        await tx.query(
-          'UPDATE sessions SET revoked_at=clock_timestamp() WHERE identity_id=$1 AND revoked_at IS NULL',
-          [identityId],
-        );
-        await auditTx(
-          tx,
-          'auth.password_change',
-          { employeeId: input.employeeId, companyId: input.companyId },
-          'employee',
-          input.employeeId,
-          input.correlationId,
-          { must_change_cleared: true },
-        );
-      }),
+      withAdminReadinessGuard(
+        tx,
+        input.companyId,
+        async () => {
+          const employee = await tx.query(
+            'SELECT id FROM employees WHERE id=$1 AND company_id=$2 AND active AND deleted_at IS NULL FOR NO KEY UPDATE',
+            [input.employeeId, input.companyId],
+          );
+          if (!employee.rows[0]) throw new DomainError('not_found', 'Active employee not found');
+          const identity = await tx.query<{ identity_id: string }>(
+            'SELECT id identity_id FROM identities WHERE employee_id=$1 AND active AND deleted_at IS NULL FOR UPDATE',
+            [input.employeeId],
+          );
+          const identityId = identity.rows[0]?.identity_id;
+          if (!identityId)
+            throw new DomainError('conflict', 'Credential changed; authenticate again');
+          const credential = await tx.query<{ password_hash: string }>(
+            'SELECT password_hash FROM password_credentials WHERE identity_id=$1 FOR UPDATE',
+            [identityId],
+          );
+          if (credential.rows[0]?.password_hash !== input.expectedPasswordHash)
+            throw new DomainError('conflict', 'Credential changed; authenticate again');
+          const session = await tx.query(
+            'SELECT 1 FROM sessions WHERE identity_id=$1 AND organization_id=$2 AND token_hash=$3 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE',
+            [identityId, input.companyId, input.tokenHash],
+          );
+          if (!session.rows[0]) throw new DomainError('forbidden', 'Session is no longer active');
+          // A1：自助改密成功即清位（同事务）；MUST_CHANGE 门随之解除。
+          await tx.query(
+            'UPDATE password_credentials SET password_hash=$2,must_change_password=false,changed_at=clock_timestamp(),updated_by=$3 WHERE identity_id=$1',
+            [identityId, input.passwordHash, input.employeeId],
+          );
+          await tx.query(
+            'UPDATE sessions SET revoked_at=clock_timestamp() WHERE identity_id=$1 AND revoked_at IS NULL',
+            [identityId],
+          );
+          await auditTx(
+            tx,
+            'auth.password_change',
+            { employeeId: input.employeeId, companyId: input.companyId },
+            'employee',
+            input.employeeId,
+            input.correlationId,
+            { must_change_cleared: true },
+          );
+        },
+        undefined,
+        false,
+        false,
+      ),
     );
   }
   public async provisionIdentity(
@@ -827,6 +834,15 @@ export class PostgresSecurityStore implements CredentialStore, AuditSink {
         },
         input.operatorRecovery ? undefined : input.actorContext,
         input.operatorRecovery === true,
+        input.operatorRecovery
+          ? true
+          : async () => {
+              const reservedAdminTarget = await tx.query<{ present: boolean }>(
+                "SELECT EXISTS(SELECT 1 FROM employee_role_assignments era JOIN roles r ON r.id=era.role_id AND r.organization_id=$2 AND r.code='SYSTEM_ADMIN' AND r.deleted_at IS NULL WHERE era.employee_id=$1) present",
+                [input.employeeId, input.companyId],
+              );
+              return reservedAdminTarget.rows[0]?.present === true;
+            },
       ),
     );
   }
