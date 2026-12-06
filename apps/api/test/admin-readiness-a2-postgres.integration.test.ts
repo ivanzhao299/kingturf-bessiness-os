@@ -547,7 +547,7 @@ describe('A2 administrator readiness and employment session revocation (PostgreS
     expect(status.rows[0]?.active).toBe(true);
   });
 
-  it('blocks a normal reset of the last ready admin but allows the exact approved A1 recovery through the same guard lock', async () => {
+  it('blocks an ordinary reset of the last ready admin and allows the approved recovery and self-service password changes', async () => {
     const provision = (
       employeeId: string,
       login: string,
@@ -616,5 +616,46 @@ describe('A2 administrator readiness and employment session revocation (PostgreS
     );
     expect(recovered.rows[0]?.must_change_password).toBe(true);
     expect(recoveredSession.rows[0]?.revoked_at).not.toBeNull();
+
+    const employeeId = required(employeeIds[1], 'admin 2');
+    const identityId = required(identityIds[1], 'identity 2');
+    const security = securityStore();
+    const signIn = (tokenHash: string, expectedPasswordHash: string) =>
+      security.createSession({
+        identityId,
+        employeeId,
+        expectedPasswordHash,
+        correlationId: randomUUID(),
+        organizationId: companyId,
+        tokenHash,
+        expiresAt: new Date(Date.now() + 3_600_000),
+      });
+    const change = (tokenHash: string, expectedPasswordHash: string, passwordHash: string) =>
+      security.replacePasswordForEmployee({
+        employeeId,
+        companyId,
+        expectedPasswordHash,
+        passwordHash,
+        tokenHash,
+        correlationId: randomUUID(),
+      });
+    const recoveryToken = '6'.repeat(64);
+    const normalToken = '7'.repeat(64);
+    const newToken = '8'.repeat(64);
+    const resolve = (tokenHash: string) => {
+      const now = new Date();
+      return security.resolveSession(tokenHash, now, new Date(now.getTime() - 1_800_000));
+    };
+
+    expect(await signIn(recoveryToken, 'fixture-reset-hash')).toBe(true);
+    expect((await resolve(recoveryToken))?.credentialState).toBe('MUST_CHANGE');
+    await change(recoveryToken, 'fixture-reset-hash', 'fixture-first-formal-hash');
+    expect(await resolve(recoveryToken)).toBeNull();
+    expect(await signIn(normalToken, 'fixture-first-formal-hash')).toBe(true);
+    expect((await resolve(normalToken))?.credentialState).toBe('OK');
+    await change(normalToken, 'fixture-first-formal-hash', 'fixture-second-formal-hash');
+    expect(await resolve(normalToken)).toBeNull();
+    expect(await signIn(newToken, 'fixture-second-formal-hash')).toBe(true);
+    expect((await resolve(newToken))?.credentialState).toBe('OK');
   });
 });
