@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertTestDatabaseTarget, Database, migrate } from '@kingturf/database';
+import { SoleAdministratorRecoveryService } from '../src/operator-recovery.ts';
 import { PostgresSecurityStore } from '../src/repositories.js';
 import { hashSessionToken, PasswordHasher } from '../src/security.js';
 
@@ -551,11 +552,18 @@ describe('real HTTP password security across two API instances and PostgreSQL', 
     const old = await login(target);
     const other = await login(target, oldPassword, 1);
     const minimumLengthPassword = 'D9%fW4$m🌿寒木川林火星';
+    const identityBefore = await database.query<{ version: number }>(
+      'SELECT version FROM identities WHERE id=$1',
+      [target.identityId],
+    );
+    const expectedIdentityVersion = identityBefore.rows[0]?.version;
+    expect(expectedIdentityVersion).toBeDefined();
     expect(
       (
         await request(0, `/employees/${target.employeeId}/identity`, adminToken, 'PUT', {
           login: target.login,
           password: minimumLengthPassword,
+          expectedIdentityVersion,
         })
       ).status,
     ).toBe(204);
@@ -564,6 +572,216 @@ describe('real HTTP password security across two API instances and PostgreSQL', 
     expect((await request(1, '/auth/session', adminToken)).status).toBe(200);
     await login(target, minimumLengthPassword);
     expect(await auditCount('auth.identity_provision', target.identityId)).toBe(1);
+
+    // Replaying the same expected version is rejected without replacing the accepted credential.
+    expect(
+      (
+        await request(0, `/employees/${target.employeeId}/identity`, adminToken, 'PUT', {
+          login: target.login,
+          password: 'test-only replayed replacement password',
+          expectedIdentityVersion,
+        })
+      ).status,
+    ).toBe(409);
+    await login(target, minimumLengthPassword);
+    expect(
+      (
+        await request(0, '/auth/token-login', '', 'POST', {
+          login: target.login,
+          password: 'test-only replayed replacement password',
+        })
+      ).status,
+    ).toBe(401);
+    expect(await auditCount('auth.identity_provision', target.identityId)).toBe(1);
+  });
+
+  it('recovers a sole administrator without an authenticated admin session and forces a fresh credential', async () => {
+    const soleAdmin = await seed(true);
+    const systemAdminRoleId = randomUUID();
+    await database.query(
+      "INSERT INTO roles(id,organization_id,code,name) VALUES($1,$2,'SYSTEM_ADMIN','Synthetic system administrator')",
+      [systemAdminRoleId, soleAdmin.companyId],
+    );
+    await database.query(
+      'INSERT INTO employee_role_assignments(employee_id,role_id) VALUES($1,$2)',
+      [soleAdmin.employeeId, systemAdminRoleId],
+    );
+    const unrelatedUser = await seed(false);
+    const unrelatedSession = await login(unrelatedUser);
+    const initial = await database.query<{ version: number }>(
+      'SELECT version FROM identities WHERE id=$1',
+      [soleAdmin.identityId],
+    );
+    const initialVersion = initial.rows[0]?.version;
+    if (initialVersion === undefined) throw new Error('Synthetic sole-admin identity missing');
+    const noSessions = await database.query<{ count: string }>(
+      'SELECT count(*) FROM sessions WHERE identity_id=$1 AND revoked_at IS NULL',
+      [soleAdmin.identityId],
+    );
+    expect(Number(noSessions.rows[0]?.count)).toBe(0);
+
+    const releaseSha = 'a'.repeat(40);
+    const now = new Date();
+    const recovery = new SoleAdministratorRecoveryService(
+      store,
+      new PasswordHasher(options),
+      { environment: 'test', releaseSha },
+      () => now,
+    );
+    const approval = (identityVersion: number, approvedAt: string, expiresAt: string) => ({
+      approvalReference: 'synthetic-a1-approval-001',
+      approverId: randomUUID(),
+      operatorId: randomUUID(),
+      environment: 'test',
+      tenantId: soleAdmin.companyId,
+      employeeId: soleAdmin.employeeId,
+      identityId: soleAdmin.identityId,
+      login: soleAdmin.login,
+      identityVersion,
+      releaseSha,
+      approvedAt,
+      expiresAt,
+    });
+    const expired = approval(
+      initialVersion,
+      new Date(now.getTime() - 10 * 60_000).toISOString(),
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+    );
+    await expect(recovery.recover(expired, 'Synthetic-Temp-🌿-Credential-2026')).rejects.toThrow(
+      'Recovery approval is expired or outside its window',
+    );
+
+    // Synthetic drift emulates an operator reading a target, then finding its version changed.
+    await database.query('UPDATE identities SET version=version+1 WHERE id=$1', [
+      soleAdmin.identityId,
+    ]);
+    const stale = approval(
+      initialVersion,
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+      new Date(now.getTime() + 30 * 60_000).toISOString(),
+    );
+    await expect(recovery.recover(stale, 'Synthetic-Temp-🌿-Credential-2026')).rejects.toThrow(
+      'Approved recovery target changed; obtain a new approval',
+    );
+    expect(await auditCount('auth.identity_provision', soleAdmin.identityId)).toBe(0);
+
+    const currentVersion = initialVersion + 1;
+    const bindingApproval = approval(
+      currentVersion,
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+      new Date(now.getTime() + 30 * 60_000).toISOString(),
+    );
+    const mismatchedApprovals = [
+      { ...bindingApproval, environment: 'staging' },
+      { ...bindingApproval, releaseSha: 'b'.repeat(40) },
+      { ...bindingApproval, tenantId: randomUUID() },
+      { ...bindingApproval, employeeId: randomUUID() },
+      { ...bindingApproval, identityId: randomUUID() },
+      { ...bindingApproval, login: `${soleAdmin.login}-other` },
+    ];
+    for (const mismatched of mismatchedApprovals)
+      await expect(
+        recovery.recover(mismatched, 'Synthetic-Temp-🌿-Credential-2026'),
+      ).rejects.toThrow();
+    expect(await auditCount('auth.identity_provision', soleAdmin.identityId)).toBe(0);
+
+    const nonAdminApproval = {
+      ...approval(
+        1,
+        new Date(now.getTime() - 5 * 60_000).toISOString(),
+        new Date(now.getTime() + 30 * 60_000).toISOString(),
+      ),
+      tenantId: unrelatedUser.companyId,
+      employeeId: unrelatedUser.employeeId,
+      identityId: unrelatedUser.identityId,
+      login: unrelatedUser.login,
+    };
+    await expect(
+      recovery.recover(nonAdminApproval, 'Synthetic-Temp-🌿-Credential-2026'),
+    ).rejects.toThrow('Approved recovery target changed; obtain a new approval');
+    expect(await auditCount('auth.identity_provision', unrelatedUser.identityId)).toBe(0);
+
+    const nearExpiry = approval(
+      currentVersion,
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+      new Date(now.getTime() + 30_000).toISOString(),
+    );
+    let clockReads = 0;
+    const expiresDuringHash = new SoleAdministratorRecoveryService(
+      store,
+      new PasswordHasher(options),
+      { environment: 'test', releaseSha },
+      () => (clockReads++ === 0 ? now : new Date(now.getTime() + 31_000)),
+    );
+    await expect(
+      expiresDuringHash.recover(nearExpiry, 'Synthetic-Temp-🌿-Credential-2026'),
+    ).rejects.toThrow('Recovery approval is expired or outside its window');
+    expect(await auditCount('auth.identity_provision', soleAdmin.identityId)).toBe(0);
+
+    const valid = approval(
+      currentVersion,
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+      new Date(now.getTime() + 30 * 60_000).toISOString(),
+    );
+    const temporaryPassword = 'Synthetic-Temp-🌿-Credential-2026';
+    // Keep a browser session only as a postcondition probe; the recovery service receives no token.
+    const inaccessibleBrowserSession = await login(soleAdmin);
+    await fault('auth.identity_provision', soleAdmin.identityId, async () => {
+      await expect(recovery.recover(valid, temporaryPassword)).rejects.toThrow();
+      expect((await request(0, '/auth/session', inaccessibleBrowserSession)).status).toBe(200);
+      expect(await auditCount('auth.identity_provision', soleAdmin.identityId)).toBe(0);
+    });
+    const receipt = await recovery.recover(valid, temporaryPassword);
+    expect(receipt.identityId).toBe(soleAdmin.identityId);
+    expect(receipt.correlationId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu,
+    );
+
+    const successAudit = await database.query<{
+      correlation_id: string;
+      metadata: Record<string, unknown>;
+    }>(
+      "SELECT correlation_id,metadata FROM audit_events WHERE action='auth.identity_provision' AND target_id=$1 AND outcome='SUCCESS'",
+      [soleAdmin.identityId],
+    );
+    expect(successAudit.rows).toHaveLength(1);
+    expect(successAudit.rows[0]?.correlation_id).toBe(receipt.correlationId);
+    expect(successAudit.rows[0]?.metadata).toMatchObject({
+      operator_recovery: true,
+      approval_reference: 'synthetic-a1-approval-001',
+      release_sha: releaseSha,
+    });
+    expect(JSON.stringify(successAudit.rows[0]?.metadata)).not.toContain(temporaryPassword);
+    expect((await request(0, '/auth/session', inaccessibleBrowserSession)).status).toBe(401);
+    expect((await request(1, '/auth/session', unrelatedSession)).status).toBe(200);
+    await login(unrelatedUser);
+    expect(
+      (
+        await request(0, '/auth/token-login', '', 'POST', {
+          login: soleAdmin.login,
+          password: oldPassword,
+        })
+      ).status,
+    ).toBe(401);
+
+    // The operator service has no browser-token parameter; owner login is used after the write.
+    const forcedChangeToken = await login(soleAdmin, temporaryPassword);
+    const forcedChange = await request(0, '/auth/session', forcedChangeToken);
+    expect(((await forcedChange.json()) as { credentialState: string }).credentialState).toBe(
+      'MUST_CHANGE',
+    );
+    expect((await request(0, '/roles', forcedChangeToken)).status).toBe(403);
+    const finalPassword = 'Synthetic-Owner-Formal-🌲-Credential-2026';
+    expect((await change(forcedChangeToken, finalPassword, temporaryPassword)).status).toBe(204);
+    expect((await request(0, '/auth/session', forcedChangeToken)).status).toBe(401);
+    const ownerToken = await login(soleAdmin, finalPassword);
+    const finalSession = await request(1, '/auth/session', ownerToken);
+    expect(((await finalSession.json()) as { credentialState: string }).credentialState).toBe('OK');
+
+    await expect(recovery.recover(valid, 'Synthetic-Temp-🌿-Credential-2026')).rejects.toThrow(
+      'Approved recovery target changed; obtain a new approval',
+    );
+    expect(await auditCount('auth.identity_provision', soleAdmin.identityId)).toBe(1);
   });
 
   it('rolls back admin password reset, identity update and revocation if its audit fails', async () => {
