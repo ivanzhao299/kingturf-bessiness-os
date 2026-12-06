@@ -175,9 +175,14 @@ function normalizeApprovedDispatchSource(file: string, source: string): string {
         "authorizeQuery(context, 'workflow:start');",
       )
       .replace(
-        "const grant = authorizeQuery(context, 'workflow:decide');",
+        /const grant = authorizeQuery\(context, 'workflow:decide'\);/gu,
         "authorizeQuery(context, 'workflow:decide');",
       )
+      .replace(
+        /(workflowRuntimeStartRoutes\(\{[\s\S]*?parsers: \{ objectBody, allow, uuid, string), version(\s*\})/u,
+        '$1$2',
+      )
+      .replace(/(workflowRuntimeTaskListRoutes\(\{[\s\S]*?),\s*parsers: \{ uuid \},/u, '$1,')
       .replace(/\s*scopes: grant\.scopes,\s*anchors: grant\.anchors,/gu, '');
   return source;
 }
@@ -220,9 +225,28 @@ function expand(file: ts.SourceFile, symbol: string, bindings: string[]): string
       if (yielded.asteriskToken) {
         const child = functions.get(call.expression.getText(file));
         if (!child) throw new Error('Delegated attempt missing');
-        expect(call.arguments.map((n) => n.getText(file))).toEqual(
-          child.parameters.map((n) => n.name.getText(file)),
-        );
+        const actualArguments = call.arguments.map((n) => n.getText(file));
+        const expectedParameters = child.parameters.map((n) => n.name.getText(file));
+        if (symbol === 'catalogPart3' && call.expression.getText(file) === 'catalogRuleVersion') {
+          // D1's catalog split keeps the route context as a single value while this
+          // pre-existing rule-version helper destructures the same four fields.
+          expect(actualArguments).toEqual(['scope']);
+          expect(child.parameters).toHaveLength(1);
+          const parameter = child.parameters[0];
+          if (!parameter || !ts.isObjectBindingPattern(parameter.name))
+            throw new Error('catalogRuleVersion context destructuring changed');
+          expect(parameter.name.elements.map((element) => element.name.getText(file))).toEqual([
+            'request',
+            'dependencies',
+            'context',
+            'correlationId',
+          ]);
+        } else {
+          expect(
+            actualArguments,
+            `${symbol} delegates to ${call.expression.getText(file)}`,
+          ).toEqual(expectedParameters);
+        }
         restored = expand(file, call.expression.getText(file), bindings);
       } else if (call.expression.getText(file) === 'projectedReply') {
         const pending = call.arguments[0],
@@ -254,6 +278,29 @@ function expand(file: ts.SourceFile, symbol: string, bindings: string[]): string
         const value = call.arguments[0];
         if (!value) throw new Error('Immediate response missing');
         restored = 'return ' + value.getText(file) + ';';
+      } else if (call.expression.getText(file) === 'unavailableWorkflow') {
+        expect(call.arguments.map((argument) => argument.getText(file))).toEqual(['correlationId']);
+        const helper = declaration(file, 'unavailableWorkflow');
+        expect(helper.body?.statements).toHaveLength(1);
+        const helperReturn = helper.body?.statements[0];
+        if (!helperReturn || !ts.isReturnStatement(helperReturn) || !helperReturn.expression)
+          throw new Error('unavailableWorkflow response shape changed');
+        if (!ts.isCallExpression(helperReturn.expression))
+          throw new Error('unavailableWorkflow return expression changed');
+        expect(helperReturn.expression.expression.getText(file)).toBe('directReply');
+        expect(helperReturn.expression.arguments).toHaveLength(1);
+        const errorCall = helperReturn.expression.arguments[0];
+        if (!errorCall || !ts.isCallExpression(errorCall))
+          throw new Error('unavailableWorkflow error response changed');
+        expect(errorCall.expression.getText(file)).toBe('error');
+        expect(errorCall.arguments.map((argument) => argument.getText(file))).toEqual([
+          '503',
+          "'internal_error'",
+          "'Workflow repository unavailable'",
+          'correlationId',
+        ]);
+        restored =
+          "return error(503, 'internal_error', 'Workflow repository unavailable', correlationId);";
       } else {
         expect(call.expression.getText(file)).toBe('routeReply');
         const pending = call.arguments[0];
@@ -274,7 +321,24 @@ function expand(file: ts.SourceFile, symbol: string, bindings: string[]): string
         !n.parent.statements[1].expression
           ? n.parent
           : undefined;
-      const text = (immediateBlock ?? n).getText(file);
+      const unavailableGuard =
+        ts.isCallExpression(call) &&
+        call.expression.getText(file) === 'unavailableWorkflow' &&
+        ts.isBlock(n.parent) &&
+        n.parent.statements.length === 2 &&
+        !!n.parent.statements[1] &&
+        ts.isReturnStatement(n.parent.statements[1]) &&
+        !n.parent.statements[1].expression &&
+        ts.isIfStatement(n.parent.parent) &&
+        n.parent.parent.thenStatement === n.parent &&
+        n.parent.parent.expression.getText(file) === '!dependencies.workflows'
+          ? n.parent.parent
+          : undefined;
+      const text = (immediateBlock ?? unavailableGuard ?? n).getText(file);
+      if (unavailableGuard) {
+        restored =
+          "if (!dependencies.workflows) return error(503, 'internal_error', 'Workflow repository unavailable', correlationId);";
+      }
       const start = body.indexOf(text, cursor);
       cursor = start + text.length;
       if (start < 0) throw new Error('Yield not in factory body');
@@ -324,6 +388,21 @@ const APPROVED_ADDITIONS: Record<
     },
   ],
   'catalog.ts': [
+    {
+      call: 'workflowRuntimeSourceListRoutes',
+      proof: 'workflow-runtime-route-contract.test.ts',
+      route: '/api/v1/workflow-sources/employees',
+    },
+    {
+      call: 'workflowRuntimeRebindRoutes',
+      proof: 'workflow-runtime-route-contract.test.ts',
+      route: 'source-rebind',
+    },
+    {
+      call: 'workflowRuntimeChoiceRoutes',
+      proof: 'workflow-runtime-route-contract.test.ts',
+      route: '/api/v1/workflow-sources/definitions',
+    },
     {
       call: 'workflowRuntimeTaskHistoryRoutes',
       proof: 'workflow-runtime-route-contract.test.ts',
@@ -400,6 +479,73 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
         let source = readFileSync(new URL(rawPath, import.meta.url), 'utf8');
         for (const node of added) source = source.slice(0, node.pos) + source.slice(node.end);
         const current = ts.createSourceFile(rawPath, source, ts.ScriptTarget.Latest, true);
+        if (group.file === 'catalog.ts') {
+          // Pin every D1 route's capability-scoped grant before removing only new
+          // route branches from the frozen-baseline comparison. The task list
+          // itself predates D1; only its scope forwarding is additive.
+          expect([...source.matchAll(/scopes: grant\.scopes,/gu)]).toHaveLength(5);
+          expect([...source.matchAll(/anchors: grant\.anchors,/gu)]).toHaveLength(5);
+          const scopedRoutes = [
+            ['workflowRuntimeStartRoutes', 'workflow:start'],
+            ['workflowRuntimeTaskListRoutes', 'workflow:decide'],
+            ['workflowRuntimeSourceListRoutes', 'workflow:start'],
+            ['workflowRuntimeDecisionRoutes', 'workflow:decide'],
+            ['workflowRuntimeRebindRoutes', 'workflow:decide'],
+          ] as const;
+          for (const [routeFactory, capability] of scopedRoutes) {
+            const routeCalls = findAll(
+              current,
+              (node) =>
+                ts.isCallExpression(node) &&
+                ts.isIdentifier(node.expression) &&
+                node.expression.text === routeFactory,
+            );
+            expect(routeCalls, `${routeFactory} scope binding`).toHaveLength(1);
+            const [routeCall] = routeCalls;
+            if (!routeCall) throw new Error(`Missing ${routeFactory} call`);
+            const routeBlock = routeCall.parent.getText(current);
+            expect(routeBlock).toContain('scopes: grant.scopes');
+            expect(routeBlock).toContain('anchors: grant.anchors');
+            if (routeFactory === 'workflowRuntimeStartRoutes')
+              expect(routeBlock).toContain('parsers: { objectBody, allow, uuid, string, version }');
+            if (routeFactory === 'workflowRuntimeTaskListRoutes')
+              expect(routeBlock).toContain('parsers: { uuid }');
+
+            const grantStart = source.lastIndexOf(
+              'const grant = authorizeQuery(context,',
+              routeCall.getStart(current),
+            );
+            if (grantStart < 0) throw new Error(`Missing grant for ${routeFactory}`);
+            expect(
+              source.slice(grantStart, routeCall.getStart(current)),
+              `${routeFactory} capability`,
+            ).toContain(`'${capability}'`);
+          }
+
+          const choiceCalls = findAll(
+            current,
+            (node) =>
+              ts.isCallExpression(node) &&
+              ts.isIdentifier(node.expression) &&
+              node.expression.text === 'workflowRuntimeChoiceRoutes',
+          );
+          expect(choiceCalls, 'workflow definition choice source grant').toHaveLength(1);
+          const [choiceCall] = choiceCalls;
+          if (!choiceCall) throw new Error('Missing workflow definition choice route');
+          const choiceBranch = findAll(
+            current,
+            (node) =>
+              ts.isIfStatement(node) &&
+              node.getText(current).includes('workflowRuntimeChoiceRoutes('),
+          )[0] as ts.IfStatement | undefined;
+          if (!choiceBranch) throw new Error('Workflow definition choice route branch missing');
+          const choiceBranchText = choiceBranch.getText(current);
+          expect(choiceBranchText).toContain("'/api/v1/workflow-sources/definitions'");
+          expect(choiceBranchText).toContain("authorizeQuery(context, 'workflow:start')");
+          expect(
+            choiceBranchText.indexOf("authorizeQuery(context, 'workflow:start')"),
+          ).toBeLessThan(choiceBranchText.indexOf('workflowRuntimeChoiceRoutes('));
+        }
         // D8/J additions are checked by their named route/repository contracts, while this
         // inverse proof continues to pin every original branch. Strip only the exact new branch
         // that calls the reviewed route factory; an unrelated predicate or legacy branch cannot
@@ -476,6 +622,21 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
             throw new Error('Task-history matcher statement missing');
           expect(historyBinding.initializer?.getText(current)).toContain('workflow-tasks');
           additionNodesToRemove.push(declaration);
+
+          const rebindBinding = findAll(
+            current,
+            (node) => ts.isVariableDeclaration(node) && node.name.getText(current) === 'rebind',
+          )[0];
+          if (!rebindBinding || !ts.isVariableDeclaration(rebindBinding))
+            throw new Error('Approved source-rebind matcher missing');
+          expect(rebindBinding.initializer?.getText(current)).toContain(
+            '^\\/api\\/v1\\/workflow-tasks\\/([0-9a-f-]+)\\/source-rebind$',
+          );
+          expect(rebindBinding.initializer?.getText(current)).toContain('.exec(request.pathname)');
+          const rebindDeclaration = rebindBinding.parent.parent;
+          if (!ts.isVariableStatement(rebindDeclaration))
+            throw new Error('Source-rebind matcher statement missing');
+          additionNodesToRemove.push(rebindDeclaration);
         }
         let sourceWithoutApprovedAdditions = source;
         for (const node of additionNodesToRemove.sort((a, b) => b.pos - a.pos))
@@ -503,7 +664,7 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
         if (group.file === 'catalog.ts')
           expect([
             ...currentWithoutApprovedAdditions.text.matchAll(/scopes: grant\.scopes,/gu),
-          ]).toHaveLength(2);
+          ]).toHaveLength(3);
         let expanded = expand(currentWithoutApprovedAdditions, group.symbol, bindings);
         if (group.file === 'employees.ts') {
           expect([...expanded.matchAll(ORGANIZATION_ARG)]).toHaveLength(1);
