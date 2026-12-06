@@ -111,6 +111,15 @@ export const GOVERNANCE_SURFACES: readonly GovernanceSurface[] = [
     disposition: 'USER_FACING',
   },
   {
+    id: 'quote-approval-tasks',
+    title: '报价审批',
+    description: '报价业务域中本人可处理的审批任务',
+    readPermission: 'quote:approve',
+    route: 'governance/tasks',
+    paths: ['/api/v1/quote-approval-tasks'],
+    disposition: 'USER_FACING',
+  },
+  {
     id: 'tenant-settings',
     title: '租户参数',
     description: '参数草稿与发布记录',

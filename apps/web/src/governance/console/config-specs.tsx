@@ -1,6 +1,7 @@
 import type { DataTableColumn, FormSectionField } from '@kingturf/ui';
 import { StatusBadge } from '@kingturf/ui';
 import { ConfigConsolePage, type ConfigActionSpec, type ConfigPageSpec } from './config-console';
+import { QuoteApprovalTasksAppendix } from './quote-approval-tasks';
 import { WorkflowStartPanel } from './workflow-start-panel';
 import {
   NUMBERING_VERSION_FIELDS,
@@ -620,6 +621,7 @@ export const TASKS_PAGE: ConfigPageSpec = {
     ],
   },
   actions: workflowActions.filter((a) => a.id === 'decide'),
+  appendix: QuoteApprovalTasksAppendix,
 };
 export const NOTIFICATIONS_PAGE: ConfigPageSpec = {
   route: 'governance/notifications',

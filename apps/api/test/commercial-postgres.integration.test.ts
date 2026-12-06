@@ -696,8 +696,69 @@ describe('JTF-P1-E05..E10 PostgreSQL acceptance', () => {
       randomUUID(),
     );
     const approvalTasks = new PostgresQuoteApprovalTaskRepository(db);
+    // D2 scope intersection: a broad approval grant may discover the actionable row,
+    // but richer fields/search must still use the quote:read SELF owner predicate.
+    await db.query('UPDATE opportunities SET owner_id=$2 WHERE id=$1', [
+      opportunity.id,
+      scopedEmployee,
+    ]);
+    const narrowReadPage = await approvalTasks.list(actor, ['COMPANY'], [], {
+      limit: 20,
+      view: 'detail',
+      readScopes: ['SELF'],
+      searchFields: ['id', 'quoteNumber', 'opportunityName', 'customerName'],
+    });
+    const narrowReadTask = narrowReadPage.items.find((item) => item.id === approvalQuote.id);
+    expect(narrowReadTask).toMatchObject({
+      id: approvalQuote.id,
+      quoteNumber: 'Q-APPROVAL',
+      revision: 1,
+      status: 'DRAFT',
+    });
+    expect(narrowReadTask).not.toHaveProperty('customerName');
+    expect(narrowReadTask).not.toHaveProperty('opportunityName');
+    expect(narrowReadTask).not.toHaveProperty('total');
+    expect(
+      await approvalTasks.list(actor, ['COMPANY'], [], {
+        limit: 20,
+        view: 'detail',
+        query: 'Arena',
+        readScopes: ['SELF'],
+        searchFields: ['opportunityName'],
+      }),
+    ).toMatchObject({ items: [], total: 0 });
+    expect(
+      await commercial.findQuoteRevision(identifier(approvalQuote.id), actor, ['SELF'], []),
+    ).toBeNull();
+    const scopedQuoteDetail = await commercial.findQuoteRevision(
+      identifier(approvalQuote.id),
+      { companyId: company, employeeId: scopedEmployee },
+      ['SELF'],
+      [],
+    );
+    expect(scopedQuoteDetail).toMatchObject({
+      id: approvalQuote.id,
+      quoteNumber: 'Q-APPROVAL',
+      status: 'DRAFT',
+    });
+    const summaryPage = await approvalTasks.list(actor, ['COMPANY'], [], {
+      limit: 20,
+      view: 'summary',
+      searchFields: ['id', 'quoteNumber', 'opportunityName', 'customerName'],
+    });
+    const summaryTask = summaryPage.items.find((item) => item.id === approvalQuote.id);
+    expect(summaryTask).toEqual({
+      id: approvalQuote.id,
+      quoteNumber: 'Q-APPROVAL',
+      revision: 1,
+      status: 'DRAFT',
+    });
+    await db.query('UPDATE opportunities SET owner_id=$2 WHERE id=$1', [opportunity.id, employee]);
     const approvalPage = await approvalTasks.list(actor, ['SELF'], [], {
       limit: 20,
+      view: 'detail',
+      readScopes: ['SELF'],
+      readAnchors: [],
       searchFields: ['id', 'quoteNumber', 'opportunityName', 'customerName'],
     });
     expect(

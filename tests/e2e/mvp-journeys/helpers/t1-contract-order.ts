@@ -3,6 +3,7 @@ import { expect, type Page, type Response } from '@playwright/test';
 import { openNavigation } from '../../mobile-navigation';
 import {
   signInAsRole,
+  signOutBeforeRoleHandoff,
   type EvidenceAssertion,
   type EvidenceObservation,
   type JourneyRunContext,
@@ -146,6 +147,7 @@ async function writeResponse(page: Page, method: string, pathname: string): Prom
 export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
   context: JourneyRunContext,
   flow: T,
+  options: Readonly<{ orderNumberSuffix?: string }> = {},
 ): Promise<T1ContractOrderFlow<T>> {
   const { page, recordStep } = context;
   const connection = process.env.E2E_LOCAL_DATABASE_URL;
@@ -154,7 +156,7 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
   const contractNumber = `T1-${randomUUID().replaceAll('-', '').slice(0, 18).toUpperCase()}`;
   const runId = (process.env.MVP_JOURNEY_RUN_ID ?? '').replace(/[^A-Za-z0-9-]/gu, '').slice(-24);
   if (!runId) throw new Error('MVP_JOURNEY_RUN_ID is required for a stable T1 order identity');
-  const orderNumber = `SO-T1-${runId}-${context.viewport.id}`;
+  const orderNumber = `SO-T1-${runId}-${context.viewport.id}${options.orderNumberSuffix ?? ''}`;
   let contractRevisionId = '';
   let paymentPlanVersionId = '';
   let signatureEvidenceId = '';
@@ -177,6 +179,7 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
   }>[] = [];
   try {
     // Create the contract only from the middle helper's explicitly issued quote revision/snapshot.
+    await signOutBeforeRoleHandoff(page);
     await signInAsRole(page, 'KT_CONTRACT_SPECIALIST');
     await openRoute(page, 'contracts');
     await page.getByRole('button', { name: /新建合同/ }).click();
@@ -651,7 +654,24 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
     const savedLines = orderLineRows;
     const productRows = orderLineRows.filter((line) => line.line_kind === 'PRODUCT');
     expect(productRows).toHaveLength(2);
-    expect(productRows.map((line) => line.base_quantity)).toEqual(['4.000000', '6.000000']);
+    const approvedQuoteLines = await database.query<{
+      id: string;
+      quantity: string;
+    }>(
+      'SELECT id,quantity::text FROM quote_lines WHERE quote_revision_id=$1 ORDER BY line_number',
+      [flow.approvedQuoteRevisionId],
+    );
+    const approvedQuoteQuantities = new Map(
+      approvedQuoteLines.rows.map((line) => [line.id, line.quantity]),
+    );
+    const productLinesMatchApprovedQuote = productRows.every(
+      (line) =>
+        line.quote_line_id !== null &&
+        approvedQuoteQuantities.get(line.quote_line_id) === line.base_quantity,
+    );
+    if (!options.orderNumberSuffix)
+      expect(productRows.map((line) => line.base_quantity)).toEqual(['4.000000', '6.000000']);
+    expect(productLinesMatchApprovedQuote).toBe(true);
     expect(
       productRows.every(
         (line) =>
@@ -699,9 +719,9 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
           savedLines.every((line) => line.quote_line_id !== null),
         ),
         assertion(
-          'same_finished_good_demands_total_ten',
-          '4.000000 + 6.000000',
-          productRows.map((line) => line.base_quantity).join(' + '),
+          'order_lines_match_approved_quote_quantities',
+          true,
+          productLinesMatchApprovedQuote,
         ),
       ],
     );

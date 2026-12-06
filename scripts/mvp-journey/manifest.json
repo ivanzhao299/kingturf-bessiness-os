@@ -1038,7 +1038,44 @@
               "id": "navigation.open-task",
               "outcomes": ["observed"],
               "actorRoles": ["KT_QUOTE_APPROVER"],
-              "requiredAssertionNames": ["queue_contains_exact_T1_revision"]
+              "requiredAssertionNames": [
+                "queue_contains_exact_T1_revision",
+                "unified_task_deep_link_targets_exact_revision"
+              ]
+            },
+            {
+              "id": "task-source.permission-matrix",
+              "outcomes": ["observed", "observed", "observed", "rejected", "observed", "observed"],
+              "errorCode": "FORBIDDEN",
+              "actorRoles": [
+                "KT_SYSTEM_AUDITOR",
+                "KT_EXECUTIVE_VIEWER",
+                "KT_QUOTE_APPROVER",
+                "KT_CUSTOMER_STEWARD",
+                "KT_COMPLAINT_REGISTRAR",
+                "KT_LEAD_OPERATOR"
+              ],
+              "requiredAssertionNames": [
+                "quote_only_quote_task_http_status",
+                "quote_only_workflow_request_absent",
+                "quote_only_quote_task_rendered",
+                "quote_only_explicit_no_detail_feedback",
+                "workflow_only_workflow_http_status",
+                "workflow_only_quote_request_absent",
+                "workflow_only_quote_task_rendered",
+                "both_quote_task_http_status",
+                "both_workflow_http_status",
+                "neither_quote_navigation_request_absent",
+                "neither_workflow_navigation_request_absent",
+                "neither_quote_task_explicit_denial",
+                "neither_quote_task_rendered",
+                "narrow_read_scope_denies_exact_quote_detail_without_command",
+                "narrow_scope_no_decision_command",
+                "narrow_field_projection_returns_only_granted_quote_fields",
+                "field_limited_exact_detail_http_status",
+                "field_limited_context_blocks_approval_form",
+                "field_limited_no_decision_command"
+              ]
             },
             {
               "id": "handoff.find-receipt",
@@ -1053,7 +1090,71 @@
               "id": "quote.approve-source-task",
               "outcomes": ["committed"],
               "actorRoles": ["KT_QUOTE_APPROVER"],
-              "requiredAssertionNames": ["approved_exact_source_revision", "revision_state"]
+              "requiredAssertionNames": [
+                "approved_exact_source_revision",
+                "revision_state",
+                "task_refresh_removes_approved_revision"
+              ]
+            },
+            {
+              "id": "quote.issue-approved-task",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"],
+              "requiredAssertionNames": [
+                "issued_snapshot_is_pinned_to_approved_revision",
+                "issued_snapshot_is_persisted"
+              ]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"],
+              "requiredAssertionNames": [
+                "contract_create_uses_issued_quote_revision",
+                "contract_create_pins_issued_snapshot",
+                "contract_create_saves_four_payment_stages"
+              ]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"],
+              "requiredAssertionNames": [
+                "signature_pins_contract_plan",
+                "signature_uses_issued_quote_revision"
+              ]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"],
+              "requiredAssertionNames": ["credit_limit_customer", "credit_limit_currency"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"],
+              "requiredAssertionNames": [
+                "credit_evaluation_uses_quote_revision",
+                "credit_evaluation_uses_limit"
+              ]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"],
+              "requiredAssertionNames": ["decision_approved", "decision_is_distinct_from_evaluator"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "order_pins_signed_plan",
+                "order_uses_approved_credit",
+                "order_lines_preserve_quote_lineage",
+                "order_lines_match_approved_quote_quantities"
+              ]
             },
             {
               "id": "documents.create",
@@ -5438,7 +5539,44 @@
               "id": "navigation.open-task",
               "outcomes": ["observed"],
               "actorRoles": ["KT_QUOTE_APPROVER"],
-              "requiredAssertionNames": ["queue_contains_exact_T1_revision"]
+              "requiredAssertionNames": [
+                "queue_contains_exact_T1_revision",
+                "unified_task_deep_link_targets_exact_revision"
+              ]
+            },
+            {
+              "id": "task-source.permission-matrix",
+              "outcomes": ["observed", "observed", "observed", "rejected", "observed", "observed"],
+              "errorCode": "FORBIDDEN",
+              "actorRoles": [
+                "KT_SYSTEM_AUDITOR",
+                "KT_EXECUTIVE_VIEWER",
+                "KT_QUOTE_APPROVER",
+                "KT_CUSTOMER_STEWARD",
+                "KT_COMPLAINT_REGISTRAR",
+                "KT_LEAD_OPERATOR"
+              ],
+              "requiredAssertionNames": [
+                "quote_only_quote_task_http_status",
+                "quote_only_workflow_request_absent",
+                "quote_only_quote_task_rendered",
+                "quote_only_explicit_no_detail_feedback",
+                "workflow_only_workflow_http_status",
+                "workflow_only_quote_request_absent",
+                "workflow_only_quote_task_rendered",
+                "both_quote_task_http_status",
+                "both_workflow_http_status",
+                "neither_quote_navigation_request_absent",
+                "neither_workflow_navigation_request_absent",
+                "neither_quote_task_explicit_denial",
+                "neither_quote_task_rendered",
+                "narrow_read_scope_denies_exact_quote_detail_without_command",
+                "narrow_scope_no_decision_command",
+                "narrow_field_projection_returns_only_granted_quote_fields",
+                "field_limited_exact_detail_http_status",
+                "field_limited_context_blocks_approval_form",
+                "field_limited_no_decision_command"
+              ]
             },
             {
               "id": "handoff.find-receipt",
@@ -5453,7 +5591,71 @@
               "id": "quote.approve-source-task",
               "outcomes": ["committed"],
               "actorRoles": ["KT_QUOTE_APPROVER"],
-              "requiredAssertionNames": ["approved_exact_source_revision", "revision_state"]
+              "requiredAssertionNames": [
+                "approved_exact_source_revision",
+                "revision_state",
+                "task_refresh_removes_approved_revision"
+              ]
+            },
+            {
+              "id": "quote.issue-approved-task",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_QUOTE_ISSUER"],
+              "requiredAssertionNames": [
+                "issued_snapshot_is_pinned_to_approved_revision",
+                "issued_snapshot_is_persisted"
+              ]
+            },
+            {
+              "id": "contract.create",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SPECIALIST"],
+              "requiredAssertionNames": [
+                "contract_create_uses_issued_quote_revision",
+                "contract_create_pins_issued_snapshot",
+                "contract_create_saves_four_payment_stages"
+              ]
+            },
+            {
+              "id": "contract.sign",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CONTRACT_SIGNATORY"],
+              "requiredAssertionNames": [
+                "signature_pins_contract_plan",
+                "signature_uses_issued_quote_revision"
+              ]
+            },
+            {
+              "id": "credit.limit.set",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"],
+              "requiredAssertionNames": ["credit_limit_customer", "credit_limit_currency"]
+            },
+            {
+              "id": "credit.evaluate",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_ANALYST"],
+              "requiredAssertionNames": [
+                "credit_evaluation_uses_quote_revision",
+                "credit_evaluation_uses_limit"
+              ]
+            },
+            {
+              "id": "credit.approve",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_CREDIT_APPROVER"],
+              "requiredAssertionNames": ["decision_approved", "decision_is_distinct_from_evaluator"]
+            },
+            {
+              "id": "order.release",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_ORDER_OPERATOR"],
+              "requiredAssertionNames": [
+                "order_pins_signed_plan",
+                "order_uses_approved_credit",
+                "order_lines_preserve_quote_lineage",
+                "order_lines_match_approved_quote_quantities"
+              ]
             },
             {
               "id": "documents.create",

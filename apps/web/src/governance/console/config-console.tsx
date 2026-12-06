@@ -577,6 +577,8 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
       const confirmation = confirm.value;
       const comparison = compare.current();
       const allowed = spec.actions.filter((item) => ports.permissions.has(item.permission));
+      const showGenericTaskQueue =
+        spec.route !== 'governance/tasks' || ports.permissions.has('workflow:decide');
       const mayReadEntity =
         spec.route !== 'governance/workflow' || ports.permissions.has('workflow:read');
       const rebind = workflowTaskRebindFor({
@@ -605,7 +607,7 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
               }}
             />
           ) : null}
-          {spec.route === 'governance/tasks' && receipt ? (
+          {spec.route === 'governance/tasks' && showGenericTaskQueue && receipt ? (
             <WorkflowDecisionReceipt
               receipt={receipt}
               onRead={(taskId) => {
@@ -613,7 +615,7 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
               }}
             />
           ) : null}
-          {mayReadEntity ? (
+          {showGenericTaskQueue && mayReadEntity ? (
             <ConfigTable
               entity={spec.entity}
               table={tableFor(spec.entity.path)}

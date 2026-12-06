@@ -6,32 +6,37 @@ import { dashboardMetrics, dashboardModel } from '../dashboard-model';
 import { visibleGovernanceSurfaces } from '../surfaces';
 import { consolePorts, type ConsolePorts } from './ports';
 
-// GOV-UX ⑤ 概览仪表盘（Preact 组件，ADR-0014「仪表盘页 = 指标卡 + 钻取」）：
-// · 异常提示条：数据源读取异常 / 待审批任务 / 未读通知 的醒目计数，逐项可点击钻取；
-// · 指标卡：待办仅向 workflow:decide 展示并进入「我的待办」，未读/异常进入通知中心；
-//   无权限的待办指标不渲染。
-// 由 dashboard-upgrade 在真实浏览器挂载，替换 vanilla 指标区内容。
-const kpiNote = (model: ReturnType<typeof dashboardModel>, label: string): string => {
+const WORKFLOW_TASKS = '/api/v1/workflow-tasks';
+const QUOTE_TASKS = '/api/v1/quote-approval-tasks';
+
+const noteFor = (label: string, model: ReturnType<typeof dashboardModel>): string => {
   if (label === '治理模块') return '个对当前账号可见的治理模块';
   if (label === '业务记录') return '条已读取的业务记录';
   if (label === '待审批任务') {
     if (model.pendingUnavailable) return '待办数量暂不可用';
-    if (model.pendingHasMore) return '当前账号至少有这些待办';
-    return model.pending > 0 ? '有待办需要处理' : '当前没有待办';
+    if (model.pendingHasMore) return '当前账号至少有这些工作流待办';
+    return model.pending > 0 ? '有工作流待办需要处理' : '当前没有工作流待办';
+  }
+  if (label === '报价审批待办') {
+    if (model.quotePendingUnavailable) return '报价审批待办数量暂不可用';
+    return model.quotePending > 0 ? '有报价审批待你处理' : '当前没有报价审批待办';
   }
   return `${String(model.unread)} 条未读 · ${String(model.failed)} 个数据源读取异常`;
 };
 
-const kpiTone = (model: ReturnType<typeof dashboardModel>, label: string): string | null => {
-  if (label === '待审批任务') return model.pending > 0 ? 'warning' : null;
-  if (label === '未读 / 异常')
-    return model.failed > 0 ? 'danger' : model.unread > 0 ? 'warning' : null;
+const routeFor = (label: string): AppRoute | null => {
+  if (label === '待审批任务' || label === '报价审批待办') return 'governance/tasks';
+  if (label === '未读 / 异常') return 'governance/notifications';
   return null;
 };
 
-const kpiRoute = (label: string): AppRoute | null => {
-  if (label === '待审批任务') return 'governance/tasks';
-  if (label === '未读 / 异常') return 'governance/notifications';
+const toneFor = (label: string, model: ReturnType<typeof dashboardModel>): string | null => {
+  if (label === '待审批任务')
+    return model.pendingUnavailable ? 'danger' : model.pending > 0 ? 'warning' : null;
+  if (label === '报价审批待办')
+    return model.quotePendingUnavailable ? 'danger' : model.quotePending > 0 ? 'warning' : null;
+  if (label === '未读 / 异常')
+    return model.failed > 0 ? 'danger' : model.unread > 0 ? 'warning' : null;
   return null;
 };
 
@@ -67,6 +72,7 @@ const KpiCard = ({
   );
 };
 
+type RetryableAlert = 'pending-unavailable' | 'quote-pending-unavailable';
 const AlertBar = ({
   alerts,
   retrying,
@@ -76,7 +82,7 @@ const AlertBar = ({
   alerts: ReturnType<typeof dashboardModel>['alerts'];
   retrying: boolean;
   retryError: string;
-  onRetry: () => void;
+  onRetry: (id: RetryableAlert) => void;
 }>) => {
   if (alerts.length === 0)
     return (
@@ -95,13 +101,21 @@ const AlertBar = ({
               {link.label}
             </a>
           ))}
-          {alert.id === 'pending-unavailable' && (
+          {(alert.id === 'pending-unavailable' || alert.id === 'quote-pending-unavailable') && (
             <button
               type="button"
               class="secondary compact"
               disabled={retrying}
-              onClick={onRetry}
-              data-testid="kt-gov-pending-retry"
+              onClick={() => {
+                onRetry(
+                  alert.id === 'quote-pending-unavailable' ? alert.id : 'pending-unavailable',
+                );
+              }}
+              data-testid={
+                alert.id === 'pending-unavailable'
+                  ? 'kt-gov-pending-retry'
+                  : 'kt-gov-quote-pending-retry'
+              }
             >
               {retrying ? '正在重试' : '重试'}
             </button>
@@ -120,18 +134,22 @@ export function OverviewDashboard(ports: ConsolePorts) {
     const visible = visibleGovernanceSurfaces(ports.permissions);
     const model = dashboardModel(ports.views(), visible);
     const metrics = dashboardMetrics(model);
-    // 仅当该子页对当前账号可见时才渲染为链接（不产生无权限路由链接）。
     const routeOf = (label: string): AppRoute | null => {
-      const target = kpiRoute(label);
+      const target = routeFor(label);
       return target !== null && visible.some((surface) => surface.route === target) ? target : null;
     };
-    const retry = async () => {
+    const retry = async (id: RetryableAlert) => {
       setRetrying(true);
       setRetryError('');
+      const path = id === 'quote-pending-unavailable' ? QUOTE_TASKS : WORKFLOW_TASKS;
       try {
-        await ports.refresh('/api/v1/workflow-tasks');
+        await ports.refresh(path);
       } catch {
-        setRetryError('待办读取仍失败，请稍后重试');
+        setRetryError(
+          id === 'quote-pending-unavailable'
+            ? '报价审批待办读取仍失败，请稍后重试'
+            : '待办读取仍失败，请稍后重试',
+        );
       } finally {
         setRetrying(false);
       }
@@ -142,8 +160,8 @@ export function OverviewDashboard(ports: ConsolePorts) {
           alerts={model.alerts}
           retrying={retrying}
           retryError={retryError}
-          onRetry={() => {
-            void retry();
+          onRetry={(id) => {
+            void retry(id);
           }}
         />
         {metrics.map((metric) => (
@@ -151,9 +169,9 @@ export function OverviewDashboard(ports: ConsolePorts) {
             key={metric.label}
             label={metric.label}
             value={metric.value}
-            note={kpiNote(model, metric.label)}
+            note={noteFor(metric.label, model)}
             route={routeOf(metric.label)}
-            tone={kpiTone(model, metric.label)}
+            tone={toneFor(metric.label, model)}
           />
         ))}
       </>
@@ -166,7 +184,6 @@ export function mountGovernanceDashboard(
   host: HTMLElement,
   controller: GovernanceController,
 ): void {
-  // 宿主内是 vanilla 指标基线：先清空再挂载，避免两套指标并存。
   host.textContent = '';
   const Page = OverviewDashboard(consolePorts(controller, 'governance'));
   render(h(Page, {}), host);

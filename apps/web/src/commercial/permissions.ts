@@ -1,4 +1,5 @@
 export type CommercialPermission =
+  | 'workflow:decide'
   | 'opportunity:read'
   | 'opportunity:create'
   | 'opportunity:update'

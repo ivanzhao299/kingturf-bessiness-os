@@ -206,16 +206,78 @@ function drilldownText(
   }
 }
 
+function renderQuoteApprovalSummary(
+  queue: HTMLElement,
+  result: Record<string, unknown>,
+  ports: WorkspaceDashboardPorts,
+): void {
+  const { recordText, recordValue } = ports;
+  const items = Array.isArray(result.items) ? result.items.map(recordValue) : [];
+  const total = typeof result.total === 'number' ? result.total : items.length;
+  queue.replaceChildren();
+  if (total === 0) queue.append(el('p', '', '当前没有待我处理的报价审批。'));
+  for (const item of items) {
+    queue.append(
+      el(
+        'p',
+        '',
+        `${recordText(item, 'quoteNumber', '报价')} · 第 ${recordText(item, 'revision', '1')} 版 · ${recordText(item, 'status', '状态暂不可见')}`,
+      ),
+    );
+  }
+  const link = el(
+    'a',
+    'secondary compact',
+    total > 3 ? `查看全部 ${String(total)} 条` : '进入报价审批',
+  );
+  link.href = '#/governance/tasks';
+  queue.append(link);
+}
+
+function appendQuoteApprovalShortcut(
+  myWork: HTMLElement,
+  controller: ExecutiveDashboardController,
+  ports: WorkspaceDashboardPorts,
+): void {
+  const queue = el('div', 'dashboard-my-work-quote-approvals');
+  queue.setAttribute('aria-live', 'polite');
+  queue.append(el('p', '', '正在读取报价审批…'));
+  const load = async (): Promise<void> => {
+    const get = controller.api.get;
+    if (!get) {
+      queue.replaceChildren(el('p', '', '报价审批待办暂不可用。'));
+      return;
+    }
+    queue.replaceChildren(el('p', '', '正在读取报价审批…'));
+    try {
+      const result = ports.recordValue(
+        await get('/api/v1/quote-approval-tasks?view=summary&limit=3'),
+      );
+      renderQuoteApprovalSummary(queue, result, ports);
+    } catch {
+      queue.replaceChildren(el('p', '', '报价审批待办读取失败，请重试。'));
+      const retry = el('button', 'secondary compact', '重试读取');
+      retry.type = 'button';
+      retry.addEventListener('click', () => void load());
+      queue.append(retry);
+    }
+  };
+  myWork.append(queue);
+  void load();
+}
+
+type ExecutiveDashboardController = {
+  dashboard: Record<string, unknown> | null;
+  api: { get?: (path: string) => Promise<Record<string, unknown>> };
+};
+
 export function appendWorkspaceDashboard(
-  context: WorkspaceAssemblyContext<{
-    dashboard: Record<string, unknown> | null;
-    api: { get?: (path: string) => Promise<Record<string, unknown>> };
-  }>,
+  context: WorkspaceAssemblyContext<ExecutiveDashboardController>,
   ports: WorkspaceDashboardPorts,
 ): void {
   const { workspace, controller, permissions } = context;
   if (!controller || !permissions.has('executive-dashboard:read')) return;
-  const { recordValue, recordText, currencyLabel } = ports;
+  const { currencyLabel } = ports;
   const panel = el('section', 'executive-dashboard');
   panel.setAttribute('data-testid', 'kt-dashboard');
   panel.setAttribute('data-route-view', 'overview');
@@ -224,56 +286,16 @@ export function appendWorkspaceDashboard(
   copy.append(el('p', 'eyebrow', '经营驾驶舱'), el('h2', '', '管理驾驶舱'));
   heading.append(copy);
   panel.append(heading);
-  if (permissions.has('quote:approve')) {
+  if (permissions.has('quote:approve') || permissions.has('workflow:decide')) {
     const myWork = el('section', 'dashboard-my-work');
     myWork.setAttribute('data-testid', 'kt-home-my-work');
     myWork.append(el('h3', '', '我的待办'));
-    const queue = el('div', 'dashboard-my-work-quote-approvals');
-    queue.setAttribute('aria-live', 'polite');
-    queue.append(el('p', '', '正在读取报价审批…'));
-    const loadQuoteApprovals = async (): Promise<void> => {
-      if (!controller.api.get) {
-        queue.replaceChildren(el('p', '', '报价审批待办暂不可用。'));
-        return;
-      }
-      queue.replaceChildren(el('p', '', '正在读取报价审批…'));
-      try {
-        const result = recordValue(
-          await controller.api.get('/api/v1/quote-approval-tasks?limit=3'),
-        );
-        const items = Array.isArray(result.items) ? result.items.map(recordValue) : [];
-        const total = typeof result.total === 'number' ? result.total : items.length;
-        queue.replaceChildren();
-        if (total === 0) queue.append(el('p', '', '当前没有待我处理的报价审批。'));
-        for (const item of items) {
-          queue.append(
-            el(
-              'p',
-              '',
-              `${recordText(item, 'quoteNumber', '报价')} · 第 ${recordText(item, 'revision', '1')} 版 · ${recordText(item, 'customerName', '客户')}`,
-            ),
-          );
-        }
-        const link = el(
-          'a',
-          'secondary compact',
-          total > 3 ? `查看全部 ${String(total)} 条` : '进入报价审批',
-        );
-        link.href = '#/quotes';
-        queue.append(link);
-      } catch {
-        queue.replaceChildren(el('p', '', '报价审批待办读取失败，请重试。'));
-        const retry = el('button', 'secondary compact', '重试读取');
-        retry.type = 'button';
-        retry.addEventListener('click', () => {
-          void loadQuoteApprovals();
-        });
-        queue.append(retry);
-      }
-    };
-    myWork.append(queue);
+    if (permissions.has('quote:approve')) appendQuoteApprovalShortcut(myWork, controller, ports);
+    else myWork.append(el('p', '', '通用流程审批待办可在统一待办页查看。'));
+    const link = el('a', 'secondary compact', '打开我的待办');
+    link.href = '#/governance/tasks';
+    myWork.append(link);
     panel.append(myWork);
-    void loadQuoteApprovals();
   }
 
   const selection = currentDashboardSelection();

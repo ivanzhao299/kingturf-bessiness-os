@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GovernanceController, GovernanceView } from './controller';
 import {
+  governanceInitialSurfaces,
   governanceRouteReadsComplete,
   installGovernanceRouteLoading,
   mountGovernanceViews,
@@ -13,6 +14,19 @@ afterEach(() => {
 type TestHost = { dataset: Record<string, string>; searchValue?: string };
 
 describe('governance route read readiness', () => {
+  it('loads only the authorized task source in the governance overview', () => {
+    expect(
+      governanceInitialSurfaces(new Set(['quote:approve']), '#/governance').flatMap(
+        (surface) => surface.paths,
+      ),
+    ).toEqual(['/api/v1/quote-approval-tasks']);
+    expect(
+      governanceInitialSurfaces(new Set(['workflow:decide']), '#/governance').flatMap(
+        (surface) => surface.paths,
+      ),
+    ).toEqual(['/api/v1/workflow-tasks']);
+  });
+
   it('loads a governance hash that became active before the shell installed its listeners', async () => {
     const state = { permissions: new Set(['employee:read']), views: [] as GovernanceView[] };
     const load = vi.fn(() => {
@@ -20,7 +34,11 @@ describe('governance route read readiness', () => {
       return Promise.resolve();
     });
     const controller = { ...state, load } as unknown as GovernanceController;
-    const host = { dataset: { governanceMountState: 'waiting' } } as unknown as HTMLElement;
+    const queryWorkspace = vi.fn(() => null);
+    const host = {
+      dataset: { governanceMountState: 'waiting' },
+      querySelector: queryWorkspace,
+    } as unknown as HTMLElement;
     const replaceRouteView = vi.fn();
     const shell = { querySelector: () => ({ append: vi.fn() }) } as unknown as HTMLElement;
     vi.stubGlobal('location', { hash: '#/governance/organization' });
@@ -38,6 +56,9 @@ describe('governance route read readiness', () => {
     await vi.waitFor(() => {
       expect(load).toHaveBeenCalledOnce();
       expect(replaceRouteView).toHaveBeenCalledWith(host, host);
+    });
+    await vi.waitFor(() => {
+      expect(queryWorkspace).toHaveBeenCalledWith('.governance-metrics');
     });
   });
 

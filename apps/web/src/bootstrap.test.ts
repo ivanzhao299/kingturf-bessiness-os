@@ -2928,6 +2928,9 @@ describe('web bootstrap', () => {
     expect(appRouteFromHash('#/material-planning')).toBe('material-planning');
     expect(appRouteFromHash('#/material-planning-extra?run=run-1')).toBe('overview');
     expect(appRouteFromHash('#/quotes?run=run-1')).toBe('overview');
+    expect(appRouteFromHash('#/quotes?approval=revision-1')).toBe('quotes');
+    expect(appRouteFromHash('#/quotes?approval=')).toBe('overview');
+    expect(appRouteFromHash('#/quotes?approval=revision-1&run=run-1')).toBe('overview');
     expect(appRouteFromHash('#/production-orders?proposal=proposal-1')).toBe('overview');
   });
 

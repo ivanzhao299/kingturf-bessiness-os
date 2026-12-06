@@ -987,7 +987,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       '至少 50',
       '0 / 0',
     ]);
-    expect(metrics[2]?.textContent).toContain('至少有这些待办');
+    expect(metrics[2]?.textContent).toContain('当前账号至少有这些工作流待办');
     expect(host.textContent).toContain('至少 50 个待审批任务');
 
     const failing = portsFor('governance', {}, [], {
@@ -1022,6 +1022,46 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
         .map((node) => (node as TestElement).getAttribute('href')),
     ).not.toContain('#/governance/tasks');
     expect(host.querySelectorAll('[data-testid="kt-gov-kpi"]').length).toBe(3);
+  });
+
+  it('报价审批指标按 quote:approve 独立投影，报价源失败只重试报价源', async () => {
+    const failing = portsFor('governance', {}, [], {
+      views: () => [
+        { path: '/api/v1/quote-approval-tasks', value: null, error: 'offline' },
+        { path: '/api/v1/notifications/unread-count', value: { unreadCount: 0 } },
+      ],
+      permissions: new Set(['quote:approve']),
+      refresh: vi.fn().mockRejectedValue(new Error('offline')),
+    });
+    const host = mount((p) => OverviewDashboard(p), failing);
+    const quoteMetric = host
+      .querySelectorAll('[data-testid="kt-gov-kpi"]')
+      .find((node) => node.textContent.includes('报价审批待办'));
+    expect(quoteMetric?.querySelector('strong')?.textContent).toBe('—');
+    expect((quoteMetric as TestElement | undefined)?.getAttribute('href')).toBe(
+      '#/governance/tasks',
+    );
+    expect(host.textContent).not.toContain('待审批任务');
+    element(q(host, '[data-testid="kt-gov-quote-pending-retry"]')).click();
+    await flush();
+    expect(failing.refresh).toHaveBeenCalledWith('/api/v1/quote-approval-tasks');
+    expect(q(host, '[role="alert"]')?.textContent).toContain('报价审批待办读取仍失败');
+
+    const readable = portsFor('governance', {}, [], {
+      views: () => [
+        {
+          path: '/api/v1/quote-approval-tasks',
+          value: { items: [{ id: 'q-1' }], total: 7, nextCursor: 'ignored-for-total' },
+        },
+      ],
+      permissions: new Set(['quote:approve']),
+    });
+    const readHost = mount((p) => OverviewDashboard(p), readable);
+    const readMetric = readHost
+      .querySelectorAll('[data-testid="kt-gov-kpi"]')
+      .find((node) => node.textContent.includes('报价审批待办'));
+    expect(readMetric?.querySelector('strong')?.textContent).toBe('7');
+    expect(readHost.textContent).not.toContain('待审批任务');
   });
 
   it('mountGovernanceDashboard 以组件化仪表盘替换宿主内既有 vanilla 指标；未接入文档的宿主不升级', async () => {
