@@ -913,7 +913,8 @@ describe('real HTTP password security across two API instances and PostgreSQL', 
     await lockedEmployee(user, async (unlock) => {
       const first = change(token);
       const second = change(token, 'test-only second password', oldPassword, 1);
-      await pendingLocks(2);
+      await pendingLocks(1);
+      await pendingLocks(1, "SELECT pg_advisory_xact_lock(hashtextextended('admin-readiness:%");
       unlock();
       const responses = await Promise.all([first, second]);
       const statuses = responses.map((response) => response.status);
@@ -963,32 +964,16 @@ describe('real HTTP password security across two API instances and PostgreSQL', 
   it('rejects an in-flight password change if logout commits before the session lock is acquired', async () => {
     const user = await seed();
     const token = await login(user);
-    let release!: () => void;
-    let acquired!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const ready = new Promise<void>((resolve) => {
-      acquired = resolve;
-    });
-    const logout = database.transaction(async (tx) => {
-      await tx.query('UPDATE sessions SET revoked_at=clock_timestamp() WHERE token_hash=$1', [
-        hashSessionToken(token, secret),
-      ]);
-      acquired();
-      await released;
-    });
-    await ready;
-    try {
+    await lockedEmployee(user, async (unlock) => {
       const reset = change(token);
-      await pendingLocks(1, 'SELECT 1 FROM sessions%');
-      release();
-      await logout;
+      // The HTTP authentication phase has already refreshed the session before
+      // this credential mutation waits on the employee. End that same session
+      // through the other server before the mutation can take its session lock.
+      await pendingLocks(1);
+      expect((await request(1, '/auth/logout', token, 'POST')).status).toBe(204);
+      unlock();
       expect((await reset).status).toBe(403);
-    } finally {
-      release();
-      await logout;
-    }
+    });
     expect((await request(1, '/auth/session', token)).status).toBe(401);
     await login(user);
     expect(await auditCount('auth.password_change', user.employeeId)).toBe(0);

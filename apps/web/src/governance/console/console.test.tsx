@@ -152,7 +152,7 @@ describe('UI-M2 身份与授权控制台', () => {
   // GOV-UX ①：授权/撤销角色的行为断言（矩阵勾选即分配、取消勾选经内联确认后 DELETE）
   // 随「逐个弹窗表单退役」迁至 gov-ux.test.tsx 角色矩阵用例族。
 
-  it('启停表单提交文案含「停用」→ 敏感词确认勾选出现（B3 语义）', async () => {
+  it('启停表单说明启用也会撤销旧会话并展示当前会话数', async () => {
     const ports = portsFor(
       'governance/identity',
       {
@@ -165,9 +165,56 @@ describe('UI-M2 身份与授权控制台', () => {
     await flush();
     element(host.querySelector('[data-testid="kt-identity-action-state"]')).click();
     await flush();
+    expect(host.querySelector('[data-testid="kt-identity-form-state"]')?.textContent).toContain(
+      '列表加载时显示 2 个未过期且未撤销的会话',
+    );
     expect(
       host.querySelector('[data-testid="kt-identity-form-state"] [data-confirmation]'),
     ).not.toBeNull();
+    expect(
+      host.querySelector('[data-testid="kt-identity-form-state"] [name="revokeSessions"]'),
+    ).toBeNull();
+  });
+
+  it('身份状态同值提交不确认也不请求，切换真实状态仍确认并撤销会话', async () => {
+    const ports = portsFor(
+      'governance/identity',
+      {
+        '/api/v1/user-access-profiles': [profileRow],
+      },
+      ['identity:manage'],
+    );
+    const host = mount(IdentityConsolePage, ports);
+    element(host.querySelector('[data-testid="kt-identity-open"]')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-identity-action-state"]')).click();
+    await flush();
+    const form = element(host.querySelector('[data-testid="kt-identity-form-state"]'));
+    const status = element(form.querySelector('[name="active"]'));
+    element(form.querySelector('[data-confirmation]')).click();
+    await flush();
+
+    status.value = 'true';
+    status.dispatchEvent(new Event('input', { bubbles: true }));
+    await submitForm(form);
+
+    expect(ports.submit).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(host.textContent).toContain('账号状态未变，无需提交');
+
+    status.value = 'false';
+    status.dispatchEvent(new Event('input', { bubbles: true }));
+    await submitForm(form);
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(ports.submit).not.toHaveBeenCalled();
+    element(host.querySelector('[role="alertdialog"] button.primary')).click();
+    await flush();
+
+    expect(ports.submit).toHaveBeenCalledWith(
+      '/api/v1/identities/i-1/state',
+      { expectedVersion: 1, active: false, revokeSessions: true },
+      'PATCH',
+    );
   });
 
   it('配置账号表单提示首登强制改密（B1 语义保留）', async () => {

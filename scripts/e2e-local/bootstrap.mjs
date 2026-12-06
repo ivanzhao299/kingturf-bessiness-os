@@ -17,7 +17,13 @@ const { PasswordHasher } = await import(new URL('../../apps/api/src/security.ts'
 
 export const DEFAULT_CREDS_FILE = '/tmp/kingturf-e2e-local/creds.json';
 export const SYNTHETIC_ACCOUNTS = Object.freeze([
-  { key: 'admin', roleKey: 'KT_TEST_ADMIN', login: 'admin', displayName: '本地 e2e 管理员' },
+  {
+    key: 'admin',
+    roleKey: 'KT_TEST_ADMIN',
+    roleCode: 'SYSTEM_ADMIN',
+    login: 'admin',
+    displayName: '本地 e2e 管理员',
+  },
   {
     key: 'approver',
     roleKey: 'KT_EMPLOYEE_READER',
@@ -238,7 +244,7 @@ async function seedUser(database, hasher, companyId, account) {
   );
   await database.query(
     "INSERT INTO roles(id,organization_id,code,name) VALUES($1,$2,$3,'本地 e2e 全权限')",
-    [roleId, companyId, `E2E-LOCAL-${randomUUID().slice(0, 8)}`],
+    [roleId, companyId, account.roleCode ?? `E2E-LOCAL-${randomUUID().slice(0, 8)}`],
   );
   await database.query('INSERT INTO employee_role_assignments(employee_id,role_id) VALUES($1,$2)', [
     employeeId,

@@ -48,7 +48,7 @@ type OrgState = Readonly<{
   action: 'create' | 'update' | null;
   actionError: string;
   notice: string;
-  disableConfirm: Readonly<{ settle: (accepted: boolean) => void }> | null;
+  disableConfirm: Readonly<{ settle: (accepted: boolean) => void; nextActive: boolean }> | null;
   updateTarget: Row | null;
   mayCreate: boolean;
   mayUpdate: boolean;
@@ -356,10 +356,16 @@ const OrgView = (state: OrgState) => {
         ) : null}
         {state.disableConfirm ? (
           <ConfirmDialog
-            title={`停用员工 · ${textOf(target?.displayName)}`}
-            message="员工状态将变为停用。"
-            confirmLabel="确认停用"
-            destructive
+            title={`${state.disableConfirm.nextActive ? '确认复职员工' : '停用员工'} · ${textOf(target?.displayName)}`}
+            message={
+              state.disableConfirm.nextActive
+                ? '员工恢复在职后仍需重新登录，过去的会话不会恢复。'
+                : '停用会立即撤销该员工所有身份的有效会话。'
+            }
+            confirmLabel={
+              state.disableConfirm.nextActive ? '确认复职并下线旧会话' : '确认停用并下线'
+            }
+            destructive={!state.disableConfirm.nextActive}
             onCancel={() => state.disableConfirm?.settle(false)}
             onConfirm={() => state.disableConfirm?.settle(true)}
           />
@@ -499,9 +505,9 @@ export function OrganizationConsolePage(ports: ConsolePorts) {
       actionError.value = '记录版本未知，请刷新后重试';
       return;
     }
-    if (payload.active === false && target.active !== false) {
+    if (typeof payload.active === 'boolean' && payload.active !== target.active) {
       const accepted = await new Promise<boolean>((settle) => {
-        disableConfirm.value = { settle };
+        disableConfirm.value = { settle, nextActive: payload.active === true };
       });
       disableConfirm.value = null;
       if (!accepted || target !== updateTarget.value) return;

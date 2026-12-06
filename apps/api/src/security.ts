@@ -6,7 +6,12 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import type { AppConfig } from '@kingturf/config';
-import { DomainError, type AuditSink, type AuthorizationContext } from '@kingturf/domain';
+import {
+  DomainError,
+  type Actor,
+  type AuditSink,
+  type AuthorizationContext,
+} from '@kingturf/domain';
 import { MINIMUM_PASSWORD_LENGTH } from '@kingturf/types';
 import type { CredentialChangeAttemptStore } from './credential-change-attempts.ts';
 import { validateNewPassword } from './password-policy.ts';
@@ -79,6 +84,7 @@ export type CredentialStore = {
       expectedIdentityVersion?: number;
       employeeId: string;
       companyId: string;
+      actorContext?: Actor;
       login: string;
       passwordHash: string;
       actorId: string;
@@ -268,7 +274,7 @@ export class AuthenticationService {
   public authenticate(token: string): Promise<AuthorizationContext | null> {
     const now = new Date();
     // A2-F5: sessions idle beyond the configured window stop resolving even while
-    // their absolute TTL has not elapsed; the store throttles the last_seen write.
+    // their absolute TTL has not elapsed; successful activity refreshes last_seen.
     return this.store.resolveSession(
       hashSessionToken(token, this.config.secret),
       now,
@@ -373,6 +379,7 @@ export class AuthenticationService {
       login: normalizedLogin,
       passwordHash: await this.hasher.hash(password),
       actorId: context.actor.employeeId,
+      actorContext: context.actor,
       correlationId,
     });
   }
