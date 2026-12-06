@@ -198,6 +198,29 @@ describe('Batch4 app extraction against fixed f3 complete request traces', () =>
     it(row.name, () => {
       const currentRow = current.results[index];
       if (currentRow === undefined) throw new Error('Current scenario result missing');
+      if (row.name === 'GET /api/v1/workflow-tasks') {
+        // D1 passes the resolved decision scope to the original task list call.
+        // Preserve the full trace, changing only the two newly effective arguments.
+        const pinnedBaseline = preserve(row);
+        if (!Array.isArray(pinnedBaseline.trace)) throw new Error('Missing frozen workflow trace');
+        const isTaskList = (entry: unknown): entry is [string, string, string, unknown[]] =>
+          Array.isArray(entry) &&
+          entry.length === 4 &&
+          entry[0] === 'call' &&
+          entry[1] === 'workflows' &&
+          entry[2] === 'listTasks' &&
+          Array.isArray(entry[3]);
+        expect(pinnedBaseline.trace.filter(isTaskList)).toHaveLength(1);
+        const trace = pinnedBaseline.trace.map((entry: unknown) => {
+          if (!isTaskList(entry)) return entry;
+          const [actor, filter, scopes, anchors] = entry[3];
+          expect(entry[3]).toHaveLength(4);
+          expect([scopes, anchors]).toEqual([null, null]);
+          return ['call', 'workflows', 'listTasks', [actor, filter, ['COMPANY'], []]];
+        });
+        expect(preserveWithStrip(currentRow)).toEqual({ ...pinnedBaseline, trace });
+        return;
+      }
       if (CREDIT_REPIN_SCENARIOS.has(row.name)) {
         // re-pin 降级：响应 + 终止 call 行（仓储方法与实参）逐字段相等；
         // 中间授权顺序因桥接流程发生根本变化，不在 re-pin 比对内。
