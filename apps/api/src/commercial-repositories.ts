@@ -1551,7 +1551,9 @@ export class PostgresCommercialRepository {
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
   ): Promise<JsonObject | null> {
-    const secured = recordScopeSql(scopes, anchors, actor, 'o', 2);
+    // The query binds revision id and tenant id before the scope predicate, so SELF
+    // begins at $3 (the companion list query has only one fixed binding).
+    const secured = recordScopeSql(scopes, anchors, actor, 'o', 3);
     const row = (
       await this.db.query<JsonObject>(
         `${QUOTES_VIEW_SELECT} WHERE r.id=$1 AND o.tenant_id=$2 AND o.deleted_at IS NULL AND ${secured.sql}`,

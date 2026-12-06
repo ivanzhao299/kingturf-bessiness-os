@@ -1,4 +1,5 @@
 import type { AuthorizationContext } from '@kingturf/domain';
+import { DomainError } from '@kingturf/domain';
 import type { ApiDependencies } from '../app.ts';
 import { permittedDto } from '../app-values.ts';
 import type { AuthorizedQuery } from '../policy.ts';
@@ -12,14 +13,50 @@ type Context = Readonly<{
   grant: AuthorizedQuery;
 }>;
 
+const TASK_FIELDS = ['quoteNumber', 'revision', 'status'] as const;
+
+function projectedFields(
+  view: 'summary' | 'detail',
+  approveFields: readonly string[] | null,
+  readFields: readonly string[] | null,
+  hasReadPermission: boolean,
+): readonly string[] | null {
+  if (view === 'summary' || !hasReadPermission) {
+    if (approveFields === null) return TASK_FIELDS;
+    return TASK_FIELDS.filter((field) => approveFields.includes(field));
+  }
+  if (approveFields === null) return readFields;
+  if (readFields === null) return approveFields;
+  return approveFields.filter((field) => readFields.includes(field));
+}
+
 export function quoteApprovalTaskRoutes(context: Context): readonly RouteDefinition[] {
   return [
     defineRoute({
       method: 'GET',
       match: (pathname) => (pathname === '/api/v1/quote-approval-tasks' ? { params: [] } : null),
-      validate: (request) => parseSearchPage(request.query),
+      validate: (request) => {
+        const query = request.query ?? {};
+        if (query.view !== undefined && query.view !== 'summary' && query.view !== 'detail')
+          throw new DomainError('invalid_request', 'view must be summary or detail');
+        return {
+          ...parseSearchPage(query),
+          view: query.view === 'summary' ? ('summary' as const) : ('detail' as const),
+        };
+      },
       handler: async (_request, _match, filter) => {
-        const fields = context.authorization.permissions.get('quote:approve')?.fields ?? null;
+        const approveFields =
+          context.authorization.permissions.get('quote:approve')?.fields ?? null;
+        const readPermission = context.authorization.permissions.get('quote:read');
+        const readFields = readPermission?.fields ?? null;
+        // Approve authority permits a minimized task only. Rich fields require exact quote
+        // read and the field intersection of both grants.
+        const fields = projectedFields(
+          filter.view,
+          approveFields,
+          readFields,
+          readPermission !== undefined,
+        );
         const result = await context.repository.list(
           context.authorization.actor,
           context.grant.scopes,
@@ -28,6 +65,13 @@ export function quoteApprovalTaskRoutes(context: Context): readonly RouteDefinit
             limit: filter.limit,
             ...(filter.cursor ? { cursor: filter.cursor } : {}),
             ...(filter.q ? { query: filter.q } : {}),
+            view: filter.view,
+            ...(filter.view === 'detail' && readPermission
+              ? {
+                  readScopes: readPermission.scopes,
+                  readAnchors: context.authorization.scopeAnchors?.get('quote:read') ?? [],
+                }
+              : {}),
             searchFields:
               fields === null
                 ? ['id', 'quoteNumber', 'opportunityName', 'customerName']

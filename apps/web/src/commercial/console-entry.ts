@@ -185,8 +185,13 @@ export function appendQuoteConsole(
       : {}),
     ...(getQuoteApprovalTasks
       ? {
+          loadQuoteRevision: async (revisionId: string) =>
+            pricingViewPorts.recordValue(
+              await controller.api.get?.(`/api/v1/quotes/${encodeURIComponent(revisionId)}`),
+            ),
           loadApprovalTasks: async (input: Readonly<{ query?: string; cursor?: string }>) => {
             const query = new URLSearchParams({ limit: '20' });
+            query.set('view', 'detail');
             if (input.query?.trim()) query.set('q', input.query.trim());
             if (input.cursor) query.set('cursor', input.cursor);
             const response = await getQuoteApprovalTasks(
