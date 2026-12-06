@@ -75,27 +75,21 @@ function assertion(
 async function latestHistory(
   page: import('@playwright/test').Page,
   taskId: string,
-  generation: string,
 ): Promise<Readonly<{ statusCode: number; requestId: string; body: WorkflowHistory }>> {
-  const result = await page.evaluate(
-    async ({ id, currentGeneration }) => {
-      const requestId = crypto.randomUUID();
-      const response = await fetch(`/api/v1/workflow-tasks/${id}/history`, {
-        credentials: 'same-origin',
-        headers: {
-          'x-kingturf-session-generation': currentGeneration,
-          'x-correlation-id': requestId,
-        },
-      });
-      return {
-        statusCode: response.status,
-        requestId: response.headers.get('x-correlation-id') ?? requestId,
-        body: (await response.json()) as WorkflowHistory,
-      };
-    },
-    { id: taskId, currentGeneration: generation },
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' &&
+      pathOf(response.url()) === `/api/v1/workflow-tasks/${taskId}/history`,
   );
-  return result;
+  await page.getByRole('button', { name: '查看审批回执', exact: true }).click();
+  const response = await responsePromise;
+  expect(response.status()).toBe(200);
+  await expect(page.getByTestId('kt-workflow-task-history')).toContainText('approve');
+  return {
+    statusCode: response.status(),
+    requestId: correlation(response),
+    body: (await response.json()) as WorkflowHistory,
+  };
 }
 
 testJourneyAcrossViewports(
@@ -452,7 +446,7 @@ testJourneyAcrossViewports(
     }
 
     await decide(staleTask.id, 'workflow.decision');
-    const confirmedHistory = await latestHistory(page, staleTask.id, reviewer.generation);
+    const confirmedHistory = await latestHistory(page, staleTask.id);
     expect(confirmedHistory.statusCode).toBe(200);
     expect(confirmedHistory.body.sourceVersion).toBe(updatedEmployee.version);
     expect(confirmedHistory.body.task.sourceReboundBy).toBe(reviewer.employeeId);
@@ -484,6 +478,7 @@ testJourneyAcrossViewports(
     );
 
     // A historical null-version task can only reconfirm its original authorized employee too.
+    await page.getByRole('button', { name: '关闭详情', exact: true }).click();
     const legacyHistoryResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
@@ -555,7 +550,7 @@ testJourneyAcrossViewports(
     );
 
     await decide(legacyTask.id, 'workflow.legacy-decision');
-    const legacyFinalHistory = await latestHistory(page, legacyTask.id, reviewer.generation);
+    const legacyFinalHistory = await latestHistory(page, legacyTask.id);
     expect(legacyFinalHistory.statusCode).toBe(200);
     expect(legacyFinalHistory.body.sourceVersion).toBe(updatedEmployee.version);
     expect(legacyFinalHistory.body.task.sourceReboundBy).toBe(reviewer.employeeId);
