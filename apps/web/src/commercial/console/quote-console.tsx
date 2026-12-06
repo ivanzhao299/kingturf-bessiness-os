@@ -391,7 +391,9 @@ export function QuoteConsolePage(ports: QuoteConsolePorts) {
       approvalTaskQuery.value = query;
     },
     loadApprovalTasks,
-    openApprovalTask,
+    openApprovalTask: (task) => {
+      void openApprovalTask(task);
+    },
   });
 
   const Page = () => {

@@ -88,10 +88,13 @@ describe('quote approval task detail handoff', () => {
   it('keeps the latest exact-detail intent when older reads finish afterward', async () => {
     let resolveOld!: (value: Record<string, unknown>) => void;
     let resolveLatest!: (value: Record<string, unknown>) => void;
-    const read = vi.fn((revisionId: string) => new Promise<Record<string, unknown>>((resolve) => {
-      if (revisionId === 'revision-old') resolveOld = resolve;
-      else resolveLatest = resolve;
-    }));
+    const read = vi.fn(
+      (revisionId: string) =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          if (revisionId === 'revision-old') resolveOld = resolve;
+          else resolveLatest = resolve;
+        }),
+    );
     const { state, openApprovalTask } = setup(read);
     const oldRead = openApprovalTask({ ...summary, id: 'revision-old' });
     const latestRead = openApprovalTask({ ...summary, id: 'revision-latest' });
@@ -121,24 +124,37 @@ describe('quote approval task detail handoff', () => {
   });
 
   it('ignores an older deep-link task page after a newer requested revision wins', async () => {
-    let resolveOld!: (value: { items: Record<string, unknown>[]; total: number; nextCursor: null }) => void;
-    let resolveLatest!: (value: { items: Record<string, unknown>[]; total: number; nextCursor: null }) => void;
-    const loadTasks = vi.fn(({ query }: Readonly<{ query?: string }>) =>
-      new Promise<{ items: Record<string, unknown>[]; total: number; nextCursor: null }>((resolve) => {
-        if (query === 'revision-old') resolveOld = resolve;
-        else resolveLatest = resolve;
+    let resolveOld!: (value: {
+      items: Record<string, unknown>[];
+      total: number;
+      nextCursor: null;
+    }) => void;
+    let resolveLatest!: (value: {
+      items: Record<string, unknown>[];
+      total: number;
+      nextCursor: null;
+    }) => void;
+    const loadTasks = vi.fn(
+      ({ query }: Readonly<{ query?: string }>) =>
+        new Promise<{ items: Record<string, unknown>[]; total: number; nextCursor: null }>(
+          (resolve) => {
+            if (query === 'revision-old') resolveOld = resolve;
+            else resolveLatest = resolve;
+          },
+        ),
+    );
+    const read = vi.fn((revisionId: string) =>
+      Promise.resolve({
+        ...summary,
+        id: revisionId,
+        quoteNumber: revisionId,
+        quoteId: `quote-${revisionId}`,
+        approvalRequired: true,
+        currency: 'CNY',
+        total: '1000',
+        lines: [{ description: 'Turf', total: '1000' }],
       }),
     );
-    const read = vi.fn(async (revisionId: string) => ({
-      ...summary,
-      id: revisionId,
-      quoteNumber: revisionId,
-      quoteId: `quote-${revisionId}`,
-      approvalRequired: true,
-      currency: 'CNY',
-      total: '1000',
-      lines: [{ description: 'Turf', total: '1000' }],
-    }));
     const { state, loadApprovalTasks } = setup(read, loadTasks);
     const oldPage = loadApprovalTasks(false, 'revision-old');
     const latestPage = loadApprovalTasks(false, 'revision-latest');

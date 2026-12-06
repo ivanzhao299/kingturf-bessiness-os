@@ -75,7 +75,7 @@ export class PostgresQuoteApprovalTaskRepository {
     if (readsRichSearch) countValues.push(...scope.values);
     if (queryParameter) {
       const predicates = filter.searchFields.map((field) => {
-        const predicate = searchPredicate(field, queryParameter as string);
+        const predicate = searchPredicate(field, queryParameter);
         return field === 'id' || field === 'quoteNumber' || !readsRichSearch
           ? predicate
           : `(${scope.sql} AND ${predicate})`;
