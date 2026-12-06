@@ -164,11 +164,7 @@ export function appRouteFromHash(hash: string): AppRoute {
   if (query !== undefined) {
     if (candidate === 'quotes') {
       const params = new URLSearchParams(query);
-      if (
-        [...params.keys()].length !== 1 ||
-        !params.get('approval')?.trim()
-      )
-        return 'overview';
+      if ([...params.keys()].length !== 1 || !params.get('approval')?.trim()) return 'overview';
     } else if (
       !['material-planning', 'procurement/rfqs', 'procurement/inventory'].includes(candidate)
     ) {

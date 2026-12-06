@@ -44,7 +44,11 @@ export function QuoteApprovalTasksAppendix(ports: ConsolePorts): ComponentType {
     if (!ports.permissions.has('quote:approve')) return null;
     const canReadDetails = ports.permissions.has('quote:read');
     return (
-      <section class="quote-approval-queue" aria-label="报价审批待办" data-testid="kt-my-work-quotes">
+      <section
+        class="quote-approval-queue"
+        aria-label="报价审批待办"
+        data-testid="kt-my-work-quotes"
+      >
         <header>
           <div>
             <h2>报价审批</h2>
@@ -54,7 +58,8 @@ export function QuoteApprovalTasksAppendix(ports: ConsolePorts): ComponentType {
         </header>
         {!canReadDetails ? (
           <p class="governance-quote-tasks-note" role="note">
-            你可以查看获授权的审批任务摘要，但当前账号没有报价详情读取权限，无法打开报价详情。请联系管理员核对 quote:read 与数据范围。
+            你可以查看获授权的审批任务摘要，但当前账号没有报价详情读取权限，无法打开报价详情。请联系管理员核对
+            quote:read 与数据范围。
           </p>
         ) : null}
         <form
@@ -73,7 +78,7 @@ export function QuoteApprovalTasksAppendix(ports: ConsolePorts): ComponentType {
               value={query.value}
               maxLength={200}
               onInput={(event) => {
-                query.value = (event.currentTarget as HTMLInputElement).value;
+                query.value = event.currentTarget.value;
               }}
             />
           </label>
@@ -92,22 +97,27 @@ export function QuoteApprovalTasksAppendix(ports: ConsolePorts): ComponentType {
         {error.value ? (
           <p role="alert">
             {error.value}{' '}
-            <button class="secondary compact" type="button" disabled={loading.value} onClick={() => void read(false)}>
+            <button
+              class="secondary compact"
+              type="button"
+              disabled={loading.value}
+              onClick={() => void read(false)}
+            >
               重试
             </button>
           </p>
         ) : null}
         {rows.value.length === 0 && !error.value ? (
-          <p role="status">{loading.value ? '正在读取报价审批任务…' : '当前没有待我处理的报价审批。'}</p>
+          <p role="status">
+            {loading.value ? '正在读取报价审批任务…' : '当前没有待我处理的报价审批。'}
+          </p>
         ) : (
           <ul>
             {rows.value.map((row) => {
               const revisionId = textOf(row.id);
               const number = textOf(row.quoteNumber, '报价任务');
               const revision =
-                typeof row.revision === 'number'
-                  ? String(row.revision)
-                  : textOf(row.revision, '—');
+                typeof row.revision === 'number' ? String(row.revision) : textOf(row.revision, '—');
               const status = textOf(row.status, '状态暂不可见');
               return (
                 <li key={revisionId} data-testid="kt-my-work-quote-task">

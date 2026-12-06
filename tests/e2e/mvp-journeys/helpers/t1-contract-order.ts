@@ -718,7 +718,11 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
           true,
           savedLines.every((line) => line.quote_line_id !== null),
         ),
-        assertion('order_lines_match_approved_quote_quantities', true, productLinesMatchApprovedQuote),
+        assertion(
+          'order_lines_match_approved_quote_quantities',
+          true,
+          productLinesMatchApprovedQuote,
+        ),
       ],
     );
   } finally {

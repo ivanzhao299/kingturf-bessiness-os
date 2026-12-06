@@ -24,10 +24,7 @@ const surfacesForGovernanceRoute = (
   route === 'governance'
     ? visibleGovernanceSurfaces(permissions)
         .filter(
-          (s) =>
-            s.id === 'tasks' ||
-            s.id === 'quote-approval-tasks' ||
-            s.id === 'notifications',
+          (s) => s.id === 'tasks' || s.id === 'quote-approval-tasks' || s.id === 'notifications',
         )
         .map((s) =>
           s.id === 'notifications' ? { ...s, paths: ['/api/v1/notifications/unread-count'] } : s,

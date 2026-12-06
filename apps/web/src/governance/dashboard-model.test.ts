@@ -11,10 +11,7 @@ describe('governance dashboard task source separation', () => {
 
     expect(model.quotePendingUnavailable).toBe(true);
     expect(model.pendingVisible).toBe(false);
-    expect(model.alerts.map((alert) => alert.id)).toEqual([
-      'failed',
-      'quote-pending-unavailable',
-    ]);
+    expect(model.alerts.map((alert) => alert.id)).toEqual(['failed', 'quote-pending-unavailable']);
     expect(model.alerts).not.toContainEqual(expect.objectContaining({ id: 'pending-unavailable' }));
     expect(dashboardMetrics(model).map((metric) => metric.label)).toContain('报价审批待办');
     expect(dashboardMetrics(model).map((metric) => metric.label)).not.toContain('工作流待办');

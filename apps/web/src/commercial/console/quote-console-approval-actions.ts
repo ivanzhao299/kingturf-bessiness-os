@@ -53,7 +53,8 @@ export function createQuoteApprovalActions(ports: QuoteConsolePorts, state: Appr
         Array.isArray(revision.lines) &&
         revision.lines.length > 0;
       if (!hasApprovalContext) {
-        state.error.value = '报价详情的授权字段不足，审批表单未打开。请联系管理员调整 quote:read 字段范围。';
+        state.error.value =
+          '报价详情的授权字段不足，审批表单未打开。请联系管理员调整 quote:read 字段范围。';
         return;
       }
       state.selected.value = revision;
@@ -62,7 +63,8 @@ export function createQuoteApprovalActions(ports: QuoteConsolePorts, state: Appr
       state.notice.value = '';
     } catch {
       if (intent === latestIntent)
-        state.error.value = '无法读取该报价的授权详情，审批表单未打开。请刷新或联系管理员核对权限。';
+        state.error.value =
+          '无法读取该报价的授权详情，审批表单未打开。请刷新或联系管理员核对权限。';
     } finally {
       if (intent === latestIntent) state.loading.value = false;
     }

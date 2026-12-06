@@ -47,9 +47,11 @@ describe('unified quote approval task entry', () => {
     await flush();
     expect(host.textContent).toContain('Q-1 · 第 4 版 · PENDING_APPROVAL');
     expect(host.textContent).not.toContain('should not render');
-    expect((host.querySelector('[data-testid="kt-my-work-open-quote"]') as TestElement).getAttribute('href')).toBe(
-      '#/quotes?approval=revision%2F1',
-    );
+    expect(
+      (host.querySelector('[data-testid="kt-my-work-open-quote"]') as TestElement).getAttribute(
+        'href',
+      ),
+    ).toBe('#/quotes?approval=revision%2F1');
     expect(fetchPage).toHaveBeenCalledWith(
       '/api/v1/quote-approval-tasks',
       expect.objectContaining({ limit: '20', view: 'summary' }),
@@ -75,10 +77,7 @@ describe('unified quote approval task entry', () => {
     await flush();
     expect(host.textContent).not.toContain('报价审批');
     expect(host.querySelector('.console-filters')).not.toBeNull();
-    expect(fetchPage).not.toHaveBeenCalledWith(
-      '/api/v1/quote-approval-tasks',
-      expect.anything(),
-    );
+    expect(fetchPage).not.toHaveBeenCalledWith('/api/v1/quote-approval-tasks', expect.anything());
   });
 
   it('shows both task sources separately without requiring workflow permission for quote tasks', async () => {
@@ -100,8 +99,16 @@ describe('unified quote approval task entry', () => {
   it('supports cursor paging, total and an isolated source read failure', async () => {
     const fetchPage = vi
       .fn()
-      .mockResolvedValueOnce({ items: [{ id: 'r1', quoteNumber: 'Q-1', revision: 1 }], nextCursor: 'r1', total: 2 })
-      .mockResolvedValueOnce({ items: [{ id: 'r2', quoteNumber: 'Q-2', revision: 1 }], nextCursor: null, total: 2 });
+      .mockResolvedValueOnce({
+        items: [{ id: 'r1', quoteNumber: 'Q-1', revision: 1 }],
+        nextCursor: 'r1',
+        total: 2,
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: 'r2', quoteNumber: 'Q-2', revision: 1 }],
+        nextCursor: null,
+        total: 2,
+      });
     const { host } = mount(['quote:approve', 'quote:read'], fetchPage);
     await flush();
     expect(host.textContent).toContain('2 条');
