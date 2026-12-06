@@ -497,6 +497,14 @@ export function IdentityConsolePage(ports: ConsolePorts) {
     if (
       form === 'state' &&
       typeof payload.active === 'boolean' &&
+      payload.active === current?.identityActive
+    ) {
+      notice.value = '账号状态未变，无需提交';
+      return;
+    }
+    if (
+      form === 'state' &&
+      typeof payload.active === 'boolean' &&
       payload.active !== current?.identityActive
     ) {
       const accepted = await new Promise<boolean>((settle) => {

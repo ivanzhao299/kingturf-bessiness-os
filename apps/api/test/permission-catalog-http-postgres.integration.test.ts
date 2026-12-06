@@ -16,6 +16,7 @@ assertTestDatabaseTarget(connection, process.env.NODE_ENV);
 
 describe('reserved role codes and the permission catalog maintenance port (M1a)', () => {
   const schema = `perm_catalog_${randomUUID().replaceAll('-', '')}`;
+  const applicationName = `${schema}_api`;
   const company = randomUUID();
   const team = randomUUID();
   const secret = randomBytes(32).toString('hex');
@@ -59,13 +60,18 @@ describe('reserved role codes and the permission catalog maintenance port (M1a)'
     return { employeeId, roleId, token };
   }
 
-  async function post(path: string, token: string, body: Record<string, unknown>) {
+  async function post(
+    path: string,
+    token: string,
+    body: Record<string, unknown>,
+    correlationId = randomUUID(),
+  ) {
     return fetch(`${origin}/api/v1${path}`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
         'content-type': 'application/json',
-        'x-correlation-id': randomUUID(),
+        'x-correlation-id': correlationId,
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(10_000),
@@ -109,6 +115,7 @@ describe('reserved role codes and the permission catalog maintenance port (M1a)'
       });
     });
     origin = `http://127.0.0.1:${String(address.port)}`;
+    target.searchParams.set('application_name', applicationName);
     child = spawn(process.execPath, ['--experimental-transform-types', 'apps/api/src/server.ts'], {
       cwd: fileURLToPath(new URL('../../../', import.meta.url)),
       env: {
@@ -205,6 +212,57 @@ describe('reserved role codes and the permission catalog maintenance port (M1a)'
       description: 'Seed supplement',
     });
     expect(appended.status).toBe(201);
+
+    let signalLocked!: () => void;
+    let releaseLock!: () => void;
+    const locked = new Promise<void>((resolve) => (signalLocked = resolve));
+    const released = new Promise<void>((resolve) => (releaseLock = resolve));
+    const removeAssignment = db.transaction(async (tx) => {
+      await tx.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('admin-readiness:' || $1::text, 0))",
+        [company],
+      );
+      signalLocked();
+      await released;
+      await tx.query('DELETE FROM employee_role_assignments WHERE employee_id=$1 AND role_id=$2', [
+        maintenance.employeeId,
+        reservedRole,
+      ]);
+    });
+    await locked;
+    const capability = 'tenant-ops:queued-supplement';
+    const correlationId = randomUUID();
+    const queued = post(
+      '/permissions',
+      maintenance.token,
+      { capability, description: 'Queued' },
+      correlationId,
+    );
+    let waiting = false;
+    try {
+      const deadline = Date.now() + 5000;
+      while (!waiting && Date.now() < deadline) {
+        const result = await admin.query<{ waiting: boolean }>(
+          "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND wait_event='advisory') AS waiting",
+          [applicationName],
+        );
+        waiting = result.rows[0]?.waiting === true;
+        if (!waiting) await delay(10);
+      }
+    } finally {
+      releaseLock();
+      await removeAssignment;
+    }
+    const afterRevocation = await queued;
+    expect(waiting).toBe(true);
+    expect(afterRevocation.status).toBe(403);
+    expect(
+      (await db.query('SELECT 1 FROM permissions WHERE capability=$1', [capability])).rowCount,
+    ).toBe(0);
+    expect(
+      (await db.query('SELECT 1 FROM audit_events WHERE correlation_id=$1', [correlationId]))
+        .rowCount,
+    ).toBe(0);
   });
 
   it('does not expose session tokens in actual API logs', () => {

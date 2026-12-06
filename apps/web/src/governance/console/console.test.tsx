@@ -176,6 +176,47 @@ describe('UI-M2 身份与授权控制台', () => {
     ).toBeNull();
   });
 
+  it('身份状态同值提交不确认也不请求，切换真实状态仍确认并撤销会话', async () => {
+    const ports = portsFor(
+      'governance/identity',
+      {
+        '/api/v1/user-access-profiles': [profileRow],
+      },
+      ['identity:manage'],
+    );
+    const host = mount(IdentityConsolePage, ports);
+    element(host.querySelector('[data-testid="kt-identity-open"]')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-identity-action-state"]')).click();
+    await flush();
+    const form = element(host.querySelector('[data-testid="kt-identity-form-state"]'));
+    const status = element(form.querySelector('[name="active"]'));
+    element(form.querySelector('[data-confirmation]')).click();
+    await flush();
+
+    status.value = 'true';
+    status.dispatchEvent(new Event('input', { bubbles: true }));
+    await submitForm(form);
+
+    expect(ports.submit).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(host.textContent).toContain('账号状态未变，无需提交');
+
+    status.value = 'false';
+    status.dispatchEvent(new Event('input', { bubbles: true }));
+    await submitForm(form);
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(ports.submit).not.toHaveBeenCalled();
+    element(host.querySelector('[role="alertdialog"] button.primary')).click();
+    await flush();
+
+    expect(ports.submit).toHaveBeenCalledWith(
+      '/api/v1/identities/i-1/state',
+      { expectedVersion: 1, active: false, revokeSessions: true },
+      'PATCH',
+    );
+  });
+
   it('配置账号表单提示首登强制改密（B1 语义保留）', async () => {
     const ports = portsFor(
       'governance/identity',

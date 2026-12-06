@@ -424,75 +424,98 @@ describe('A2 administrator readiness and employment session revocation (PostgreS
     );
   });
 
-  it('rejects a queued write when the actor session crosses its idle deadline under the tenant lock', async () => {
-    const token = 'g'.repeat(64);
-    await db.query(
-      "INSERT INTO sessions(identity_id,organization_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",
-      [identityIds[0], companyId, token],
-    );
-    const now = new Date();
-    const resolved = await securityStore().resolveSession(
-      token,
-      now,
-      new Date(now.getTime() - 1000),
-    );
-    expect(resolved).not.toBeNull();
-    if (!resolved) throw new Error('Unable to resolve synthetic admin session');
-    const employee = await db.query<{ version: number; display_name: string }>(
-      'SELECT version,display_name FROM employees WHERE id=$1',
-      [employeeIds[2]],
-    );
-    let releaseLock: (() => void) | undefined;
-    let lockAcquired: (() => void) | undefined;
-    const lockReady = new Promise<void>((resolve) => (lockAcquired = resolve));
-    const lockRelease = new Promise<void>((resolve) => (releaseLock = resolve));
-    const correlationId = randomUUID();
-    const mutator = db.transaction(async (tx) => {
-      await tx.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('admin-readiness:' || $1::text, 0))",
-        [companyId],
+  it.each([
+    { reason: 'crosses its idle deadline', tokenPrefix: 'g', requirePasswordChange: false },
+    { reason: 'requires a password change', tokenPrefix: '9', requirePasswordChange: true },
+  ])(
+    'rejects a queued write when the actor session $reason under the tenant lock',
+    async ({ tokenPrefix, requirePasswordChange }) => {
+      const token = tokenPrefix.repeat(64);
+      await db.query(
+        "INSERT INTO sessions(identity_id,organization_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",
+        [identityIds[0], companyId, token],
       );
-      lockAcquired?.();
-      await lockRelease;
-    });
-    await lockReady;
-    const queuedWrite = employeeRepo().update(
-      required(employeeIds[2], 'employee 3'),
-      companyId,
-      { displayName: 'Must not write after idle deadline' },
-      required(employee.rows[0], 'employee version').version,
-      resolved.actor,
-      ['COMPANY'],
-      [],
-      correlationId,
-    );
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline) {
+      const now = new Date();
+      const idleMs = requirePasswordChange ? 3_600_000 : 1000;
+      const resolved = await securityStore().resolveSession(
+        token,
+        now,
+        new Date(now.getTime() - idleMs),
+      );
+      expect(resolved).not.toBeNull();
+      if (!resolved) throw new Error('Unable to resolve synthetic admin session');
+      const employee = await db.query<{ version: number; display_name: string }>(
+        'SELECT version,display_name FROM employees WHERE id=$1',
+        [employeeIds[2]],
+      );
+      let releaseLock: (() => void) | undefined;
+      let lockAcquired: (() => void) | undefined;
+      const lockReady = new Promise<void>((resolve) => (lockAcquired = resolve));
+      const lockRelease = new Promise<void>((resolve) => (releaseLock = resolve));
+      const correlationId = randomUUID();
+      const mutator = db.transaction(async (tx) => {
+        await tx.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended('admin-readiness:' || $1::text, 0))",
+          [companyId],
+        );
+        lockAcquired?.();
+        await lockRelease;
+        if (requirePasswordChange)
+          await tx.query(
+            'UPDATE password_credentials SET must_change_password=true WHERE identity_id=$1',
+            [identityIds[0]],
+          );
+      });
+      await lockReady;
+      const queuedWrite = employeeRepo().update(
+        required(employeeIds[2], 'employee 3'),
+        companyId,
+        { displayName: 'Must not write with stale session state' },
+        required(employee.rows[0], 'employee version').version,
+        resolved.actor,
+        ['COMPANY'],
+        [],
+        correlationId,
+      );
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const waiting = await db.query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM pg_locks WHERE locktype='advisory' AND NOT granted",
+        );
+        if ((waiting.rows[0]?.count ?? 0) > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       const waiting = await db.query<{ count: number }>(
         "SELECT count(*)::int AS count FROM pg_locks WHERE locktype='advisory' AND NOT granted",
       );
-      if ((waiting.rows[0]?.count ?? 0) > 0) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    const waiting = await db.query<{ count: number }>(
-      "SELECT count(*)::int AS count FROM pg_locks WHERE locktype='advisory' AND NOT granted",
-    );
-    expect(waiting.rows[0]?.count).toBeGreaterThan(0);
-    await new Promise((resolve) => setTimeout(resolve, 1_100));
-    releaseLock?.();
-    await mutator;
-    await expect(queuedWrite).rejects.toMatchObject({ code: 'forbidden' });
-    const unchanged = await db.query<{ display_name: string }>(
-      'SELECT display_name FROM employees WHERE id=$1',
-      [employeeIds[2]],
-    );
-    const audit = await db.query<{ count: number }>(
-      'SELECT count(*)::int AS count FROM audit_events WHERE correlation_id=$1',
-      [correlationId],
-    );
-    expect(unchanged.rows[0]?.display_name).toBe(employee.rows[0]?.display_name);
-    expect(audit.rows[0]?.count).toBe(0);
-  });
+      try {
+        expect(waiting.rows[0]?.count).toBeGreaterThan(0);
+        if (!requirePasswordChange) await new Promise((resolve) => setTimeout(resolve, 1_100));
+      } finally {
+        releaseLock?.();
+        await mutator;
+      }
+      try {
+        await expect(queuedWrite).rejects.toMatchObject({ code: 'forbidden' });
+      } finally {
+        if (requirePasswordChange)
+          await db.query(
+            'UPDATE password_credentials SET must_change_password=false WHERE identity_id=$1',
+            [identityIds[0]],
+          );
+      }
+      const unchanged = await db.query<{ display_name: string }>(
+        'SELECT display_name FROM employees WHERE id=$1',
+        [employeeIds[2]],
+      );
+      const audit = await db.query<{ count: number }>(
+        'SELECT count(*)::int AS count FROM audit_events WHERE correlation_id=$1',
+        [correlationId],
+      );
+      expect(unchanged.rows[0]?.display_name).toBe(employee.rows[0]?.display_name);
+      expect(audit.rows[0]?.count).toBe(0);
+    },
+  );
 
   it('revokes legacy sessions on identity enable and records the exact count', async () => {
     const firstToken = 'e'.repeat(64);
@@ -657,5 +680,89 @@ describe('A2 administrator readiness and employment session revocation (PostgreS
     expect(await resolve(normalToken)).toBeNull();
     expect(await signIn(newToken, 'fixture-second-formal-hash')).toBe(true);
     expect((await resolve(newToken))?.credentialState).toBe('OK');
+  });
+
+  it('keeps active sessions on same-state edits and still obeys explicit identity revocation', async () => {
+    const employeeId = required(employeeIds[1], 'admin 2');
+    const identityId = required(identityIds[1], 'identity 2');
+    const token = '5'.repeat(64);
+    await db.query(
+      "INSERT INTO sessions(identity_id,organization_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",
+      [identityId, companyId, token],
+    );
+    const currentEmployee = required(
+      (
+        await db.query<{ organization_id: string; version: number }>(
+          'SELECT organization_id,version FROM employees WHERE id=$1 AND active',
+          [employeeId],
+        )
+      ).rows[0],
+      'active employee',
+    );
+    await employeeRepo().update(
+      employeeId,
+      companyId,
+      {
+        displayName: 'Admin metadata edit',
+        active: true,
+        organizationId: currentEmployee.organization_id,
+      },
+      currentEmployee.version,
+      secondAdminActor,
+      ['COMPANY'],
+      [],
+      randomUUID(),
+    );
+    const currentOrg = required(
+      (
+        await db.query<{ parent_id: string | null; version: number }>(
+          'SELECT parent_id,version FROM organizations WHERE id=$1 AND active',
+          [currentEmployee.organization_id],
+        )
+      ).rows[0],
+      'active employee organization',
+    );
+    await organizationRepo().update(
+      currentEmployee.organization_id,
+      companyId,
+      { name: 'Renamed department', active: true, parentId: currentOrg.parent_id },
+      currentOrg.version,
+      secondAdminActor,
+      randomUUID(),
+    );
+    const identity = required(
+      (
+        await db.query<{ version: number }>(
+          'SELECT version FROM identities WHERE id=$1 AND active',
+          [identityId],
+        )
+      ).rows[0],
+      'active identity',
+    );
+    await authorizationRepo().setIdentityActive(
+      identityId,
+      true,
+      false,
+      secondAdminActor,
+      randomUUID(),
+      identity.version,
+    );
+    const readSession = async () =>
+      (
+        await db.query<{ revoked_at: Date | null }>(
+          'SELECT revoked_at FROM sessions WHERE token_hash=$1',
+          [token],
+        )
+      ).rows[0];
+    expect(await readSession()).toMatchObject({ revoked_at: null });
+    await authorizationRepo().setIdentityActive(
+      identityId,
+      true,
+      true,
+      secondAdminActor,
+      randomUUID(),
+      identity.version + 1,
+    );
+    expect((await readSession())?.revoked_at).toBeInstanceOf(Date);
   });
 });
