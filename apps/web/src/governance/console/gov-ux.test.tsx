@@ -87,6 +87,7 @@ const portsFor = (
     });
   }),
   fetchRecord: vi.fn().mockResolvedValue({}),
+    refresh: vi.fn().mockResolvedValue(undefined),
   submit: vi.fn().mockResolvedValue(undefined),
   ...overrides,
 });
@@ -832,25 +833,28 @@ describe('GOV-UX ① 用户 360 抽屉角色矩阵（按权限点）', () => {
 
 const dashboardViews = (): readonly GovernanceView[] => [
   { path: '/api/v1/audit-events', value: null, error: '403 Forbidden' },
-  { path: '/api/v1/workflow-tasks', value: [{ state: 'OPEN' }, { state: 'COMPLETED' }] },
+  {
+    path: '/api/v1/workflow-tasks',
+    value: { items: [{ state: 'OPEN' }, { state: 'COMPLETED' }], nextCursor: null },
+  },
   { path: '/api/v1/notifications/unread-count', value: { unreadCount: 3 } },
 ];
 
 describe('GOV-UX ⑤ 概览仪表盘', () => {
   it('dashboardModel：四项指标口径与原标题逐项一致；异常清单按子页可见性给出钻取去向', () => {
     const visible = visibleGovernanceSurfaces(
-      new Set(['audit:read', 'workflow:read', 'notification:read']),
+      new Set(['audit:read', 'workflow:decide', 'notification:read']),
     );
     const model = dashboardModel(dashboardViews(), visible);
     expect(dashboardMetrics(model)).toEqual([
       { label: '治理模块', value: '3' },
       { label: '业务记录', value: '3' },
-      { label: '待审批任务', value: '1' },
+      { label: '工作流待办', value: '1' },
       { label: '未读 / 异常', value: '3 / 1' },
     ]);
     expect(model.alerts.map((alert) => [alert.id, alert.links.map((link) => link.route)])).toEqual([
       ['failed', ['governance/audit']],
-      ['pending', ['governance/workflow']],
+      ['pending', ['governance/tasks']],
       ['unread', ['governance/notifications']],
     ]);
     // 子页对当前账号不可见时不给出去向（不产生无权限路由链接）。
@@ -859,7 +863,9 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       visibleGovernanceSurfaces(new Set(['audit:read'])),
     );
     expect(partial.alerts.map((alert) => alert.id)).toEqual(['failed']);
-    expect(dashboardModel([], visible).alerts).toEqual([]);
+    expect(dashboardModel([], visible).alerts.map((alert) => alert.id)).toEqual([
+      'pending-unavailable',
+    ]);
   });
 
   it('模块卡片带原生钻取锚点指向对应子页；数据源读取异常的卡片出现醒目异常徽章', () => {
@@ -881,13 +887,13 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       '#/governance/audit',
     ]);
     expect(workspace.textContent).toContain('业务配置');
-    expect(workspace.textContent).not.toContain('业务记录');
+    expect(workspace.textContent).toContain('业务记录');
   });
 
   it('Preact 仪表盘：异常提示条可点击跳到对应子页；指标卡四项口径与顺序不变，可钻取的为链接', () => {
     const ports = portsFor('governance', {}, [], {
       views: () => dashboardViews(),
-      permissions: new Set(['audit:read', 'workflow:read', 'notification:read']),
+      permissions: new Set(['audit:read', 'workflow:decide', 'notification:read']),
     });
     const host = mount((p) => OverviewDashboard(p), ports);
     const alerts = q(host, '[data-testid="kt-gov-alerts"]');
@@ -898,7 +904,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       host
         .querySelectorAll('[data-testid="kt-gov-alert-link"]')
         .map((node) => (node as TestElement).getAttribute('href')),
-    ).toEqual(['#/governance/audit', '#/governance/workflow', '#/governance/notifications']);
+    ).toEqual(['#/governance/audit', '#/governance/tasks', '#/governance/notifications']);
     const kpis = host.querySelectorAll('[data-testid="kt-gov-kpi"]');
     expect(kpis.map((node) => node.querySelector('strong')?.textContent)).toEqual([
       '3',
@@ -909,7 +915,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
     expect(kpis.map((node) => (node as TestElement).getAttribute('href'))).toEqual([
       null,
       null,
-      '#/governance/workflow',
+      '#/governance/tasks',
       '#/governance/notifications',
     ]);
     expect(el(kpis[2])?.getAttribute('data-tone')).toBe('warning');
@@ -922,16 +928,14 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       permissions: new Set(['audit:read']),
     });
     const host = mount((p) => OverviewDashboard(p), ports);
-    expect(q(host, '[data-testid="kt-gov-alerts"]')?.textContent).toContain('运行正常');
+    expect(q(host, '[data-testid="kt-gov-alerts"]')?.textContent).toContain('概览未发现');
     const kpis = host.querySelectorAll('[data-testid="kt-gov-kpi"]');
     expect(kpis.map((node) => (node as TestElement).getAttribute('href'))).toEqual([
       null,
       null,
       null,
-      null,
     ]);
     expect(el(kpis[2])?.getAttribute('data-tone')).toBe('warning');
-    expect(el(kpis[3])?.getAttribute('data-tone')).toBe('warning');
   });
 
   it('mountGovernanceDashboard 以组件化仪表盘替换宿主内既有 vanilla 指标；未接入文档的宿主不升级', async () => {
@@ -943,7 +947,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
     host.append(legacy);
     mountGovernanceDashboard(host as unknown as HTMLElement, controller);
     expect(q(host, '[data-legacy="vanilla-metric"]')).toBeNull();
-    expect(host.querySelectorAll('[data-testid="kt-gov-kpi"]').length).toBe(4);
+    expect(host.querySelectorAll('[data-testid="kt-gov-kpi"]').length).toBe(3);
     expect(q(host, '[data-testid="kt-gov-alerts"]')).not.toBeNull();
     const workspace = createGovernanceWorkspace({
       replaceRouteView: () => undefined,

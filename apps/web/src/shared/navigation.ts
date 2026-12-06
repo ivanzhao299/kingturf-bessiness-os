@@ -161,11 +161,20 @@ export function appRouteFromHash(hash: string): AppRoute {
   const [path, query] = fragment.split('?');
   const candidate = path as AppRoute;
   if (!APP_ROUTES.has(candidate)) return 'overview';
-  if (
-    query !== undefined &&
-    !['material-planning', 'procurement/rfqs', 'procurement/inventory'].includes(candidate)
-  )
-    return 'overview';
+  if (query !== undefined) {
+    if (candidate === 'quotes') {
+      const params = new URLSearchParams(query);
+      if (
+        [...params.keys()].length !== 1 ||
+        !params.get('approval')?.trim()
+      )
+        return 'overview';
+    } else if (
+      !['material-planning', 'procurement/rfqs', 'procurement/inventory'].includes(candidate)
+    ) {
+      return 'overview';
+    }
+  }
   return candidate;
 }
 

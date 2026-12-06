@@ -63,6 +63,7 @@ const portsFor = (
     });
   }),
   fetchRecord: vi.fn().mockResolvedValue({}),
+  refresh: vi.fn().mockResolvedValue(undefined),
   submit: vi.fn().mockResolvedValue(undefined),
   ...overrides,
 });

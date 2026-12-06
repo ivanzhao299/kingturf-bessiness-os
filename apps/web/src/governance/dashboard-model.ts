@@ -1,16 +1,18 @@
 import { recordText, recordValue } from '../shared/business-format';
 import type { AppRoute } from '../shared/navigation';
 import type { GovernanceView } from './controller';
-import { governanceItems } from './presentation';
+import { governanceItems, governancePage } from './presentation';
 import type { GovernanceSurface } from './surfaces';
 
-// GOV-UX ⑤ 概览仪表盘模型（纯函数，vanilla 指标基线与 Preact 仪表盘组件同源）：
-// 四项指标口径与原 createGovernanceHeading 逐项一致（治理模块/业务记录/待审批任务/
-// 未读·异常），并派生「需要关注」清单——数据源读取异常按受影响模块可点击钻取，
-// 待审批任务与未读通知仅在对应子页对当前账号可见时才给出去向。
 export type DashboardAlertLink = Readonly<{ label: string; route: AppRoute }>;
 export type DashboardAlert = Readonly<{
-  id: 'failed' | 'pending' | 'unread';
+  id:
+    | 'failed'
+    | 'pending'
+    | 'pending-unavailable'
+    | 'quote-pending'
+    | 'quote-pending-unavailable'
+    | 'unread';
   tone: 'danger' | 'warning' | 'info';
   text: string;
   links: readonly DashboardAlertLink[];
@@ -19,22 +21,53 @@ export type DashboardModel = Readonly<{
   modules: number;
   records: number;
   pending: number;
+  pendingVisible: boolean;
+  pendingHasMore: boolean;
+  pendingUnavailable: boolean;
+  quotePending: number;
+  quotePendingVisible: boolean;
+  quotePendingHasMore: boolean;
+  quotePendingUnavailable: boolean;
   unread: number;
   failed: number;
   alerts: readonly DashboardAlert[];
 }>;
 export type DashboardMetric = Readonly<{ label: string; value: string }>;
 
-// 审批任务终态：不计入待审批。
 const CLOSED_TASK_STATES = ['APPROVED', 'REJECTED', 'COMPLETED', 'CANCELLED'];
 const WORKFLOW_TASKS = '/api/v1/workflow-tasks';
+const QUOTE_TASKS = '/api/v1/quote-approval-tasks';
 const UNREAD_COUNT = '/api/v1/notifications/unread-count';
 
-const pendingApprovals = (views: readonly GovernanceView[]): number =>
-  governanceItems(views.find((view) => view.path === WORKFLOW_TASKS)?.value).filter((item) => {
-    const state = recordText(recordValue(item), 'state', 'status');
-    return !CLOSED_TASK_STATES.includes(state);
-  }).length;
+const pendingApprovals = (
+  views: readonly GovernanceView[],
+): Readonly<{ count: number; hasMore: boolean; unavailable: boolean }> => {
+  const view = views.find((item) => item.path === WORKFLOW_TASKS);
+  if (!view || view.error) return { count: 0, hasMore: false, unavailable: true };
+  const page = governancePage(view.value);
+  return {
+    count: page.items.filter((item) => {
+      const state = recordText(recordValue(item), 'state', 'status');
+      return !CLOSED_TASK_STATES.includes(state);
+    }).length,
+    hasMore: page.nextCursor !== null,
+    unavailable: false,
+  };
+};
+
+const pendingQuoteApprovals = (
+  views: readonly GovernanceView[],
+): Readonly<{ count: number; hasMore: boolean; unavailable: boolean }> => {
+  const view = views.find((item) => item.path === QUOTE_TASKS);
+  if (!view || view.error) return { count: 0, hasMore: false, unavailable: true };
+  const page = governancePage(view.value);
+  const total = recordValue(view.value).total;
+  return {
+    count: typeof total === 'number' ? total : page.items.length,
+    hasMore: typeof total === 'number' ? false : page.nextCursor !== null,
+    unavailable: false,
+  };
+};
 
 const unreadNotifications = (views: readonly GovernanceView[]): number => {
   const record = recordValue(views.find((view) => view.path === UNREAD_COUNT)?.value);
@@ -43,6 +76,8 @@ const unreadNotifications = (views: readonly GovernanceView[]): number => {
 
 const routeVisible = (visible: readonly GovernanceSurface[], route: AppRoute): boolean =>
   visible.some((surface) => surface.route === route);
+const sourceVisible = (visible: readonly GovernanceSurface[], id: string): boolean =>
+  visible.some((surface) => surface.id === id);
 
 const failedAlert = (
   views: readonly GovernanceView[],
@@ -62,18 +97,55 @@ const failedAlert = (
   };
 };
 
-const pendingAlert = (
-  pending: number,
+const workflowPendingAlerts = (
+  pending: ReturnType<typeof pendingApprovals>,
   visible: readonly GovernanceSurface[],
-): DashboardAlert | null =>
-  pending > 0 && routeVisible(visible, 'governance/workflow')
-    ? {
-        id: 'pending',
-        tone: 'warning',
-        text: `${String(pending)} 个待审批任务`,
-        links: [{ label: '去处理', route: 'governance/workflow' }],
-      }
-    : null;
+): readonly DashboardAlert[] => {
+  if (!sourceVisible(visible, 'tasks')) return [];
+  if (pending.unavailable)
+    return [
+      {
+        id: 'pending-unavailable',
+        tone: 'danger',
+        text: '待办数量暂不可用',
+        links: [{ label: '查看待办', route: 'governance/tasks' }],
+      },
+    ];
+  if (pending.count === 0) return [];
+  return [
+    {
+      id: 'pending',
+      tone: 'warning',
+      text: `${pending.hasMore ? '至少 ' : ''}${String(pending.count)} 个待审批任务`,
+      links: [{ label: '去处理', route: 'governance/tasks' }],
+    },
+  ];
+};
+
+const quotePendingAlerts = (
+  pending: ReturnType<typeof pendingQuoteApprovals>,
+  visible: readonly GovernanceSurface[],
+): readonly DashboardAlert[] => {
+  if (!sourceVisible(visible, 'quote-approval-tasks')) return [];
+  if (pending.unavailable)
+    return [
+      {
+        id: 'quote-pending-unavailable',
+        tone: 'danger',
+        text: '报价审批待办数量暂不可用',
+        links: [{ label: '查看报价审批', route: 'governance/tasks' }],
+      },
+    ];
+  if (pending.count === 0) return [];
+  return [
+    {
+      id: 'quote-pending',
+      tone: 'warning',
+      text: `${String(pending.count)} 个报价审批待办`,
+      links: [{ label: '查看报价审批', route: 'governance/tasks' }],
+    },
+  ];
+};
 
 const unreadAlert = (
   unread: number,
@@ -93,6 +165,9 @@ export const dashboardModel = (
   visible: readonly GovernanceSurface[],
 ): DashboardModel => {
   const pending = pendingApprovals(views);
+  const quotePending = pendingQuoteApprovals(views);
+  const workflowVisible = sourceVisible(visible, 'tasks');
+  const quoteVisible = sourceVisible(visible, 'quote-approval-tasks');
   const unread = unreadNotifications(views);
   const failed = views.filter((view) => view.error !== undefined).length;
   return {
@@ -101,21 +176,45 @@ export const dashboardModel = (
       (sum, view) => sum + (view.error ? 0 : governanceItems(view.value).length),
       0,
     ),
-    pending,
+    pending: pending.count,
+    pendingVisible: workflowVisible,
+    pendingHasMore: pending.hasMore,
+    pendingUnavailable: workflowVisible && pending.unavailable,
+    quotePending: quotePending.count,
+    quotePendingVisible: quoteVisible,
+    quotePendingHasMore: quotePending.hasMore,
+    quotePendingUnavailable: quoteVisible && quotePending.unavailable,
     unread,
     failed,
     alerts: [
       failedAlert(views, visible),
-      pendingAlert(pending, visible),
+      ...workflowPendingAlerts(pending, visible),
+      ...quotePendingAlerts(quotePending, visible),
       unreadAlert(unread, visible),
     ].filter((alert): alert is DashboardAlert => alert !== null),
   };
 };
 
-// 四项指标（标签与取值格式与原 vanilla 标题逐字一致：第四项为「未读 / 异常」合并值）。
 export const dashboardMetrics = (model: DashboardModel): readonly DashboardMetric[] => [
   { label: '治理模块', value: String(model.modules) },
   { label: '业务记录', value: String(model.records) },
-  { label: '待审批任务', value: String(model.pending) },
+  ...(model.pendingVisible
+    ? [
+        {
+          label: '工作流待办',
+          value: model.pendingUnavailable
+            ? '—'
+            : `${model.pendingHasMore ? '至少 ' : ''}${String(model.pending)}`,
+        },
+      ]
+    : []),
+  ...(model.quotePendingVisible
+    ? [
+        {
+          label: '报价审批待办',
+          value: model.quotePendingUnavailable ? '—' : String(model.quotePending),
+        },
+      ]
+    : []),
   { label: '未读 / 异常', value: `${String(model.unread)} / ${String(model.failed)}` },
 ];

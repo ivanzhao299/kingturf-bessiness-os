@@ -468,6 +468,8 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
       const confirmation = confirm.value;
       const comparison = compare.current();
       const allowed = spec.actions.filter((item) => ports.permissions.has(item.permission));
+      const showGenericTaskQueue =
+        spec.route !== 'governance/tasks' || ports.permissions.has('workflow:decide');
       return (
         <div class="console-page" data-testid={spec.pageTestId}>
           {selected === null ? <ConsoleNotice message={notice.value} /> : null}
@@ -482,13 +484,15 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
               }}
             />
           ) : null}
-          <ConfigTable
-            entity={spec.entity}
-            table={tableFor(spec.entity.path)}
-            open={(row) => {
-              void openRow(row);
-            }}
-          />
+          {showGenericTaskQueue ? (
+            <ConfigTable
+              entity={spec.entity}
+              table={tableFor(spec.entity.path)}
+              open={(row) => {
+                void openRow(row);
+              }}
+            />
+          ) : null}
           {selected ? (
             <DetailDrawer
               title={`${spec.title} · ${textOf(selected.code, textOf(selected.title, textOf(selected.step_key, '详情')))}`}

@@ -1,10 +1,15 @@
 import type { AppRoute } from '../../shared/navigation';
 import type { GovernanceController, GovernanceView } from '../controller';
+import { visibleGovernanceSurfaces } from '../surfaces';
 import { normalizePage } from '@kingturf/ui';
 
 // UI-M2（governance 控制台）：三页 Preact 重写的端口层——控制器能力到组件Props 的
 // 最小面（页面不直接依赖 GovernanceController，便于行为测试注入 double）。
-export type ConsolePageData = Readonly<{ items: readonly unknown[]; nextCursor: string | null }>;
+export type ConsolePageData = Readonly<{
+  items: readonly unknown[];
+  nextCursor: string | null;
+  total?: number;
+}>;
 // GOV-UX：控制台通用记录形状（各页局部 Row 别名与此同构，新增模块统一引用）。
 export type ConsoleRow = Readonly<Record<string, unknown>>;
 
@@ -22,6 +27,8 @@ export type ConsolePorts = Readonly<{
     path: string,
     params?: Readonly<Record<string, string | undefined>>,
   ) => Promise<ConsolePageData>;
+  /** 重新读取包含指定 path 的可见治理 surface（概览失败提示使用）。 */
+  refresh: (path: string) => Promise<void>;
   /** 单记录读取（GOV-UX ④：主数据条目按生效时点取历史版本 GET …/entries/{id}?at=）。 */
   fetchRecord: (path: string, params?: Readonly<Record<string, string>>) => Promise<ConsoleRow>;
   command?: (
@@ -42,10 +49,26 @@ export const consolePorts = (controller: GovernanceController, route: AppRoute):
   views: () => controller.views,
   loaded: (path) => controller.views.some((item) => item.path === path),
   viewError: (path) => controller.views.find((item) => item.path === path)?.error,
-  initialView: (path) =>
-    normalizePage(controller.views.find((item) => item.path === path)?.value ?? null),
-  fetchPage: async (path, params) =>
-    normalizePage(await controller.fetchPage<unknown>(path, params)),
+  initialView: (path) => {
+    const value = controller.views.find((item) => item.path === path)?.value ?? null;
+    const page = normalizePage(value);
+    const total = recordOf(value).total;
+    return { ...page, ...(typeof total === 'number' ? { total } : {}) };
+  },
+  fetchPage: async (path, params) => {
+    const value = await controller.fetchPage<unknown>(path, params);
+    const page = normalizePage(value);
+    const total = recordOf(value).total;
+    return { ...page, ...(typeof total === 'number' ? { total } : {}) };
+  },
+  refresh: async (path) => {
+    const surfaces = visibleGovernanceSurfaces(controller.permissions).filter((surface) =>
+      surface.paths.includes(path),
+    );
+    if (surfaces.length > 0) await controller.load(surfaces);
+    const error = controller.views.find((view) => view.path === path)?.error;
+    if (error) throw new Error(error);
+  },
   fetchRecord: (path, params) => controller.fetchPage<ConsoleRow>(path, params),
   command: (path, payload, method) => controller.command(path, payload, method),
   submit: (path, payload, method) => controller.submit(path, payload, method, false),
