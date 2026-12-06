@@ -1,0 +1,14 @@
+{
+  "artifact_id": 15964203608,
+  "artifact_name": "compatible-recovery-material-9bbc442ead704cd7c72909a20522a2a5e0d154e9",
+  "artifact_sha256": "91f8033002f4106258f3a9c607562cb8112ba6bd5a52361ea8adf9c829366e78",
+  "event": "workflow_dispatch",
+  "export_control_sha": "19a9ef25320afd39642e697e9a48c766ec9c86fa",
+  "kind": "compatible_recovery_transport_source_v1",
+  "provenance_sha256": "02173aedbeca3637b27632f956717f14b63a766bbed9ed5ffef70dd03e3a4c7e",
+  "repository": "ivanzhao299/kingturf-bessiness-os",
+  "run_attempt": 1,
+  "run_id": 47596046774,
+  "source_bundle_sha256": "c8d7f73926b05cc947b3ecc99e1bcb7ad5668ef94e796de3908d2f9c65ddff9c",
+  "workflow": ".github/workflows/release-images.yml"
+}
