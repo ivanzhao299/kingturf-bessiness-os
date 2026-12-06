@@ -506,7 +506,7 @@ describe('real HTTP password security across two API instances and PostgreSQL', 
         })
       ).status,
     ).toBe(400);
-    expect((await change(token, '🟦'.repeat(14))).status).toBe(400);
+    expect((await change(token, '🟦'.repeat(7))).status).toBe(400);
     expect((await change('')).status).toBe(401);
     expect((await request(0, '/auth/session', token)).status).toBe(200);
     expect(await auditCount('auth.password_change', user.employeeId)).toBe(0);

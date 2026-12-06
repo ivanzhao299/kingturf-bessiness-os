@@ -265,6 +265,6 @@ describe('tenant settings on real PostgreSQL (D5)', () => {
       [other],
     );
     const items = await repository.list(other);
-    expect(items.find((item) => item.key === 'security.password.minLength')?.value).toBe(15);
+    expect(items.find((item) => item.key === 'security.password.minLength')?.value).toBe(8);
   });
 });

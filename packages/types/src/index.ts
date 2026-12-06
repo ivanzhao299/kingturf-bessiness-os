@@ -150,7 +150,7 @@ export type TenantSettingDefinition = Readonly<{
   maxLength?: number;
   default: TenantSettingValue;
 }>;
-export const MINIMUM_PASSWORD_LENGTH = 15;
+export const MINIMUM_PASSWORD_LENGTH = 8;
 
 export const TENANT_SETTING_DEFINITIONS: readonly TenantSettingDefinition[] = [
   {
