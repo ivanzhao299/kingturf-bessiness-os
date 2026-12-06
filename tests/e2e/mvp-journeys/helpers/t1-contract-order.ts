@@ -654,7 +654,24 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
     const savedLines = orderLineRows;
     const productRows = orderLineRows.filter((line) => line.line_kind === 'PRODUCT');
     expect(productRows).toHaveLength(2);
-    expect(productRows.map((line) => line.base_quantity)).toEqual(['4.000000', '6.000000']);
+    const approvedQuoteLines = await database.query<{
+      id: string;
+      quantity: string;
+    }>(
+      'SELECT id,quantity::text FROM quote_lines WHERE quote_revision_id=$1 ORDER BY line_number',
+      [flow.approvedQuoteRevisionId],
+    );
+    const approvedQuoteQuantities = new Map(
+      approvedQuoteLines.rows.map((line) => [line.id, line.quantity]),
+    );
+    const productLinesMatchApprovedQuote = productRows.every(
+      (line) =>
+        line.quote_line_id !== null &&
+        approvedQuoteQuantities.get(line.quote_line_id) === line.base_quantity,
+    );
+    if (!options.orderNumberSuffix)
+      expect(productRows.map((line) => line.base_quantity)).toEqual(['4.000000', '6.000000']);
+    expect(productLinesMatchApprovedQuote).toBe(true);
     expect(
       productRows.every(
         (line) =>
@@ -701,11 +718,7 @@ export async function runT1ContractCreditOrder<T extends T1IssuedQuoteFlow>(
           true,
           savedLines.every((line) => line.quote_line_id !== null),
         ),
-        assertion(
-          'same_finished_good_demands_total_ten',
-          '4.000000 + 6.000000',
-          productRows.map((line) => line.base_quantity).join(' + '),
-        ),
+        assertion('order_lines_match_approved_quote_quantities', true, productLinesMatchApprovedQuote),
       ],
     );
   } finally {

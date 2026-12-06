@@ -16,9 +16,16 @@ type ApprovalSignals = Readonly<{
 }>;
 
 export function createQuoteApprovalActions(ports: QuoteConsolePorts, state: ApprovalSignals) {
+  let latestIntent = 0;
   const openApprovalTask = async (task: QuoteRow): Promise<void> => {
+    const intent = ++latestIntent;
+    state.selected.value = null;
+    state.activeForm.value = null;
+    state.submitError.value = '';
+    state.notice.value = '';
     if (!ports.permissions.has('quote:read') || !ports.loadQuoteRevision) {
       state.error.value = '当前账号没有报价详情读取权限，无法打开审批表单。';
+      state.loading.value = false;
       return;
     }
     state.loading.value = true;
@@ -26,6 +33,7 @@ export function createQuoteApprovalActions(ports: QuoteConsolePorts, state: Appr
     try {
       const revisionId = ports.textValue(task.id, '');
       const revision = await ports.loadQuoteRevision(revisionId);
+      if (intent !== latestIntent) return;
       const expectedRevision = ports.textValue(task.revision, '');
       const actualRevision = ports.textValue(revision.revision, '');
       if (
@@ -53,14 +61,16 @@ export function createQuoteApprovalActions(ports: QuoteConsolePorts, state: Appr
       state.submitError.value = '';
       state.notice.value = '';
     } catch {
-      state.error.value = '无法读取该报价的授权详情，审批表单未打开。请刷新或联系管理员核对权限。';
+      if (intent === latestIntent)
+        state.error.value = '无法读取该报价的授权详情，审批表单未打开。请刷新或联系管理员核对权限。';
     } finally {
-      state.loading.value = false;
+      if (intent === latestIntent) state.loading.value = false;
     }
   };
 
   const loadApprovalTasks = async (more = false, focusId?: string): Promise<void> => {
     if (!ports.permissions.has('quote:approve') || !ports.loadApprovalTasks) return;
+    const intent = ++latestIntent;
     state.loading.value = true;
     state.error.value = '';
     try {
@@ -70,6 +80,7 @@ export function createQuoteApprovalActions(ports: QuoteConsolePorts, state: Appr
           : {}),
         ...(more && state.nextCursor.value ? { cursor: state.nextCursor.value } : {}),
       });
+      if (intent !== latestIntent) return;
       state.tasks.value = [...(more ? state.tasks.value : []), ...page.items];
       state.total.value = page.total;
       state.nextCursor.value = page.nextCursor;
@@ -79,9 +90,10 @@ export function createQuoteApprovalActions(ports: QuoteConsolePorts, state: Appr
         else state.error.value = '该报价审批已处理或当前账号无权查看来源。';
       }
     } catch (error: unknown) {
-      state.error.value = failureMessage(error, '待审批报价读取失败，请重试');
+      if (intent === latestIntent)
+        state.error.value = failureMessage(error, '待审批报价读取失败，请重试');
     } finally {
-      state.loading.value = false;
+      if (intent === latestIntent) state.loading.value = false;
     }
   };
 
