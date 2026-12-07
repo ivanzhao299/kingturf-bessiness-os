@@ -7,6 +7,7 @@ import {
 import { DATA_SCOPES, type DataScope, type PermissionKey } from '@kingturf/types';
 import type { ApiRequest, ApiResponse } from '../app.ts';
 import { defineRoute, dispatchRoutes, type RouteDefinition, type RouteMatch } from './types.ts';
+import { expectedGrantSettings, roleGrantCommands } from './role-grant-commands.ts';
 import { parsePageFilter } from '../pagination.ts';
 
 type AuthorizationRouteContext = Readonly<{
@@ -68,6 +69,20 @@ function createPermissionCatalogRoute(
   });
 }
 
+function parseGrantIds(
+  p: AuthorizationRouteContext['parsers'],
+  body: Record<string, unknown>,
+  forRevocation = false,
+) {
+  const keys = ['roleId', 'permissionId', 'scopes', 'fields'];
+  if (forRevocation) keys.push('expected');
+  p.allow(body, keys);
+  return {
+    roleId: p.uuid(body.roleId, 'roleId'),
+    permissionId: p.uuid(body.permissionId, 'permissionId'),
+  };
+}
+
 function authorizationRoutes(
   context: AuthorizationRouteContext,
   repository: AuthorizationRepository,
@@ -82,13 +97,7 @@ function authorizationRoutes(
       throw new DomainError('invalid_request', 'scopes contains an unsupported DataScope');
     return values as DataScope[];
   };
-  const validateGrantIds = () => {
-    p.allow(body, ['roleId', 'permissionId', 'scopes', 'fields']);
-    return {
-      roleId: p.uuid(body.roleId, 'roleId'),
-      permissionId: p.uuid(body.permissionId, 'permissionId'),
-    };
-  };
+  const validateGrantIds = () => parseGrantIds(p, body);
   const validateAssignmentIds = () => {
     p.allow(body, ['employeeId', 'roleId']);
     return {
@@ -137,13 +146,19 @@ function authorizationRoutes(
       }),
     }),
     createPermissionCatalogRoute(context, repository, body),
+    ...roleGrantCommands(repository, actor, correlationId, body),
     defineRoute({
       method: 'GET',
       match: literal('/api/v1/grants'),
       validate: null,
       handler: async (request) => ({
         statusCode: 200,
-        body: await repository.listGrants(actor.companyId, parsePageFilter(request.query)),
+        body: await repository.listGrants(actor.companyId, {
+          ...parsePageFilter(request.query),
+          ...(request.query?.roleId === undefined
+            ? {}
+            : { roleId: p.uuid(request.query.roleId, 'roleId') }),
+        }),
       }),
     }),
     defineRoute({
@@ -167,9 +182,18 @@ function authorizationRoutes(
     defineRoute({
       method: 'DELETE',
       match: literal('/api/v1/grants'),
-      validate: validateGrantIds,
+      validate: () => ({
+        ...parseGrantIds(p, body, true),
+        expected: body.expected === undefined ? undefined : expectedGrantSettings(body.expected),
+      }),
       handler: async (_request, _match, input) => {
-        await repository.revoke(input.roleId, input.permissionId, actor, correlationId);
+        await repository.revoke(
+          input.roleId,
+          input.permissionId,
+          actor,
+          correlationId,
+          ...(input.expected ? ([input.expected] as const) : []),
+        );
         return { statusCode: 204, body: {} };
       },
     }),
@@ -264,9 +288,12 @@ export async function dispatchAuthorizationRoutes(
   request: ApiRequest,
 ): Promise<ApiResponse | null> {
   // This broad match owns the original common prechecks, including unsupported requests.
+  const commandPath =
+    request.method === 'POST' &&
+    ['/api/v1/grants/batch', '/api/v1/grants/edit'].includes(request.pathname);
   const authorizationMatch =
     /^\/api\/v1\/(roles|permissions|grants|assignments|scope-grants)(?:\/([0-9a-f-]+))?$/u.exec(
-      request.pathname,
+      commandPath ? '/api/v1/grants' : request.pathname,
     );
   if (!authorizationMatch) return null;
   const resource = authorizationMatch[1];

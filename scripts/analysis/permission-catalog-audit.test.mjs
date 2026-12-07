@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   auditPermissionRows,
+  loadBaseline,
   buildSeedBaseline,
   extractCapabilityLiterals,
   extractFoundationCapabilities,
@@ -61,4 +62,15 @@ test('catalog rows outside the baseline are reported with grant references (fixt
     { id: 'extra-1', capability: 'tenant-custom:run', createdBy: 'employee-1', grantCount: 2 },
     { id: 'extra-2', capability: 'tenant-custom:idle', createdBy: 'employee-2', grantCount: 0 },
   ]);
+});
+
+test('every built-in grant has a Chinese name, group and description in the role editor', async () => {
+  const { capabilityCatalog } =
+    await import('../../apps/web/src/governance/console/capability-catalog.ts');
+  const { baseline } = await loadBaseline();
+  assert.deepEqual(Object.keys(capabilityCatalog).sort(), [...baseline].sort());
+  for (const [code, labels] of Object.entries(capabilityCatalog)) {
+    assert.equal(labels.length, 3, code);
+    for (const label of labels) assert.match(label, /\p{Script=Han}/u, code);
+  }
 });

@@ -1,3 +1,5 @@
+import { addRoleGrants, editRoleGrant, revokeReviewedGrant } from './role-grant-writes.ts';
+import type { RoleGrantItem, RoleGrantSettings } from '@kingturf/domain';
 import { peopleConditions, peopleOrder } from './people-filter.ts';
 import type { PeopleFilter } from '@kingturf/domain';
 import type {
@@ -1163,13 +1165,26 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
   }): Promise<boolean> {
     return hasAssignedSystemAdmin(this.db, actor);
   }
-  public async listGrants(companyId: string, filter: PageFilter = { limit: 50 }) {
+  public async listGrants(
+    companyId: string,
+    filter: PageFilter & { roleId?: string } = { limit: 50 },
+  ) {
     const values: unknown[] = [companyId];
     let keyset = '';
-    if (filter.cursor) {
-      const [roleId, permissionId] = parseCompositeCursor(filter.cursor);
-      values.push(roleId, permissionId);
-      keyset = ` AND (g.created_at,g.role_id,g.permission_id)<(SELECT x.created_at,x.role_id,x.permission_id FROM role_permission_grants x JOIN roles xr ON xr.id=x.role_id WHERE xr.organization_id=$1 AND x.role_id=$2::uuid AND x.permission_id=$3::uuid)`;
+    const position = filter.cursor ? parseCompositeCursor(filter.cursor) : undefined;
+    if (filter.roleId) {
+      values.push(filter.roleId);
+      keyset = ' AND g.role_id=$2::uuid';
+      if (position) {
+        if (position[0] !== filter.roleId)
+          throw new DomainError('invalid_request', '分页游标不属于该角色');
+        values.push(position[1]);
+        keyset += ' AND g.permission_id > $3::uuid';
+      }
+    } else if (position) {
+      values.push(...position);
+      keyset =
+        ' AND (g.created_at,g.role_id,g.permission_id)<(SELECT x.created_at,x.role_id,x.permission_id FROM role_permission_grants x JOIN roles xr ON xr.id=x.role_id WHERE xr.organization_id=$1 AND x.role_id=$2::uuid AND x.permission_id=$3::uuid)';
     }
     values.push(filter.limit + 1);
     return pageEnvelope(
@@ -1180,7 +1195,7 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
           fields: string[] | null;
           scopes: DataScope[];
         }>(
-          `SELECT g.role_id AS "roleId",g.permission_id AS "permissionId",g.field_allowlist AS fields,g.data_scopes::text[] AS scopes FROM role_permission_grants g JOIN roles r ON r.id=g.role_id WHERE r.organization_id=$1 AND r.deleted_at IS NULL${keyset} ORDER BY g.created_at DESC,g.role_id DESC,g.permission_id DESC LIMIT $${String(values.length)}`,
+          `SELECT g.role_id AS "roleId",g.permission_id AS "permissionId",g.field_allowlist AS fields,g.data_scopes::text[] AS scopes FROM role_permission_grants g JOIN roles r ON r.id=g.role_id WHERE r.organization_id=$1 AND r.deleted_at IS NULL${keyset} ORDER BY ${filter.roleId ? 'g.permission_id' : 'g.created_at DESC,g.role_id DESC,g.permission_id DESC'} LIMIT $${String(values.length)}`,
           values,
         )
       ).rows,
@@ -1229,12 +1244,32 @@ export class PostgresAuthorizationRepository implements AuthorizationRepository 
       ),
     );
   }
+  public addRoleGrants(
+    roleId: string,
+    items: readonly RoleGrantItem[],
+    actor: Actor,
+    correlationId: string,
+  ) {
+    return addRoleGrants(this.db, roleId, items, actor, correlationId);
+  }
+  public editRoleGrant(
+    roleId: string,
+    item: RoleGrantItem,
+    expected: RoleGrantSettings,
+    actor: Actor,
+    correlationId: string,
+  ) {
+    return editRoleGrant(this.db, roleId, item, expected, actor, correlationId);
+  }
   public async revoke(
     roleId: string,
     permissionId: string,
     actor: { employeeId: string; companyId: string },
     correlationId: string,
+    expected?: RoleGrantSettings,
   ): Promise<void> {
+    if (expected)
+      return revokeReviewedGrant(this.db, roleId, permissionId, expected, actor, correlationId);
     await this.db.transaction(async (tx) =>
       withAdminReadinessGuard(
         tx,

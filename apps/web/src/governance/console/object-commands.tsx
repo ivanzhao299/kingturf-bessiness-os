@@ -21,9 +21,13 @@ type Context = Readonly<{
   refresh: () => Promise<void>;
 }>;
 type Choice = { value: string; label: string };
-export async function readDirectory(ports: ConsolePorts, path: string) {
-  const page = await ports.fetchPage(path, { limit: '100' });
-  const result = await loadCompleteDirectory(ports.fetchPage, path, page);
+export async function readDirectory(
+  ports: Pick<ConsolePorts, 'fetchPage'>,
+  path: string,
+  params: Readonly<Record<string, string>> = {},
+) {
+  const page = await ports.fetchPage(path, { ...params, limit: '100' });
+  const result = await loadCompleteDirectory(ports.fetchPage, path, page, params);
   if (!result.complete) throw new Error(result.error || '目录读取不完整');
   return result.rows;
 }
@@ -64,8 +68,6 @@ function available({ ports, kind, target }: Context) {
   }
   if (kind === 'role' && may(ports, 'role:manage')) {
     if (!target) actions.push('新建角色');
-    if (target?.id && ports.loaded('/api/v1/permissions')) actions.push('授予角色能力');
-    if (target?.id && ports.loaded('/api/v1/grants')) actions.push('撤销角色能力');
   }
   if (kind === 'employee' && target?.employeeId) {
     if (
@@ -166,47 +168,10 @@ async function prepare(label: string, { ports, target }: Context): Promise<Comma
   const permissions = ports.loaded('/api/v1/permissions')
     ? await readDirectory(ports, '/api/v1/permissions')
     : [];
-  if (label === '撤销角色能力') {
-    const grants = (await readDirectory(ports, '/api/v1/grants')).filter((g) => g.roleId === id);
-    const opts = grants.map((g) => ({
-      value: textOf(g.permissionId),
-      label: textOf(
-        permissions.find((p) => p.id === g.permissionId)?.capability,
-        textOf(g.permissionId),
-      ),
-    }));
-    return {
-      label,
-      description: '持有角色 ' + title + ' 的账号将失去对应授权。',
-      fields: [select('permissionId', '现有能力', opts)],
-      resolve: (v) => ['/api/v1/grants', { roleId: id, permissionId: v.permissionId }, 'DELETE'],
-    };
-  }
   const fields = [
     select('permissionId', '能力', options(permissions, 'capability')),
     select('scope', '数据范围', scopes),
   ];
-  if (label === '授予角色能力')
-    return {
-      label,
-      description: '为角色 ' + title + ' 配置读取范围与可见字段',
-      fields: [...fields, { name: 'fields', label: '可读字段（逗号分隔，留空表示全部）' }],
-      resolve: (v) => [
-        '/api/v1/grants',
-        {
-          roleId: id,
-          permissionId: v.permissionId,
-          scopes: [v.scope],
-          fields: v.fields?.trim()
-            ? v.fields
-                .split(',')
-                .map((x) => x.trim())
-                .filter(Boolean)
-            : null,
-        },
-        'POST',
-      ],
-    };
   const organizations = ports.permissions.has('organization:read')
     ? await readDirectory(ports, '/api/v1/organizations')
     : [];
@@ -262,9 +227,7 @@ export function ObjectCommands(props: Context) {
     try {
       const [path, payload, method] = command.resolve(v);
       if (
-        ['重置登录凭据', '撤销角色能力', '撤销用户数据范围', '授予角色能力'].includes(
-          command.label,
-        ) &&
+        ['重置登录凭据', '撤销用户数据范围'].includes(command.label) &&
         !globalThis.confirm(command.description + ' 确认执行？')
       )
         return;

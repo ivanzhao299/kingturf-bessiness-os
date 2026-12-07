@@ -115,6 +115,59 @@ describe('A2 administrator readiness and employment session revocation (PostgreS
     await admin.close();
   });
 
+  it('protects administrator readiness when editing and revoking reviewed grants', async () => {
+    const roleId = required(roleIds[0], 'system admin role');
+    const settings = { scopes: ['COMPANY'] as const, fields: null };
+    const permission = await db.query<{ id: string }>(
+      "SELECT id FROM permissions WHERE capability='identity:manage'",
+    );
+    const permissionId = required(permission.rows[0], 'identity manage permission').id;
+    const editCorrelation = randomUUID();
+    const revokeCorrelation = randomUUID();
+    const repo = authorizationRepo();
+    await expect(
+      repo.editRoleGrant(
+        roleId,
+        { permissionId, scopes: ['SELF'], fields: null },
+        settings,
+        actor,
+        editCorrelation,
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    // The production readiness policy allows the legacy fallback when the preferred grant is absent.
+    const fallback = required(
+      (
+        await db.query<{ id: string }>(
+          "SELECT id FROM permissions WHERE capability='authorization:manage'",
+        )
+      ).rows[0],
+      'legacy authorization capability',
+    ).id;
+    await db.query('DELETE FROM role_permission_grants WHERE role_id=$1 AND permission_id=$2', [
+      roleId,
+      fallback,
+    ]);
+    try {
+      await expect(
+        repo.revoke(roleId, permissionId, actor, revokeCorrelation, settings),
+      ).rejects.toMatchObject({ code: 'conflict' });
+    } finally {
+      await db.query(
+        "INSERT INTO role_permission_grants (role_id,permission_id,data_scopes) VALUES($1,$2,ARRAY['COMPANY']::data_scope[]),($1,$3,ARRAY['COMPANY']::data_scope[]) ON CONFLICT DO NOTHING",
+        [roleId, fallback, permissionId],
+      );
+    }
+    const grants = await repo.listGrants(companyId, { limit: 100, roleId });
+    expect(grants.items.find((grant) => grant.permissionId === permissionId)).toMatchObject(
+      settings,
+    );
+    const events = await db.query('SELECT 1 FROM audit_events WHERE correlation_id IN ($1,$2)', [
+      editCorrelation,
+      revokeCorrelation,
+    ]);
+    expect(events.rowCount).toBe(0);
+  });
+
   it('refuses to deactivate the last ready administrator atomically', async () => {
     await db.query('DELETE FROM employee_role_assignments WHERE employee_id=$1', [employeeIds[1]]);
     await expect(

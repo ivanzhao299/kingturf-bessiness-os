@@ -58,7 +58,7 @@ export function auditPermissionRows(baseline, rows) {
   };
 }
 
-async function loadBaseline() {
+export async function loadBaseline() {
   const migrationsUrl = new URL('../../packages/database/migrations/', import.meta.url);
   const names = (await readdir(migrationsUrl)).filter((name) => name.endsWith('.sql')).sort();
   const migrationTexts = await Promise.all(

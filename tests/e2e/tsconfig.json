@@ -30,6 +30,7 @@
     "sole-admin-recovery.spec.ts",
     "admin-readiness-a2.spec.ts",
     "governance-navigation.spec.ts",
+    "role-permission-batch.spec.ts",
     "fixtures/**/*.ts"
   ]
 }
