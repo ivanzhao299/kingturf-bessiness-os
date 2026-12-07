@@ -18,7 +18,7 @@
 4. **API（新 capability）**：`tenant-setting:read` / `tenant-setting:manage` 纳入权限目录种子；`GET /api/v1/tenant-settings`（列表+当前值+版本指纹）、`PUT /api/v1/tenant-settings`（写 DRAFT，**幂等键必须**）、发布动作端点（DRAFT→PUBLISHED，同样幂等）。授权走既有 default-deny + 字段/DataScope 体系。
 5. **审计同事务**：创建/发布/指针推进与既有 `auditTx` 同事务写入，元数据走既有 allowlist 机制；不新增外发通道。
 6. **Phase 1 试点键（防空壳，均为只读消费预留）**：
-   - `security.password.minLength`：integer 8–128，默认 15（预留，当前鉴权由应用内的 15 个 Unicode 码点规则执行）；
+   - `security.password.minLength`：integer 8–128，默认 8（预留，当前鉴权由应用内的 8 个 Unicode 码点规则执行）；
    - `security.password.historyCount`：integer 0–24，默认 0（为 §2.6 未批项 A3/A4 预留，仅存储不消费）；
    - `ux.loginNoticeText`：string ≤500 字符登录横幅。
 7. **前端**：`governance/system` 子页新增「系统参数」区（键-值表单 + 发布按钮 + 版本只读历史），复用治理表单/分页组件。

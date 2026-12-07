@@ -46,12 +46,12 @@
           "id": "A01",
           "steps": [
             {
-              "id": "provision.reject-14",
+              "id": "provision.reject-7",
               "outcomes": [],
               "actorRoles": []
             },
             {
-              "id": "provision.create-15",
+              "id": "provision.create-8",
               "outcomes": ["committed"],
               "actorRoles": ["KT_TEST_ADMIN"],
               "requireReceipt": false

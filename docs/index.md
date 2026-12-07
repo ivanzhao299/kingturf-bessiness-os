@@ -2,6 +2,14 @@
 
 [角色能力配置与全系统 UI/UX 审查稿](tasks/role-permission-ux-review-2026-12-07.md) 记录 105 项合成权限的当前浏览器复现、48 路由的分域核查、行业依据与角色授权 MVP 的实际交付；第七节附原子回滚、逐项审计和双视口浏览器验收，第八节记录实施后复核及撤销和分页修复。
 
+[D2 报价审批与订单衔接零迁移生产发布回执](evidence/account-governance-d2-production-release-2026-12-07.md) 记录 `e6ac881c` 的发布授权、106 条迁移登记、实际镜像和 Web 字节复核，以及自动生成的机器回执。
+
+[D1 员工工作流生产发布回执](evidence/account-governance-d1-production-release-2026-12-06.md) 记录 `6409feac` 的发布授权、0106 和 106 条迁移登记、实际镜像和 Web 字节复核，以及自动生成的机器回执。
+
+[A2 管理连续性零迁移生产发布回执](evidence/account-governance-a2-production-release-2026-12-06.md) 记录 `19a9ef25` 的发布授权、105 条迁移登记、实际镜像和 Web 字节复核，以及自动生成的机器回执。
+
+[治理首批零迁移生产发布回执](evidence/account-governance-ba60-production-release-2026-12-06.md) 记录生产版本 `ba60b89e` 的授权、105 条迁移复核、实际镜像、Web 字节对账及重建的机器回执。
+
 [KingTurf 业务操作与系统管理手册](runbooks/kingturf-user-guide.md) 说明现行生产版的业务页面、跨岗位交接、账号自助、组织与授权、配置发布及常见问题处理。
 
 [账号自助与密码规则更新日志（用户版）](release-notes/account-self-service-user-2026-12-06.md) 说明主动改密、个人资料及新密码规则。[运维版](release-notes/account-self-service-operations-2026-12-06.md) 记录两次生产发布、迁移和兼容验收。
