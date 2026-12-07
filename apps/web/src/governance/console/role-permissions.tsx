@@ -270,6 +270,7 @@ function ExistingGrants({
           <article class="role-grant-row" key={g.permissionId}>
             <strong>{capability?.name ?? '能力目录不可见'}</strong>{' '}
             <code>{names.get(g.permissionId)?.code ?? g.permissionId}</code>
+            <br />
             <small>{names.get(g.permissionId)?.description}</small>
             <p>
               {scopeText(g.scopes)} · 字段限制：{fieldsText(g.fields)}
@@ -334,7 +335,9 @@ function GrantReview({
           <li key={g.permissionId}>
             <strong>{names.get(g.permissionId)?.name ?? '能力目录不可见'}</strong>{' '}
             <code>{names.get(g.permissionId)?.code ?? g.permissionId}</code>
+            <br />
             <small>{names.get(g.permissionId)?.description}</small>
+            <br />
             数据范围：{scopeText(g.scopes)} · 字段限制：{fieldsText(g.fields)}
           </li>
         ))}

@@ -111,6 +111,7 @@ export function RoleGrantPicker({ data, disabled, onReview }: Props) {
                   <span>
                     <strong>{c.name}</strong> <code>{c.code}</code>
                     {held.has(c.id) && ' · 已授权'}
+                    <br />
                     <small id={'cap-desc-' + c.id}>{c.description}</small>
                   </span>
                 </label>

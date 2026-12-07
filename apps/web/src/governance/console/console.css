@@ -122,41 +122,19 @@
   margin: var(--kt-space-2) 0 0;
 }
 
-.role-permissions :is(code, small, li) {
+.role-permissions {
   overflow-wrap: anywhere;
 }
-.role-permissions small {
-  display: block;
-}
 .role-grant-options {
-  max-height: min(38vh, 24rem);
-  overflow-y: auto;
+  max-height: 38vh;
+  overflow: auto;
 }
 .role-grant-editor fieldset {
   min-width: 0;
-  margin: 0.5rem 0;
 }
 .role-grant-editor label {
-  display: grid;
-  gap: 0.25rem;
-  margin-block: 0.5rem;
+  display: block;
 }
-.role-grant-editor .role-capability {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  padding: 0.3rem;
+.role-capability {
   min-height: 24px;
-}
-.role-capability input {
-  flex: none;
-}
-.role-grant-editor :is(select, input:not([type='checkbox'])) {
-  width: 100%;
-  min-width: 0;
-}
-.role-grant-row,
-.role-grant-review li {
-  border-bottom: 1px solid var(--kt-color-border);
-  padding-block: 0.65rem;
 }
