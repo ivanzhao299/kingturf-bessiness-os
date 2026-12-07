@@ -55,6 +55,7 @@ export async function loadCompleteDirectory(
   fetchPage: PageFetcher,
   path: string,
   first: ConsolePageData,
+  params: Readonly<Record<string, string>> = {},
 ): Promise<PagedSource> {
   const rows = first.items.map(recordOf);
   const seen = new Set<string>();
@@ -63,7 +64,7 @@ export async function loadCompleteDirectory(
     while (cursor !== null) {
       if (seen.has(cursor)) throw new Error('服务器返回了重复的分页游标');
       seen.add(cursor);
-      const next = await fetchPage(path, { cursor, limit: '100' });
+      const next = await fetchPage(path, { ...params, cursor, limit: '100' });
       rows.push(...next.items.map(recordOf));
       cursor = next.nextCursor;
     }

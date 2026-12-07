@@ -1012,6 +1012,8 @@ export type RolePermissionGrantRecord = Readonly<{
   fields: readonly string[] | null;
   scopes: readonly DataScope[];
 }>;
+export type RoleGrantSettings = Pick<RolePermissionGrantRecord, 'fields' | 'scopes'>;
+export type RoleGrantItem = Omit<RolePermissionGrantRecord, 'roleId'>;
 export type RoleAssignmentRecord = Readonly<{ employeeId: Identifier; roleId: Identifier }>;
 export type DirectScopeGrantRecord = Readonly<{
   id: Identifier;
@@ -1057,7 +1059,7 @@ export type AuthorizationRepository = {
   isSystemAdministrator(actor: Actor): Promise<boolean>;
   listGrants(
     companyId: Identifier,
-    filter?: ListPageFilter,
+    filter?: ListPageFilter & Readonly<{ roleId?: Identifier }>,
   ): Promise<ListPage<RolePermissionGrantRecord>>;
   grant(
     input: Readonly<{
@@ -1069,11 +1071,25 @@ export type AuthorizationRepository = {
     actor: Actor,
     correlationId: string,
   ): Promise<void>;
+  addRoleGrants(
+    roleId: Identifier,
+    items: readonly RoleGrantItem[],
+    actor: Actor,
+    correlationId: string,
+  ): Promise<void>;
+  editRoleGrant(
+    roleId: Identifier,
+    item: RoleGrantItem,
+    expected: RoleGrantSettings,
+    actor: Actor,
+    correlationId: string,
+  ): Promise<void>;
   revoke(
     roleId: Identifier,
     permissionId: Identifier,
     actor: Actor,
     correlationId: string,
+    expected?: RoleGrantSettings,
   ): Promise<void>;
   listAssignments(
     companyId: Identifier,

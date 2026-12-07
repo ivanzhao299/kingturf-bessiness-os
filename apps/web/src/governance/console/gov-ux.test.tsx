@@ -13,6 +13,7 @@ import { AuditConsolePage } from './audit-page';
 import { OrganizationConsolePage } from './organization-page';
 import { configConsoleFor } from './config-specs';
 import { IdentityConsolePage } from './identity-page';
+import { RolePermissions } from './role-permissions';
 import { OverviewDashboard, mountGovernanceDashboard } from './overview-dashboard';
 import { GovernanceController, type GovernanceView } from '../controller';
 import { dashboardMetrics, dashboardModel } from '../dashboard-model';
@@ -1080,5 +1081,35 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
     })(controller) as unknown as TestElement;
     await flush();
     expect(workspace.querySelector('a.gov-card-link')).not.toBeNull();
+  });
+});
+
+describe('角色授权操作的读取条件', () => {
+  it.each([
+    { grants: false, catalog: true, hint: '当前岗位无法查看角色授权' },
+    { grants: true, catalog: false, hint: '缺少能力目录读取权限' },
+  ])('角色管理岗的授权读取 $grants 和目录读取 $catalog', async ({ grants, catalog, hint }) => {
+    const views: Record<string, unknown> = {};
+    if (grants)
+      views['/api/v1/grants'] = [
+        { roleId: 'role', permissionId: 'unknown', scopes: ['SELF'], fields: ['id'] },
+      ];
+    if (catalog) views['/api/v1/permissions'] = [];
+    const ports = portsFor('governance/identity', views, [], {
+      permissions: new Set(['role:manage']),
+    });
+    const host = mount(
+      () => () => (
+        <RolePermissions ports={ports} roleId="role" roleName="验收" onClose={() => undefined} />
+      ),
+      ports,
+    );
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain(hint);
+      if (grants) expect(host.textContent).toContain('能力目录不可见');
+    });
+    for (const label of ['编辑范围/字段', '撤销角色能力', '授予角色能力', '此角色暂无授权'])
+      expect(host.textContent).not.toContain(label);
+    expect(ports.submit).not.toHaveBeenCalled();
   });
 });

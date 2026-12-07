@@ -121,3 +121,20 @@
   font-size: var(--kt-font-size-caption);
   margin: var(--kt-space-2) 0 0;
 }
+
+.role-permissions {
+  overflow-wrap: anywhere;
+}
+.role-grant-options {
+  max-height: 38vh;
+  overflow: auto;
+}
+.role-grant-editor fieldset {
+  min-width: 0;
+}
+.role-grant-editor label {
+  display: block;
+}
+.role-capability {
+  min-height: 24px;
+}

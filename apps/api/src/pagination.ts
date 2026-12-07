@@ -40,7 +40,8 @@ export const pageEnvelope = <T>(
 });
 
 // 复合主键行的 cursor 令牌（role.permission / employee.role）与解析。
-export const COMPOSITE_CURSOR = /^[0-9a-f-]{36}\.[0-9a-f-]{36}$/u;
+const UUID_PART = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+export const COMPOSITE_CURSOR = new RegExp('^' + UUID_PART + '\\.' + UUID_PART + '$', 'u');
 export const compositeCursor = (first: string, second: string): string => `${first}.${second}`;
 export const parseCompositeCursor = (cursor: string): readonly [string, string] => {
   if (!COMPOSITE_CURSOR.test(cursor))
