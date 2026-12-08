@@ -228,16 +228,17 @@ describe('U3-COM-3 报价控制台', () => {
 
   it('同额成本按方案版次区分，并提交所选记录的完整 ID', async () => {
     const data = snapshot();
+    const secondId = 'aaaaaaaa-2222-4222-8222-222222222222';
     const costs = [
       {
-        ...data.costs[0]!,
+        ...data.costs[0],
         id: 'aaaaaaaa-1111-4111-8111-111111111111',
         technicalSolutionRevisionId: 'solution-rev-1',
         evaluatedAt: '2026-12-08T01:00:00.000Z',
       },
       {
-        ...data.costs[0]!,
-        id: 'aaaaaaaa-2222-4222-8222-222222222222',
+        ...data.costs[0],
+        id: secondId,
         technicalSolutionRevisionId: 'solution-rev-2',
         evaluatedAt: '2026-12-08T01:00:00.000Z',
       },
@@ -263,7 +264,7 @@ describe('U3-COM-3 报价控制台', () => {
       expect.stringContaining('方案 SOL-A · 第 1 版｜CNY 652050｜核算于 '),
       expect.stringContaining('方案 SOL-A · 第 2 版｜CNY 652050｜核算于 '),
     ]);
-    fillField(host, 'costDecisionId', costs[1]!.id);
+    fillField(host, 'costDecisionId', secondId);
     for (const [name, value] of CREATE_FORM)
       if (name !== 'costDecisionId') fillField(host, name, value);
     await flush();
@@ -274,13 +275,13 @@ describe('U3-COM-3 报价控制台', () => {
     expect(ports.submit).toHaveBeenNthCalledWith(
       1,
       '/api/v1/quotes/policy-evaluation',
-      expect.objectContaining({ costDecisionId: costs[1]!.id }),
+      expect.objectContaining({ costDecisionId: secondId }),
     );
     expect(ports.submit).toHaveBeenNthCalledWith(
       2,
       '/api/v1/quotes',
       expect.objectContaining({
-        costDecisionId: costs[1]!.id,
+        costDecisionId: secondId,
         technicalSolutionRevisionId: 'solution-rev-2',
       }),
     );
@@ -332,13 +333,13 @@ describe('U3-COM-3 报价控制台', () => {
           ...data,
           costs: [
             {
-              ...data.costs[0]!,
+              ...data.costs[0],
               id: firstId,
               technicalSolutionRevisionId: 'solution-1',
               evaluatedAt: '2026-12-08T01:00:00Z',
             },
             {
-              ...data.costs[0]!,
+              ...data.costs[0],
               id: secondId,
               technicalSolutionRevisionId: 'solution-1',
               evaluatedAt: '2026-12-08T01:00:00Z',

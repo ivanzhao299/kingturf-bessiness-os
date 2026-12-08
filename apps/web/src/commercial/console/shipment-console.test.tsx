@@ -30,7 +30,7 @@ const mount = async (getSource: (path: string) => Promise<unknown>) => {
     controller: {
       ...context.controller,
       opportunities: [],
-      loadOrder360: async () => ({}),
+      loadOrder360: () => Promise.resolve({}),
       api: {
         get: vi.fn(
           (path: string): Promise<Record<string, unknown>> =>
@@ -49,7 +49,7 @@ const mount = async (getSource: (path: string) => Promise<unknown>) => {
 };
 
 it('reports no eligible source after a successful empty response', async () => {
-  const { host, get } = await mount(async () => ({ items: [], nextCursor: null }));
+  const { host, get } = await mount(() => Promise.resolve({ items: [], nextCursor: null }));
   await act(async () => {
     find(host, '[data-testid="kt-shipment-create"]').click();
     await tick();

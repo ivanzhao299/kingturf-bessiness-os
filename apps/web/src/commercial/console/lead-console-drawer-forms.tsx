@@ -280,7 +280,9 @@ export const LeadAssignmentForm = ({
         <button
           type="button"
           class="secondary"
-          onClick={() => state.setAssignmentManualMode(!manual)}
+          onClick={() => {
+            state.setAssignmentManualMode(!manual);
+          }}
         >
           {manual ? '从员工目录选择' : '输入员工系统 ID'}
         </button>
