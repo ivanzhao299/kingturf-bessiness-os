@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import { DetailDrawer, PageHeader, SummaryCards, type DataTableColumn } from '@kingturf/ui';
 import { render } from 'preact';
+import { RequestError } from '../../http';
 import type { ProductionOrderHostContext } from './production-order-host';
 import { ConsoleConfirmDialog } from './console-confirm';
 import { ConsoleNotice } from './console-notice';
@@ -26,6 +27,12 @@ const states: Readonly<Partial<Record<string, string>>> = {
   CANCELLED: '已取消',
   REJECTED: '已驳回',
 } as const;
+const sourceKey = (row: FinRow) => {
+  const lineId = finText(row, 'salesOrderLineId');
+  const rollId = finText(row, 'productionRollId');
+  return lineId && rollId ? `${lineId}:${rollId}` : '';
+};
+
 const idOf = (row: FinRow) => finText(row, 'id');
 const numberOf = (row: FinRow) => finText(row, 'request_number', 'requestNumber');
 const stateOf = (row: FinRow) => finText(row, 'state');
@@ -53,6 +60,7 @@ function createShipmentModel(context: ProductionOrderHostContext) {
   const returnLocationChoices = signal<readonly Choice[]>([]);
   const returnPutawayLocationChoices = signal<readonly Choice[]>([]);
   let sourceRequest = 0;
+  let retrySources: () => Promise<void>;
   const selection = () => ({
     selected,
     rows: list.rows.peek(),
@@ -116,23 +124,24 @@ function createShipmentModel(context: ProductionOrderHostContext) {
     },
   );
   const loadSources = async (query = '', cursor?: string | null, append = false) => {
-    if (!read) return;
+    retrySources = () => loadSources(query, cursor, append);
     const request = ++sourceRequest;
     requestSource.value = { ...requestSource.peek(), loading: true, error: '', query };
     const params = new URLSearchParams({ limit: '25' });
     if (query.trim()) params.set('query', query.trim());
     if (cursor) params.set('cursor', cursor);
     try {
+      if (!read) throw new Error('Shipment source reader unavailable');
       const response = finRecord(await read(`/api/v1/shipment-request-sources?${params}`));
       if (request !== sourceRequest) return;
+      const current = requestSource.peek();
+      const rows = finRows(response.items).filter(sourceKey);
       requestSource.value = {
-        ...requestSource.peek(),
-        rows: append
-          ? [...requestSource.peek().rows, ...finRows(response.items)]
-          : finRows(response.items),
+        ...current,
+        rows: append ? [...current.rows, ...rows] : rows,
         cursor: typeof response.nextCursor === 'string' ? response.nextCursor : null,
         query,
-        selectedKey: append ? requestSource.peek().selectedKey : '',
+        selectedKey: append ? current.selectedKey : '',
         loading: false,
         error: '',
       };
@@ -141,7 +150,10 @@ function createShipmentModel(context: ProductionOrderHostContext) {
       requestSource.value = {
         ...requestSource.peek(),
         loading: false,
-        error: error instanceof Error ? error.message : '可履约来源加载失败，请重试。',
+        error:
+          error instanceof RequestError && error.status === 403
+            ? '当前权限无法查看可履约来源，请联系管理员核对发货申请权限和数据范围。'
+            : '可履约来源加载失败，请重试。',
       };
     }
   };
@@ -157,6 +169,10 @@ function createShipmentModel(context: ProductionOrderHostContext) {
     };
     await loadSources();
   };
+  const closeRequestPicker = () => {
+    sourceRequest += 1;
+    requestSource.value = { ...requestSource.peek(), open: false };
+  };
   const selectSource = (key: string) => {
     requestSource.value = { ...requestSource.peek(), selectedKey: key };
   };
@@ -165,16 +181,12 @@ function createShipmentModel(context: ProductionOrderHostContext) {
     if (current.cursor) void loadSources(current.query, current.cursor, true);
   };
   const openRequestForm = () => {
-    const source = requestSource
-      .peek()
-      .rows.find(
-        (row) =>
-          `${finText(row, 'salesOrderLineId')}:${finText(row, 'productionRollId')}` ===
-          requestSource.peek().selectedKey,
-      );
+    const current = requestSource.peek();
+    if (!current.open || current.loading || current.error || !current.selectedKey) return;
+    const source = current.rows.find((row) => sourceKey(row) === current.selectedKey);
     if (!source) return;
     writer.open(shipmentRequest(source));
-    requestSource.value = { ...requestSource.peek(), open: false };
+    closeRequestPicker();
   };
   const close = () => {
     if (writer.busy.peek()) return;
@@ -199,6 +211,8 @@ function createShipmentModel(context: ProductionOrderHostContext) {
     writer,
     requestSource,
     openRequestPicker,
+    closeRequestPicker,
+    retrySources: () => retrySources(),
     loadSources,
     selectSource,
     loadMoreSources,
@@ -370,7 +384,16 @@ export function mountShipmentConsole(host: HTMLElement, context: ProductionOrder
         <section class="console-panel" aria-label="发货履约来源选择">
           <h2>选择订单行与已放行成品卷</h2>
           {model.requestSource.value.error ? (
-            <p role="alert">{model.requestSource.value.error}</p>
+            <>
+              <p role="alert">{model.requestSource.value.error}</p>
+              <button
+                type="button"
+                class="secondary compact"
+                onClick={() => void model.retrySources()}
+              >
+                重试查找可履约来源
+              </button>
+            </>
           ) : null}
           <label>
             搜索订单、行描述、工单或卷号
@@ -380,18 +403,20 @@ export function mountShipmentConsole(host: HTMLElement, context: ProductionOrder
               onInput={(event) => void model.loadSources(event.currentTarget.value)}
             />
           </label>
-          {model.requestSource.value.rows.length ? (
+          {model.requestSource.value.loading ? <p role="status">正在查找可履约来源…</p> : null}
+          {model.requestSource.value.rows.length && !model.requestSource.value.error ? (
             <label>
               可履约来源
               <select
                 value={model.requestSource.value.selectedKey}
+                disabled={model.requestSource.value.loading}
                 onChange={(event) => {
                   model.selectSource(event.currentTarget.value);
                 }}
               >
                 <option value="">请选择订单行与生产卷</option>
                 {model.requestSource.value.rows.map((source) => {
-                  const key = `${finText(source, 'salesOrderLineId')}:${finText(source, 'productionRollId')}`;
+                  const key = sourceKey(source);
                   return (
                     <option key={key} value={key}>
                       {finText(source, 'salesOrderNumber')} · {finText(source, 'lineDescription')} ·{' '}
@@ -402,33 +427,34 @@ export function mountShipmentConsole(host: HTMLElement, context: ProductionOrder
                 })}
               </select>
             </label>
-          ) : (
-            <p>
-              {model.requestSource.value.loading
-                ? '正在查找可履约来源…'
-                : '没有通过订单、质量、成本和付款门禁的可履约来源。'}
+          ) : !model.requestSource.value.loading && !model.requestSource.value.error ? (
+            <p role="status">
+              没有通过订单、质量、成本和付款门禁的可履约来源。请核对订单行与成品卷的放行状态。
             </p>
-          )}
-          {model.requestSource.value.cursor ? (
-            <button type="button" class="secondary compact" onClick={model.loadMoreSources}>
+          ) : null}
+          {model.requestSource.value.cursor && !model.requestSource.value.error ? (
+            <button
+              type="button"
+              class="secondary compact"
+              disabled={model.requestSource.value.loading}
+              onClick={model.loadMoreSources}
+            >
               加载更多来源
             </button>
           ) : null}
           <button
             type="button"
             class="primary compact"
-            disabled={!model.requestSource.value.selectedKey || model.requestSource.value.loading}
+            disabled={
+              !model.requestSource.value.selectedKey ||
+              model.requestSource.value.loading ||
+              Boolean(model.requestSource.value.error)
+            }
             onClick={model.openRequestForm}
           >
             继续填写放行申请
           </button>
-          <button
-            type="button"
-            class="secondary compact"
-            onClick={() => {
-              model.requestSource.value = { ...model.requestSource.value, open: false };
-            }}
-          >
+          <button type="button" class="secondary compact" onClick={model.closeRequestPicker}>
             取消
           </button>
         </section>
