@@ -151,10 +151,11 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
     bundle.submitError.value = '';
     try {
       const cost = bundle.snapshot.value.costs.find((item) => item.id === values.costDecisionId);
-      if (!cost) throw new Error('请选择有效成本决策');
+      if (!cost) throw new Error('所选成本决策已不在当前列表，请重新选择。');
       const solutionId = ports.textValue(cost.technicalSolutionRevisionId, '');
       const solution = bundle.snapshot.value.solutions.find((item) => item.id === solutionId);
-      if (!solution) throw new Error('成本决策对应的技术方案不可见');
+      if (!solution)
+        throw new Error('当前报价资料缺少成本决策关联的技术方案，请刷新或核对可见范围。');
       const ctrVersionId = ports.textValue(solution.ctrVersionId, '');
       const opportunityId = ports.textValue(cost.opportunityId, '');
       const preparationCtrs = ports.loadQuotePreparationCtrs
@@ -163,7 +164,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
       const ctr = preparationCtrs.find(
         (item) => item.id === ctrVersionId && item.status === 'APPROVED',
       );
-      if (!ctr) throw new Error('技术方案关联的已批准技术需求版本不可用');
+      if (!ctr) throw new Error('当前报价资料缺少关联的已批准技术需求版本，请刷新或核对可见范围。');
       const lines = quoteLinesFrom(values);
       const economics = quoteEconomics(
         lines,

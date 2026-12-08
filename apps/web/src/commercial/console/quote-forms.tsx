@@ -1,8 +1,40 @@
 import { FormSection, type FormSectionField } from '@kingturf/ui';
+import { formatBusinessDateTime } from '../../shared/business-date';
 import type { QuotePageState } from './quote-console';
 
 // U3-COM-3（G1 拆分）：报价表单子组件（新建/修订/批准/签发），与主列表页共享状态面。
 export { ReviseForm, ApproveForm, CreateForm };
+
+const costDecisionOptions = (state: QuotePageState) => {
+  const { ports } = state;
+  const options = state.snapshot.costs
+    .map((item) => {
+      const id = ports.textValue(item.id, '');
+      const revisionId = ports.textValue(item.technicalSolutionRevisionId, '');
+      const solution = state.snapshot.solutions.find((row) => row.id === revisionId);
+      const code = ports.textValue(solution?.code, '');
+      const revision = ports.textValue(solution?.revision, '');
+      const currency = ports.textValue(item.currency, '');
+      const amount = ports.textValue(item.total, '');
+      const evaluatedAt = ports.textValue(item.evaluatedAt, '');
+      const date = evaluatedAt === '' ? null : new Date(evaluatedAt);
+      const time = date && Number.isFinite(date.getTime()) ? formatBusinessDateTime(date) : '';
+      const details = [
+        code === '' ? '' : `方案 ${code}${revision === '' ? '' : ` · 第 ${revision} 版`}`,
+        currency === '' || amount === '' ? '' : `${currency} ${amount}`,
+        time === '' ? '' : `核算于 ${time}`,
+      ].filter(Boolean);
+      return { value: id, label: details.length > 0 ? details.join('｜') : id };
+    })
+    .filter((option) => option.value !== '');
+  const counts = new Map<string, number>();
+  for (const option of options) counts.set(option.label, (counts.get(option.label) ?? 0) + 1);
+  return options.map((option) =>
+    (counts.get(option.label) ?? 0) > 1
+      ? { ...option, label: `${option.label} · ${option.value}` }
+      : option,
+  );
+};
 
 const ReviseForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
   const quote = state.selected;
@@ -45,6 +77,13 @@ const ApproveForm = ({ state }: Readonly<{ state: QuotePageState }>) => (
 
 const CreateForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
   const { ports } = state;
+  const preferredCostDecisionId = ports.initialSnapshot.preferredCostDecisionId;
+  const options = costDecisionOptions(state);
+  const preferredIsAvailable = options.some((item) => item.value === preferredCostDecisionId);
+  const costDecisionHint =
+    preferredCostDecisionId && !preferredIsAvailable
+      ? '原先选中的成本决策已不在当前列表，请重新选择。'
+      : '';
   const fields: readonly FormSectionField[] = [
     { name: 'quoteNumber', label: '报价编号', required: true, placeholder: 'Q-2026-001' },
     {
@@ -52,13 +91,9 @@ const CreateForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
       label: '成本决策',
       type: 'select',
       required: true,
-      ...(ports.initialSnapshot.preferredCostDecisionId
-        ? { value: ports.initialSnapshot.preferredCostDecisionId }
-        : {}),
-      options: state.snapshot.costs.map((item) => ({
-        value: ports.textValue(item.id, ''),
-        label: `${ports.textValue(item.currency, '')} ${ports.textValue(item.total, '—')} · ${ports.textValue(item.id, '').slice(0, 8)}`,
-      })),
+      ...(preferredIsAvailable ? { value: preferredCostDecisionId } : {}),
+      ...(costDecisionHint ? { hint: costDecisionHint } : {}),
+      options: [{ value: '', label: '请选择成本决策' }, ...options],
     },
     {
       name: 'policyVersionId',
