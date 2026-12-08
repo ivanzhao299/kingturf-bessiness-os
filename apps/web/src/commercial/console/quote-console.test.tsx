@@ -226,6 +226,141 @@ describe('U3-COM-3 报价控制台', () => {
     expect(ports.clearPreferredCostDecisionId).toHaveBeenCalledTimes(1);
   });
 
+  it('同额成本按方案版次区分，并提交所选记录的完整 ID', async () => {
+    const data = snapshot();
+    const secondId = 'aaaaaaaa-2222-4222-8222-222222222222';
+    const costs = [
+      {
+        ...data.costs[0],
+        id: 'aaaaaaaa-1111-4111-8111-111111111111',
+        technicalSolutionRevisionId: 'solution-rev-1',
+        evaluatedAt: '2026-12-08T01:00:00.000Z',
+      },
+      {
+        ...data.costs[0],
+        id: secondId,
+        technicalSolutionRevisionId: 'solution-rev-2',
+        evaluatedAt: '2026-12-08T01:00:00.000Z',
+      },
+    ];
+    const ports = portsFor(['quote:create'], {
+      initialSnapshot: {
+        ...data,
+        costs,
+        solutions: [
+          { id: 'solution-rev-1', code: 'SOL-A', revision: 1, ctrVersionId: 'ctr-v1' },
+          { id: 'solution-rev-2', code: 'SOL-A', revision: 2, ctrVersionId: 'ctr-v1' },
+        ],
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    const options = element(host.querySelector('select[name="costDecisionId"]')).querySelectorAll(
+      'option',
+    );
+    expect(options.map((option) => option.textContent)).toEqual([
+      '请选择成本决策',
+      expect.stringContaining('方案 SOL-A · 第 1 版｜CNY 652050｜核算于 '),
+      expect.stringContaining('方案 SOL-A · 第 2 版｜CNY 652050｜核算于 '),
+    ]);
+    fillField(host, 'costDecisionId', secondId);
+    for (const [name, value] of CREATE_FORM)
+      if (name !== 'costDecisionId') fillField(host, name, value);
+    await flush();
+    element(
+      element(host.querySelector('.detail-drawer')).querySelector('button[type="submit"]'),
+    ).click();
+    await flush();
+    expect(ports.submit).toHaveBeenNthCalledWith(
+      1,
+      '/api/v1/quotes/policy-evaluation',
+      expect.objectContaining({ costDecisionId: secondId }),
+    );
+    expect(ports.submit).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/quotes',
+      expect.objectContaining({
+        costDecisionId: secondId,
+        technicalSolutionRevisionId: 'solution-rev-2',
+      }),
+    );
+  });
+
+  it('首选成本脱离快照时显示空选项并提示重新选择', async () => {
+    const host = mount(
+      portsFor(['quote:create'], {
+        initialSnapshot: { ...snapshot(), preferredCostDecisionId: 'stale-cost-id' },
+      }),
+    );
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    const select = element(host.querySelector('select[name="costDecisionId"]'));
+    expect(select.value).toBe('');
+    expect(host.textContent).toContain('原先选中的成本决策已不在当前列表，请重新选择。');
+  });
+
+  it.each(['solution', 'demand'] as const)(
+    '关联资料缺失时停止政策评估和报价写入（%s）',
+    async (missing) => {
+      const data = snapshot();
+      const ports = portsFor(['quote:create'], {
+        initialSnapshot: {
+          ...data,
+          solutions: missing === 'solution' ? [] : data.solutions,
+          ctrs: missing === 'demand' ? [] : data.ctrs,
+        },
+      });
+      const host = mount(ports);
+      element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+      await flush();
+      for (const [name, value] of CREATE_FORM) fillField(host, name, value);
+      await flush();
+      element(host.querySelector('.detail-drawer button[type="submit"]')).click();
+      await flush();
+      expect(ports.submit).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('当前报价资料缺少');
+    },
+  );
+
+  it('完整标签相同时以完整成本 ID 消歧', async () => {
+    const data = snapshot();
+    const firstId = 'aaaaaaaa-1111-4111-8111-111111111111';
+    const secondId = 'aaaaaaaa-2222-4222-8222-222222222222';
+    const host = mount(
+      portsFor(['quote:create'], {
+        initialSnapshot: {
+          ...data,
+          costs: [
+            {
+              ...data.costs[0],
+              id: firstId,
+              technicalSolutionRevisionId: 'solution-1',
+              evaluatedAt: '2026-12-08T01:00:00Z',
+            },
+            {
+              ...data.costs[0],
+              id: secondId,
+              technicalSolutionRevisionId: 'solution-1',
+              evaluatedAt: '2026-12-08T01:00:00Z',
+            },
+          ],
+          solutions: [{ id: 'solution-1', code: 'SOL-A', revision: 1, ctrVersionId: 'ctr-v1' }],
+        },
+      }),
+    );
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    const options = element(host.querySelector('select[name="costDecisionId"]')).querySelectorAll(
+      'option',
+    );
+    expect(options.map((option) => option.textContent)).toEqual([
+      '请选择成本决策',
+      expect.stringContaining(firstId),
+      expect.stringContaining(secondId),
+    ]);
+  });
+
   it('报价编制只读取当前商机的已批准技术需求最小投影，不依赖 CTR 台账', async () => {
     const current = snapshot();
     const loadQuotePreparationCtrs = vi

@@ -31,6 +31,7 @@
     "admin-readiness-a2.spec.ts",
     "governance-navigation.spec.ts",
     "role-permission-batch.spec.ts",
+    "shipment-quote-lead-mvp.spec.ts",
     "fixtures/**/*.ts"
   ]
 }

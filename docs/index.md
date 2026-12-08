@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[发货申请、报价成本选择与线索负责人 MVP](tasks/shipment-quote-lead-mvp-2026-12-08.md) 记录独立复审，说明按最新主线实现的入口、权限、交接与岗位验收。
+
 [角色能力配置与全系统 UI/UX 审查稿](tasks/role-permission-ux-review-2026-12-07.md) 记录 105 项合成权限的当前浏览器复现、48 路由的分域核查、行业依据与角色授权 MVP 的实际交付；第七节附原子回滚、逐项审计和双视口浏览器验收，第八节记录实施后复核及撤销和分页修复。
 
 [D2 报价审批与订单衔接零迁移生产发布回执](evidence/account-governance-d2-production-release-2026-12-07.md) 记录 `e6ac881c` 的发布授权、106 条迁移登记、实际镜像和 Web 字节复核，以及自动生成的机器回执。

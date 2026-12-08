@@ -1603,6 +1603,7 @@ const api = () => {
         { id: 'employee-1', employeeNumber: 'E-001', displayName: '销售一号', active: true },
       ]),
     ),
+    listEmployeesPage: vi.fn(() => Promise.resolve({ items: [], nextCursor: null })),
     listCustomers: vi.fn(() => Promise.resolve([customer])),
     customer360: vi.fn(() =>
       Promise.resolve({
@@ -3780,13 +3781,44 @@ describe('web bootstrap', () => {
     await controller.mutateLead(lead, 'assignment', 'employee-1', 'territory');
     await controller.mutateLead({ ...lead, ownerId: 'employee-1' }, 'release', '', 'return');
     expect(spies.customer360).toHaveBeenCalledWith(customer.id);
-    expect(spies.listEmployees).toHaveBeenCalled();
+    expect(spies.listEmployeesPage).not.toHaveBeenCalled();
     expect(spies.createCustomer).toHaveBeenCalled();
     expect(spies.addContact).toHaveBeenCalledWith(customer.id, 'Buyer', 'buyer@example.test');
     expect(spies.claimLead).toHaveBeenCalledWith(lead);
     expect(spies.transitionLead).toHaveBeenCalledWith(lead, 'QUALIFIED', 'qualified');
     expect(spies.assignLead).toHaveBeenCalledWith(lead, 'employee-1', 'territory');
     expect(spies.releaseLead).toHaveBeenCalledWith({ ...lead, ownerId: 'employee-1' }, 'return');
+  });
+
+  it('loads active employee pages separately without blocking lead reads', async () => {
+    const spies = api();
+    const failingTransport = {
+      ...spies.transport,
+      listEmployeesPage: vi.fn().mockRejectedValue(new Error('directory unavailable')),
+    } as CrmApi;
+    const controller = new CrmController(new Set(['employee:read', 'lead:read']), failingTransport);
+    await controller.load();
+    expect(controller.leads).toEqual([]);
+    expect(controller.employeeDirectoryState).toBe('idle');
+    await expect(controller.loadEmployeeDirectory()).rejects.toThrow('directory unavailable');
+    expect(controller.employeeDirectoryState).toBe('error');
+    const recoveredTransport = {
+      ...failingTransport,
+      listEmployeesPage: vi.fn().mockResolvedValue({
+        items: [{ id: 'employee-active', displayName: '销售甲', active: true }],
+        nextCursor: 'employee-cursor',
+      }),
+    } as CrmApi;
+    const recovered = new CrmController(
+      new Set(['employee:read', 'lead:read']),
+      recoveredTransport,
+    );
+    await recovered.load();
+    await recovered.loadEmployeeDirectory();
+    expect(recovered.employeeDirectoryRows.map((employee) => employee.id)).toEqual([
+      'employee-active',
+    ]);
+    expect(recovered.employeeNextCursor).toBe('employee-cursor');
   });
 
   it('filters customer and lead work queues without losing the server-backed collection', async () => {

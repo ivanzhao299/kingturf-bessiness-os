@@ -408,26 +408,54 @@ export function appendCreditConsole(context: CreditContractViewContext): void {
   );
 }
 
-export function appendLeadConsole(workspace: HTMLElement, controller: CrmController): void {
-  // WFC-1（TD-WF-007 同类）：负责人下拉按最新数据计算。此前是挂载时从 controller.employees 算好的一份，
-  // 之后不再更新。CRM 控制器每次 load() 都换成新数组，所以按数组身份缓存：数组换了才重算，不新增请求。
-  let seenEmployees: readonly Employee[] | undefined;
-  let cachedChoices: readonly LeadConsolePorts['employeeChoices'][number][] = [];
-  const employeeChoices = (): LeadConsolePorts['employeeChoices'] => {
-    if (seenEmployees !== controller.employees) {
-      seenEmployees = controller.employees;
-      cachedChoices = controller.employees
-        .filter((item) => item.active !== false)
+function employeeChoicesFrom(
+  read: () => readonly Employee[],
+  include: (employee: Employee) => boolean,
+): () => LeadConsolePorts['employeeChoices'] {
+  let seen: readonly Employee[] | undefined;
+  let choices: LeadConsolePorts['employeeChoices'] = [];
+  return () => {
+    const employees = read();
+    if (employees !== seen) {
+      seen = employees;
+      choices = employees
+        .filter(include)
         .map((item) => ({ value: item.id, label: item.displayName ?? item.id }));
     }
-    return cachedChoices;
+    return choices;
   };
+}
+
+export function appendLeadConsole(workspace: HTMLElement, controller: CrmController): void {
+  const displayChoices = employeeChoicesFrom(
+    () => controller.employees,
+    (employee) => employee.active !== false,
+  );
+  const assignmentChoices = employeeChoicesFrom(
+    () => controller.employeeDirectoryRows,
+    (employee) => employee.active === true,
+  );
   const ports: LeadConsolePorts = {
     permissions: controller.permissions,
     initialLeads: controller.leads,
     poolMode: false,
     get employeeChoices(): LeadConsolePorts['employeeChoices'] {
-      return employeeChoices();
+      return displayChoices();
+    },
+    get assignmentChoices(): LeadConsolePorts['employeeChoices'] {
+      return controller.employeeDirectoryState === 'unavailable' ? [] : assignmentChoices();
+    },
+    get employeeDirectoryState() {
+      return controller.employeeDirectoryState;
+    },
+    get employeeNextCursor() {
+      return controller.employeeNextCursor;
+    },
+    get employeeRetryCursor() {
+      return controller.employeeDirectoryErrorPage;
+    },
+    retryEmployeeDirectory: async (cursor) => {
+      await controller.loadEmployeeDirectory(cursor);
     },
     textValue: (value, fallback = '') =>
       typeof value === 'string' || typeof value === 'number' ? String(value) : fallback,

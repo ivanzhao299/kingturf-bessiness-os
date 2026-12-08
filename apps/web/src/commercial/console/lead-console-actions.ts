@@ -26,6 +26,9 @@ export type LeadConsoleBundle = Readonly<{
   conversionKey: Signal<string>;
   conversionSearchSequence: Signal<number>;
   shownCount: Signal<number>;
+  directoryRevision: Signal<number>;
+  assignmentManualMode: Signal<boolean>;
+  directoryState: Signal<'unavailable' | 'idle' | 'loading' | 'ready' | 'error'>;
 }>;
 
 export type LeadConsoleActions = Pick<
@@ -44,9 +47,12 @@ export type LeadConsoleActions = Pick<
   | 'confirmRelease'
   | 'runState'
   | 'showMore'
+  | 'refreshDirectory'
+  | 'setAssignmentManualMode'
 >;
 
 type Fail = (error: unknown, fallback: string) => void;
+// state wiring follows below
 
 const failFor =
   (bundle: LeadConsoleBundle): Fail =>
@@ -288,6 +294,7 @@ const createViewActions = (
   },
   openForm: (kind): void => {
     bundle.activeForm.value = kind;
+    bundle.assignmentManualMode.value = false;
     bundle.submitError.value = '';
     bundle.notice.value = '';
   },
@@ -314,10 +321,31 @@ export function createLeadConsoleActions(
   confirmation: ConfirmSignal,
 ): LeadConsoleActions {
   const fail = failFor(bundle);
+  const view = createViewActions(ports, bundle, fail);
+  const refreshDirectory = async (cursor?: string): Promise<void> => {
+    if (!ports.retryEmployeeDirectory || bundle.directoryState.value === 'loading') return;
+    bundle.directoryState.value = 'loading';
+    try {
+      await ports.retryEmployeeDirectory(cursor);
+    } catch {
+      // The directory port records access denial or failure for this request.
+    } finally {
+      bundle.directoryState.value = ports.employeeDirectoryState ?? 'unavailable';
+      bundle.directoryRevision.value += 1;
+    }
+  };
   return {
     ...createReadActions(ports, bundle, fail),
     ...createWriteActions(ports, bundle, confirmation, fail),
     ...createConversionActions(ports, bundle, fail),
-    ...createViewActions(ports, bundle, fail),
+    ...view,
+    openForm: (kind) => {
+      view.openForm(kind);
+      if (kind === 'assign' && bundle.directoryState.value === 'idle') void refreshDirectory();
+    },
+    refreshDirectory,
+    setAssignmentManualMode: (manual) => {
+      bundle.assignmentManualMode.value = manual;
+    },
   };
 }
