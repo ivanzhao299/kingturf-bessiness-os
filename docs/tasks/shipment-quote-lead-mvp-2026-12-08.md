@@ -50,3 +50,9 @@
 ### 第五步　集成验收与交接
 
 按发货、报价、线索分别交付单一职责改动。每批跑其组件和宿主测试；涉及共享读取端口时，加跑其他现有调用方和商业路由加载用例。集成后在隔离库以合成岗位分别通过桌面 1440px、手机 390px 的真实入口，验证禁用说明可读、重试后草稿可用、写请求的次数与对象正确。保留一例发货门禁回执、一笔报价与源成本绑定、一笔分配或改派后的负责人和版本。最后在集成提交运行 `pnpm ci:local` 及既有 P1 浏览器回归，逐项记录实际结果。三批可分别回退前端改动，现有服务端业务命令继续处理已产生的记录。[项目门禁](../GATES.md) · [CI 约定](../CI.md)
+
+## 生产候选与恢复材料
+
+项目所有者已授权将候选 `b10fe183` 按现行工作流发布。PR #116 的受测合并树 `bc8433fd` 与实际合并树 `5baa3311` 的 Git 树相同。精确候选本地全量 CI 已通过，API 18,685 项，Web 1,224 项。隔离 Chromium 桌面和手机回归共 8 项，既有 P1 共 11 项。额外的目录分页探针验证了失败后重试原游标、保留分配原因，并读取正式分配请求返回的负责人。浏览器对故障和个别候选来源使用受控响应，发货和报价的真实业务写入另由远端岗位旅程覆盖。[业务合并](https://github.com/ivanzhao299/kingturf-bessiness-os/pull/116) · [合并门禁](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/48031974910)
+
+生产前序为 `beed0be2`，兼容恢复版为 `381f68cd`，同处 106 条迁移。候选和恢复版的正式发布制品均通过扫描，其原始 ZIP 与 GitHub 摘要一致。隔离演练实际执行候选启动失败、恢复写闸阻止写入、解闸、认证写入及幂等重放，迁移登记和状态文件对账一致。[候选镜像](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/48036898233) · [恢复镜像](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/48024167021) · [恢复原件](../../release-materials/compatible-recovery/b10fe183b99260690b5d0a79fefb76e1578da8c7/report.json)

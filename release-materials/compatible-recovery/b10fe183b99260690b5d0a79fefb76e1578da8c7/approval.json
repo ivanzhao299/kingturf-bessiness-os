@@ -1,0 +1,19 @@
+{
+  "approved_at_utc": "2026-12-08T10:15:37.251831+00:00",
+  "approved_suffix": [],
+  "approver": "Codex, delegated release coordinator under project owner authorization in Codex (2026-12-08 Singapore), for shipment, quotation and lead source selection",
+  "compatible_recovery": {
+    "api_digest": "sha256:1eda9ea88e9a747041e183fc34629040b5b20fdd6acba8346765a13746127962",
+    "legacy_business_sha": "beed0be25916ffd2a4f5e10d5a3f61affed14404",
+    "recovery_bundle_sha256": "6f5d8d9f8cae1cc814382e1d2df467773a7b83a8cb7d43ad8e34c586a91afc25",
+    "recovery_main_sha": "0a186c00a769b4b771a9f6944eec439473155a29",
+    "recovery_release_sha": "381f68cd22ca23fb4c41998d2da540ec9888905e",
+    "report_sha256": "ee1098d36746b44b74823ad4be4377e6c8e79d36f2ac3727518f78019b3a5665",
+    "target_manifest_sha256": "74f19e226246222379e5c9eeb9bc750f7187cae6af13f2f1af9c4083dd5effd7",
+    "web_digest": "sha256:90a220b30489cefd963ff4ce18100162316ef825f4cc1b6a3d786e8d949e7648"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "b10fe183b99260690b5d0a79fefb76e1578da8c7",
+  "transport_source_sha256": "b1f9afccfd65a6c165ae6437ac6ae135a33049e8fed3bc07ec5a80e510a12274",
+  "window_end_utc": "2026-12-08T16:15:37.251831+00:00"
+}
