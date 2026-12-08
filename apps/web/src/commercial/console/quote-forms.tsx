@@ -21,7 +21,7 @@ const costDecisionOptions = (state: QuotePageState) => {
       const time = date && Number.isFinite(date.getTime()) ? formatBusinessDateTime(date) : '';
       const details = [
         code === '' ? '' : `方案 ${code}${revision === '' ? '' : ` · 第 ${revision} 版`}`,
-        currency === '' || amount === '' ? '' : `${currency} ${amount}`,
+        [currency, amount].filter(Boolean).join(' '),
         time === '' ? '' : `核算于 ${time}`,
       ].filter(Boolean);
       return { value: id, label: details.length > 0 ? details.join('｜') : id };
