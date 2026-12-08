@@ -102,6 +102,9 @@ export type CrmApi = {
   // 可选：旧测试替身不带这两个方法时宿主不注入端口，卡片不显示（与接线前一致）。
   listCreditLimits?(): Promise<readonly Record<string, unknown>[]>;
   listCreditDecisions?(): Promise<readonly Record<string, unknown>[]>;
+  listEmployeesPage?: (
+    cursor?: string,
+  ) => Promise<Readonly<{ items: readonly Employee[]; nextCursor: string | null }>>;
   listEmployees(): Promise<readonly Employee[]>;
   listCustomers(): Promise<readonly Customer[]>;
   listCustomerPage?: (

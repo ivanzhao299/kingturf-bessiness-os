@@ -224,36 +224,89 @@ export const LeadAssignmentForm = ({
   lead: LeadRow;
   owner: unknown;
   version: number;
-}>) =>
-  state.activeForm === 'assign' ? (
-    <FormSection
-      title={owner === null ? '分配线索' : '改派线索'}
-      description="指定负责人并保留分配原因。"
-      fields={[
-        state.ports.employeeChoices.length > 0
-          ? ({
-              name: 'assigneeId',
-              label: '负责人',
-              type: 'select',
-              required: true,
-              options: state.ports.employeeChoices,
-            } satisfies FormSectionField)
-          : ({
-              name: 'assigneeId',
-              label: '负责人编号',
-              required: true,
-            } satisfies FormSectionField),
-        { name: 'reason', label: '分配原因', type: 'textarea', required: true },
-      ]}
-      submitLabel="确认分配"
-      error={state.submitError}
-      onSubmit={(values) =>
-        state.runState(lead, {
-          action: owner === null ? 'assign' : 'reassign',
-          assigneeId: values.assigneeId ?? '',
-          expectedVersion: version,
-          reason: values.reason ?? '',
-        })
-      }
-    />
-  ) : null;
+}>) => {
+  if (state.activeForm !== 'assign') return null;
+  const directoryState = state.directoryState.value;
+  const assignmentChoices = state.ports.assignmentChoices ?? state.ports.employeeChoices;
+  const manual = assignmentChoices.length === 0 || state.assignmentManualMode;
+  return (
+    <div
+      onInput={(event) => {
+        if ((event.target as HTMLInputElement).name === 'manualAssigneeId')
+          state.setAssignmentManualMode(true);
+      }}
+    >
+      <FormSection
+        title={owner === null ? '分配线索' : '改派线索'}
+        description="指定负责人并保留分配原因。"
+        fields={[
+          !manual
+            ? ({
+                name: 'assigneeId',
+                label: '负责人',
+                type: 'select',
+                required: true,
+                options: [{ value: '', label: '请选择负责人' }, ...assignmentChoices],
+              } satisfies FormSectionField)
+            : ({
+                name: 'manualAssigneeId',
+                label: '负责人系统 ID（UUID）',
+                required: true,
+                hint:
+                  directoryState === 'error'
+                    ? '员工目录加载失败。可重试目录，或输入已知员工系统 ID。'
+                    : directoryState === 'idle' || directoryState === 'loading'
+                      ? '正在读取员工目录。也可输入已知员工系统 ID。'
+                      : directoryState === 'ready'
+                        ? assignmentChoices.length > 0
+                          ? '员工目录已加载。此表单仍使用员工系统 ID（UUID），可继续输入已知 ID。'
+                          : '当前可见范围内没有可选的启用负责人。可输入已知员工系统 ID，或联系管理员。'
+                        : '当前账号无法读取员工目录。可输入已知员工系统 ID，或联系管理员取得该 ID。',
+              } satisfies FormSectionField),
+          { name: 'reason', label: '分配原因', type: 'textarea', required: true },
+        ]}
+        submitLabel="确认分配"
+        error={state.submitError}
+        onSubmit={(values) =>
+          state.runState(lead, {
+            action: owner === null ? 'assign' : 'reassign',
+            assigneeId: (manual ? values.manualAssigneeId : values.assigneeId) ?? '',
+            expectedVersion: version,
+            reason: values.reason ?? '',
+          })
+        }
+      />
+      {assignmentChoices.length > 0 ? (
+        <button
+          type="button"
+          class="secondary"
+          onClick={() => state.setAssignmentManualMode(!manual)}
+        >
+          {manual ? '从员工目录选择' : '输入员工系统 ID'}
+        </button>
+      ) : null}
+      {directoryState === 'error' && assignmentChoices.length > 0 ? (
+        <p role="alert">加载更多负责人失败，请重试。</p>
+      ) : null}
+      {directoryState === 'error' ? (
+        <button
+          type="button"
+          class="secondary"
+          data-testid="kt-lead-employee-retry"
+          onClick={() => void state.refreshDirectory(state.ports.employeeRetryCursor ?? undefined)}
+        >
+          重试员工目录
+        </button>
+      ) : null}
+      {directoryState === 'ready' && state.ports.employeeNextCursor ? (
+        <button
+          type="button"
+          class="secondary"
+          onClick={() => void state.refreshDirectory(state.ports.employeeNextCursor ?? undefined)}
+        >
+          加载更多负责人
+        </button>
+      ) : null}
+    </div>
+  );
+};

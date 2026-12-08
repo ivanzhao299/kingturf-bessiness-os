@@ -6,6 +6,7 @@ import {
   parseResponseItems,
   parseCustomer360Response,
   parseCustomerPage,
+  parseCursorPage,
 } from './api-response-parser';
 
 export function createFetchCrmApi(context: SessionContext): CrmApi {
@@ -56,6 +57,16 @@ export function createFetchCrmApi(context: SessionContext): CrmApi {
           parseResponseItems,
         )
       ).items;
+    },
+    async listEmployeesPage(cursor) {
+      const query = new URLSearchParams({ status: 'active', limit: '100' });
+      if (cursor) query.set('cursor', cursor);
+      return json<{ items: readonly Employee[]; nextCursor: string | null }>(
+        `/api/v1/employees?${query.toString()}`,
+        context,
+        undefined,
+        parseCursorPage,
+      );
     },
     async listLeadConversionCustomers(leadId, query) {
       const params = new URLSearchParams({ q: query });

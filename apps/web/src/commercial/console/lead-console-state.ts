@@ -1,3 +1,4 @@
+import type { Signal } from '@preact/signals';
 import type { LeadConsolePorts, LeadRow, LeadWebsiteInquiry } from './lead-ports';
 import type { LeadTab } from '../../crm/crm-ux';
 
@@ -30,6 +31,9 @@ export type LeadPageState = Readonly<{
   now: number;
   permissions: ReadonlySet<string>;
   ports: LeadConsolePorts;
+  directoryRevision: number;
+  assignmentManualMode: boolean;
+  directoryState: Signal<'unavailable' | 'idle' | 'loading' | 'ready' | 'error'>;
   open: (row: LeadRow | null) => void;
   openForm: (kind: LeadFormKind) => void;
   closeForm: () => void;
@@ -41,4 +45,6 @@ export type LeadPageState = Readonly<{
   confirmRelease: (row: LeadRow, version: number) => void;
   runState: (row: LeadRow, body: Record<string, unknown>) => Promise<void>;
   showMore: () => void;
+  refreshDirectory: (cursor?: string) => Promise<void>;
+  setAssignmentManualMode: (manual: boolean) => void;
 }>;

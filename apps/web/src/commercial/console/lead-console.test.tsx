@@ -246,6 +246,36 @@ describe('U3-CRM-1 线索控制台', () => {
     expect(host.querySelector('[data-testid="kt-lead-release"]')).toBeNull();
   });
 
+  it('负责人目录失败时提供局部重试并保留手输负责人和原因', async () => {
+    let attempts = 0;
+    const ports = portsFor([poolLead], ['lead:assign'], {
+      employeeChoices: [],
+      employeeDirectoryState: 'error',
+      retryEmployeeDirectory: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('目录暂不可用');
+        await Promise.resolve();
+      },
+    });
+    const host = mount(ports);
+    await openPool(host);
+    element(host.querySelector('[data-testid="kt-lead-open"]')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-lead-assign"]')).click();
+    await flush();
+    expect(host.textContent).toContain('员工目录加载失败');
+    expect(host.textContent).toContain('负责人系统 ID（UUID）');
+    const id = 'a34be9f6-bdc1-4ef6-9d22-91bf9da1af22';
+    fillField(host, 'manualAssigneeId', id);
+    fillField(host, 'reason', '覆盖该地区');
+    await flush();
+    element(host.querySelector('[data-testid="kt-lead-employee-retry"]')).click();
+    await flush();
+    expect((host.querySelector('input[name="manualAssigneeId"]') as TestElement).value).toBe(id);
+    expect((host.querySelector('textarea[name="reason"]') as TestElement).value).toBe('覆盖该地区');
+    expect(attempts).toBe(1);
+  });
+
   it('状态筛选与编号检索为客户端过滤', async () => {
     const leads = [poolLead, claimedLead];
     const host = mount(portsFor(leads));

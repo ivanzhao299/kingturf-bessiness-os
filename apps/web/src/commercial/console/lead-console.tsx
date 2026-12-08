@@ -323,6 +323,9 @@ export function LeadConsolePage(ports: LeadConsolePorts) {
     conversionKey: signal(''),
     conversionSearchSequence: signal(0),
     shownCount: signal(20),
+    directoryRevision: signal(0),
+    assignmentManualMode: signal(false),
+    directoryState: signal(ports.employeeDirectoryState ?? 'unavailable'),
   };
   const actions = createLeadConsoleActions(ports, bundle, confirmation);
   const state = (): LeadPageState => {
@@ -330,6 +333,9 @@ export function LeadConsolePage(ports: LeadConsolePorts) {
     return {
       leads: bundle.leads.value,
       shownCount: bundle.shownCount.value,
+      directoryRevision: bundle.directoryRevision.value,
+      assignmentManualMode: bundle.assignmentManualMode.value,
+      directoryState: bundle.directoryState,
       tab: tabs.includes(bundle.tab.value) ? bundle.tab.value : (tabs[0] ?? bundle.tab.value),
       tabs,
       statusFilter: bundle.statusFilter.value,

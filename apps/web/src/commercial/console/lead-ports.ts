@@ -19,6 +19,11 @@ export type LeadConsolePorts = Readonly<{
   initialLeads: readonly LeadRow[];
   poolMode: boolean;
   employeeChoices: readonly Readonly<{ value: string; label: string }>[];
+  assignmentChoices?: readonly Readonly<{ value: string; label: string }>[];
+  employeeDirectoryState?: 'unavailable' | 'idle' | 'loading' | 'ready' | 'error';
+  employeeNextCursor?: string | null;
+  employeeRetryCursor?: string | null;
+  retryEmployeeDirectory?: (cursor?: string) => Promise<void>;
   textValue: (value: unknown, fallback?: string) => string;
   submit: (
     path: string,

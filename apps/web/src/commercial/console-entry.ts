@@ -414,20 +414,38 @@ export function appendLeadConsole(workspace: HTMLElement, controller: CrmControl
   let seenEmployees: readonly Employee[] | undefined;
   let cachedChoices: readonly LeadConsolePorts['employeeChoices'][number][] = [];
   const employeeChoices = (): LeadConsolePorts['employeeChoices'] => {
-    if (seenEmployees !== controller.employees) {
-      seenEmployees = controller.employees;
-      cachedChoices = controller.employees
-        .filter((item) => item.active !== false)
+    if (seenEmployees !== controller.employeeDirectoryRows) {
+      seenEmployees = controller.employeeDirectoryRows;
+      cachedChoices = controller.employeeDirectoryRows
+        .filter((item) => item.active === true)
         .map((item) => ({ value: item.id, label: item.displayName ?? item.id }));
     }
-    return cachedChoices;
+    return controller.employeeDirectoryState === 'unavailable' ? [] : cachedChoices;
   };
   const ports: LeadConsolePorts = {
     permissions: controller.permissions,
     initialLeads: controller.leads,
     poolMode: false,
     get employeeChoices(): LeadConsolePorts['employeeChoices'] {
+      return controller.employees.map((item) => ({
+        value: item.id,
+        label: item.displayName ?? item.id,
+      }));
+    },
+    get assignmentChoices(): LeadConsolePorts['employeeChoices'] {
       return employeeChoices();
+    },
+    get employeeDirectoryState() {
+      return controller.employeeDirectoryState;
+    },
+    get employeeNextCursor() {
+      return controller.employeeNextCursor;
+    },
+    get employeeRetryCursor() {
+      return controller.employeeDirectoryErrorPage;
+    },
+    retryEmployeeDirectory: async (cursor) => {
+      await controller.loadEmployeeDirectory(cursor);
     },
     textValue: (value, fallback = '') =>
       typeof value === 'string' || typeof value === 'number' ? String(value) : fallback,

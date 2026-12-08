@@ -10,6 +10,10 @@ import type {
   LeadWebsiteInquiry,
 } from './types';
 import { creditSummaryFromLedgers, type CustomerCreditSummary } from './crm-ux';
+import { RequestError } from '../http';
+
+const isForbidden = (error: unknown): boolean =>
+  error instanceof RequestError && error.status === 403;
 
 export function visibleCrmSections(permissions: ReadonlySet<CrmPermission>) {
   const customerRead = permissions.has('customer:read');
@@ -36,6 +40,12 @@ const mergeLeads = (pool: readonly Lead[], leads: readonly Lead[]): readonly Lea
 
 export class CrmController {
   public employees: readonly Employee[] = [];
+  public employeeDirectoryRows: readonly Employee[] = [];
+  public employeeDirectoryState: 'unavailable' | 'idle' | 'loading' | 'ready' | 'error' =
+    'unavailable';
+  public employeeNextCursor: string | null = null;
+  public employeeDirectoryErrorPage: string | null = null;
+  private employeeDirectorySequence = 0;
   public customers: readonly Customer[] = [];
   public customerNextCursor: string | null = null;
   public customerTotal = 0;
@@ -57,12 +67,14 @@ export class CrmController {
   ) {
     this.hasCreditReads =
       api.listCreditLimits !== undefined && api.listCreditDecisions !== undefined;
+    if (permissions.has('employee:read') && api.listEmployeesPage)
+      this.employeeDirectoryState = 'idle';
   }
   /** TD-CRM-006：HTTP 客户端是否带信用读取方法（旧测试替身不带——宿主据此不注入信用端口）。 */
   public readonly hasCreditReads: boolean;
   public async load(): Promise<void> {
     const sections = visibleCrmSections(this.permissions);
-    const [customers, leads, employees] = await Promise.all([
+    const [customerResult, leadResult, employeesResult] = await Promise.allSettled([
       sections.customers
         ? this.api.listCustomerPage
           ? this.api.listCustomerPage('', undefined, undefined, 100).then((page) => {
@@ -80,9 +92,37 @@ export class CrmController {
       this.loadLeads(),
       this.permissions.has('employee:read') ? this.api.listEmployees() : Promise.resolve([]),
     ]);
-    this.customers = customers;
-    this.leads = leads;
-    this.employees = employees.filter((employee) => employee.active !== false);
+    if (customerResult.status === 'fulfilled') this.customers = customerResult.value;
+    if (leadResult.status === 'fulfilled') this.leads = leadResult.value;
+    if (employeesResult.status === 'fulfilled')
+      this.employees = employeesResult.value.filter((employee) => employee.active !== false);
+    const failure = [customerResult, leadResult].find((result) => result.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+  }
+  public async loadEmployeeDirectory(cursor?: string): Promise<void> {
+    if (!this.permissions.has('employee:read') || !this.api.listEmployeesPage) {
+      this.employeeDirectoryState = 'unavailable';
+      return;
+    }
+    const sequence = ++this.employeeDirectorySequence;
+    const requestedCursor = cursor ?? '';
+    this.employeeDirectoryErrorPage = null;
+    this.employeeDirectoryState = 'loading';
+    try {
+      const page = await this.api.listEmployeesPage(cursor);
+      if (sequence !== this.employeeDirectorySequence) return;
+      this.employeeDirectoryRows = cursor
+        ? [...this.employeeDirectoryRows, ...page.items]
+        : page.items;
+      this.employeeNextCursor = page.nextCursor;
+      this.employeeDirectoryState = 'ready';
+    } catch (error) {
+      if (sequence === this.employeeDirectorySequence) {
+        this.employeeDirectoryErrorPage = requestedCursor;
+        this.employeeDirectoryState = isForbidden(error) ? 'unavailable' : 'error';
+      }
+      throw error;
+    }
   }
   // 线索读面单一入口：按权限各读一次，写入 pool 并返回去重后的可见线索全集。
   private async loadLeads(): Promise<readonly Lead[]> {
