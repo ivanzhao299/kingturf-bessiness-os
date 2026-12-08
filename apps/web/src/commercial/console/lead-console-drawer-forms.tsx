@@ -229,6 +229,15 @@ export const LeadAssignmentForm = ({
   const directoryState = state.directoryState.value;
   const assignmentChoices = state.ports.assignmentChoices ?? state.ports.employeeChoices;
   const manual = assignmentChoices.length === 0 || state.assignmentManualMode;
+  const manualHint = {
+    error: '员工目录加载失败。可重试目录，或输入已知员工系统 ID。',
+    idle: '正在读取员工目录。也可输入已知员工系统 ID。',
+    loading: '正在读取员工目录。也可输入已知员工系统 ID。',
+    ready: assignmentChoices.length
+      ? '员工目录已加载，可从目录选择或继续填写系统 ID。'
+      : '当前可见范围内没有可选的启用负责人。可输入已知员工系统 ID，或联系管理员。',
+    unavailable: '当前账号无法读取员工目录。可输入已知员工系统 ID，或联系管理员取得该 ID。',
+  }[directoryState];
   return (
     <div
       onInput={(event) => {
@@ -252,16 +261,7 @@ export const LeadAssignmentForm = ({
                 name: 'manualAssigneeId',
                 label: '负责人系统 ID（UUID）',
                 required: true,
-                hint:
-                  directoryState === 'error'
-                    ? '员工目录加载失败。可重试目录，或输入已知员工系统 ID。'
-                    : directoryState === 'idle' || directoryState === 'loading'
-                      ? '正在读取员工目录。也可输入已知员工系统 ID。'
-                      : directoryState === 'ready'
-                        ? assignmentChoices.length > 0
-                          ? '员工目录已加载。此表单仍使用员工系统 ID（UUID），可继续输入已知 ID。'
-                          : '当前可见范围内没有可选的启用负责人。可输入已知员工系统 ID，或联系管理员。'
-                        : '当前账号无法读取员工目录。可输入已知员工系统 ID，或联系管理员取得该 ID。',
+                hint: manualHint,
               } satisfies FormSectionField),
           { name: 'reason', label: '分配原因', type: 'textarea', required: true },
         ]}
