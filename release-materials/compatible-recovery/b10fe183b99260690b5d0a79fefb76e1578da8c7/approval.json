@@ -1,7 +1,7 @@
 {
-  "approved_at_utc": "2026-12-08T10:15:37.251831+00:00",
+  "approved_at_utc": "2026-12-09T01:16:48.062348+00:00",
   "approved_suffix": [],
-  "approver": "Codex, delegated release coordinator under project owner authorization in Codex (2026-12-08 Singapore), for shipment, quotation and lead source selection",
+  "approver": "Codex, delegated release coordinator under the project owner renewal authorization in Codex (2026-12-09 Singapore), after read-only production capacity verification for b10fe183",
   "compatible_recovery": {
     "api_digest": "sha256:1eda9ea88e9a747041e183fc34629040b5b20fdd6acba8346765a13746127962",
     "legacy_business_sha": "beed0be25916ffd2a4f5e10d5a3f61affed14404",
@@ -15,5 +15,5 @@
   "image_compatibility_mode": "compatible_recovery",
   "release_sha": "b10fe183b99260690b5d0a79fefb76e1578da8c7",
   "transport_source_sha256": "b1f9afccfd65a6c165ae6437ac6ae135a33049e8fed3bc07ec5a80e510a12274",
-  "window_end_utc": "2026-12-08T16:15:37.251831+00:00"
+  "window_end_utc": "2026-12-09T07:16:48.062348+00:00"
 }
