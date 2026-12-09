@@ -11,6 +11,8 @@ import { appendContractView } from '../contract-view';
 import { openContractPaymentPlanForm } from '../payment-plan-form';
 import { CrmController } from '../../crm/controller';
 import type { CrmApi, Employee } from '../../crm/types';
+import { createFetchCrmApi } from '../../shared/crm-http';
+import { sessionFixture } from '../../test-fixtures/session';
 import { CommercialController } from '../store/controller';
 import type { CommercialApi } from '../types';
 import { appendManufacturingBomConsole } from './bom-host';
@@ -22,7 +24,12 @@ import { appendRfqConsole } from './rfq-host';
 import { appendManufacturingRoutingConsole } from './routing-host';
 import { appendSupplierConsole } from './supplier-host';
 import type { SupplierConsolePorts } from './supplier-ports';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  isTestElement,
+  TestEvent,
+  type TestElement,
+} from '../../../test/fixtures/preact-dom';
 
 vi.mock('./mount', () => ({ mountCommercialConsole: vi.fn() }));
 vi.mock('../payment-plan-form', () => ({ openContractPaymentPlanForm: vi.fn() }));
@@ -119,6 +126,7 @@ const labels = (choices: unknown): readonly string[] =>
 
 afterEach(() => {
   vi.mocked(mountCommercialConsole).mockReset();
+  vi.unstubAllGlobals();
 });
 
 describe('console-choices：按最新视图计算的选项', () => {
@@ -408,5 +416,83 @@ describe('宿主的表单选项随视图更新（TD-WF-007）', () => {
       { id: 'employee-3', displayName: '已停用', active: false },
     ];
     expect(labelsOf()).toEqual(['销售一号', '新入职销售']);
+  });
+
+  it('线索宿主：真实 Fetch CRM 空目录保持可编辑的手输负责人 UUID', async () => {
+    const scope = installGlobalTestDom();
+    const workspace = scope.document.createElement('div') as unknown as HTMLElement;
+    const directoryPath = '/api/v1/employees?status=active&limit=100';
+    const fetchDirectory = vi.fn((path: string, init?: RequestInit) => {
+      if (path !== directoryPath || (init?.method ?? 'GET') !== 'GET') {
+        return Promise.reject(new Error(`unexpected request: ${path}`));
+      }
+      return Promise.resolve(Response.json({ items: [], nextCursor: null }, { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchDirectory);
+    const crm = new CrmController(
+      new Set(['lead:read', 'lead-pool:read', 'lead:assign', 'employee:read']),
+      createFetchCrmApi(sessionFixture()),
+    );
+    const syntheticLead = {
+      id: 'lead-empty-directory',
+      title: '合成空目录线索',
+      source: 'test',
+      status: 'POOL',
+      ownerId: null,
+      customerId: null,
+      version: 1,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    crm.pool = [syntheticLead];
+    crm.leads = [syntheticLead];
+    vi.mocked(mountCommercialConsole).mockImplementationOnce(
+      (await vi.importActual<typeof import('./mount')>('./mount')).mountCommercialConsole,
+    );
+    appendLeadConsole(workspace, crm);
+    const section = (workspace as unknown as TestElement).querySelector('section');
+    if (!section) throw new Error('lead console section missing');
+    Object.defineProperty(section, 'isConnected', { value: true });
+    const host = section as unknown as TestElement;
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="kt-lead-tab-pool"]')).not.toBeNull();
+    });
+    (host.querySelector('[data-testid="kt-lead-tab-pool"]') as TestElement).click();
+    await flush();
+    (host.querySelector('[data-testid="kt-lead-open"]') as TestElement).click();
+    await flush();
+    (host.querySelector('[data-testid="kt-lead-assign"]') as TestElement).click();
+
+    const emptyHint = '当前可见范围内没有可选的启用负责人。可输入已知员工系统 ID，或联系管理员。';
+    const fieldSelector = '.detail-drawer input[name="manualAssigneeId"]';
+    await vi.waitFor(() => {
+      const label = host.querySelector(fieldSelector)?.parentNode;
+      expect(
+        label && isTestElement(label) ? label.querySelector('.field-hint')?.textContent : null,
+      ).toBe(emptyHint);
+    });
+    expect(crm.employeeDirectoryState).toBe('ready');
+    expect(crm.employeeDirectoryRows).toEqual([]);
+    expect(crm.employeeNextCursor).toBeNull();
+    expect(host.textContent).not.toContain('加载更多负责人');
+    expect(host.querySelector('select[name="assigneeId"]')).toBeNull();
+
+    const field = host.querySelector(fieldSelector);
+    if (!field || !isTestElement(field)) throw new Error('missing manual assignee field');
+    const label = field.parentNode;
+    if (!label || !isTestElement(label)) throw new Error('missing manual assignee label');
+    expect(label.querySelector('span')?.textContent).toContain('负责人系统 ID（UUID）');
+    expect(field.disabled).toBe(false);
+    expect(field.getAttribute('readonly')).toBeNull();
+    expect((field as TestElement & { readOnly?: boolean }).readOnly).not.toBe(true);
+    const id = 'a34be9f6-bdc1-4ef6-9d22-91bf9da1af22';
+    field.value = id;
+    field.dispatchEvent(new TestEvent('input'));
+    await flush();
+    const editedField = host.querySelector(fieldSelector);
+    expect(editedField && isTestElement(editedField) ? editedField.value : null).toBe(id);
+    expect(fetchDirectory.mock.calls.map(([path, init]) => [path, init?.method ?? 'GET'])).toEqual([
+      [directoryPath, 'GET'],
+    ]);
   });
 });
