@@ -45,6 +45,16 @@
 
 **隔离合成空态通过，生产仍缺真实空态样本。** 测试上下文的请求均由工具拦截，静态内容来自本地制品，API 使用合成响应。外联和写请求均为零，没有提交表单，也没有修改生产数据或权限。
 
+### 线索负责人目录空态的自动化回归
+
+PR #123 将隔离验收的核心判据纳入 Web Vitest 常规门禁，2026 年 12 月 9 日 14:59（新加坡时间）合入 `main`（`92f5993f`）。用例通过实际 Fetch CRM 端口、控制器和线索控制台挂载打开合成公海线索的分配表单。接口替身只接受 `GET /api/v1/employees?status=active&limit=100`，返回 HTTP 200、`{"items":[],"nextCursor":null}`。用例对比 UUID 字段旁的完整空态提示，确认字段可编辑并保留合成输入、没有负责人下拉或加载更多，且唯一请求为目录 GET。[PR #123](https://github.com/ivanzhao299/kingturf-bessiness-os/pull/123) · [回归用例](https://github.com/ivanzhao299/kingturf-bessiness-os/blob/92f5993fa38f8caf621452bfdb717149d342d375/apps/web/src/commercial/console/console-choices.test.ts#L421)
+
+故障注入在独立临时源码副本中进行，每次只运行该用例。未改动副本时通过（退出码 0）。截去空态提示中关于员工系统 ID 和联系管理员的第二句后，完整文案断言失败（退出码 1）。单独给 UUID 输入框加上 `readonly` 后，可编辑性断言失败（退出码 1）。两处分别恢复后复跑通过（退出码 0）。故障代码未进入 PR。
+
+本地 Web 测试通过 1,225 项。PR #123 的远端 CI `48244217311` 通过全量 `pnpm ci:local`、M0、T6 和合并树汇总。质量任务日志明确记录新增用例执行通过，同文件 13 项及 Web 1,225 项均通过，CodeQL `48244217066` 也通过。[CI 运行](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/48244217311) · [质量任务原始日志](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/48244217311/job/148098576073) · [合并树汇总](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/48244217311/job/148110865437) · [CodeQL](https://github.com/ivanzhao299/kingturf-bessiness-os/actions/runs/48244217066)
+
+**生产仍缺真实空态样本。** 自动化回归使用合成目录和线索，补充的是空态显示与输入交互的证据。
+
 ## 发布与恢复
 
 | 项目         | 值                                                                        |
