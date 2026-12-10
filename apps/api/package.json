@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@fastify/rate-limit": "11.2.2",
-    "@fastify/type-provider-zod": "^1.0.3",
+    "@fastify/type-provider-zod": "^1.0.4",
     "@kingturf/config": "workspace:*",
     "@kingturf/database": "workspace:*",
     "@kingturf/domain": "workspace:*",
