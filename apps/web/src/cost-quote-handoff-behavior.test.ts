@@ -144,8 +144,7 @@ describe('U3-COM-4 报价成本决策 handoff（控制台迁移后）', () => {
       const input = drawer
         .querySelectorAll('input')
         .find((item) => (item as TestElement).getAttribute('name') === name) as
-        | TestElement
-        | undefined;
+        TestElement | undefined;
       if (input) {
         input.value = value;
         input.dispatchEvent(new Event('input', { bubbles: true }));

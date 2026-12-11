@@ -67,39 +67,35 @@ const stepsOf = (
   const server = records(detail?.operationProgress);
   if (server.length > 0)
     return server
-      .map(
-        (item): StepView => ({
-          key: textOf(item.id) || String(quantityOf(item.sequence)),
-          sequence: quantityOf(item.sequence),
-          name: textOf(item.operationName),
-          code: textOf(item.operationCode),
-          workCenter: textOf(item.workCenter),
-          planned: quantityOf(item.plannedQuantity),
-          good: quantityOf(item.reportedGoodQuantity),
-          scrap: quantityOf(item.reportedScrapQuantity),
-          reportCount: quantityOf(item.reportCount),
-          completed: item.completed === true,
-          labor: quantityOf(item.laborMinutes),
-          machine: quantityOf(item.machineMinutes),
-        }),
-      )
+      .map((item): StepView => ({
+        key: textOf(item.id) || String(quantityOf(item.sequence)),
+        sequence: quantityOf(item.sequence),
+        name: textOf(item.operationName),
+        code: textOf(item.operationCode),
+        workCenter: textOf(item.workCenter),
+        planned: quantityOf(item.plannedQuantity),
+        good: quantityOf(item.reportedGoodQuantity),
+        scrap: quantityOf(item.reportedScrapQuantity),
+        reportCount: quantityOf(item.reportCount),
+        completed: item.completed === true,
+        labor: quantityOf(item.laborMinutes),
+        machine: quantityOf(item.machineMinutes),
+      }))
       .sort((left, right) => left.sequence - right.sequence);
-  return progressOf(row).operations.map(
-    (item): StepView => ({
-      key: item.id || String(item.sequence),
-      sequence: item.sequence,
-      name: item.name,
-      code: item.code,
-      workCenter: item.workCenter,
-      planned: quantityOf(row.planned_quantity),
-      good: item.good,
-      scrap: item.scrap,
-      reportCount: item.reportCount,
-      completed: item.completed,
-      labor: null,
-      machine: null,
-    }),
-  );
+  return progressOf(row).operations.map((item): StepView => ({
+    key: item.id || String(item.sequence),
+    sequence: item.sequence,
+    name: item.name,
+    code: item.code,
+    workCenter: item.workCenter,
+    planned: quantityOf(row.planned_quantity),
+    good: item.good,
+    scrap: item.scrap,
+    reportCount: item.reportCount,
+    completed: item.completed,
+    labor: null,
+    machine: null,
+  }));
 };
 // 报工时间线：详情聚合（按工序号）优先；回退列表行报工并按工序 id 补工序号/名称。
 const reportsOf = (

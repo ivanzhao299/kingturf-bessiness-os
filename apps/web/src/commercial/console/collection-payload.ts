@@ -1,13 +1,7 @@
 import { COLLECTION_PATH } from './collection-ports';
 
 export type CollectionAction =
-  | 'create'
-  | 'followup'
-  | 'promise'
-  | 'break'
-  | 'handoff'
-  | 'accept'
-  | 'package';
+  'create' | 'followup' | 'promise' | 'break' | 'handoff' | 'accept' | 'package';
 export type CollectionForm = Readonly<{ action: CollectionAction; subjectId: string }>;
 const prefixes: Record<CollectionAction, string> = {
   create: 'COL',

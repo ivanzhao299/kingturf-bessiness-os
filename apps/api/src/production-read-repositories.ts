@@ -33,12 +33,7 @@ export const PRODUCTION_ORDER_PROJECTION = `(to_jsonb(o)-'bom_version_id')||json
       'events',coalesce((SELECT jsonb_agg(to_jsonb(x) ORDER BY x.sequence) FROM production_order_events x WHERE x.tenant_id=o.tenant_id AND x.production_order_id=o.id),'[]'::jsonb))`;
 
 export type ProductionOrderState =
-  | 'DRAFT'
-  | 'RELEASED'
-  | 'IN_PROGRESS'
-  | 'COMPLETED'
-  | 'CLOSED'
-  | 'CANCELLED';
+  'DRAFT' | 'RELEASED' | 'IN_PROGRESS' | 'COMPLETED' | 'CLOSED' | 'CANCELLED';
 
 // U3-MFG-4：工单分页只读过滤器——state/query/cursor/limit 全部缺省时与 legacy list 走
 // 同一条 SQL（全量，nextCursor 恒 null）；任一生效时启用窗口：排序键

@@ -5,12 +5,7 @@
 import type { AppRoute } from '../shared/navigation';
 
 export type ProcurementConsoleId =
-  | 'suppliers'
-  | 'rfqs'
-  | 'purchase-orders'
-  | 'goods-receipts'
-  | 'supplier-quotes'
-  | 'inventory';
+  'suppliers' | 'rfqs' | 'purchase-orders' | 'goods-receipts' | 'supplier-quotes' | 'inventory';
 
 export type ProcurementSurface = Readonly<{
   id: ProcurementConsoleId;

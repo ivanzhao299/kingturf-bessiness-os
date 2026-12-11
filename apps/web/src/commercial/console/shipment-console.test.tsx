@@ -32,11 +32,10 @@ const mount = async (getSource: (path: string) => Promise<unknown>) => {
       opportunities: [],
       loadOrder360: () => Promise.resolve({}),
       api: {
-        get: vi.fn(
-          (path: string): Promise<Record<string, unknown>> =>
-            path.startsWith('/api/v1/shipment-request-sources')
-              ? (getSource(path) as Promise<Record<string, unknown>>)
-              : Promise.resolve({ items: [], nextCursor: null, summary: {} }),
+        get: vi.fn((path: string): Promise<Record<string, unknown>> =>
+          path.startsWith('/api/v1/shipment-request-sources')
+            ? (getSource(path) as Promise<Record<string, unknown>>)
+            : Promise.resolve({ items: [], nextCursor: null, summary: {} }),
         ),
       },
     },

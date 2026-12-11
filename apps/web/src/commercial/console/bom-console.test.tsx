@@ -179,8 +179,7 @@ const type = async (
 
 const buttonByText = (host: TestElement, text: string): TestElement | undefined =>
   host.querySelectorAll('button').find((item) => (item as TestElement).textContent === text) as
-    | TestElement
-    | undefined;
+    TestElement | undefined;
 
 const submitDrawer = async (host: TestElement): Promise<void> => {
   element(

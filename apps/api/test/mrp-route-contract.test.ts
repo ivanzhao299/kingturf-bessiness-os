@@ -26,18 +26,16 @@ const actor = { employeeId: id, companyId: 'mrp-old-http-mock' };
 const time = '2026-08-01T08:00:00+08:00';
 const iso = '2026-08-01T00:00:00.000Z';
 const rows: readonly Row[] = [
-  ...(['policies', 'demands', 'runs'] as const).map(
-    (view): Row => ({
-      label: view + ' list',
-      kind: 'list',
-      method: 'list',
-      http: 'GET',
-      path: '/api/v1/mrp-' + view,
-      view,
-      cap: view === 'policies' ? 'mrp-policy:read' : 'mrp:read',
-      read: view === 'policies' ? 'mrp-policy:read' : 'mrp:read',
-    }),
-  ),
+  ...(['policies', 'demands', 'runs'] as const).map((view): Row => ({
+    label: view + ' list',
+    kind: 'list',
+    method: 'list',
+    http: 'GET',
+    path: '/api/v1/mrp-' + view,
+    view,
+    cap: view === 'policies' ? 'mrp-policy:read' : 'mrp:read',
+    read: view === 'policies' ? 'mrp-policy:read' : 'mrp:read',
+  })),
   {
     label: 'policy create',
     kind: 'policy',
@@ -65,20 +63,18 @@ const rows: readonly Row[] = [
     cap: 'mrp:run',
     read: 'mrp:read',
   },
-  ...(['approve', 'reject', 'release', 'cancel'] as const).map(
-    (action): Row => ({
-      label: 'proposal ' + action,
-      kind: 'proposal',
-      method: 'transitionProposal',
-      http: 'POST',
-      path: '/api/v1/mrp-proposals/' + id + '/' + action,
-      cap: action === 'release' ? 'mrp:release' : 'mrp:approve',
-      read: 'mrp:read',
-      state: { approve: 'APPROVED', reject: 'REJECTED', release: 'RELEASED', cancel: 'CANCELLED' }[
-        action
-      ],
-    }),
-  ),
+  ...(['approve', 'reject', 'release', 'cancel'] as const).map((action): Row => ({
+    label: 'proposal ' + action,
+    kind: 'proposal',
+    method: 'transitionProposal',
+    http: 'POST',
+    path: '/api/v1/mrp-proposals/' + id + '/' + action,
+    cap: action === 'release' ? 'mrp:release' : 'mrp:approve',
+    read: 'mrp:read',
+    state: { approve: 'APPROVED', reject: 'REJECTED', release: 'RELEASED', cancel: 'CANCELLED' }[
+      action
+    ],
+  })),
 ];
 const lists = rows.filter((r) => r.kind === 'list');
 const writes = rows.filter((r) => r.kind !== 'list');
@@ -241,12 +237,16 @@ function fieldsFor(row: Row): readonly Field[] {
     return [
       { name: 'makeOrBuy', parser: 'enum' },
       { name: 'itemVersionId', parser: 'uuid' },
-      ...['safetyStock', 'minimumOrderQuantity', 'orderMultiple'].map(
-        (name): Field => ({ name, parser: 'decimal' }),
-      ),
-      ...['leadTimeDays', 'freezeWindowDays'].map(
-        (name): Field => ({ name, parser: 'integer', min: 0, max: 3650 }),
-      ),
+      ...['safetyStock', 'minimumOrderQuantity', 'orderMultiple'].map((name): Field => ({
+        name,
+        parser: 'decimal',
+      })),
+      ...['leadTimeDays', 'freezeWindowDays'].map((name): Field => ({
+        name,
+        parser: 'integer',
+        min: 0,
+        max: 3650,
+      })),
       { name: 'effectiveAt', parser: 'timestamp' },
     ];
   if (row.kind === 'demand')

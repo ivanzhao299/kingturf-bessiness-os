@@ -492,8 +492,7 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     extra: readonly string[] = [],
   ): TestElement => {
     const spec = configConsoleFor(route) as unknown as
-      | ((ports: ConsolePorts) => () => preact.VNode)
-      | undefined;
+      ((ports: ConsolePorts) => () => preact.VNode) | undefined;
     if (!spec) throw new Error('spec missing for ' + route);
     return mount((ports) => spec(ports), cfgPorts(route, views, extra));
   };
