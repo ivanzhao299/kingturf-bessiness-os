@@ -21,24 +21,38 @@ export const RUNNER_NODE_VERSION = '24.13.0';
 export const DEFAULT_SPEC = 'tests/e2e/p1-demo.spec.ts';
 export const DEFAULT_OUT = '/tmp/kingturf-e2e-local';
 const HARNESS = 'scripts/e2e-local';
-const READY_PROBE = `const ok = async (url) => {
+const READY_PROBE = `const check = async (url, html = false) => {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
-    return response.ok;
-  } catch {
-    return false;
+    return {
+      status: response.status,
+      ...(html ? { html: response.headers.get('content-type')?.includes('text/html') === true } : {}),
+    };
+  } catch (error) {
+    return { error: error.name };
   }
 };
 const api = 'http://127.0.0.1:' + process.env.E2E_LOCAL_API_PORT;
 const web = 'http://127.0.0.1:' + process.env.E2E_LOCAL_WEB_PORT;
 // 经预览代理探 /ready，同时验证代理与 API。
-const page = await fetch(web + '/', { signal: AbortSignal.timeout(1500) }).catch(() => null);
-const pageReady = page?.ok && page.headers.get('content-type')?.includes('text/html');
-process.exit((await ok(api + '/ready')) && (await ok(web + '/ready')) && pageReady ? 0 : 1);`;
+const report = {
+  apiReady: await check(api + '/ready'),
+  webReady: await check(web + '/ready'),
+  webRoot: await check(web + '/', true),
+};
+console.log(JSON.stringify(report));
+process.exit(
+  report.apiReady.status === 200 &&
+    report.webReady.status === 200 &&
+    report.webRoot.status === 200 &&
+    report.webRoot.html
+    ? 0
+    : 1,
+);`;
 const API_COMMAND =
   'mkdir -p "$E2E_LOCAL_OUT/logs" "$ATTACHMENT_LOCAL_DIRECTORY" && exec node --experimental-transform-types apps/api/src/server.ts >> "$E2E_LOCAL_OUT/logs/api.log" 2>&1';
 const WEB_COMMAND =
-  'exec node node_modules/vite/bin/vite.js preview --config "$E2E_LOCAL_ROOT/scripts/e2e-local/vite.preview.config.mjs" >> "$E2E_LOCAL_OUT/logs/web.log" 2>&1';
+  'exec node node_modules/vite/bin/vite.js preview --configLoader native --config "$E2E_LOCAL_ROOT/scripts/e2e-local/vite.preview.config.mjs" >> "$E2E_LOCAL_OUT/logs/web.log" 2>&1';
 
 const tcpPort = (value, name) => {
   const number = Number(value);
@@ -421,6 +435,7 @@ async function startServices(context, options) {
 
 export async function waitUntilReady(context, options = {}, attempts = 120) {
   const started = Date.now();
+  let lastProbe = 'no probe result';
   const env = {
     ...process.env,
     E2E_LOCAL_API_PORT: String(context.apiPort),
@@ -441,6 +456,7 @@ export async function waitUntilReady(context, options = {}, attempts = 120) {
       ],
       { ...options, env, capture: true },
     );
+    lastProbe = probe.stdout.trim() || `probe exited ${probe.code}`;
     if (probe.code === 0) {
       console.log(`stack ready after ${((Date.now() - started) / 1000).toFixed(1)}s`);
       await restoreOwnership(context, options);
@@ -451,7 +467,7 @@ export async function waitUntilReady(context, options = {}, attempts = 120) {
     await delay(1000);
   }
   throw new Error(
-    `stack did not become ready within ${attempts} seconds\n${await logTails(context, options.secrets ?? [])}`,
+    `stack did not become ready within ${attempts} seconds\nlast readiness probe: ${lastProbe}\n${await logTails(context, options.secrets ?? [])}`,
   );
 }
 
