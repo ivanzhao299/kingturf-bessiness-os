@@ -159,7 +159,7 @@ def docker_usage(root, device, mounts):
     nested = sorted({mount for mount in mounts if root in mount.parents})
     # Exclude even same-device bind targets. This keeps layer files visible
     # without counting merged container views or revisiting mounted volumes.
-    excludes = ['--exclude=' + glob.escape(str(mount).replace('\\', '\\\\')) for mount in nested]
+    excludes = ['--exclude=' + glob.escape(str(mount)) for mount in nested]
     result = read_command(
         ['nice', '-n', '10', 'du', '-x', '--max-depth=1', '--block-size=1', '--null',
          *excludes, '--', str(root)], timeout=75,

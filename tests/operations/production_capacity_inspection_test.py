@@ -52,8 +52,8 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             overlay = root / 'overlay2'
-            mount = overlay / 'merged[a]'
-            near_match = overlay / 'mergeda'
+            mount = overlay / 'merged\\[a]'
+            near_match = overlay / 'merged\\a'
             other = root / 'private-directory'
             for path in (mount, near_match, other):
                 path.mkdir(parents=True)
