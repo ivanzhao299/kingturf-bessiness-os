@@ -197,10 +197,7 @@ describe('password change and stale login contracts', () => {
         .fn<CredentialStore['replacePasswordForEmployee']>()
         .mockResolvedValue(undefined),
       revokeSession: vi.fn(() => Promise.resolve(true)),
-      resolveSession: vi.fn((hash: string, now: Date, idleCutoff: Date) => {
-        void hash;
-        void now;
-        void idleCutoff;
+      resolveSession: vi.fn<CredentialStore['resolveSession']>(() => {
         return Promise.resolve(null);
       }),
       provisionIdentity: vi.fn(() => Promise.resolve('identity')),

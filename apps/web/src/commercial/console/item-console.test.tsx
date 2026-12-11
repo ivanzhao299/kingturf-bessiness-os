@@ -11,6 +11,7 @@ import {
   TestDocument,
   TestNode,
   type TestElement,
+  expectTestElement,
 } from '../../../test/fixtures/preact-dom';
 import {
   confirmAction,
@@ -30,7 +31,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const version = (overrides: Partial<ItemRow> = {}): ItemRow => ({
@@ -139,7 +140,8 @@ const type = async (
 ): Promise<void> => {
   const control = element(host.querySelector(scope))
     .querySelectorAll('input,textarea,select')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (!control) throw new Error(`missing field ${name}`);
   control.value = value;
   control.dispatchEvent(new Event('input', { bubbles: true }));
@@ -150,11 +152,11 @@ const type = async (
 const at = (nodes: readonly TestNode[], index = 0): TestElement => {
   const node = nodes[index];
   if (node?.nodeType !== 1) throw new Error(`expected element at ${String(index)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const buttonByText = (host: TestElement, text: string): TestElement | undefined =>
-  host.querySelectorAll('button').find((item) => (item as TestElement).textContent === text) as
+  host.querySelectorAll('button').find((item) => expectTestElement(item).textContent === text) as
     TestElement | undefined;
 
 const submitDrawer = async (host: TestElement): Promise<void> => {

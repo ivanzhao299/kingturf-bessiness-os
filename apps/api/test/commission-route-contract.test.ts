@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Frozen against f230b22 inline commission HTTP; no future route module imported.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -1211,7 +1212,8 @@ describe('commission global and raw-path boundaries', () => {
   });
   it('QTC shared POST objectBody remains an upstream boundary when QTC is installed', async () => {
     const f = fixture(named('accrue'), { denied: true });
-    f.dependencies.quoteToCash = {} as NonNullable<ApiDependencies['quoteToCash']>;
+    f.dependencies.quoteToCash =
+      repositoryWithoutMethods<NonNullable<ApiDependencies['quoteToCash']>>();
     expectError(await f.dispatch({ body: null }), 400, 'A JSON object body is required');
   });
 });

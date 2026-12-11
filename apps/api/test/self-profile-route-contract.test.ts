@@ -14,13 +14,10 @@ const profile = {
 
 function fixture() {
   const getOwnProfile = vi.fn().mockResolvedValue(profile);
-  const updateOwnPreferredName = vi.fn(
-    (_actor: typeof actor, preferredName: string | null, _expectedVersion: number) => {
-      void _actor;
-      void _expectedVersion;
-      return Promise.resolve({ ...profile, preferredName, version: 8 });
-    },
-  );
+  const updateOwnPreferredName = vi.fn((...arguments_: [typeof actor, string | null, number]) => {
+    const preferredName = arguments_[1];
+    return Promise.resolve({ ...profile, preferredName, version: 8 });
+  });
   const app = buildApp({
     auth: {
       authenticate: vi.fn().mockResolvedValue({ actor, permissions: new Map() }),

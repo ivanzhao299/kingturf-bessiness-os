@@ -13,6 +13,7 @@ import {
   TestDocument,
   TestEvent,
   type TestElement,
+  expectTestElement,
 } from '../../../test/fixtures/preact-dom';
 
 const flush = (): Promise<void> =>
@@ -23,7 +24,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const active = (): TestElement | null => TestDocument.current.activeElement as TestElement | null;

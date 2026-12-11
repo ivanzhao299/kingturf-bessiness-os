@@ -6,7 +6,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import {
   confirmAction,
   confirmDialogOf,
@@ -24,12 +28,12 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 const at = (nodes: readonly unknown[], index = 0): TestElement => {
   const node = nodes[index];
   if (!node) throw new Error(`expected element at ${String(index)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const operation = (sequence: number, operationCode: string, run: string): RoutingRow => ({
@@ -131,7 +135,7 @@ const type = async (
 ): Promise<void> => {
   const controls = element(host.querySelector(scope))
     .querySelectorAll('input,textarea,select')
-    .filter((item) => (item as TestElement).getAttribute('name') === name);
+    .filter((item) => expectTestElement(item).getAttribute('name') === name);
   const control = controls[match] as TestElement | undefined;
   if (!control) throw new Error(`missing field ${name}#${String(match)}`);
   control.value = value;
@@ -140,7 +144,7 @@ const type = async (
 };
 
 const buttonByText = (host: TestElement, text: string): TestElement | undefined =>
-  host.querySelectorAll('button').find((item) => (item as TestElement).textContent === text) as
+  host.querySelectorAll('button').find((item) => expectTestElement(item).textContent === text) as
     TestElement | undefined;
 
 const submitDrawer = async (host: TestElement): Promise<void> => {
@@ -395,7 +399,7 @@ describe('U3-MFG-3 工艺路线控制台：新建工艺路线（工序编辑器�
       element(
         element(host.querySelector('.detail-drawer'))
           .querySelectorAll('input,select')
-          .find((item) => (item as TestElement).getAttribute('name') === name),
+          .find((item) => expectTestElement(item).getAttribute('name') === name),
       ).value;
     expect(valueOf('o1:setupMinutes')).toBe('60');
     expect(valueOf('o1:runMinutesPerUnit')).toBe('0.8');
@@ -422,7 +426,7 @@ describe('U3-MFG-3 工艺路线控制台：新建工艺路线（工序编辑器�
       const drawer = element(host.querySelector('.detail-drawer'));
       const product = drawer
         .querySelectorAll('select')
-        .find((item) => (item as TestElement).getAttribute('name') === 'product') as TestElement;
+        .find((item) => expectTestElement(item).getAttribute('name') === 'product') as TestElement;
       product.value = 'prodv-1';
       product.dispatchEvent(new Event('input', { bubbles: true }));
       await flush();
@@ -478,7 +482,7 @@ describe('U3-MFG-3 工艺路线控制台：新建工艺路线（工序编辑器�
     const drawer = element(host.querySelector('.detail-drawer'));
     const product = drawer
       .querySelectorAll('select')
-      .find((item) => (item as TestElement).getAttribute('name') === 'product') as TestElement;
+      .find((item) => expectTestElement(item).getAttribute('name') === 'product') as TestElement;
     product.value = 'prodv-1';
     product.dispatchEvent(new Event('input', { bubbles: true }));
     await type(host, '.detail-drawer', 'o1:operationCode', 'PACK');
@@ -526,12 +530,12 @@ describe('U3-MFG-3 工艺路线控制台：新建工艺路线（工序编辑器�
     expect(
       drawer
         .querySelectorAll('input,select')
-        .find((item) => (item as TestElement).getAttribute('name') === 'o2:operationCode'),
+        .find((item) => expectTestElement(item).getAttribute('name') === 'o2:operationCode'),
     ).toBe(undefined);
     expect(
       drawer
         .querySelectorAll('input,select')
-        .find((item) => (item as TestElement).getAttribute('name') === 'o3:operationCode'),
+        .find((item) => expectTestElement(item).getAttribute('name') === 'o3:operationCode'),
     ).not.toBe(undefined);
   });
 
@@ -547,7 +551,7 @@ describe('U3-MFG-3 工艺路线控制台：新建工艺路线（工序编辑器�
     const drawer = element(host.querySelector('.detail-drawer'));
     const product = drawer
       .querySelectorAll('select')
-      .find((item) => (item as TestElement).getAttribute('name') === 'product') as TestElement;
+      .find((item) => expectTestElement(item).getAttribute('name') === 'product') as TestElement;
     product.value = 'prodv-1';
     product.dispatchEvent(new Event('input', { bubbles: true }));
     await type(host, '.detail-drawer', 'o1:operationCode', 'TUFT');

@@ -33,8 +33,6 @@ type DemoRequestBody = {
 
 export function buildFastifyApp() {
   const app = Fastify({ logger: false }).withTypeProvider<ZodTypeProvider>();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- serializerCompiler/validatorCompiler 的泛型签名在 strict 模式下退化为 any；本 demo 文件（ADR-0015）允许
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
   app.setSerializerCompiler(serializerCompiler);
   app.setValidatorCompiler(validatorCompiler);
 

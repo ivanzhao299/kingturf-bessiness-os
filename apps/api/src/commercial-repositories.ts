@@ -1592,13 +1592,17 @@ export class PostgresCommercialRepository {
   }
   // U3-COM-6（ADR-0015）：定义详情只读（additive）——根信息 + 全部版本行。
   // scopes 保留签名一致性（与 listDefinitions 同构）；tenant 隔离由 company 谓词承担。
-  public async findDefinition(
+  public findDefinition(
     kind: 'cost' | 'policy',
     id: string,
     actor: Actor,
     scopes: readonly DataScope[],
+  ): Promise<JsonObject | null>;
+  public async findDefinition(
+    kind: 'cost' | 'policy',
+    id: string,
+    actor: Actor,
   ): Promise<JsonObject | null> {
-    void scopes;
     const rootTable = kind === 'cost' ? 'cost_models' : 'sales_policies',
       versionTable = kind === 'cost' ? 'cost_model_versions' : 'sales_policy_versions',
       fk = kind === 'cost' ? 'cost_model_id' : 'sales_policy_id',

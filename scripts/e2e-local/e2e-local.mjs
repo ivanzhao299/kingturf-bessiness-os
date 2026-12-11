@@ -111,7 +111,7 @@ async function main(argv, signal) {
       );
       return 0;
     }
-    let code = 1;
+    let code;
     try {
       await prepareDatabase(context, running);
       await bringUp(context, {
@@ -188,7 +188,7 @@ main(process.argv.slice(2), controller.signal).then(
     process.exitCode = controller.signal.aborted ? 130 : code;
   },
   (error) => {
-    let secrets = [];
+    let secrets;
     try {
       secrets = knownSecrets();
     } catch {

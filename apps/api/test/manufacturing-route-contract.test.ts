@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Frozen against e91b078 inline manufacturing HTTP; only old buildApp is imported.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -509,7 +510,8 @@ describe('old wide guard, ordinary prototype lookup and raw publish regex bounda
   });
   it('unknown POST reaches later shared objectBody rather than manufacturing validation', async () => {
     const f = fixture(required(rows[0]));
-    f.dependencies.quoteToCash = {} as NonNullable<ApiDependencies['quoteToCash']>;
+    f.dependencies.quoteToCash =
+      repositoryWithoutMethods<NonNullable<ApiDependencies['quoteToCash']>>();
     error(
       await f.dispatch({ method: 'POST', pathname: '/unmatched', body: null }),
       400,

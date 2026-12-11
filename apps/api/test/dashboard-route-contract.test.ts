@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Frozen against f7f71f2 inline dashboard HTTP. Only old buildApp is imported.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -584,7 +585,8 @@ describe('dashboard old short-circuit guard and input/capture contract', () => {
     'later QTC shared POST O may reject unsupported dashboard body %j',
     async (body) => {
       const f = fixture();
-      f.dependencies.quoteToCash = {} as NonNullable<ApiDependencies['quoteToCash']>;
+      f.dependencies.quoteToCash =
+        repositoryWithoutMethods<NonNullable<ApiDependencies['quoteToCash']>>();
       const root = vi.fn(() => {
         throw new Error('dashboard skipped');
       });
@@ -973,7 +975,7 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
   );
   it('missing get method still evaluates bad currency before call failure', async () => {
     const f = fixture();
-    f.dependencies.dashboard = {} as Repository;
+    f.dependencies.dashboard = repositoryWithoutMethods<Repository>();
     error(
       await f.dispatch({ query: { ...validQuery, currency: 'bad' } }),
       400,
@@ -985,7 +987,7 @@ describe('dashboard late aggregate, getters and errors remain unvalidated old be
     const f = fixture(),
       read = vi.fn(() => actor);
     property(f.context, 'actor', read);
-    f.dependencies.dashboard = {} as Repository;
+    f.dependencies.dashboard = repositoryWithoutMethods<Repository>();
     error(await f.dispatch(), 500, 'internal_error');
     expect(read).toHaveBeenCalledTimes(1);
   });

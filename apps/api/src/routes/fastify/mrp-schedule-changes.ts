@@ -4,7 +4,8 @@ import type { JsonObject } from '@kingturf/types';
 import type { ApiRequest } from '../../api-types.ts';
 import { idempotency, permittedDto } from '../../app-values.ts';
 import { authorizeQuery } from '../../policy.ts';
-import { PostgresMrpScheduleChangeRepository } from '../../mrp-schedule-change-repositories.ts';
+import type { PostgresMrpScheduleChangeRepository } from '../../mrp-schedule-change-repositories.ts';
+import type { PostgresMrpRepository } from '../../mrp-repositories.ts';
 import type { FastifyRouteGroupApp, FastifyRouteScope } from './registry.ts';
 
 const changeBody = z.strictObject({
@@ -53,16 +54,19 @@ const response = z.object({
   eligibleLines: z.array(eligibleLine),
 });
 
+const hasScheduleChangeRequestMethod = (
+  value: PostgresMrpRepository,
+): value is PostgresMrpScheduleChangeRepository => {
+  return 'requestScheduleChange' in value && typeof value.requestScheduleChange === 'function';
+};
+
 const repository = (scope: FastifyRouteScope): PostgresMrpScheduleChangeRepository => {
   const value = scope.dependencies.mrp;
-  if (
-    !value ||
-    typeof (value as PostgresMrpScheduleChangeRepository).requestScheduleChange !== 'function'
-  )
+  if (!value || !hasScheduleChangeRequestMethod(value))
     throw Object.assign(new Error('MRP schedule-change dependency unavailable'), {
       statusCode: 503,
     });
-  return value as PostgresMrpScheduleChangeRepository;
+  return value;
 };
 const fieldsFor = (
   scope: FastifyRouteScope,

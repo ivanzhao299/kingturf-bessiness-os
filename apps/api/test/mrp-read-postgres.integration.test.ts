@@ -13,6 +13,7 @@ import { PostgresProductionRepository } from '../src/production-repositories.js'
 import type { MrpRunDetailParts } from '../src/mrp-read-repositories.js';
 import { ownedPostgres } from './fixtures/owned-postgres.js';
 
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // MFG-6：MRP additive 只读与桥轨写端点在真库上的契约。
 // - 三个 legacy 列表的分页方法不带筛选 / 游标 / limit 时，执行的正是 legacy list 的那一条 SQL
 //  （以记录 SQL 文本的仓储包装真库，逐字节比对），数据解析后逐键一致；
@@ -238,12 +239,11 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
       ['2026-02-01', '10'],
       ['2026-03-01', '5'],
     ] as const) {
-      const created = await mrp.createDemand(
+      await mrp.createDemand(
         demand(identifier(finishedGood), requiredAt, quantity),
         context,
         randomUUID(),
       );
-      void created;
     }
     await mrp.createDemand(
       demand(identifier(semiFinished), '2026-02-15', '4'),
@@ -711,7 +711,7 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
         legacy: buildApp(base),
         bridged: buildApp({
           ...base,
-          commercial: {} as NonNullable<ApiDependencies['commercial']>,
+          commercial: repositoryWithoutMethods<NonNullable<ApiDependencies['commercial']>>(),
         }),
         send,
       };
