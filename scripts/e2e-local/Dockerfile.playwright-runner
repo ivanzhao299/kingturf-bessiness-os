@@ -1,0 +1,9 @@
+ARG PLAYWRIGHT_IMAGE
+
+FROM node:24.13.0-bookworm-slim AS node24
+
+FROM ${PLAYWRIGHT_IMAGE} AS runner
+
+# Keep Chromium and its Linux libraries from Playwright's image while using the
+# same Node runtime as CI for the API, fixture scripts and Playwright test code.
+COPY --from=node24 /usr/local/bin/node /usr/local/bin/node
