@@ -1,0 +1,180 @@
+name: Docker Actions isolated acceptance for PR 129
+
+on:
+  push:
+    branches: [codex/docker-actions-acceptance-pr129]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE_SHA: 50b4694f81289c95a10516743b05ed7a6e8d9b3b
+  PREVIOUS_SHA: fd62f5a57ec1572ccd2fc18f564621321e57a036
+  PACKAGE_PREFIX: ghcr.io/ivanzhao299/kingturf-docker-actions-check-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  publish:
+    name: Build and push both disposable API/Web pairs
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      candidate_api: ${{ steps.candidate_api.outputs.digest }}
+      candidate_web: ${{ steps.candidate_web.outputs.digest }}
+      previous_api: ${{ steps.previous_api.outputs.digest }}
+      previous_web: ${{ steps.previous_web.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PREVIOUS_SHA }}
+          path: previous
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - name: Confirm source and isolate GHCR package names
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'ivanzhao299/kingturf-bessiness-os'
+          test "$GITHUB_REF" = 'refs/heads/codex/docker-actions-acceptance-pr129'
+          test "$PACKAGE_PREFIX" = "ghcr.io/ivanzhao299/kingturf-docker-actions-check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$(git -C previous rev-parse HEAD)" = "$PREVIOUS_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
+          diff -qr previous/packages/database/migrations candidate/packages/database/migrations
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR with the runner token
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push previous API
+        id: previous_api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./previous
+          file: ./previous/infra/docker/Dockerfile.api-preview
+          push: true
+          sbom: true
+          provenance: mode=max
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.PREVIOUS_SHA }}
+          tags: ${{ env.PACKAGE_PREFIX }}-api:${{ env.PREVIOUS_SHA }}
+      - name: Build and push previous Web
+        id: previous_web
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./previous
+          file: ./previous/infra/docker/Dockerfile.web-preview
+          push: true
+          sbom: true
+          provenance: mode=max
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.PREVIOUS_SHA }}
+          tags: ${{ env.PACKAGE_PREFIX }}-web:${{ env.PREVIOUS_SHA }}
+      - name: Build and push candidate API
+        id: candidate_api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./candidate
+          file: ./candidate/infra/docker/Dockerfile.api-preview
+          push: true
+          sbom: true
+          provenance: mode=max
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.CANDIDATE_SHA }}
+          tags: ${{ env.PACKAGE_PREFIX }}-api:${{ env.CANDIDATE_SHA }}
+      - name: Build and push candidate Web
+        id: candidate_web
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./candidate
+          file: ./candidate/infra/docker/Dockerfile.web-preview
+          push: true
+          sbom: true
+          provenance: mode=max
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.CANDIDATE_SHA }}
+          tags: ${{ env.PACKAGE_PREFIX }}-web:${{ env.CANDIDATE_SHA }}
+      - name: Match raw GHCR tag bytes against Buildx digests
+        env:
+          OLD_API: ${{ steps.previous_api.outputs.digest }}
+          OLD_WEB: ${{ steps.previous_web.outputs.digest }}
+          NEW_API: ${{ steps.candidate_api.outputs.digest }}
+          NEW_WEB: ${{ steps.candidate_web.outputs.digest }}
+        run: |
+          set -euo pipefail
+          verify() {
+            local image=$1 revision=$2 expected=$3 actual
+            [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
+            actual="sha256:$(docker buildx imagetools inspect --raw "$PACKAGE_PREFIX-$image:$revision" | sha256sum | cut -d ' ' -f 1)"
+            test "$actual" = "$expected"
+            printf '%s %s %s\n' "$image" "$revision" "$actual"
+          }
+          verify api "$PREVIOUS_SHA" "$OLD_API"
+          verify web "$PREVIOUS_SHA" "$OLD_WEB"
+          verify api "$CANDIDATE_SHA" "$NEW_API"
+          verify web "$CANDIDATE_SHA" "$NEW_WEB"
+          test "$OLD_API" != "$NEW_API" && test "$OLD_WEB" != "$NEW_WEB"
+
+  restore:
+    name: Verify OCI attestations and run isolated recovery and rollback
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    services:
+      postgres:
+        image: postgres:17.7-alpine3.23
+        env:
+          POSTGRES_DB: kingturf_test
+          POSTGRES_USER: kingturf_test
+          POSTGRES_PASSWORD: ephemeral-docker-actions-test-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U kingturf_test -d kingturf_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - name: Log in again on the independent read-only runner
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Exercise the repository recovery tools against disposable images and PostgreSQL
+        env:
+          OLD_API: ${{ needs.publish.outputs.previous_api }}
+          OLD_WEB: ${{ needs.publish.outputs.previous_web }}
+          NEW_API: ${{ needs.publish.outputs.candidate_api }}
+          NEW_WEB: ${{ needs.publish.outputs.candidate_web }}
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          DATABASE_URL: postgresql://kingturf_test:ephemeral-docker-actions-test-only@127.0.0.1:5432/kingturf_test
+        run: bash harness/.github/isolated-acceptance/docker-actions-pr129.sh candidate
+      - name: Retain non-sensitive acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-actions-acceptance-pr129
+          path: ${{ runner.temp }}/docker-actions-evidence/
+          if-no-files-found: error
+          retention-days: 14
