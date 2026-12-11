@@ -48,7 +48,7 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",
-    "@playwright/test": "^1.62.1",
+    "@playwright/test": "^1.65.2",
     "@vitest/coverage-v8": "catalog:",
     "eslint": "9.39.4",
     "globals": "16.4.0",
