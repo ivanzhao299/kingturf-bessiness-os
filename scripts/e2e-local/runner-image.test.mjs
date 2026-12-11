@@ -69,3 +69,15 @@ test('the configured Playwright browser image remains the runner image base', ()
   );
   assert.match(candidateRunner, /context\.runnerImage,/u);
 });
+
+test('service log directory exists before either detached process redirects output', () => {
+  const stack = readFileSync(new URL('./stack.mjs', import.meta.url), 'utf8');
+  const startServices = stack.slice(
+    stack.indexOf('async function startServices('),
+    stack.indexOf('export async function waitUntilReady('),
+  );
+  const mkdir = startServices.indexOf("mkdirSync(join(context.out, 'logs')");
+  const api = startServices.indexOf('const api = await docker(');
+  const web = startServices.indexOf('const web = await docker(');
+  assert.ok(mkdir >= 0 && mkdir < api && mkdir < web);
+});

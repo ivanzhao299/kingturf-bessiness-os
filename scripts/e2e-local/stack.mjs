@@ -29,7 +29,11 @@ const READY_PROBE = `const check = async (url, html = false) => {
       ...(html ? { html: response.headers.get('content-type')?.includes('text/html') === true } : {}),
     };
   } catch (error) {
-    return { error: error.name };
+    const code = error.cause?.code;
+    return {
+      error: error.name,
+      ...(typeof code === 'string' && /^[A-Z0-9_]+$/u.test(code) ? { code } : {}),
+    };
   }
 };
 const api = 'http://127.0.0.1:' + process.env.E2E_LOCAL_API_PORT;
@@ -399,6 +403,9 @@ function containerSettings(context, sessionSecret) {
 }
 
 async function startServices(context, options) {
+  // Both detached shells redirect to these bind-mounted files before their commands run.
+  // Create the directory synchronously so Web cannot race API's background mkdir.
+  mkdirSync(join(context.out, 'logs'), { recursive: true, mode: 0o700 });
   // 转发的变量名直接取自设置对象，两者不会漂移；值经环境传入，不进命令行。
   const settings = containerSettings(context, randomBytes(32).toString('hex'));
   const forwarded = Object.keys(settings).flatMap((name) => ['-e', name]);
