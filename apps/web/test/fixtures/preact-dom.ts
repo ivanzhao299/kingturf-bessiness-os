@@ -462,6 +462,22 @@ export class TestElement extends TestNode {
 
 export const isTestElement = (node: TestNode): node is TestElement => node.nodeType === 1;
 
+export const expectTestElement = (node: unknown): TestElement => {
+  if (!(node instanceof TestElement)) throw new Error('expected an element node');
+  return node;
+};
+
+export const expectNullableTestElement = (node: unknown): TestElement | null =>
+  node === null ? null : expectTestElement(node);
+
+export const expectOptionalTestElement = (node: unknown): TestElement | undefined =>
+  node === undefined ? undefined : expectTestElement(node);
+
+export const expectTestElements = (nodes: unknown): TestElement[] => {
+  if (!Array.isArray(nodes)) throw new Error('expected an array of element nodes');
+  return nodes.map(expectTestElement);
+};
+
 // 文本节点需要所属 document 的工厂；测试串行执行，current 即最近安装的实例。
 export class TestDocument {
   public static current: TestDocument;

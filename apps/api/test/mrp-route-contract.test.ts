@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Frozen against 241e8c5 inline MRP HTTP; no future route module is imported.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -600,7 +601,9 @@ describe('ordinary lookup, wide guard, adjacent branches and raw proposal matche
   for (const enabled of [false, true])
     it('unknown POST null reaches shared QTC body iff dependency ' + String(enabled), async () => {
       const f = fixture(required(rows[0]));
-      if (enabled) f.dependencies.quoteToCash = {} as NonNullable<ApiDependencies['quoteToCash']>;
+      if (enabled)
+        f.dependencies.quoteToCash =
+          repositoryWithoutMethods<NonNullable<ApiDependencies['quoteToCash']>>();
       error(
         await f.dispatch({ method: 'POST', pathname: '/unmatched', body: null }),
         enabled ? 400 : 404,

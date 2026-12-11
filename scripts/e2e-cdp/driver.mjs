@@ -121,7 +121,7 @@ export function createDriver(send) {
       const state = await evaluate(
         `JSON.stringify({active:[...document.querySelectorAll('[data-app-route][aria-current="page"]')].map(n=>n.dataset.appRoute),visible:[...document.querySelectorAll('[data-route-view]')].filter(n=>n.getClientRects().length).map(n=>n.dataset.routeView)})`,
       );
-      throw new Error(`${error.message}; route diagnostic ${state}`);
+      throw new Error(`${error.message}; route diagnostic ${state}`, { cause: error });
     }
   };
   return {

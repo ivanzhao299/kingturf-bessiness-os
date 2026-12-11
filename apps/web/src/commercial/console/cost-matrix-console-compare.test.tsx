@@ -3,7 +3,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { CostMatrixConsolePage } from './cost-matrix-console';
 import type { CostMatrixConsolePorts, CostMatrixRow } from './cost-matrix-ports';
 import {
@@ -20,7 +24,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const row = (

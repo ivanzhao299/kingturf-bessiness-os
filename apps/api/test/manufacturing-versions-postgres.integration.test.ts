@@ -9,6 +9,7 @@ import { PostgresProductionRepository } from '../src/production-repositories.ts'
 import { dispatchFastifyRouteGroup } from '../src/routes/fastify/registry.ts';
 import { ownedPostgres } from './fixtures/owned-postgres.ts';
 
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 const id = (row: JsonObject, key = 'id'): string => {
   const value = row[key];
   if (typeof value !== 'string') throw new Error(`Missing ${key}`);
@@ -164,7 +165,10 @@ const dispatch = (
         : { ...pg.context.actor, employeeId: options.anotherEmployee ? secondActor : pg.employee },
       permissions: grants,
     },
-    dependencies: { commercial: {}, manufacturing: options.repository ?? repo } as ApiDependencies,
+    dependencies: {
+      commercial: repositoryWithoutMethods<NonNullable<ApiDependencies['commercial']>>(),
+      manufacturing: options.repository ?? repo,
+    } as ApiDependencies,
     correlationId,
   });
 };
@@ -217,9 +221,9 @@ function racingRepository() {
 }
 
 const withoutIdentity = (value: JsonObject) => {
-  const { id: _id, routing_version_id: _version, ...rest } = value;
-  void _id;
-  void _version;
+  const rest = { ...value };
+  delete rest.id;
+  delete rest.routing_version_id;
   return rest;
 };
 

@@ -4,7 +4,8 @@ import type { JsonObject } from '@kingturf/types';
 import type { ApiRequest } from '../../api-types.ts';
 import { idempotency, permittedDto } from '../../app-values.ts';
 import { authorizeQuery } from '../../policy.ts';
-import { PostgresMrpReplanRepository } from '../../mrp-replan-repositories.ts';
+import type { PostgresMrpReplanRepository } from '../../mrp-replan-repositories.ts';
+import type { PostgresMrpRepository } from '../../mrp-repositories.ts';
 import type { FastifyRouteGroupApp, FastifyRouteScope } from './registry.ts';
 
 const bodySchema = z.strictObject({ reason: z.string().trim().min(1).max(1000) });
@@ -21,11 +22,15 @@ const replanRow = z
   })
   .partial();
 
+const hasReplanMethod = (value: PostgresMrpRepository): value is PostgresMrpReplanRepository => {
+  return 'replan' in value && typeof value.replan === 'function';
+};
+
 const repository = (scope: FastifyRouteScope): PostgresMrpReplanRepository => {
   const value = scope.dependencies.mrp;
-  if (!value || typeof (value as PostgresMrpReplanRepository).replan !== 'function')
+  if (!value || !hasReplanMethod(value))
     throw Object.assign(new Error('MRP replan dependency unavailable'), { statusCode: 503 });
-  return value as PostgresMrpReplanRepository;
+  return value;
 };
 
 const mutationDto = (scope: FastifyRouteScope, result: JsonObject): JsonObject => {

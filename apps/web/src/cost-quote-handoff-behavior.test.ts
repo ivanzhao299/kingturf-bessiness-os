@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../test/fixtures/preact-dom';
 import { CostMatrixConsolePage } from './commercial/console/cost-matrix-console';
 import type { CostMatrixConsolePorts, CostMatrixRow } from './commercial/console/cost-matrix-ports';
-import type { CostMatrixQuery } from './commercial/types';
 
 // U3-COM-4：报价成本决策 handoff 行为迁移后的等价覆盖——计算→决策提交→
 // preferred 成本决策→报价路由切换（原 cost-matrix-detail 的 createCostQuoteButton 语义）。
@@ -16,7 +19,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const matrixRow: CostMatrixRow = {
@@ -80,8 +83,6 @@ const mount = (ports: CostMatrixConsolePorts): TestElement => {
   return host;
 };
 
-const queryFor = (query: CostMatrixQuery): CostMatrixQuery => query;
-
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -116,7 +117,6 @@ describe('U3-COM-4 报价成本决策 handoff（控制台迁移后）', () => {
       '/api/v1/cost-matrices/matrix-1/calculate',
       { pricingMode: 'TAX_INCLUSIVE' },
     );
-    void queryFor;
   });
 
   it('因子更新沿 PUT 现代轨', async () => {
@@ -143,7 +143,7 @@ describe('U3-COM-4 报价成本决策 handoff（控制台迁移后）', () => {
     ] as const) {
       const input = drawer
         .querySelectorAll('input')
-        .find((item) => (item as TestElement).getAttribute('name') === name) as
+        .find((item) => expectTestElement(item).getAttribute('name') === name) as
         TestElement | undefined;
       if (input) {
         input.value = value;

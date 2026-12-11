@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Frozen against bb114ff inline procurement HTTP; opaque mocks are not SQL acceptance.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -894,7 +895,9 @@ describe('wide guard, ordinary lookup, raw qualification and issue paths, neighb
   for (const enabled of [false, true])
     it('shared unknown POST null body only when QTC ' + String(enabled), async () => {
       const f = fixture(required(rows[0]));
-      if (enabled) f.dependencies.quoteToCash = {} as NonNullable<ApiDependencies['quoteToCash']>;
+      if (enabled)
+        f.dependencies.quoteToCash =
+          repositoryWithoutMethods<NonNullable<ApiDependencies['quoteToCash']>>();
       error(
         await f.dispatch({ method: 'POST', pathname: '/unmatched', body: null }),
         enabled ? 400 : 404,

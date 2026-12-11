@@ -204,9 +204,9 @@ const readGovernanceSources = (): string[] => [
     'export function appendGovernanceRegistryActions',
   ),
   readBoundSource('./governance/workspace-sources.ts', 'export function appendGovernanceSources'),
-  readBoundSource('./governance/workspace.ts', 'export function createGovernanceWorkspace'),
+  readBoundSource('./governance/workspace.ts', 'export function createGovernanceWorkspace()'),
   // UI-M2b：subpage 装配体随九子页控制台化退役；装配锚点移至 console-entry。
-  readBoundSource('./governance/console-entry.ts', 'export function createGovernanceSubpage'),
+  readBoundSource('./governance/console-entry.ts', 'export function createGovernanceSubpage()'),
   readBoundSource('./governance/route-loading.ts', 'export function installGovernanceRouteLoading'),
   readBoundSource('./governance/tenant-settings.ts', 'export function createTenantSettingsSection'),
 ];

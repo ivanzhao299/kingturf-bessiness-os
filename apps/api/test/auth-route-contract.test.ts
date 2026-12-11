@@ -28,13 +28,8 @@ function fixture() {
     version: 1,
   });
   const updateOwnPreferredName = vi.fn(
-    (
-      _actor: { employeeId: string; companyId: string },
-      preferredName: string | null,
-      _expectedVersion: number,
-    ) => {
-      void _actor;
-      void _expectedVersion;
+    (...arguments_: [{ employeeId: string; companyId: string }, string | null, number]) => {
+      const preferredName = arguments_[1];
       return Promise.resolve({
         displayName: 'User',
         employeeNumber: 'E01',

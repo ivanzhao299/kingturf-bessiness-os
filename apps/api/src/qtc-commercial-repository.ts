@@ -286,7 +286,7 @@ async function createContractWork(
   ).rows[0]!;
   if (!input.paymentPlanStages.length)
     throw new DomainError('invalid_request', 'New contracts require a payment plan');
-  let paymentPlanVersionId: string | null = null;
+  let paymentPlanVersionId: string;
   {
     if (!input.paymentPlanStages.length)
       throw new DomainError('invalid_request', 'Payment plan requires at least one stage');

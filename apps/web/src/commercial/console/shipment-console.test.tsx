@@ -1,6 +1,10 @@
 import { act } from 'preact/test-utils';
 import { expect, it, vi } from 'vitest';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { operationsContext } from '../../../test/fixtures/operations-context';
 import type { ProductionOrderHostContext } from './production-order-host';
 import { mountShipmentConsole } from './shipment-console';
@@ -10,7 +14,7 @@ const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const find = (host: TestElement, selector: string): TestElement => {
   const element = host.querySelector(selector);
   if (!element) throw new Error(`Missing ${selector}`);
-  return element as TestElement;
+  return expectTestElement(element);
 };
 
 const mount = async (getSource: (path: string) => Promise<unknown>) => {
@@ -86,7 +90,7 @@ it('shows loading, retries a failed read, then allows choosing the eligible sour
     .find((button) => button.textContent === '重试查找可履约来源');
   if (!retry) throw new Error('Missing source retry');
   await act(async () => {
-    (retry as TestElement).click();
+    expectTestElement(retry).click();
     await tick();
   });
   expect(host.textContent).toContain('SO-100');
@@ -101,7 +105,7 @@ it('shows loading, retries a failed read, then allows choosing the eligible sour
     .find((button) => button.textContent === '继续填写放行申请');
   if (!proceed) throw new Error('Missing continue button');
   await act(async () => {
-    (proceed as TestElement).click();
+    expectTestElement(proceed).click();
     await tick();
   });
   expect(host.textContent).toContain('发起发货放行申请');
