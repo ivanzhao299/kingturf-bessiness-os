@@ -425,7 +425,7 @@ S2门禁适配：新增登录限流固定源唯一真实类声明身份分类及
 | [AGENTS.md](../AGENTS.md)                                                           | 智能体入口地图（≤100 行）                                        | 常驻                       |
 | [ARCHITECTURE.md](../ARCHITECTURE.md)                                               | 领域与包分层、依赖方向规则与验证点                               | 常驻                       |
 | [README.md](../README.md)                                                           | 项目简介与本地起步                                               | 常驻                       |
-| [CI.md](CI.md)                                                                      | 框架判定（非 Tauri）、CI 决策与 CodeQL 更新规则                  | 常驻                       |
+| [CI.md](CI.md)                                                                      | 框架判定（非 Tauri）、CI 决策与工作流依赖升级规则                | 常驻                       |
 | [GATES.md](GATES.md)                                                                | 门禁清单（11 项 CI 链 + 2 个本地 hook + 豁免机制）               | 常驻                       |
 | [RELIABILITY.md](RELIABILITY.md)                                                    | 可靠性机制与发布链路 runbook（逐步对应 deploy-production.yml）   | 常驻                       |
 | [QUALITY_SCORE.md](QUALITY_SCORE.md)                                                | 按域质量评分（可复算依据）                                       | 常驻                       |
