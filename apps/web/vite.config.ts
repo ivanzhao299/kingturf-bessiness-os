@@ -27,6 +27,8 @@ export default defineConfig(({ mode }) => {
   );
   return {
     build: {
+      // Preserve Vite 7's Baseline Widely Available browser set.
+      target: ['chrome107', 'edge107', 'firefox104', 'safari16'],
       manifest: true,
       // 裁定15（2026-11-20）：动态 CSS 注入在多 chunk 场景不可靠（__vitePreload 的
       // CSS 分支在真实登录流中被跳过，bootstrap CSS 从未被请求——生产纯文本列表
