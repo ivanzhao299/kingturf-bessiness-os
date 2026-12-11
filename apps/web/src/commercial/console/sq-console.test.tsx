@@ -5,6 +5,7 @@ import {
   installGlobalTestDom,
   isTestElement,
   type TestElement,
+  expectTestElement,
 } from '../../../test/fixtures/preact-dom';
 import { confirmAction, dismissConfirm } from '../../../test/fixtures/confirm-dialog';
 import { SupplierQuoteConsolePage, type SupplierQuotePorts } from './sq-console';
@@ -60,7 +61,7 @@ const mount = (options: SupplierQuotePorts) => {
 const locate = (host: TestElement, selector: string) => {
   const node = host.querySelector(selector);
   if (!node) throw new Error(`Missing ${selector}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 const testId = (host: TestElement, id: string) => locate(host, `[data-testid="${id}"]`);
 const click = (node: TestElement) =>

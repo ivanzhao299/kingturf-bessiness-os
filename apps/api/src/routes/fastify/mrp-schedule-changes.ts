@@ -53,16 +53,25 @@ const response = z.object({
   eligibleLines: z.array(eligibleLine),
 });
 
-const repository = (scope: FastifyRouteScope): PostgresMrpScheduleChangeRepository => {
+type MrpScheduleChangeRouteRepository = Pick<
+  PostgresMrpScheduleChangeRepository,
+  'listScheduleChanges' | 'requestScheduleChange' | 'approveScheduleChange'
+>;
+
+const hasScheduleChangeRequestMethod = (
+  value: unknown,
+): value is Pick<MrpScheduleChangeRouteRepository, 'requestScheduleChange'> => {
+  if (typeof value !== 'object' || value === null) return false;
+  return 'requestScheduleChange' in value && typeof value.requestScheduleChange === 'function';
+};
+
+const repository = (scope: FastifyRouteScope): MrpScheduleChangeRouteRepository => {
   const value = scope.dependencies.mrp;
-  if (
-    !value ||
-    typeof (value as PostgresMrpScheduleChangeRepository).requestScheduleChange !== 'function'
-  )
+  if (!value || !hasScheduleChangeRequestMethod(value))
     throw Object.assign(new Error('MRP schedule-change dependency unavailable'), {
       statusCode: 503,
     });
-  return value as PostgresMrpScheduleChangeRepository;
+  return value as unknown as MrpScheduleChangeRouteRepository;
 };
 const fieldsFor = (
   scope: FastifyRouteScope,

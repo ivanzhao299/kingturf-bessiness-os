@@ -21,11 +21,18 @@ const replanRow = z
   })
   .partial();
 
-const repository = (scope: FastifyRouteScope): PostgresMrpReplanRepository => {
+type MrpReplanRouteRepository = Pick<PostgresMrpReplanRepository, 'replan' | 'listReplansForRun'>;
+
+const hasReplanMethod = (value: unknown): value is Pick<MrpReplanRouteRepository, 'replan'> => {
+  if (typeof value !== 'object' || value === null) return false;
+  return 'replan' in value && typeof value.replan === 'function';
+};
+
+const repository = (scope: FastifyRouteScope): MrpReplanRouteRepository => {
   const value = scope.dependencies.mrp;
-  if (!value || typeof (value as PostgresMrpReplanRepository).replan !== 'function')
+  if (!value || !hasReplanMethod(value))
     throw Object.assign(new Error('MRP replan dependency unavailable'), { statusCode: 503 });
-  return value as PostgresMrpReplanRepository;
+  return value as unknown as MrpReplanRouteRepository;
 };
 
 const mutationDto = (scope: FastifyRouteScope, result: JsonObject): JsonObject => {

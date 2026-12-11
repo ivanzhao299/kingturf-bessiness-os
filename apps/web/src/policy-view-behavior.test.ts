@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../test/fixtures/preact-dom';
 import { noticeOf } from '../test/fixtures/console-notice';
 import { PolicyConsolePage } from './commercial/console/policy-console';
 import type { PolicyConsolePorts, PolicyRow } from './commercial/console/policy-ports';
@@ -16,7 +20,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const published: PolicyRow = {
@@ -104,7 +108,8 @@ const fillField = (host: TestElement, name: string, value: string): void => {
   const drawer = element(host.querySelector('.detail-drawer'));
   const select = drawer
     .querySelectorAll('select')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (select) {
     select.value = value;
     select.dispatchEvent(new Event('input', { bubbles: true }));
@@ -112,7 +117,8 @@ const fillField = (host: TestElement, name: string, value: string): void => {
   }
   const input = drawer
     .querySelectorAll('input,textarea')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (!input) throw new Error(`missing field ${name}`);
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -150,12 +156,12 @@ describe('sales policy console real callback contracts (U3-COM-6)', () => {
     const drawer = element(host.querySelector('.detail-drawer'));
     const minimum = drawer
       .querySelectorAll('input')
-      .find((item) => (item as TestElement).getAttribute('name') === 'minimumMargin') as
+      .find((item) => expectTestElement(item).getAttribute('name') === 'minimumMargin') as
       TestElement | undefined;
     expect(minimum?.value).toBe('20');
     const maximum = drawer
       .querySelectorAll('input')
-      .find((item) => (item as TestElement).getAttribute('name') === 'maximumDiscount') as
+      .find((item) => expectTestElement(item).getAttribute('name') === 'maximumDiscount') as
       TestElement | undefined;
     expect(maximum?.value).toBe('10');
     for (const [name, value] of CREATE_FORM) fillField(host, name, value);
@@ -236,7 +242,7 @@ describe('sales policy console real callback contracts (U3-COM-6)', () => {
     const form = element(
       host
         .querySelectorAll('form')
-        .find((candidate) => (candidate as TestElement).textContent.includes('执行政策评估')),
+        .find((candidate) => expectTestElement(candidate).textContent.includes('执行政策评估')),
     );
     const selects = form.querySelectorAll('select');
     const policySelect = element(selects[0]);
@@ -251,7 +257,7 @@ describe('sales policy console real callback contracts (U3-COM-6)', () => {
     ] as const) {
       const input = form
         .querySelectorAll('input')
-        .find((item) => (item as TestElement).getAttribute('name') === name) as
+        .find((item) => expectTestElement(item).getAttribute('name') === name) as
         TestElement | undefined;
       if (!input) throw new Error(`missing field ${name}`);
       input.value = value;
@@ -280,7 +286,7 @@ describe('sales policy console real callback contracts (U3-COM-6)', () => {
       element(
         host
           .querySelectorAll('form')
-          .find((candidate) => (candidate as TestElement).textContent.includes('执行政策评估')),
+          .find((candidate) => expectTestElement(candidate).textContent.includes('执行政策评估')),
       );
     const fillEvaluate = async (host: TestElement): Promise<TestElement> => {
       const form = evaluateForm(host);

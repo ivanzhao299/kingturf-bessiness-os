@@ -7,6 +7,7 @@ import { PostgresManufacturingRepository } from '../src/manufacturing-repositori
 import { PostgresProductionCostRepository } from '../src/production-cost-repositories.js';
 import { ownedPostgres } from './fixtures/owned-postgres.js';
 
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 type Item = Readonly<{ id: string; itemId: string }>;
 const identifier = (value: unknown): string => {
   if (typeof value !== 'string') throw new Error('Fixture item identifier is missing');
@@ -95,7 +96,7 @@ describe('production cost policy material options on real PostgreSQL', () => {
       } as unknown as ApiDependencies['auth'],
       organizations: {} as ApiDependencies['organizations'],
       employees: {} as ApiDependencies['employees'],
-      commercial: {} as NonNullable<ApiDependencies['commercial']>,
+      commercial: repositoryWithoutMethods<NonNullable<ApiDependencies['commercial']>>(),
       productionCosts: costs,
     });
     const request = (query?: Readonly<Record<string, string>>) =>
@@ -183,7 +184,7 @@ describe('production cost policy material options on real PostgreSQL', () => {
         } as unknown as ApiDependencies['auth'],
         organizations: {} as ApiDependencies['organizations'],
         employees: {} as ApiDependencies['employees'],
-        commercial: {} as NonNullable<ApiDependencies['commercial']>,
+        commercial: repositoryWithoutMethods<NonNullable<ApiDependencies['commercial']>>(),
         productionCosts: costs,
       });
       const response = await app.dispatch({

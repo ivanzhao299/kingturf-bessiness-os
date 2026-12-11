@@ -7,7 +7,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { confirmAction } from '../../../test/fixtures/confirm-dialog';
 import { BomConsolePage } from './bom-console';
 import type { BomConsolePorts, BomPage, BomRow } from './bom-ports';
@@ -21,12 +25,12 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 const at = (nodes: readonly unknown[], index = 0): TestElement => {
   const node = nodes[index];
   if (!node) throw new Error(`expected element at ${String(index)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const component = (itemId: string, sku: string, version = 1): BomRow => ({
@@ -170,7 +174,8 @@ const type = async (
 ): Promise<void> => {
   const control = element(host.querySelector(scope))
     .querySelectorAll('input,textarea,select')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (!control) throw new Error(`missing field ${name}`);
   control.value = value;
   control.dispatchEvent(new Event('input', { bubbles: true }));
@@ -178,7 +183,7 @@ const type = async (
 };
 
 const buttonByText = (host: TestElement, text: string): TestElement | undefined =>
-  host.querySelectorAll('button').find((item) => (item as TestElement).textContent === text) as
+  host.querySelectorAll('button').find((item) => expectTestElement(item).textContent === text) as
     TestElement | undefined;
 
 const submitDrawer = async (host: TestElement): Promise<void> => {
@@ -474,7 +479,7 @@ describe('U3-MFG-2 BOM 控制台：新建 BOM', () => {
       element(
         element(host.querySelector('.detail-drawer'))
           .querySelectorAll('input,select')
-          .find((item) => (item as TestElement).getAttribute('name') === name),
+          .find((item) => expectTestElement(item).getAttribute('name') === name),
       ).value;
     expect(valueOf('quantity')).toBe('1');
     expect(valueOf('scrap')).toBe('0');
@@ -495,7 +500,7 @@ describe('U3-MFG-2 BOM 控制台：新建 BOM', () => {
     for (const name of ['product', 'component', 'r2:component', 'r3:component']) {
       const select = drawer
         .querySelectorAll('select')
-        .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement;
+        .find((item) => expectTestElement(item).getAttribute('name') === name) as TestElement;
       select.value = name === 'product' ? 'prodv-1' : 'yarnv-1';
       select.dispatchEvent(new Event('input', { bubbles: true }));
     }
@@ -522,13 +527,15 @@ describe('U3-MFG-2 BOM 控制台：新建 BOM', () => {
       await type(host, '.detail-drawer', 'name', '运动草 BOM');
       const product = element(host.querySelector('.detail-drawer'))
         .querySelectorAll('select')
-        .find((item) => (item as TestElement).getAttribute('name') === 'product') as TestElement;
+        .find((item) => expectTestElement(item).getAttribute('name') === 'product') as TestElement;
       product.value = 'prodv-1';
       product.dispatchEvent(new Event('input', { bubbles: true }));
       await flush();
       const componentSelect = element(host.querySelector('.detail-drawer'))
         .querySelectorAll('select')
-        .find((item) => (item as TestElement).getAttribute('name') === 'component') as TestElement;
+        .find(
+          (item) => expectTestElement(item).getAttribute('name') === 'component',
+        ) as TestElement;
       componentSelect.value = 'yarnv-1';
       componentSelect.dispatchEvent(new Event('input', { bubbles: true }));
       await flush();
@@ -574,12 +581,12 @@ describe('U3-MFG-2 BOM 控制台：新建 BOM', () => {
     const drawer = element(host.querySelector('.detail-drawer'));
     const selects = drawer.querySelectorAll('select');
     const product = selects.find(
-      (item) => (item as TestElement).getAttribute('name') === 'product',
+      (item) => expectTestElement(item).getAttribute('name') === 'product',
     ) as TestElement;
     product.value = 'prodv-1';
     product.dispatchEvent(new Event('input', { bubbles: true }));
     const first = selects.find(
-      (item) => (item as TestElement).getAttribute('name') === 'component',
+      (item) => expectTestElement(item).getAttribute('name') === 'component',
     ) as TestElement;
     first.value = 'yarnv-1';
     first.dispatchEvent(new Event('input', { bubbles: true }));
@@ -637,12 +644,12 @@ describe('U3-MFG-2 BOM 控制台：新建 BOM', () => {
     expect(
       drawer
         .querySelectorAll('input,select')
-        .find((item) => (item as TestElement).getAttribute('name') === 'r2:component'),
+        .find((item) => expectTestElement(item).getAttribute('name') === 'r2:component'),
     ).toBe(undefined);
     expect(
       drawer
         .querySelectorAll('input,select')
-        .find((item) => (item as TestElement).getAttribute('name') === 'r3:component'),
+        .find((item) => expectTestElement(item).getAttribute('name') === 'r3:component'),
     ).not.toBe(undefined);
   });
 });

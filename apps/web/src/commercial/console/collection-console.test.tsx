@@ -1,7 +1,7 @@
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { expect, it, vi } from 'vitest';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import { installGlobalTestDom, expectTestElement } from '../../../test/fixtures/preact-dom';
 import { CollectionConsolePage } from './collection-console';
 import { collectionSubmission, type CollectionAction } from './collection-payload';
 import type { CollectionPorts } from './collection-ports';
@@ -162,7 +162,7 @@ const mount = async (permissions: readonly string[]) => {
   const trigger = await vi.waitFor(() => {
     const ready = host.querySelector('[data-testid="kt-collection-open"]');
     if (!ready) throw new Error(`Missing case trigger: ${host.textContent}`);
-    return ready as TestElement;
+    return expectTestElement(ready);
   });
   await act(async () => {
     trigger.click();

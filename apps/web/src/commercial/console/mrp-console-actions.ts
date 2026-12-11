@@ -458,7 +458,7 @@ export function createMrpMutations(
     bundle.submitting.value = true;
     bundle.submitError.value = '';
     bundle.actionError.value = '';
-    let receipt: Readonly<Record<string, unknown>> | null = null;
+    let receipt: Readonly<Record<string, unknown>> | null;
     try {
       receipt = await ports.submit(path, payload, undefined, idempotencyKey);
     } catch (error: unknown) {

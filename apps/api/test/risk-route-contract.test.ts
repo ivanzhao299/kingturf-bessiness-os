@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Frozen against 0eccaf6 inline risk HTTP. Opaque mocks do not prove SQL algorithms.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -698,7 +699,7 @@ describe('frozen inline risk HTTP contract at 0eccaf6', () => {
               value: replacement,
               configurable: true,
             });
-            f.dependencies.risks = {} as Repository;
+            f.dependencies.risks = repositoryWithoutMethods<Repository>();
             return original;
           });
           await f.dispatch();

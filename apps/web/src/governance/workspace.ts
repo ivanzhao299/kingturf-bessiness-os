@@ -35,8 +35,8 @@ function taskSourceSummary(controller: GovernanceController, quoteSource: boolea
 
 export function createGovernanceWorkspace(
   _ports: Pick<GovernanceWorkspacePorts, 'replaceRouteView'>,
-) {
-  void _ports;
+): (controller: GovernanceController) => HTMLElement;
+export function createGovernanceWorkspace() {
   return (controller: GovernanceController): HTMLElement => {
     const { workspace, visible } = createGovernanceHeading(controller);
     // Defer until the route host attaches the workspace; the lazy upgrade checks isConnected.

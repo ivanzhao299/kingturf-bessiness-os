@@ -5,7 +5,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { confirmAction } from '../../../test/fixtures/confirm-dialog';
 import { CustomerConsolePage } from './customer-console';
 import type { CustomerConsolePorts } from './customer-ports';
@@ -22,7 +26,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const byTestId = (host: TestElement, id: string): TestElement =>
@@ -50,10 +54,10 @@ const fill = async (host: TestElement, name: string, value: string): Promise<voi
   const drawer = element(host.querySelector('.detail-drawer'));
   const control = drawer
     .querySelectorAll('input,textarea,select')
-    .find((item) => (item as TestElement).getAttribute('name') === name);
+    .find((item) => expectTestElement(item).getAttribute('name') === name);
   if (!control) throw new Error(`missing field ${name}`);
-  (control as TestElement).value = value;
-  (control as TestElement).dispatchEvent(new Event('input', { bubbles: true }));
+  expectTestElement(control).value = value;
+  expectTestElement(control).dispatchEvent(new Event('input', { bubbles: true }));
   await flush();
 };
 

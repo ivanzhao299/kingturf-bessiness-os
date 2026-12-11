@@ -8,6 +8,7 @@ import {
   installGlobalTestDom,
   TestDocument,
   type TestElement,
+  expectTestElement,
 } from '../../../test/fixtures/preact-dom';
 import { AuditConsolePage } from './audit-page';
 import { OrganizationConsolePage } from './organization-page';
@@ -32,13 +33,13 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 // 测试 DOM 的 querySelector 返回 TestNode：统一经 el/q/qa 收窄到 TestElement。
 const el = (node: unknown): TestElement | null =>
   node !== null && node !== undefined && (node as { nodeType?: number }).nodeType === 1
-    ? (node as TestElement)
+    ? expectTestElement(node)
     : null;
 const q = (root: TestElement, selector: string): TestElement | null =>
   el(root.querySelector(selector));
@@ -125,7 +126,7 @@ describe('GOV-UX ③ 审计时间线视图', () => {
       'true',
     );
     const days = host.querySelectorAll('[data-testid="kt-audit-day"]');
-    expect(days.map((day) => (day as TestElement).getAttribute('data-day'))).toEqual([
+    expect(days.map((day) => expectTestElement(day).getAttribute('data-day'))).toEqual([
       '2026-11-23',
       '2026-11-20',
     ]);
@@ -894,12 +895,12 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       sessionFixture(),
     );
     controller.views = dashboardViews();
-    const workspace = createGovernanceWorkspace({
-      replaceRouteView: () => undefined,
-    })(controller) as unknown as TestElement;
+    const workspace = createGovernanceWorkspace({ replaceRouteView: () => undefined })(
+      controller,
+    ) as unknown as TestElement;
     expect(workspace.getAttribute('data-route-view')).toBe('governance');
     const links = workspace.querySelectorAll('a.gov-card-link');
-    expect(links.map((link) => (link as TestElement).getAttribute('href'))).toEqual([
+    expect(links.map((link) => expectTestElement(link).getAttribute('href'))).toEqual([
       '#/governance/identity',
       '#/governance/master-data',
       '#/governance/workflow',
@@ -922,7 +923,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
     expect(
       host
         .querySelectorAll('[data-testid="kt-gov-alert-link"]')
-        .map((node) => (node as TestElement).getAttribute('href')),
+        .map((node) => expectTestElement(node).getAttribute('href')),
     ).toEqual(['#/governance/audit', '#/governance/tasks', '#/governance/notifications']);
     const kpis = host.querySelectorAll('[data-testid="kt-gov-kpi"]');
     expect(kpis.map((node) => node.querySelector('strong')?.textContent)).toEqual([
@@ -931,7 +932,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       '1',
       '3 / 1',
     ]);
-    expect(kpis.map((node) => (node as TestElement).getAttribute('href'))).toEqual([
+    expect(kpis.map((node) => expectTestElement(node).getAttribute('href'))).toEqual([
       null,
       null,
       '#/governance/tasks',
@@ -960,7 +961,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
       '0',
       '0 / 0',
     ]);
-    expect(kpis.map((node) => (node as TestElement).getAttribute('href'))).toEqual([
+    expect(kpis.map((node) => expectTestElement(node).getAttribute('href'))).toEqual([
       null,
       null,
       '#/governance/tasks',
@@ -1020,7 +1021,7 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
     expect(
       host
         .querySelectorAll('[data-testid="kt-gov-alert-link"]')
-        .map((node) => (node as TestElement).getAttribute('href')),
+        .map((node) => expectTestElement(node).getAttribute('href')),
     ).not.toContain('#/governance/tasks');
     expect(host.querySelectorAll('[data-testid="kt-gov-kpi"]').length).toBe(3);
   });
@@ -1076,9 +1077,9 @@ describe('GOV-UX ⑤ 概览仪表盘', () => {
     expect(q(host, '[data-legacy="vanilla-metric"]')).toBeNull();
     expect(host.querySelectorAll('[data-testid="kt-gov-kpi"]').length).toBe(3);
     expect(q(host, '[data-testid="kt-gov-alerts"]')).not.toBeNull();
-    const workspace = createGovernanceWorkspace({
-      replaceRouteView: () => undefined,
-    })(controller) as unknown as TestElement;
+    const workspace = createGovernanceWorkspace({ replaceRouteView: () => undefined })(
+      controller,
+    ) as unknown as TestElement;
     await flush();
     expect(workspace.querySelector('a.gov-card-link')).not.toBeNull();
   });

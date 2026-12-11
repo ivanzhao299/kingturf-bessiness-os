@@ -41,8 +41,8 @@ export class ContactRateLimitStore implements FastifyRateLimitStore {
 
   public child(
     routeOptions: RouteOptions & { path: string; prefix: string },
-  ): FastifyRateLimitStore {
-    void routeOptions;
+  ): FastifyRateLimitStore;
+  public child(): FastifyRateLimitStore {
     return new ContactRateLimitStore();
   }
 }

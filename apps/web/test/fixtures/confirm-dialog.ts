@@ -1,7 +1,7 @@
 // 测试夹具：不可逆动作的确认框（TD-WF-014②）。控制台测试里单击发布 / 取消 / 关闭 / 签发之后，
 // 先出确认框；这里断言标题与按钮文字、初焦位置，然后点确认。
 import { expect } from 'vitest';
-import { TestDocument, type TestElement } from './preact-dom';
+import { TestDocument, type TestElement, expectTestElement } from './preact-dom';
 
 const flush = (): Promise<void> =>
   new Promise((resolve) => {
@@ -11,7 +11,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 /** 页面上当前开着的确认框；没有即抛错。 */

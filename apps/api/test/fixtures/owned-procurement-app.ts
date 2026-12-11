@@ -178,7 +178,9 @@ export async function ownedProcurementApp(prefix: string) {
     try {
       await close();
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Procurement fixture setup failed');
+      throw new AggregateError([error, cleanupError], 'Procurement fixture setup failed', {
+        cause: cleanupError,
+      });
     }
     throw error;
   }
