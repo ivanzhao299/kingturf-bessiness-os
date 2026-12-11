@@ -1,3 +1,4 @@
+import { URL } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import { parseEnvironment, ConfigurationError, canonicalSessionOrigin } from './index.ts';
 import { parseBrowserSessionEnvironment } from './browser-session.ts';

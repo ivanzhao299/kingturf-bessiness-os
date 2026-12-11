@@ -454,7 +454,7 @@ describe('UI-M2 审计控制台', () => {
     const ports = portsFor('governance/audit', {
       '/api/v1/audit-events': { items: [{ id: 'a-1' }], nextCursor: 'c1' },
     });
-    (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation(
+    vi.mocked(ports.fetchPage).mockImplementation(
       (_p: string, params?: Readonly<Record<string, string | undefined>>) => {
         const cursor = params?.cursor;
         return Promise.resolve(
@@ -1048,7 +1048,7 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
       },
       ['rule:read', 'rule:update'],
     );
-    (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
+    vi.mocked(ports.fetchPage).mockImplementation((path: string) =>
       Promise.resolve(
         path === '/api/v1/rules'
           ? {
@@ -1112,7 +1112,7 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
         { version: 1, value: 12, status: 'PUBLISHED', publishedAt: '2026-11-18' },
       ],
     };
-    (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
+    vi.mocked(ports.fetchPage).mockImplementation((path: string) =>
       Promise.resolve(
         path === '/api/v1/tenant-settings'
           ? { items: [tenantItem], nextCursor: null }
