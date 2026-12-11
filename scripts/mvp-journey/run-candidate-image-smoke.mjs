@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   knownSecrets,
   newContainerName,
+  prepareRunnerImage,
   prepareDatabase,
   readCredentials,
   resolveContext,
@@ -200,6 +201,7 @@ try {
   await checkedDocker(['pull', webImage], options);
   prepared = true;
   await prepareDatabase(context, options);
+  context.runnerImage = await prepareRunnerImage(context, options);
   let credentials = readCredentials(context);
   let secrets = knownSecrets(credentials);
   const sessionSecret = randomBytes(32).toString('hex');
@@ -226,7 +228,7 @@ try {
       `type=bind,source=${out},target=${out}`,
       '--workdir',
       root,
-      context.image,
+      context.runnerImage,
       'sleep',
       'infinity',
     ],
