@@ -99,6 +99,8 @@ Harness 施工已归档；本项目是纯 Web monorepo，非 Tauri，不生成�
 
 2026-11-26，发布步骤摘要修复（TD-GATE-006）：`release.yml` 与 `release-images.yml` 的「Emit immutable digests」步骤原以无引号 heredoc（`cat >> "$GITHUB_STEP_SUMMARY" <<EOF`）写 Markdown 摘要，反引号包住的镜像摘要被 bash 当作命令替换执行，摘要值为空且日志出现 `command not found`（job 退出码与 `GITHUB_OUTPUT` 不受影响）。两处改照 post 任务「Publish release summary」已有的 printf 写法，步骤名、id、`GITHUB_OUTPUT` 两行、env、needs、job 依赖不变；新增静态守卫 `tests/workflows/step-summary-heredoc.test.mjs` 接入 `test:release-guardrails`（`ci.yml` 未改）。本地 bash 探针验证修复后脚本三行摘要正确、stderr 干净，基线 `4a93003` 旧写法对照复现缺陷；后继正式release.yml run45871553369的build摘要与post摘要步骤均成功、原日志无command not found，实际双digest与正式OCI及部署回执一致；没有另抓步骤摘要视觉呈现。B/C1完整本地CI及本次正式verify均已通过；本条不将各独立批当时未跑的检查改成已跑。见[发布步骤摘要修复证据§7](evidence/gate-006-release-summary-2026-11-26.md#7-正式流水线后继验证)及[第十一次发布](evidence/ux-wave-release-2026-11-24.md#17-第十一次发布-120d6fc2026-11-27北京时间)。
 
+2026-12-11，Docker Actions 同批升级为 Buildx v4.4.1、GHCR 登录 v4.8.0、镜像构建推送 v7.4.0。恢复和回滚工作流分别校验批准的登录 Action 钉点与其余工作流字节。此类升级合并前需在隔离环境验证 GHCR 推送与读取、镜像摘要、SBOM，以及从已发布镜像恢复和回滚。
+
 2026-11-20，A-F3c 发布镜像扫描与 SBOM（审计 A3 P1-4）：`release-images.yml` 双镜像 build-push 追加 `sbom: true` + `provenance: mode=max`（顶部权限新增 id-token:write + attestations:write）；推送后、digest 输出前以 aquasecurity/trivy-action（v0.36.0 full SHA 钉扎）按 digest 扫 HIGH,CRITICAL（exit 1 断言），并生成 CycloneDX SBOM 与扫描表随 step summary 展示。发布语义不变：扫描失败不回滚已推送构建，但 run 结论置败，recover 通道（要求 release-images conclusion=success）无法消费未过检镜像。tag→digest 由 image index 解析，控制脚本 oci_image_transport.py 原生支持 index 摘要。
 
 2026-12-11，CodeQL 的 `init` 与 `analyze` 同步固定到 v4.39.4 的同一完整提交 SHA。[Dependabot 配置](../.github/dependabot.yml)将 `github/codeql-action/*` 归入同一组，防止拆分升级造成扫描版本不一致。合并此类更新前，核对 CI 和两个 CodeQL 扫描均通过。
