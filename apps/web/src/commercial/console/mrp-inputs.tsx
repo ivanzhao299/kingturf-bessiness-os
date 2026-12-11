@@ -173,16 +173,14 @@ const NUMBER_COLUMNS: readonly (readonly [string, string, string])[] = [
   ['freezeWindowDays', 'freeze_window_days', '冻结窗口（天）'],
 ];
 const numberColumns = (state: MrpViewState): readonly DataTableColumn<MrpRow>[] =>
-  NUMBER_COLUMNS.map(
-    ([camel, snake, header]): DataTableColumn<MrpRow> => ({
-      key: camel,
-      header,
-      sortable: true,
-      align: 'right',
-      field: (row) => numOf(row[snake]),
-      render: (row) => text(state, row, camel, snake),
-    }),
-  );
+  NUMBER_COLUMNS.map(([camel, snake, header]): DataTableColumn<MrpRow> => ({
+    key: camel,
+    header,
+    sortable: true,
+    align: 'right',
+    field: (row) => numOf(row[snake]),
+    render: (row) => text(state, row, camel, snake),
+  }));
 const policyColumns = (state: MrpViewState): readonly DataTableColumn<MrpRow>[] => [
   {
     key: 'item',

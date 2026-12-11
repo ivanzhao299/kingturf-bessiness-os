@@ -33,6 +33,8 @@ import {
   writeTransactionalAudit,
 } from '../src/audit-outbox.js';
 
+type AuditQuery = Parameters<typeof writeAuditOutbox>[0]['query'];
+
 const actor: Actor = {
   employeeId: '11111111-1111-4111-8111-111111111111',
   companyId: '22222222-2222-4222-8222-222222222222',
@@ -70,7 +72,7 @@ describe('writeAuditOutbox', () => {
   it('preserves each pilot domain adapter signature and CRM event aggregate', async () => {
     for (const [run, auditValues, outboxValues] of [
       [
-        (q: ReturnType<typeof vi.fn>) =>
+        (q: AuditQuery) =>
           writeCommercialEvidence(
             { query: q },
             'commercial.created',
@@ -102,7 +104,7 @@ describe('writeAuditOutbox', () => {
         ],
       ],
       [
-        (q: ReturnType<typeof vi.fn>) =>
+        (q: AuditQuery) =>
           writeCrmAuditEvent(
             { query: q },
             'crm.created',
@@ -127,7 +129,7 @@ describe('writeAuditOutbox', () => {
         ],
       ],
       [
-        (q: ReturnType<typeof vi.fn>) =>
+        (q: AuditQuery) =>
           writeComplaintEvidence(
             { query: q },
             'complaint.created',
@@ -158,9 +160,9 @@ describe('writeAuditOutbox', () => {
           { ok: true },
         ],
       ],
-    ]) {
+    ] as const) {
       const query = vi.fn().mockResolvedValue({ rows: [{ id: 'audit-receipt-2' }], rowCount: 1 });
-      await (run as unknown as (q: ReturnType<typeof vi.fn>) => Promise<unknown>)(query);
+      await run(query);
       expect(query).toHaveBeenCalledTimes(2);
       expect(query.mock.calls[0]?.[0]).toContain('INSERT INTO audit_events');
       expect(query.mock.calls[0]?.[1]).toEqual(auditValues);

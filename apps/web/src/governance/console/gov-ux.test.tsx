@@ -159,7 +159,7 @@ describe('GOV-UX ③ 审计时间线视图', () => {
         nextCursor: 'c1',
       },
     });
-    (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation(
+    vi.mocked(ports.fetchPage).mockImplementation(
       (_p: string, params?: Readonly<Record<string, string | undefined>>) =>
         Promise.resolve(
           params?.cursor === 'c1'

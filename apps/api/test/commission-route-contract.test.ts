@@ -103,19 +103,17 @@ const rows: readonly Row[] = [
     read: 'commission:read',
     status: 201,
   },
-  ...commands.map(
-    ([action, state, cap]): Row => ({
-      label: action,
-      method: 'transition',
-      kind: 'command',
-      path: `/api/v1/commissions/${id}/${action}`,
-      http: 'POST',
-      cap,
-      read: 'commission:read',
-      status: 201,
-      state,
-    }),
-  ),
+  ...commands.map(([action, state, cap]): Row => ({
+    label: action,
+    method: 'transition',
+    kind: 'command',
+    path: `/api/v1/commissions/${id}/${action}`,
+    http: 'POST',
+    cap,
+    read: 'commission:read',
+    status: 201,
+    state,
+  })),
 ];
 const policyKeys = [
   'baseRateBasisPoints',

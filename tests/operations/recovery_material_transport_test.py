@@ -894,12 +894,24 @@ class RecoveryWorkflowContract(unittest.TestCase):
                         self.assertIn('    environment: production\n', body)
                         self.assertIn('    concurrency:\n      group: kingturf-erp-production\n      cancel-in-progress: false\n', body)
 
-    def test_recovery_and_rollback_receive_only_fourth_control_list_entry(self):
-        expected = {'recover-application-images.yml': '2e5ce3bb37c9c5f2d556ff8465155491ce11f626383f56f2ab19546bea700a36', 'release-rollback.yml': 'dbd661774e9252f3ae2f3d5570a13f80fa9c892d0690cb75542ec42deedcabf4'}
+    def test_recovery_and_rollback_bind_control_lists_and_login_pin(self):
+        approved_login = '      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0'
+        expected = {
+            'recover-application-images.yml': '6edb64909023712c40616a61feb1b64382038afeda316cab2ab9faee979c2571',
+            'release-rollback.yml': '586cf094a7d983570e69759d71000bb02217e9053c1c19ea2065471f77d02b47',
+        }
         for name, sha in expected.items():
-            text = (ROOT/'.github/workflows'/name).read_text()
-            normalized = text.replace(',release_orchestrator}.py', '}.py').replace(' production_preflight release_orchestrator; do', ' production_preflight; do')
-            self.assertEqual(raw_hash(normalized.encode()), sha)
+            with self.subTest(workflow=name):
+                text = (ROOT/'.github/workflows'/name).read_text()
+                self.assertEqual(text.splitlines().count(approved_login), 1)
+                # Track the approved login pin separately. Keep the rest of each
+                # workflow, including the enclosing login step, in the hash.
+                normalized = (
+                    text.replace(approved_login, '      - uses: docker/login-action@<approved-pin>', 1)
+                    .replace(',release_orchestrator}.py', '}.py')
+                    .replace(' production_preflight release_orchestrator; do', ' production_preflight; do')
+                )
+                self.assertEqual(raw_hash(normalized.encode()), sha)
 
     def test_export_prepare_and_stage_use_fixed_control_before_any_apply(self):
         images = (ROOT/'.github/workflows/release-images.yml').read_text()
