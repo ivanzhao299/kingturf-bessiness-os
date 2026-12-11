@@ -1,0 +1,19 @@
+{
+  "approved_at_utc": "2026-12-11T11:36:15.786759+00:00",
+  "approved_suffix": [],
+  "approver": "Codex release coordinator, delegated by the repository owner's cumulative-main production authorization in this chat",
+  "compatible_recovery": {
+    "api_digest": "sha256:0bcb9d7af6f9252462a9054892ad26dd2a798c9fdad6544911910c91c11b3783",
+    "legacy_business_sha": "b10fe183b99260690b5d0a79fefb76e1578da8c7",
+    "recovery_bundle_sha256": "146447c92830133eeead487c762f9a7c9df3db9f1d7965de39c5255b2c6b2123",
+    "recovery_main_sha": "2adac5a9a7e92e60ff29293d6d3bad11671b9c1b",
+    "recovery_release_sha": "5baa3311c02ce2e10cceaeaf32f14f6be1f9bf3e",
+    "report_sha256": "288a6564302e1c59b98aa162689de245d9ca38da3f1bf2b7e673193322b17f4e",
+    "target_manifest_sha256": "74f19e226246222379e5c9eeb9bc750f7187cae6af13f2f1af9c4083dd5effd7",
+    "web_digest": "sha256:7826fe86f3913b0ba436533c3b39a4c218509b956906e3cdd0df80576a3ef63c"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "8274019c94e4b36eec62ef3ab99d7dd7afd7e193",
+  "transport_source_sha256": "3c65cdda87b272c200c198466db921dfa351ce063f9f3820e1f2574b6a93d024",
+  "window_end_utc": "2026-12-11T23:36:15.786759+00:00"
+}
