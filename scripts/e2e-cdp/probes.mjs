@@ -254,7 +254,9 @@ export async function runProbes({ send, router, runId, report, expectDialog }) {
           const state = await page.evaluate(
             `(() => {const node=document.querySelector(${JSON.stringify(selector)});return {selector:${JSON.stringify(selector)},present:!!node,matches:!!node?.textContent.includes(${JSON.stringify(expected)}),visible:!!node?.getClientRects().length,hash:location.hash};})()`,
           );
-          throw new Error(`${error.message}; agreement target ${JSON.stringify(state)}`);
+          throw new Error(`${error.message}; agreement target ${JSON.stringify(state)}`, {
+            cause: error,
+          });
         }
       };
       for (const [route, title, selector, record] of [

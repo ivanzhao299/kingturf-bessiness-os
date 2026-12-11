@@ -187,7 +187,7 @@ let apiCreated = false;
 let webCreated = false;
 let networkCreated = false;
 let fixtureSetupStarted = false;
-let exitCode = 1;
+let exitCode;
 
 try {
   for (const name of [context.container, apiContainer, webContainer]) {

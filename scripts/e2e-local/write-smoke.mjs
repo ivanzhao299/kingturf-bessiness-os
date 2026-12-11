@@ -529,7 +529,7 @@ async function main() {
   };
   const { chromium } = createRequire(join(repository, 'package.json'))('@playwright/test');
   const browser = await chromium.launch({ headless: true });
-  let code = 1;
+  let code;
   try {
     const run = createRun({ browser, base, creds, shots, world });
     await run.session('admin', async () => {

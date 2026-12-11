@@ -91,7 +91,7 @@ export function resolveImage() {
 export function knownSecrets(credentials) {
   const admin = process.env[ADMIN_DATABASE_URL] ?? '';
   const encoded = admin ? new URL(admin).password : '';
-  let decoded = '';
+  let decoded;
   try {
     decoded = encoded ? decodeURIComponent(encoded) : '';
   } catch {
@@ -146,7 +146,7 @@ const containerExists = async (name, options) =>
 async function logTails(context, secrets) {
   const lines = [];
   for (const name of ['api.log', 'web.log']) {
-    let text = '';
+    let text;
     try {
       text = readFileSync(join(context.out, 'logs', name), 'utf8');
     } catch {
