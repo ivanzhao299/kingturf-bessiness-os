@@ -232,22 +232,20 @@ const matrixColumns = (
       </span>
     ),
   },
-  ...quotes.map(
-    (quote, index): DataTableColumn<Record<string, unknown>> => ({
-      key: `quote-${quote.id}`,
-      header: quote.supplierName,
-      sortable: true,
-      field: (line) => linePrice(quote, lineNumberOf(line)) ?? Number.MAX_SAFE_INTEGER,
-      render: (line) => (
-        <QuoteCell
-          state={state}
-          quote={quote}
-          line={line}
-          recommended={recommendedOf(quotes, lineNumberOf(line)).includes(index)}
-        />
-      ),
-    }),
-  ),
+  ...quotes.map((quote, index): DataTableColumn<Record<string, unknown>> => ({
+    key: `quote-${quote.id}`,
+    header: quote.supplierName,
+    sortable: true,
+    field: (line) => linePrice(quote, lineNumberOf(line)) ?? Number.MAX_SAFE_INTEGER,
+    render: (line) => (
+      <QuoteCell
+        state={state}
+        quote={quote}
+        line={line}
+        recommended={recommendedOf(quotes, lineNumberOf(line)).includes(index)}
+      />
+    ),
+  })),
 ];
 
 // 窄容器下的矩阵替身：每家供应商一张卡，卡内列出行项（单元格复用 QuoteCell——单价/MOQ/

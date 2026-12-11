@@ -151,14 +151,12 @@ describe('sales policy console real callback contracts (U3-COM-6)', () => {
     const minimum = drawer
       .querySelectorAll('input')
       .find((item) => (item as TestElement).getAttribute('name') === 'minimumMargin') as
-      | TestElement
-      | undefined;
+      TestElement | undefined;
     expect(minimum?.value).toBe('20');
     const maximum = drawer
       .querySelectorAll('input')
       .find((item) => (item as TestElement).getAttribute('name') === 'maximumDiscount') as
-      | TestElement
-      | undefined;
+      TestElement | undefined;
     expect(maximum?.value).toBe('10');
     for (const [name, value] of CREATE_FORM) fillField(host, name, value);
     await flush();
@@ -254,8 +252,7 @@ describe('sales policy console real callback contracts (U3-COM-6)', () => {
       const input = form
         .querySelectorAll('input')
         .find((item) => (item as TestElement).getAttribute('name') === name) as
-        | TestElement
-        | undefined;
+        TestElement | undefined;
       if (!input) throw new Error(`missing field ${name}`);
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));

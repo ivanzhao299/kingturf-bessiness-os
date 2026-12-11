@@ -184,8 +184,7 @@ describe('technical requirement console real callback contracts (U3-COM-5)', () 
     const title = drawer
       .querySelectorAll('input')
       .find((item) => (item as TestElement).getAttribute('name') === 'title') as
-      | TestElement
-      | undefined;
+      TestElement | undefined;
     if (title) {
       title.value = '修订需求';
       title.dispatchEvent(new Event('input', { bubbles: true }));

@@ -55,8 +55,7 @@ export type OnlineEditorContext = OnlineEditorPorts &
     documentData: OnlineBusinessDocument;
     permissions: OnlineEditorPermissions;
     onSaved:
-      | ((currentVersion: number, state?: OnlineBusinessDocument['state']) => void)
-      | undefined;
+      ((currentVersion: number, state?: OnlineBusinessDocument['state']) => void) | undefined;
     state: OnlineEditorState;
     current: NonNullable<OnlineBusinessDocument['versions']>[number] | undefined;
     versions: NonNullable<OnlineBusinessDocument['versions']>[number][];
