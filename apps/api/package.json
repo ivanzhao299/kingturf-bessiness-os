@@ -19,7 +19,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@fastify/rate-limit": "11.2.2",
+    "@fastify/rate-limit": "11.3.0",
     "@fastify/type-provider-zod": "^1.0.4",
     "@kingturf/config": "workspace:*",
     "@kingturf/database": "workspace:*",
