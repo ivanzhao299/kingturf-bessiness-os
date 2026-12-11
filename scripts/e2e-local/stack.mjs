@@ -17,27 +17,48 @@ import { redactText } from './redact.mjs';
 import { expectedJourneyDatabase, journeyIdsForSuite } from './mvp-seeds/suite-id.mjs';
 
 export const CONTAINER_PREFIX = 'e2e-harness-';
+export const RUNNER_NODE_VERSION = '24.13.0';
 export const DEFAULT_SPEC = 'tests/e2e/p1-demo.spec.ts';
 export const DEFAULT_OUT = '/tmp/kingturf-e2e-local';
 const HARNESS = 'scripts/e2e-local';
-const READY_PROBE = `const ok = async (url) => {
+const READY_PROBE = `const check = async (url, html = false) => {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
-    return response.ok;
-  } catch {
-    return false;
+    return {
+      status: response.status,
+      ...(html ? { html: response.headers.get('content-type')?.includes('text/html') === true } : {}),
+    };
+  } catch (error) {
+    const code = error.cause?.code;
+    return {
+      error: error.name,
+      ...(typeof code === 'string' && /^[A-Z0-9_]+$/u.test(code) ? { code } : {}),
+    };
   }
 };
 const api = 'http://127.0.0.1:' + process.env.E2E_LOCAL_API_PORT;
 const web = 'http://127.0.0.1:' + process.env.E2E_LOCAL_WEB_PORT;
 // 经预览代理探 /ready，同时验证代理与 API。
-const page = await fetch(web + '/', { signal: AbortSignal.timeout(1500) }).catch(() => null);
-const pageReady = page?.ok && page.headers.get('content-type')?.includes('text/html');
-process.exit((await ok(api + '/ready')) && (await ok(web + '/ready')) && pageReady ? 0 : 1);`;
+const webRoot = await check(web + '/', true);
+const report = {
+  webRoot,
+  apiReady: await check(api + '/ready'),
+  webReady: await check(web + '/ready'),
+};
+console.log(JSON.stringify(report));
+const isSuccessful = (result) => result.status >= 200 && result.status < 300;
+process.exit(
+  isSuccessful(report.apiReady) &&
+    isSuccessful(report.webReady) &&
+    isSuccessful(report.webRoot) &&
+    report.webRoot.html
+    ? 0
+    : 1,
+);`;
 const API_COMMAND =
   'mkdir -p "$E2E_LOCAL_OUT/logs" "$ATTACHMENT_LOCAL_DIRECTORY" && exec node --experimental-transform-types apps/api/src/server.ts >> "$E2E_LOCAL_OUT/logs/api.log" 2>&1';
 const WEB_COMMAND =
-  'exec node node_modules/vite/bin/vite.js preview --config "$E2E_LOCAL_ROOT/scripts/e2e-local/vite.preview.config.mjs" >> "$E2E_LOCAL_OUT/logs/web.log" 2>&1';
+  'exec node node_modules/vite/bin/vite.js preview --configLoader native --config "$E2E_LOCAL_ROOT/scripts/e2e-local/vite.preview.config.mjs" >> "$E2E_LOCAL_OUT/logs/web.log" 2>&1';
 
 const tcpPort = (value, name) => {
   const number = Number(value);
@@ -85,6 +106,94 @@ export function resolveImage() {
   const entry = createRequire(import.meta.url).resolve('@playwright/test');
   const { version } = JSON.parse(readFileSync(join(dirname(entry), 'package.json'), 'utf8'));
   return `mcr.microsoft.com/playwright:v${version}-noble`;
+}
+
+export function resolveRunnerImage(container) {
+  ownedName(container);
+  return `e2e-harness-runner-${container.slice(CONTAINER_PREFIX.length)}:local`;
+}
+
+export function resolveOwnedRunnerImage(container, ...images) {
+  const expected = resolveRunnerImage(container);
+  const recorded = images.filter(Boolean);
+  assert.ok(
+    recorded.every((image) => image === expected),
+    'refusing to remove an unowned runner image',
+  );
+  return recorded.length ? expected : null;
+}
+
+/** Keep test scripts and the API on CI's Node 24 while retaining Playwright's locked browser image. */
+export async function prepareRunnerImage(context, options = {}) {
+  const browserImage = context.image ?? resolveImage();
+  const available = await docker(['image', 'inspect', browserImage], {
+    ...options,
+    capture: true,
+  });
+  assert.equal(
+    available.code,
+    0,
+    `Playwright browser image ${browserImage} is missing; run: docker pull ${browserImage}`,
+  );
+
+  const runnerImage = resolveRunnerImage(context.container);
+  const existingRunnerImage = await docker(['image', 'inspect', runnerImage], {
+    ...options,
+    capture: true,
+  });
+  assert.notEqual(
+    existingRunnerImage.code,
+    0,
+    'runner image tag already exists; refusing to overwrite a prior image, use a fresh container name',
+  );
+  const dockerfile = join(context.root, HARNESS, 'Dockerfile.playwright-runner');
+  let runnerImageBuilt = false;
+  try {
+    const build = await docker(
+      [
+        'build',
+        '--file',
+        dockerfile,
+        '--build-arg',
+        `PLAYWRIGHT_IMAGE=${browserImage}`,
+        '--tag',
+        runnerImage,
+        join(context.root, HARNESS),
+      ],
+      { ...options, capture: true },
+    );
+    assert.equal(build.code, 0, `Playwright runner image build failed: ${build.stderr.trim()}`);
+    runnerImageBuilt = true;
+
+    const version = await docker(
+      ['run', '--rm', '--entrypoint', 'node', runnerImage, '--version'],
+      { ...options, capture: true },
+    );
+    assert.equal(
+      version.code,
+      0,
+      `could not verify the runner Node version: ${version.stderr.trim()}`,
+    );
+    assert.equal(
+      version.stdout.trim(),
+      `v${RUNNER_NODE_VERSION}`,
+      `runner must use CI's Node ${RUNNER_NODE_VERSION} runtime`,
+    );
+
+    context.runnerImage = runnerImage;
+    const state = readState(context);
+    if (state)
+      writeState(context, {
+        ...state,
+        browserImage,
+        runnerImage,
+        runnerNodeVersion: version.stdout.trim(),
+      });
+    return runnerImage;
+  } catch (error) {
+    if (runnerImageBuilt) await docker(['image', 'rm', runnerImage], { ...options, capture: true });
+    throw error;
+  }
 }
 
 /** 需要脱敏的值：管理连接串及其口令（编码/解码两种形态）、两个合成账号的口令。 */
@@ -236,11 +345,7 @@ async function startContainer(context, options) {
     !(await containerExists(context.container, options)),
     `container ${context.container} already exists; remove it first or set E2E_LOCAL_CONTAINER`,
   );
-  const image = context.image ?? resolveImage();
-  assert(
-    (await docker(['image', 'inspect', image], { ...options, capture: true })).code === 0,
-    `Docker image ${image} is missing; run: docker pull ${image}`,
-  );
+  const image = await prepareRunnerImage(context, options);
   const user = await resolveContainerUser(image, options);
   mkdirSync(context.out, { recursive: true, mode: 0o700 });
   // 源码树与产物目录按相同路径挂进容器，容器内外的相对布局一致。
@@ -298,6 +403,9 @@ function containerSettings(context, sessionSecret) {
 }
 
 async function startServices(context, options) {
+  // Both detached shells redirect to these bind-mounted files before their commands run.
+  // Create the directory synchronously so Web cannot race API's background mkdir.
+  mkdirSync(join(context.out, 'logs'), { recursive: true, mode: 0o700 });
   // 转发的变量名直接取自设置对象，两者不会漂移；值经环境传入，不进命令行。
   const settings = containerSettings(context, randomBytes(32).toString('hex'));
   const forwarded = Object.keys(settings).flatMap((name) => ['-e', name]);
@@ -336,6 +444,7 @@ async function startServices(context, options) {
 
 export async function waitUntilReady(context, options = {}, attempts = 120) {
   const started = Date.now();
+  let lastProbe = 'no probe result';
   const env = {
     ...process.env,
     E2E_LOCAL_API_PORT: String(context.apiPort),
@@ -356,6 +465,7 @@ export async function waitUntilReady(context, options = {}, attempts = 120) {
       ],
       { ...options, env, capture: true },
     );
+    lastProbe = probe.stdout.trim() || `probe exited ${probe.code}`;
     if (probe.code === 0) {
       console.log(`stack ready after ${((Date.now() - started) / 1000).toFixed(1)}s`);
       await restoreOwnership(context, options);
@@ -366,7 +476,7 @@ export async function waitUntilReady(context, options = {}, attempts = 120) {
     await delay(1000);
   }
   throw new Error(
-    `stack did not become ready within ${attempts} seconds\n${await logTails(context, options.secrets ?? [])}`,
+    `stack did not become ready within ${attempts} seconds\nlast readiness probe: ${lastProbe}\n${await logTails(context, options.secrets ?? [])}`,
   );
 }
 
@@ -693,6 +803,24 @@ export async function tearDown(context, { keepDatabase = false, ...options } = {
       await dropDatabase(state.database);
     } catch (error) {
       problems.push(`database ${state.database}: ${error.message}`);
+    }
+  }
+  if (context.runnerImage || state?.runnerImage) {
+    try {
+      const imageToRemove = resolveOwnedRunnerImage(
+        context.container ?? state?.container,
+        context.runnerImage,
+        state?.runnerImage,
+      );
+      assert.ok(imageToRemove);
+      const imageExists = await docker(['image', 'inspect', imageToRemove], {
+        ...options,
+        capture: true,
+      });
+      if (imageExists.code === 0)
+        await docker(['image', 'rm', imageToRemove], { ...options, capture: true });
+    } catch (error) {
+      problems.push(`runner image cleanup: ${error.message}`);
     }
   }
   // 口令文件已删，这里只剩连接串口令需要脱敏。

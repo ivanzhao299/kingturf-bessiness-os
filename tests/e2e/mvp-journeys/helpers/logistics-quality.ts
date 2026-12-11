@@ -506,25 +506,23 @@ export async function runT3QualitySteps(
       (_, index) => `QI-${randomUUID().slice(0, 12).toUpperCase()}-${String(index + 1)}`,
     );
     const inspections: { id: string; response: Response }[] = [];
+    const inspectionObservations: EvidenceObservation[] = [];
     for (let index = 0; index < sources.length; index++) {
-      inspections.push(
-        await openInspection(
-          page,
-          required(sources[index], `source ${String(index)}`),
-          fixture.qualityPlanVersionId,
-          required(inspectionNumbers[index], `inspection number ${String(index)}`),
-        ),
+      const inspection = await openInspection(
+        page,
+        required(sources[index], `source ${String(index)}`),
+        fixture.qualityPlanVersionId,
+        required(inspectionNumbers[index], `inspection number ${String(index)}`),
+      );
+      inspections.push(inspection);
+      // Capture the response body before the next iteration reloads the page and invalidates it.
+      inspectionObservations.push(
+        await committedObservation(database, inspection.response, inspectorRole, inspection.id),
       );
     }
-    recordStep(
-      'quality.inspection.open',
-      await Promise.all(
-        inspections.map(({ id, response }) =>
-          committedObservation(database, response, inspectorRole, id),
-        ),
-      ),
-      [assertion('three_rolls_inspected', 3, inspections.length)],
-    );
+    recordStep('quality.inspection.open', inspectionObservations, [
+      assertion('three_rolls_inspected', 3, inspections.length),
+    ]);
 
     const sampleObservations: EvidenceObservation[] = [];
     for (let index = 0; index < inspections.length; index++) {
