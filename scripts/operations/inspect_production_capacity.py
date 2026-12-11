@@ -8,6 +8,7 @@ import re
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -150,29 +151,29 @@ def backup_plan(device, mounts):
             'existing_application_backup_sizes': observed, 'joint_backup_planning_bytes': estimate}
 
 
-def docker_usage(root, device, mounts):
+def scanned_usage(root, device, mounts, *, include_files=False):
     status, _ = path_status(root, device)
     if status != 'measured':
-        return {'status': status}
+        return {'status': status}, {}
     if any(mount != DATA and (mount == root or mount in root.parents) for mount in mounts):
-        return {'status': 'nested_mount'}
+        return {'status': 'nested_mount'}, {}
     nested = sorted({mount for mount in mounts if root in mount.parents})
-    # Exclude even same-device bind targets. This keeps layer files visible
-    # without counting merged container views or revisiting mounted volumes.
+    # Exclude even same-device bind targets to count storage at its source.
     excludes = ['--exclude=' + glob.escape(str(mount)) for mount in nested]
+    flags = ['--all'] if include_files else []
     result = read_command(
         ['nice', '-n', '10', 'du', '-x', '--max-depth=1', '--block-size=1', '--null',
-         *excludes, '--', str(root)], timeout=75,
+         *flags, *excludes, '--', str(root)], timeout=65,
     )
     if result is None:
-        return {'status': 'unavailable'}
+        return {'status': 'unavailable'}, {}
     current = mount_snapshot()
     before_scope = {path: ids for path, ids in mounts.items() if path == DATA or root in path.parents}
     after_scope = {path: ids for path, ids in current.items()
                    if path == DATA or path == root or root in path.parents}
     if (DATA not in current or before_scope != after_scope
             or path_status(root, device)[0] != 'measured'):
-        return {'status': 'mount_changed'}
+        return {'status': 'mount_changed'}, {}
     sizes = {}
     for record in result.stdout.split('\0'):
         size, _, path = record.partition('\t')
@@ -180,12 +181,87 @@ def docker_usage(root, device, mounts):
             sizes[path] = int(size)
     total = sizes.get(str(root))
     if total is None:
-        return {'status': 'unavailable'}
+        return {'status': 'unavailable'}, {}
+    report = {'status': 'measured' if result.returncode == 0 else 'lower_bound',
+              'allocated_bytes': total, 'excluded_mounts': len(nested)}
+    return report, sizes
+
+
+def docker_usage(root, device, mounts):
+    report, sizes = scanned_usage(root, device, mounts)
     categories = ('overlay2', 'containers', 'volumes', 'image', 'buildkit', 'containerd')
-    return {'status': 'measured' if result.returncode == 0 else 'lower_bound',
-            'allocated_bytes': total, 'excluded_mounts': len(nested),
-            'subdirectories_bytes': {name: sizes[str(root / name)] for name in categories
-                                     if str(root / name) in sizes}}
+    if sizes:
+        report['subdirectories_bytes'] = {name: sizes[str(root / name)] for name in categories
+                                           if str(root / name) in sizes}
+    return report
+
+
+def deleted_open_usage(device, processes=Path('/proc')):
+    files = {}
+    incomplete = False
+    deadline = time.monotonic() + 10
+    try:
+        for process in processes.iterdir():
+            if not process.name.isascii() or not process.name.isdecimal():
+                continue
+            if time.monotonic() >= deadline:
+                incomplete = True
+                break
+            try:
+                with os.scandir(process / 'fd') as descriptors:
+                    for descriptor in descriptors:
+                        if time.monotonic() >= deadline:
+                            incomplete = True
+                            break
+                        try:
+                            info = descriptor.stat()
+                        except FileNotFoundError:
+                            continue
+                        except OSError:
+                            incomplete = True
+                            continue
+                        if info.st_dev == device and info.st_nlink == 0 and stat.S_ISREG(info.st_mode):
+                            files[info.st_ino] = info.st_blocks * 512
+            except FileNotFoundError:
+                continue
+            except OSError:
+                incomplete = True
+    except OSError:
+        return {'status': 'unavailable'}
+    return {'status': 'lower_bound' if incomplete else 'measured',
+            'allocated_bytes': sum(files.values()), 'files': len(files)}
+
+
+def filesystem_usage(device, mounts, used_bytes):
+    report, sizes = scanned_usage(DATA, device, mounts, include_files=True)
+    if not sizes:
+        return report
+    known = ('docker', 'containerd', 'kingturf-erp', 'kingturf-erp-data', 'kingturf-erp-backups',
+             'kingturf-site', 'backups', 'logs', 'registry', 'lost+found')
+    known_sizes = {}
+    other_sizes = []
+    for value, size in sizes.items():
+        path = Path(value)
+        if path.parent != DATA:
+            continue
+        if path.name in known:
+            known_sizes[path.name] = size
+            continue
+        try:
+            mode = path.lstat().st_mode
+            kind = 'directory' if stat.S_ISDIR(mode) else 'file' if stat.S_ISREG(mode) else 'other'
+        except OSError:
+            kind = 'unavailable'
+        other_sizes.append((size, kind))
+    difference = used_bytes - report['allocated_bytes']
+    report.update({'known_entries_bytes': known_sizes,
+                   'other_entries_total_bytes': sum(size for size, _ in other_sizes),
+                   'largest_other_entries': [{'allocated_bytes': size, 'kind': kind}
+                                             for size, kind in sorted(other_sizes, reverse=True)[:5]],
+                   'disk_used_minus_tree_bytes': difference})
+    if difference >= 1024**3:
+        report['unlinked_open_files'] = deleted_open_usage(device)
+    return report
 
 
 def docker_storage(device, mounts):
@@ -229,7 +305,8 @@ def inspect():
                      'release_floor_shortfall_bytes': max(0, MIN_FREE - usage.free)},
             'usage': {label: allocated(path, device, mounts) for label, path in paths.items()},
             'docker': docker_storage(device, mounts),
-            'backup': backup_plan(device, mounts)}
+            'backup': backup_plan(device, mounts),
+            'filesystem_usage': filesystem_usage(device, mounts, usage.used)}
 
 
 if __name__ == '__main__':
