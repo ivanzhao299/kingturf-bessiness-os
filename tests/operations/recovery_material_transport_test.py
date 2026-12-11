@@ -895,7 +895,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
                         self.assertIn('    concurrency:\n      group: kingturf-erp-production\n      cancel-in-progress: false\n', body)
 
     def test_recovery_and_rollback_bind_control_lists_and_login_pin(self):
-        approved_login = '      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0'
+        approved_login = '      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0'
         expected = {
             'recover-application-images.yml': '6edb64909023712c40616a61feb1b64382038afeda316cab2ab9faee979c2571',
             'release-rollback.yml': '586cf094a7d983570e69759d71000bb02217e9053c1c19ea2065471f77d02b47',
