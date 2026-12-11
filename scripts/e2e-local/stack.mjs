@@ -35,16 +35,18 @@ const READY_PROBE = `const check = async (url, html = false) => {
 const api = 'http://127.0.0.1:' + process.env.E2E_LOCAL_API_PORT;
 const web = 'http://127.0.0.1:' + process.env.E2E_LOCAL_WEB_PORT;
 // 经预览代理探 /ready，同时验证代理与 API。
+const webRoot = await check(web + '/', true);
 const report = {
+  webRoot,
   apiReady: await check(api + '/ready'),
   webReady: await check(web + '/ready'),
-  webRoot: await check(web + '/', true),
 };
 console.log(JSON.stringify(report));
+const isSuccessful = (result) => result.status >= 200 && result.status < 300;
 process.exit(
-  report.apiReady.status === 200 &&
-    report.webReady.status === 200 &&
-    report.webRoot.status === 200 &&
+  isSuccessful(report.apiReady) &&
+    isSuccessful(report.webReady) &&
+    isSuccessful(report.webRoot) &&
     report.webRoot.html
     ? 0
     : 1,
