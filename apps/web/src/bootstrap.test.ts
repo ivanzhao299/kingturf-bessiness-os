@@ -1560,8 +1560,10 @@ class RenderedElement {
   }
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
+  // Console hosts can still be loading when a shell assertion finishes.
+  await vi.dynamicImportSettled();
 });
 
 beforeEach(() => {

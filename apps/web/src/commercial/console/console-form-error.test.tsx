@@ -465,7 +465,7 @@ describe('新建表单被服务端拒绝：原因显示在表单自己的提示�
 });
 
 describe('详情抽屉：行内表单的失败给表单，不经表单的动作仍用抽屉顶部的错误位', () => {
-  const leadPorts = (submit: ReturnType<typeof vi.fn>): LeadConsolePorts => ({
+  const leadPorts = (submit: LeadConsolePorts['submit']): LeadConsolePorts => ({
     permissions: new Set(['lead:read', 'lead:lifecycle']),
     initialLeads: [claimedLead],
     poolMode: false,
@@ -621,7 +621,7 @@ describe('提交失败不再写进加载错误面', () => {
   });
 
   const solutionPorts = (
-    submit: ReturnType<typeof vi.fn>,
+    submit: SolutionConsolePorts['submit'],
     permissions: readonly string[],
   ): SolutionConsolePorts => ({
     permissions: new Set(['technical-solution:read', ...permissions]),
