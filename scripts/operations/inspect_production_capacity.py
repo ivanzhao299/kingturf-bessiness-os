@@ -1,6 +1,7 @@
 """Report fixed production capacity metrics without creating any host files."""
 
 import datetime
+import glob
 import json
 import os
 import re
@@ -58,6 +59,14 @@ def du(path, flags=()):
 def touches_nested_mount(path, mounts):
     return any(mount != DATA and (mount == path or mount in path.parents or path in mount.parents)
                for mount in mounts)
+
+
+def mount_targets():
+    tree = output(['findmnt', '-Jl', '-R', '-M', str(DATA), '-o', 'TARGET'])
+    try:
+        return {Path(entry['target']) for entry in json.loads(tree or '{}')['filesystems']}
+    except (ValueError, TypeError, KeyError):
+        return set()
 
 
 def allocated(path, device, mounts):
@@ -133,6 +142,41 @@ def backup_plan(device, mounts):
             'existing_application_backup_sizes': observed, 'joint_backup_planning_bytes': estimate}
 
 
+def docker_usage(root, device, mounts):
+    status, _ = path_status(root, device)
+    if status != 'measured':
+        return {'status': status}
+    if any(mount != DATA and (mount == root or mount in root.parents) for mount in mounts):
+        return {'status': 'nested_mount'}
+    nested = sorted({mount for mount in mounts if root in mount.parents})
+    # Exclude even same-device bind targets. This keeps layer files visible
+    # without counting merged container views or revisiting mounted volumes.
+    excludes = ['--exclude=' + glob.escape(str(mount).replace('\\', '\\\\')) for mount in nested]
+    result = read_command(
+        ['nice', '-n', '10', 'du', '-x', '--max-depth=1', '--block-size=1', '--null',
+         *excludes, '--', str(root)], timeout=75,
+    )
+    if result is None:
+        return {'status': 'unavailable'}
+    current = mount_targets()
+    if DATA not in current or ({mount for mount in current if root in mount.parents or mount == root}
+                               != set(nested)):
+        return {'status': 'mount_changed'}
+    sizes = {}
+    for record in result.stdout.split('\0'):
+        size, _, path = record.partition('\t')
+        if re.fullmatch(r'[0-9]+', size):
+            sizes[path] = int(size)
+    total = sizes.get(str(root))
+    if total is None:
+        return {'status': 'unavailable'}
+    categories = ('overlay2', 'containers', 'volumes', 'image', 'buildkit', 'containerd')
+    return {'status': 'measured' if result.returncode == 0 else 'lower_bound',
+            'allocated_bytes': total, 'excluded_mounts': len(nested),
+            'subdirectories_bytes': {name: sizes[str(root / name)] for name in categories
+                                     if str(root / name) in sizes}}
+
+
 def docker_storage(device, mounts):
     value = output(['docker', 'info', '--format', '{{.DockerRootDir}}'], timeout=10)
     if not value or not Path(value).is_absolute():
@@ -144,7 +188,7 @@ def docker_storage(device, mounts):
         return {'status': 'unavailable'}
     result = {'status': 'measured', 'shares_data_filesystem': on_data}
     if on_data and root == DATA / 'docker':
-        result['conventional_data_root_usage'] = allocated(root, device, mounts)
+        result['conventional_data_root_usage'] = docker_usage(root, device, mounts)
     return result
 
 
@@ -155,11 +199,7 @@ def inspect():
     if (len(mount) != 2 or mount[0] != str(DATA) or DATA.is_symlink()
             or not re.fullmatch(r'[a-zA-Z0-9_.-]+', mount[1])):
         return {**report, 'status': 'mount_unverified'}
-    mount_tree = output(['findmnt', '-Jl', '-R', '-M', str(DATA), '-o', 'TARGET'])
-    try:
-        mounts = [Path(entry['target']) for entry in json.loads(mount_tree or '{}')['filesystems']]
-    except (ValueError, TypeError, KeyError):
-        return {**report, 'status': 'mount_unverified'}
+    mounts = mount_targets()
     if DATA not in mounts:
         return {**report, 'status': 'mount_unverified'}
     device = DATA.stat().st_dev

@@ -48,6 +48,34 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
         with patch.object(capacity, 'read_command', return_value=result):
             self.assertEqual(capacity.du(capacity.DATA), ('lower_bound', 1024))
 
+    def test_docker_excludes_nested_mounts_but_measures_their_layer_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            overlay = root / 'overlay2'
+            mount = overlay / 'merged[a]'
+            near_match = overlay / 'mergeda'
+            other = root / 'private-directory'
+            for path in (mount, near_match, other):
+                path.mkdir(parents=True)
+            (overlay / 'source-layer').write_bytes(b'x' * 65536)
+            (mount / 'exclude-me').write_bytes(b'y' * 262144)
+            (near_match / 'keep-me').write_bytes(b'y' * 65536)
+            (other / 'keep-private').write_bytes(b'z' * 4096)
+            with patch.object(capacity, 'mount_targets', return_value={capacity.DATA, mount}):
+                usage = capacity.docker_usage(root, root.stat().st_dev, [mount])
+        self.assertEqual(usage['status'], 'measured')
+        self.assertEqual(usage['excluded_mounts'], 1)
+        self.assertGreaterEqual(usage['subdirectories_bytes']['overlay2'], 131072)
+        self.assertLess(usage['allocated_bytes'], 262144)
+        self.assertNotIn('private-directory', usage['subdirectories_bytes'])
+
+    def test_docker_discards_sizes_after_mounts_change(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.object(capacity, 'mount_targets', return_value={capacity.DATA, root / 'new'}):
+                result = capacity.docker_usage(root, root.stat().st_dev, [])
+        self.assertEqual(result, {'status': 'mount_changed'})
+
     def test_missing_current_inputs_do_not_turn_historical_sizes_into_capacity(self):
         with (patch.object(capacity, 'attachment_tar', return_value={'status': 'unavailable'}),
               patch.object(capacity, 'database_bytes', return_value=1000),
