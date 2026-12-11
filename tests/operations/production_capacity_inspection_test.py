@@ -21,7 +21,7 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
         allocated.assert_not_called()
 
     def test_below_floor_still_returns_capacity(self):
-        mount_tree = '{"filesystems":[{"target":"/data"}]}'
+        mount_tree = '{"filesystems":[{"target":"/data","id":1,"maj:min":"8:1"}]}'
         usage = shutil._ntuple_diskusage(capacity.MIN_FREE * 2, capacity.MIN_FREE, 256)
         with (patch.object(capacity, 'output', side_effect=['/data ext4', mount_tree]),
               patch.object(Path, 'is_symlink', return_value=False),
@@ -47,6 +47,38 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
         result = subprocess.CompletedProcess([], 1, '1024\t/private/path\0')
         with patch.object(capacity, 'read_command', return_value=result):
             self.assertEqual(capacity.du(capacity.DATA), ('lower_bound', 1024))
+
+    def test_docker_excludes_nested_mounts_but_measures_their_layer_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            overlay = root / 'overlay2'
+            mount = overlay / 'merged\\[a]'
+            near_match = overlay / 'merged\\a'
+            other = root / 'private-directory'
+            for path in (mount, near_match, other):
+                path.mkdir(parents=True)
+            (overlay / 'source-layer').write_bytes(b'x' * 65536)
+            (mount / 'exclude-me').write_bytes(b'y' * 262144)
+            (near_match / 'keep-me').write_bytes(b'y' * 65536)
+            (other / 'keep-private').write_bytes(b'z' * 4096)
+            mounts = {capacity.DATA: {(1, '8:1')}, mount: {(2, '8:1')}}
+            with patch.object(capacity, 'mount_snapshot', return_value=mounts):
+                usage = capacity.docker_usage(root, root.stat().st_dev, mounts)
+        self.assertEqual(usage['status'], 'measured')
+        self.assertEqual(usage['excluded_mounts'], 1)
+        self.assertGreaterEqual(usage['subdirectories_bytes']['overlay2'], 131072)
+        self.assertLess(usage['allocated_bytes'], 262144)
+        self.assertNotIn('private-directory', usage['subdirectories_bytes'])
+
+    def test_docker_discards_sizes_after_mounts_change(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            mount = root / 'merged'
+            before = {capacity.DATA: {(1, '8:1')}, mount: {(2, '8:1')}}
+            after = {capacity.DATA: {(1, '8:1')}, mount: {(3, '0:9')}}
+            with patch.object(capacity, 'mount_snapshot', return_value=after):
+                result = capacity.docker_usage(root, root.stat().st_dev, before)
+        self.assertEqual(result, {'status': 'mount_changed'})
 
     def test_missing_current_inputs_do_not_turn_historical_sizes_into_capacity(self):
         with (patch.object(capacity, 'attachment_tar', return_value={'status': 'unavailable'}),
