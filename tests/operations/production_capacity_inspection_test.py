@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,7 +28,7 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
               patch.object(Path, 'is_symlink', return_value=False),
               patch.object(Path, 'stat'), patch.object(shutil, 'disk_usage', return_value=usage),
               patch.object(capacity, 'allocated'), patch.object(capacity, 'docker_storage'),
-              patch.object(capacity, 'backup_plan')):
+              patch.object(capacity, 'backup_plan'), patch.object(capacity, 'filesystem_usage')):
             result = capacity.inspect()
         self.assertEqual(result['status'], 'collected')
         self.assertEqual(result['disk']['release_floor_shortfall_bytes'], capacity.MIN_FREE - 256)
@@ -79,6 +80,35 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
             with patch.object(capacity, 'mount_snapshot', return_value=after):
                 result = capacity.docker_usage(root, root.stat().st_dev, before)
         self.assertEqual(result, {'status': 'mount_changed'})
+
+    def test_filesystem_aggregates_unknown_files_without_reporting_their_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            containerd = root / 'containerd'
+            containerd.mkdir()
+            (containerd / 'layer').write_bytes(b'x' * 65536)
+            (root / 'private-file').write_bytes(b'z' * 16384)
+            mounts = {root: {(1, '8:1')}}
+            with (patch.object(capacity, 'DATA', root),
+                  patch.object(capacity, 'mount_snapshot', return_value=mounts)):
+                report = capacity.filesystem_usage(root.stat().st_dev, mounts, 65536)
+        self.assertEqual(report['status'], 'measured')
+        self.assertGreaterEqual(report['known_entries_bytes']['containerd'], 65536)
+        self.assertGreaterEqual(report['largest_other_entries'][0]['allocated_bytes'], 16384)
+        self.assertEqual(report['largest_other_entries'][0]['kind'], 'file')
+        self.assertNotIn('private-file', str(report))
+
+    def test_deleted_open_files_are_counted_once_per_inode(self):
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryFile(dir=temp) as unlinked:
+            unlinked.write(b'x' * 4096)
+            unlinked.flush()
+            allocated = os.fstat(unlinked.fileno()).st_blocks * 512
+            for pid in ('1', '2'):
+                folder = Path(temp) / pid / 'fd'
+                folder.mkdir(parents=True)
+                (folder / '0').symlink_to(f'/proc/self/fd/{unlinked.fileno()}')
+            report = capacity.deleted_open_usage(Path(temp).stat().st_dev, Path(temp))
+        self.assertEqual(report, {'status': 'lower_bound', 'allocated_bytes': allocated, 'files': 1})
 
     def test_missing_current_inputs_do_not_turn_historical_sizes_into_capacity(self):
         with (patch.object(capacity, 'attachment_tar', return_value={'status': 'unavailable'}),
