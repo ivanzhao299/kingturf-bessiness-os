@@ -318,10 +318,11 @@ describe('PostgreSQL identity and authorization behavior', () => {
         randomUUID(),
       );
       // A2-F5: the seeded session is freshly seen, so a one-hour-back cutoff resolves it.
+      const now = new Date();
       const context = await security.resolveSession(
         tokenHash,
-        new Date(),
-        new Date(Date.now() - 3_600_000),
+        now,
+        new Date(now.getTime() - 3_600_000),
       );
       expect(context?.scopeAnchors?.get('employee:read')).toEqual([{ scope, organizationId }]);
       const visible = (
