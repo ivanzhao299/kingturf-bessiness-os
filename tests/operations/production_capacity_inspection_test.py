@@ -21,7 +21,7 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
         allocated.assert_not_called()
 
     def test_below_floor_still_returns_capacity(self):
-        mount_tree = '{"filesystems":[{"target":"/data"}]}'
+        mount_tree = '{"filesystems":[{"target":"/data","id":1,"maj:min":"8:1"}]}'
         usage = shutil._ntuple_diskusage(capacity.MIN_FREE * 2, capacity.MIN_FREE, 256)
         with (patch.object(capacity, 'output', side_effect=['/data ext4', mount_tree]),
               patch.object(Path, 'is_symlink', return_value=False),
@@ -61,8 +61,9 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
             (mount / 'exclude-me').write_bytes(b'y' * 262144)
             (near_match / 'keep-me').write_bytes(b'y' * 65536)
             (other / 'keep-private').write_bytes(b'z' * 4096)
-            with patch.object(capacity, 'mount_targets', return_value={capacity.DATA, mount}):
-                usage = capacity.docker_usage(root, root.stat().st_dev, [mount])
+            mounts = {capacity.DATA: {(1, '8:1')}, mount: {(2, '8:1')}}
+            with patch.object(capacity, 'mount_snapshot', return_value=mounts):
+                usage = capacity.docker_usage(root, root.stat().st_dev, mounts)
         self.assertEqual(usage['status'], 'measured')
         self.assertEqual(usage['excluded_mounts'], 1)
         self.assertGreaterEqual(usage['subdirectories_bytes']['overlay2'], 131072)
@@ -72,8 +73,11 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
     def test_docker_discards_sizes_after_mounts_change(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            with patch.object(capacity, 'mount_targets', return_value={capacity.DATA, root / 'new'}):
-                result = capacity.docker_usage(root, root.stat().st_dev, [])
+            mount = root / 'merged'
+            before = {capacity.DATA: {(1, '8:1')}, mount: {(2, '8:1')}}
+            after = {capacity.DATA: {(1, '8:1')}, mount: {(3, '0:9')}}
+            with patch.object(capacity, 'mount_snapshot', return_value=after):
+                result = capacity.docker_usage(root, root.stat().st_dev, before)
         self.assertEqual(result, {'status': 'mount_changed'})
 
     def test_missing_current_inputs_do_not_turn_historical_sizes_into_capacity(self):

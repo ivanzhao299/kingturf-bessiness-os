@@ -61,12 +61,20 @@ def touches_nested_mount(path, mounts):
                for mount in mounts)
 
 
-def mount_targets():
-    tree = output(['findmnt', '-Jl', '-R', '-M', str(DATA), '-o', 'TARGET'])
+def mount_snapshot():
+    tree = output(['findmnt', '-Jl', '-R', '-M', str(DATA), '-o', 'TARGET,ID,MAJ:MIN'])
+    targets = {}
     try:
-        return {Path(entry['target']) for entry in json.loads(tree or '{}')['filesystems']}
+        for entry in json.loads(tree or '{}')['filesystems']:
+            path = Path(entry['target'])
+            device = entry['maj:min']
+            mount_id = int(entry['id'])
+            if not path.is_absolute() or not re.fullmatch(r'[0-9]+:[0-9]+', device):
+                return {}
+            targets.setdefault(path, set()).add((mount_id, device))
     except (ValueError, TypeError, KeyError):
-        return set()
+        return {}
+    return targets
 
 
 def allocated(path, device, mounts):
@@ -158,9 +166,12 @@ def docker_usage(root, device, mounts):
     )
     if result is None:
         return {'status': 'unavailable'}
-    current = mount_targets()
-    if DATA not in current or ({mount for mount in current if root in mount.parents or mount == root}
-                               != set(nested)):
+    current = mount_snapshot()
+    before_scope = {path: ids for path, ids in mounts.items() if path == DATA or root in path.parents}
+    after_scope = {path: ids for path, ids in current.items()
+                   if path == DATA or path == root or root in path.parents}
+    if (DATA not in current or before_scope != after_scope
+            or path_status(root, device)[0] != 'measured'):
         return {'status': 'mount_changed'}
     sizes = {}
     for record in result.stdout.split('\0'):
@@ -199,7 +210,7 @@ def inspect():
     if (len(mount) != 2 or mount[0] != str(DATA) or DATA.is_symlink()
             or not re.fullmatch(r'[a-zA-Z0-9_.-]+', mount[1])):
         return {**report, 'status': 'mount_unverified'}
-    mounts = mount_targets()
+    mounts = mount_snapshot()
     if DATA not in mounts:
         return {**report, 'status': 'mount_unverified'}
     device = DATA.stat().st_dev
