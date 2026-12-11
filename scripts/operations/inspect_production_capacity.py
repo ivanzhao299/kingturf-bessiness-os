@@ -198,38 +198,30 @@ def docker_usage(root, device, mounts):
 
 def deleted_open_usage(device, processes=Path('/proc')):
     files = {}
-    incomplete = False
     deadline = time.monotonic() + 10
     try:
         for process in processes.iterdir():
             if not process.name.isascii() or not process.name.isdecimal():
                 continue
             if time.monotonic() >= deadline:
-                incomplete = True
                 break
             try:
                 with os.scandir(process / 'fd') as descriptors:
                     for descriptor in descriptors:
                         if time.monotonic() >= deadline:
-                            incomplete = True
                             break
                         try:
                             info = descriptor.stat()
-                        except FileNotFoundError:
-                            continue
                         except OSError:
-                            incomplete = True
                             continue
                         if info.st_dev == device and info.st_nlink == 0 and stat.S_ISREG(info.st_mode):
                             files[info.st_ino] = info.st_blocks * 512
-            except FileNotFoundError:
-                continue
             except OSError:
-                incomplete = True
+                continue
     except OSError:
         return {'status': 'unavailable'}
-    return {'status': 'lower_bound' if incomplete else 'measured',
-            'allocated_bytes': sum(files.values()), 'files': len(files)}
+    # Process visibility can be restricted even when enumeration succeeds.
+    return {'status': 'lower_bound', 'allocated_bytes': sum(files.values()), 'files': len(files)}
 
 
 def filesystem_usage(device, mounts, used_bytes):

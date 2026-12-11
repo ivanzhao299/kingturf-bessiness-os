@@ -108,7 +108,7 @@ class ProductionCapacityInspectionTest(unittest.TestCase):
                 folder.mkdir(parents=True)
                 (folder / '0').symlink_to(f'/proc/self/fd/{unlinked.fileno()}')
             report = capacity.deleted_open_usage(Path(temp).stat().st_dev, Path(temp))
-        self.assertEqual(report, {'status': 'measured', 'allocated_bytes': allocated, 'files': 1})
+        self.assertEqual(report, {'status': 'lower_bound', 'allocated_bytes': allocated, 'files': 1})
 
     def test_missing_current_inputs_do_not_turn_historical_sizes_into_capacity(self):
         with (patch.object(capacity, 'attachment_tar', return_value={'status': 'unavailable'}),
