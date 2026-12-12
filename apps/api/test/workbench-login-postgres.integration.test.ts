@@ -172,6 +172,7 @@ describe('workbench sign-in against PostgreSQL', () => {
       body?: unknown;
       headers?: Record<string, string>;
       target?: ApiApplication;
+      peer?: string;
     } = {},
   ): Promise<ApiResponse> {
     const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
@@ -180,7 +181,7 @@ describe('workbench sign-in against PostgreSQL', () => {
       await (options.target ?? app).dispatch({
         method,
         pathname,
-        peerAddress: '127.0.0.1',
+        peerAddress: options.peer ?? '127.0.0.1',
         query: options.query ?? {},
         hasQuery: options.query !== undefined,
         body: options.body,
@@ -574,6 +575,22 @@ describe('workbench sign-in against PostgreSQL', () => {
       expect(await workbenchLogin()).toBe('/?workbench=failed');
     expect(await workbenchLogin()).toBe('/?workbench=limited');
     expect(await sessionStatus(await passwordLogin())).toBe(200);
+  });
+
+  it("keeps one client's failures from limiting another client", async () => {
+    await link(await passwordLogin());
+    const attempt = async (peer: string): Promise<string> => {
+      const jar: Jar = new Map();
+      const response = await send(jar, 'GET', `${ROOT}/start`, { peer });
+      const query = provider.approve(location(response), sub);
+      return location(await send(jar, 'GET', `${ROOT}/callback`, { query, peer }));
+    };
+    provider.claims = { nonce: 'bad' };
+    for (let count = 0; count < 10; count++)
+      expect(await attempt('192.0.2.10')).toBe('/?workbench=failed');
+    expect(await attempt('192.0.2.10')).toBe('/?workbench=limited');
+    provider.claims = {};
+    expect(await attempt('192.0.2.20')).toBe('/');
   });
 
   it('refuses the callback while the write fence is up', async () => {

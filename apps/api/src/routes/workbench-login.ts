@@ -119,8 +119,10 @@ async function callback(
   if (failure !== undefined) return outcome('cancelled');
   if (!code || code.length > 2048) return outcome('failed');
   const carrier = parseSessionCarrier(request, context.browserSession);
+  // Each browser transaction gets its own bucket, so failures from one client never lock
+  // out the others; the address bucket still caps repeated attempts from one client.
   const decision = await service.limiter.attempt(
-    'workbench',
+    `workbench:${state}`,
     request.peerAddress,
     request.forwardedFor,
     async () => {
