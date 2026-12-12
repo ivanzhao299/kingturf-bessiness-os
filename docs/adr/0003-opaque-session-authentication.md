@@ -19,3 +19,11 @@ The token format, server secret and sessions schema are unchanged. Existing sess
 Web requests receiving 401 for the current token clear it and reload to login with an expiry message. A successful self-service password change does so immediately. Delayed 401 responses from an earlier login cannot clear a newer session; 403 permission errors do not sign users out. Reloading discards unsaved workspace input, which is the explicit UX tradeoff for a revoked session. Bearer integrations must reauthenticate after their identity password changes; unchanged identities keep the existing token contract.
 
 Production activation requires all API instances to run the reviewed implementation before claiming the concurrency guarantee. An older instance can still create sessions without the new reset lock. Reverting to old code removes the guarantee but does not restore already revoked tokens. Production deployment, migrations and session cleanup are outside this batch's authorization.
+
+## Workbench sign-in (2026-12-11)
+
+The login page can also accept the company workbench account (OpenID Connect, `https://id.cnjinhu.com`). It is off until both `WORKBENCH_OIDC_CLIENT_ID` and `WORKBENCH_OIDC_CLIENT_SECRET` are set on the server; password login is unaffected either way.
+
+The decision above stands: the provider's id_token is verified once at the callback (RS256 signature, issuer, audience, expiry, nonce; with state and PKCE) and discarded. The ERP then issues its ordinary opaque session, with the same eligibility checks, expiry and CSRF rules. The password lockout and the forced password change apply to it too. Accounts are matched by issuer and subject in `workbench_identity_links`, never by name or email, and are never created. An employee links from 个人资料 after re-entering the current password; the employee or an administrator of the same company can unlink.
+
+Consequence: resetting only the ERP password no longer locks out someone who holds the workbench account. Deactivating the employee or identity, or removing the link, does.

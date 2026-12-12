@@ -430,6 +430,7 @@ function wireDrawer(
 export function createMyProfileDrawer(
   context: SessionContext,
   returnFocus: HTMLElement,
+  extra?: HTMLElement,
 ): HTMLElement {
   const view = createDrawerView();
   const state: DrawerState = {
@@ -440,5 +441,6 @@ export function createMyProfileDrawer(
     closed: false,
   };
   wireDrawer(view, context, returnFocus, state);
+  if (extra) view.form.parentElement?.append(extra);
   return view.root;
 }

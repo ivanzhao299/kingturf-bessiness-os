@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[工作台账号登录](tasks/workbench-oidc-login-2026-12-11.md) 记录入口与回调地址、开关、迁移及发布前待核项。
+
 [发货、报价和线索修复生产只读验收](evidence/shipment-quote-lead-production-acceptance-2026-12-09.md) 收录 `b10fe183` 三项独立复核、48 个 Web 文件的核验明细及正式机器回执。
 
 [发货申请、报价成本选择与线索负责人 MVP](tasks/shipment-quote-lead-mvp-2026-12-08.md) 记录独立复审，说明按最新主线实现的入口、权限、交接与岗位验收。

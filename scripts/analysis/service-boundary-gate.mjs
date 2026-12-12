@@ -187,6 +187,22 @@ function repositoryOrigins({ program, sourceRoot, checker, name }) {
         'Invalid loginRateLimiter infrastructure port: use the LoginRateLimiter declaration from middleware/login-rate-limit.ts.',
       );
     }
+    if (property.name === 'workbenchLogin') {
+      const store = workbenchStore({ program, sourceRoot, checker, name, declarations });
+      ports.push(property.name);
+      for (const method of store.getProperties())
+        for (const signature of checker
+          .getTypeOfSymbolAtLocation(method, dependencies)
+          .getCallSignatures())
+          if (signature.declaration) {
+            const id = key(signature.declaration);
+            if (!origins.has(id)) origins.set(id, new Set());
+            origins.get(id).add(property.name);
+          }
+      for (const node of store.symbol.declarations)
+        modules.add(name(node.getSourceFile().fileName));
+      continue;
+    }
     if (property.name === 'objectAccess') {
       const aliases = type.aliasSymbol?.declarations ?? [];
       if (objectAccessDeclaration && aliases.length === 1 && aliases[0] === objectAccessDeclaration)
@@ -222,6 +238,58 @@ function repositoryOrigins({ program, sourceRoot, checker, name }) {
   if (!ports.length)
     throw new Error('No repository ports resolved; check TypeScript module resolution.');
   return { origins, dependencies, ports, modules };
+}
+
+// Sign-in orchestration, not a repository: pin the class and every constructor dependency.
+// Its one repository stays visible to the cross-repository check.
+function workbenchStore({ program, sourceRoot, checker, name, declarations }) {
+  const invalid = (reason) => new Error(`Invalid workbenchLogin infrastructure port: ${reason}`);
+  const declaration = program
+    .getSourceFile(resolve(sourceRoot, 'workbench-login.ts'))
+    ?.statements.find(
+      (node) => ts.isClassDeclaration(node) && node.name?.text === 'WorkbenchLoginService',
+    );
+  if (!declaration || declarations.length !== 1 || declarations[0] !== declaration)
+    throw invalid('use WorkbenchLoginService from workbench-login.ts.');
+  const constructors = declaration.members.filter(ts.isConstructorDeclaration);
+  const infrastructure = new Set([
+    'apps/api/src/workbench-oidc.ts',
+    'apps/api/src/security.ts',
+    'apps/api/src/credential-change-attempts.ts',
+    'apps/api/src/middleware/login-rate-limit.ts',
+  ]);
+  const stores = [];
+  for (const parameter of constructors[0]?.parameters ?? []) {
+    if (!parameter.type) throw invalid('declare every constructor dependency type.');
+    let references = 0;
+    children(parameter.type, (node) => {
+      if (
+        ts.isTypeLiteralNode(node) ||
+        ts.isImportTypeNode(node) ||
+        ts.isTypeQueryNode(node) ||
+        [ts.SyntaxKind.AnyKeyword, ts.SyntaxKind.UnknownKeyword].includes(node.kind)
+      )
+        throw invalid(`dependency ${parameter.name.getText()} must be a named imported type.`);
+      if (!ts.isTypeReferenceNode(node)) return;
+      references++;
+      let symbol = checker.getSymbolAtLocation(node.typeName);
+      if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+      for (const target of symbol?.declarations ?? [undefined]) {
+        const source = target?.getSourceFile();
+        const file = source ? name(source.fileName) : null;
+        if (source && program.isSourceFileDefaultLibrary(source)) continue;
+        if (file?.startsWith('packages/config/') || infrastructure.has(file)) continue;
+        if (file && repository(file) && node === parameter.type) {
+          stores.push(checker.getTypeAtLocation(parameter.type));
+          continue;
+        }
+        throw invalid(`unreviewed dependency ${parameter.getText()}.`);
+      }
+    });
+    if (!references) throw invalid(`dependency ${parameter.name.getText()} is not a named type.`);
+  }
+  if (stores.length !== 1) throw invalid('exactly one repository dependency is required.');
+  return stores[0];
 }
 
 function boundReceivers(checker, expression, seen = new Set()) {

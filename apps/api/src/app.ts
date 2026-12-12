@@ -73,6 +73,12 @@ import { businessAttempts } from './routes/dispatch/business.ts';
 import { dispatchFoundationRoutes, foundationRoutes } from './routes/foundation.ts';
 import { dispatchFastifyRouteGroup } from './routes/fastify/registry.ts';
 import { dispatchRoutes } from './routes/types.ts';
+import {
+  dispatchWorkbenchLink,
+  dispatchWorkbenchLogin,
+  isWorkbenchPath,
+} from './routes/workbench-login.ts';
+import type { WorkbenchLoginService } from './workbench-login.ts';
 import { websiteLeadIngestRoutes } from './routes/website-lead-ingest.ts';
 import type { AuthenticationService } from './security.ts';
 import type { PostgresShipmentRepository } from './shipment-repositories.ts';
@@ -83,6 +89,7 @@ export type ApiDependencies = Readonly<{
   businessData?: import('./business-data/repository.ts').BusinessDataRepository;
   loginRateLimiter?: LoginRateLimiter;
   auth: AuthenticationService;
+  workbenchLogin?: WorkbenchLoginService;
   organizations: OrganizationRepository;
   employees: EmployeeRepository;
   authorization?: AuthorizationRepository;
@@ -164,6 +171,10 @@ export function buildApp(
         };
         const loginResponse = await dispatchRoutes(loginRoutes(authRouteContext), request);
         if (loginResponse) return loginResponse;
+        if (isWorkbenchPath(request)) {
+          const response = await dispatchWorkbenchLogin(request, authRouteContext, dependencies);
+          if (response) return response;
+        }
         const carrier = parseSessionCarrier(request, browserSession);
         if (
           request.method === 'POST' &&
@@ -275,6 +286,10 @@ export function buildApp(
         };
         const sessionResponse = await dispatchRoutes(sessionRoutes(securedAuthContext), request);
         if (sessionResponse) return sessionResponse;
+        if (isWorkbenchPath(request)) {
+          const response = await dispatchWorkbenchLink(request, securedAuthContext, dependencies);
+          if (response) return response;
+        }
         for (const pending of businessAttempts({
           request,
           dependencies,

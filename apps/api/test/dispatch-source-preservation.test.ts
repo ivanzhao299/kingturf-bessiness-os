@@ -832,6 +832,20 @@ it('root authentication, errors, lifecycle, completion and acceptance modes inve
   ).toBeNull();
   expect(ledgerMount.getStart(current)).toBeGreaterThan(gate.end);
   expect(ledgerMount.end).toBeLessThan(fastifyMount.getStart(current));
+  // 工作台账号登录（2026-12-11 用户已同意）：登录前、登录后各新增一处仅限自身路径的入口；
+  // 逐 token 固定这两处后从展开文本删除，其余仍须等于冻结 f3。
+  const workbenchMounts = findAll(fn, ts.isIfStatement).filter(
+    (node): node is ts.IfStatement =>
+      ts.isIfStatement(node) && node.expression.getText(current) === 'isWorkbenchPath(request)',
+  );
+  const workbenchMount = (dispatch: string, context: string) =>
+    `if (isWorkbenchPath(request)) { const response = await ${dispatch}(request, ${context}, dependencies); if (response) return response; }`;
+  expect(workbenchMounts.map((node) => tokens(node.getText(current)))).toEqual([
+    tokens(workbenchMount('dispatchWorkbenchLogin', 'authRouteContext')),
+    tokens(workbenchMount('dispatchWorkbenchLink', 'securedAuthContext')),
+  ]);
+  expect(workbenchMounts[0]?.end).toBeLessThan(gate.getStart(current));
+  expect(workbenchMounts[1]?.getStart(current)).toBeGreaterThan(gate.end);
   // TD-API-004（主协调已批，行为变更）：catch 内新增未预期异常日志语句——此前 catch 直接
   // 丢弃 cause，生产上的 500 无任何可诊断记录。比对前同样从展开文本中删除该已批语句，
   // 其余逐 token 等于冻结 f3。只允许这一条：catch 的响应信封与状态码映射保持冻结原样。
@@ -847,6 +861,8 @@ it('root authentication, errors, lifecycle, completion and acceptance modes inve
     .replace(gate.getText(current), '')
     .replace(ledgerMount.getText(current), '')
     .replace(fastifyMount.getText(current), '')
+    .replace(workbenchMounts[0]?.getText(current) ?? '', '')
+    .replace(workbenchMounts[1]?.getText(current) ?? '', '')
     .replace(failureLog.getText(current), '');
   expect(
     firstDifference(tokens(expanded ?? ''), tokens(original.body?.getText(old) ?? '')),

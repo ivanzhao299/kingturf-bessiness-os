@@ -547,3 +547,73 @@ test('lazy projected units: S5 rejects generator projector', () => {
     JSON.stringify(out),
   );
 });
+
+const workbench = (dependencies, extra = {}) => ({
+  'apps/api/src/app.ts':
+    base['apps/api/src/app.ts'].replace(
+      'b: BRepository',
+      'b: BRepository; workbenchLogin?: WorkbenchLoginService',
+    ) + "import type { WorkbenchLoginService } from './workbench-login.ts';",
+  'apps/api/src/security.ts': 'export class Hasher { verify() { return true; } }',
+  'apps/api/src/link-repositories.ts': 'export class LinkStore { find() { return 1; } }',
+  'apps/api/src/workbench-login.ts': `import type { Hasher } from './security.ts';
+import type { LinkStore } from './link-repositories.ts';
+import type { ARepository } from './a-repositories.ts';
+import type { Stray } from './stray.ts';
+export class WorkbenchLoginService {
+  constructor(${dependencies}) {}
+  signIn() { return this.store.find(); }
+}`,
+  'apps/api/src/stray.ts': 'export class Stray { x = 1 }',
+  ...extra,
+});
+const declared = 'private store: LinkStore, private hasher: Pick<Hasher, "verify">';
+const workbenchRoute = (body) => `import type { ApiDependencies } from './app.ts';
+import { defineRoute } from './routes/types.ts';
+type W = NonNullable<ApiDependencies['workbenchLogin']>;
+export function routes(a: ApiDependencies['a'], w: W) { return defineRoute({ handler: () => { ${body} } }); }`;
+
+test('real CLI: workbench sign-in is a checked port with one repository', () => {
+  const output = run(
+    workbench(declared, { 'apps/api/src/runtime.ts': workbenchRoute('w.signIn();') }),
+  );
+  assert.equal(output.status, 0, output.stderr);
+  assert.deepEqual(output.result.ports, ['a', 'b', 'workbenchLogin']);
+});
+test('real CLI: S3 sees through workbench sign-in to its repository', () => {
+  const output = run(
+    workbench(declared, { 'apps/api/src/runtime.ts': workbenchRoute('w.signIn(); a.read();') }),
+  );
+  assert.equal(output.status, 1, output.stderr);
+  assert.ok(
+    output.result.issues.some(
+      (issue) => issue.rule === 'S3' && issue.message.includes('a, workbenchLogin'),
+    ),
+    JSON.stringify(output),
+  );
+});
+for (const [label, dependencies] of [
+  ['second repository', `${declared}, private a: ARepository`],
+  ['repository hidden in a utility type', `${declared}, private a: Pick<ARepository, 'read'>`],
+  ['unlisted module', `${declared}, private stray: Stray`],
+  ['structural type', `${declared}, private a: { read(): number }`],
+  ['unknown', `${declared}, private a: unknown`],
+  ['no repository', 'private hasher: Hasher, private store: any'],
+])
+  test(`real CLI: workbench sign-in rejects an unreviewed dependency (${label})`, () => {
+    const output = run(workbench(dependencies));
+    assert.notEqual(output.status, 0);
+    assert.match(output.stderr, /Invalid workbenchLogin infrastructure port/u);
+  });
+test('real CLI: workbench sign-in binds the class identity', () => {
+  const files = workbench(declared);
+  files['apps/api/src/app.ts'] = files['apps/api/src/app.ts']
+    .replace(
+      'import type { WorkbenchLoginService }',
+      'import type { ARepository as WorkbenchLoginService }',
+    )
+    .replace("'./workbench-login.ts'", "'./a-repositories.ts'");
+  const output = run(files);
+  assert.notEqual(output.status, 0);
+  assert.match(output.stderr, /Invalid workbenchLogin infrastructure port/u);
+});

@@ -15,6 +15,9 @@ import {
   PostgresSecurityStore,
 } from './repositories.ts';
 import { AuthenticationService, PasswordHasher } from './security.ts';
+import { PostgresWorkbenchIdentityStore } from './workbench-identity-repositories.ts';
+import { WorkbenchLoginService } from './workbench-login.ts';
+import { WorkbenchOidcClient } from './workbench-oidc.ts';
 import {
   PostgresAuditRepository,
   PostgresMasterDataRepository,
@@ -84,6 +87,18 @@ const auth = new AuthenticationService(
   },
   credentialChangeAttempts,
 );
+const workbenchLogin =
+  config.workbenchOidc &&
+  new WorkbenchLoginService(
+    new WorkbenchOidcClient(config.workbenchOidc),
+    new PostgresWorkbenchIdentityStore(database),
+    securityStore,
+    new PasswordHasher(config.password),
+    config.session,
+    credentialChangeAttempts,
+    // Separate from password login, so failures here never lock it out.
+    new LoginRateLimiter(config.loginRateLimit),
+  );
 const employees = new PostgresEmployeeRepository(database);
 const objectAccess = new PostgresRegistryObjectAccessAuthorizer(
   database,
@@ -94,6 +109,7 @@ const application = buildApp(
     businessData: new BusinessDataRepository(database),
     loginRateLimiter: new LoginRateLimiter(config.loginRateLimit),
     auth,
+    ...(workbenchLogin ? { workbenchLogin } : {}),
     organizations: new PostgresOrganizationRepository(database),
     employees,
     authorization: new PostgresAuthorizationRepository(database),

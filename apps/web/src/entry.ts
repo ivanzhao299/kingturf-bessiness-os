@@ -203,6 +203,9 @@ function loginView(root: HTMLElement, initialMessage = ''): void {
   shell.append(story, form);
   root.replaceChildren(shell);
   if ((globalThis.innerWidth || 1280) > 820) identity.focus();
+  void import('./workbench-login')
+    .then((workbench) => workbench.offerWorkbenchLogin(form, status))
+    .catch(() => undefined); // Password login stays available on its own.
 }
 
 async function bootstrapApplication(root: HTMLElement, epoch: number): Promise<void> {
@@ -260,6 +263,10 @@ async function bootstrapApplication(root: HTMLElement, epoch: number): Promise<v
     current,
   );
   if (sessions.isCurrent(captured)) verify();
+  if (globalThis.location.search.includes('workbench='))
+    void import('./workbench-link').then((workbench) => {
+      workbench.announceWorkbenchResult();
+    });
 }
 
 export async function bootstrap(root: HTMLElement): Promise<void> {
