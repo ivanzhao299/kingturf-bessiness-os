@@ -57,3 +57,9 @@ export async function offerWorkbenchLogin(form: HTMLElement, status: HTMLElement
   });
   status.before(button);
 }
+
+/** Login-page hook: takes only the form so the login bundle stays within its budget. */
+export async function offerWorkbenchLoginOn(form: HTMLElement): Promise<void> {
+  const status = form.querySelector<HTMLElement>('.login-status');
+  if (status) await offerWorkbenchLogin(form, status);
+}
