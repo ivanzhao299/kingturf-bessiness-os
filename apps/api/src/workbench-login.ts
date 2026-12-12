@@ -1,10 +1,11 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { AppConfig } from '@kingturf/config';
 import { DomainError, type Actor } from '@kingturf/domain';
 import type { CredentialChangeAttemptStore } from './credential-change-attempts.ts';
 import type { LoginRateLimiter } from './middleware/login-rate-limit.ts';
 import {
   CredentialChangeRateLimited,
+  credentialAttemptKey,
   hashSessionToken,
   type CredentialStore,
   type PasswordHasher,
@@ -67,19 +68,17 @@ export class WorkbenchLoginService {
     );
     if (!credential) throw incorrect();
     const reservation = await this.attempts.reserve(
-      this.attemptKey('session', token),
-      this.attemptKey('account-source', `${credential.identityId}:${source}`),
+      credentialAttemptKey(this.session.secret, 'workbench-link:session', token),
+      credentialAttemptKey(
+        this.session.secret,
+        'workbench-link:account-source',
+        `${actor.companyId}:${credential.identityId}:${source}`,
+      ),
     );
     if (reservation.kind === 'limited')
       throw new CredentialChangeRateLimited(reservation.retryAfter);
     if (!(await this.hasher.verify(password, credential.passwordHash))) throw incorrect();
     await this.attempts.release(reservation.id);
-  }
-
-  private attemptKey(purpose: string, value: string): string {
-    return createHmac('sha256', this.session.secret)
-      .update(`kingturf:workbench-link:${purpose}:${value}`, 'utf8')
-      .digest('hex');
   }
 
   public begin(returnTo: string, binding: string | null): WorkbenchTransaction {

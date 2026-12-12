@@ -140,7 +140,7 @@ export function hashSessionToken(token: string, secret: string): string {
   return createHash('sha256').update(secret).update(token).digest('hex');
 }
 
-function credentialAttemptKey(secret: string, purpose: string, value: string): string {
+export function credentialAttemptKey(secret: string, purpose: string, value: string): string {
   return createHmac('sha256', secret)
     .update(`kingturf:credential-change:${purpose}:`, 'utf8')
     .update(value, 'utf8')
