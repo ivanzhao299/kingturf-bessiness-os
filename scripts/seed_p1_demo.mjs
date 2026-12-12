@@ -627,23 +627,23 @@ order ??= await request('/api/v1/sales-orders', {
 });
 
 const invoiceNumber = 'INV-KT-P1-DEMO';
-let receivable = (await list('/api/v1/ar-open-items')).find(
+const existingReceivable = (await list('/api/v1/ar-open-items')).find(
   (item) => item.documentNumber === invoiceNumber,
 );
-receivable ??= await request('/api/v1/ar-open-items', {
-  method: 'POST',
-  key: 'kt-p1-seed-ar-v1',
-  body: {
-    customerId: customer.id,
-    salesOrderId: order.id,
-    documentNumber: invoiceNumber,
-    documentType: 'INVOICE',
-    currency: 'CNY',
-    amount: '950000',
-    dueAt: '2099-07-31T23:59:59.000Z',
-  },
-});
-
+if (!existingReceivable)
+  await request('/api/v1/ar-open-items', {
+    method: 'POST',
+    key: 'kt-p1-seed-ar-v1',
+    body: {
+      customerId: customer.id,
+      salesOrderId: order.id,
+      documentNumber: invoiceNumber,
+      documentType: 'INVOICE',
+      currency: 'CNY',
+      amount: '950000',
+      dueAt: '2099-07-31T23:59:59.000Z',
+    },
+  });
 const bankReference = 'BANK-KT-P1-DEMO';
 let payment = (await list('/api/v1/bank-payments')).find(
   (item) => (item.bank_reference ?? item.bankReference) === bankReference,
@@ -724,7 +724,7 @@ commission ??= await request('/api/v1/commissions/accrue', {
 });
 
 const finalBankReference = 'BANK-KT-P1-DEMO-FINAL';
-receivable = (await list('/api/v1/ar-open-items')).find(
+let receivable = (await list('/api/v1/ar-open-items')).find(
   (item) => (item.salesOrderId ?? item.sales_order_id) === order.id,
 );
 let finalPayment = (await list('/api/v1/bank-payments')).find(
@@ -1071,35 +1071,36 @@ const receivedYarnLot = (await list('/api/v1/inventory-balances')).find(
 );
 assert(receivedYarnLot, 'received yarn lot is required');
 if ((receivedYarnLot.quality_status ?? receivedYarnLot.qualityStatus) !== 'RELEASED') {
-  let incomingPlan = (await list('/api/v1/quality-plans')).find(
+  const existingIncomingPlan = (await list('/api/v1/quality-plans')).find(
     (item) => (item.code ?? item.plan_code) === 'QP-KT-YARN-INCOMING-V1',
   );
-  incomingPlan ??= await request('/api/v1/quality-plans', {
-    method: 'POST',
-    body: {
-      code: 'QP-KT-YARN-INCOMING-V1',
-      name: 'KT-RG01 草纱来料放行检验',
-      itemVersionId: yarn.id,
-      inspectionStage: 'INCOMING',
-      samplingMethod: '固定抽样 5kg',
-      acceptanceRule: { requiredPassRate: 1, task: 'KT-RG01' },
-      effectiveAt: '2026-01-01T00:00:00.000Z',
-      characteristics: [
-        {
-          code: 'YARN-TEX',
-          name: '纱线线密度',
-          dataType: 'NUMERIC',
-          unitCode: 'TEX',
-          lowerLimit: '11950',
-          upperLimit: '12050',
-          required: true,
-          instructions: '按来料检验规程测量线密度',
-        },
-      ],
-      publish: true,
-    },
-  });
-  incomingPlan = (await list('/api/v1/quality-plans')).find(
+  if (!existingIncomingPlan)
+    await request('/api/v1/quality-plans', {
+      method: 'POST',
+      body: {
+        code: 'QP-KT-YARN-INCOMING-V1',
+        name: 'KT-RG01 草纱来料放行检验',
+        itemVersionId: yarn.id,
+        inspectionStage: 'INCOMING',
+        samplingMethod: '固定抽样 5kg',
+        acceptanceRule: { requiredPassRate: 1, task: 'KT-RG01' },
+        effectiveAt: '2026-01-01T00:00:00.000Z',
+        characteristics: [
+          {
+            code: 'YARN-TEX',
+            name: '纱线线密度',
+            dataType: 'NUMERIC',
+            unitCode: 'TEX',
+            lowerLimit: '11950',
+            upperLimit: '12050',
+            required: true,
+            instructions: '按来料检验规程测量线密度',
+          },
+        ],
+        publish: true,
+      },
+    });
+  const incomingPlan = (await list('/api/v1/quality-plans')).find(
     (item) => (item.code ?? item.plan_code) === 'QP-KT-YARN-INCOMING-V1',
   );
   assert(incomingPlan, 'published incoming yarn plan is required');

@@ -5,7 +5,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { ProductionOrderConsolePage } from './production-order-console';
 import { transitionIdempotencyKey } from './production-order-keys';
 import type {
@@ -22,12 +26,12 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 const at = (nodes: readonly unknown[], index = 0): TestElement => {
   const node = nodes[index];
   if (!node) throw new Error(`expected element at ${String(index)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const order = (overrides: Partial<ProductionOrderRow> = {}): ProductionOrderRow => ({
@@ -180,7 +184,7 @@ const typeSearch = async (host: TestElement, value: string): Promise<void> => {
 const type = async (host: TestElement, name: string, value: string): Promise<void> => {
   const controls = host
     .querySelectorAll('input,textarea,select')
-    .filter((item) => (item as TestElement).getAttribute('name') === name);
+    .filter((item) => expectTestElement(item).getAttribute('name') === name);
   const control = controls[0] as TestElement | undefined;
   if (!control) throw new Error(`missing field ${name}`);
   control.value = value;
@@ -201,16 +205,16 @@ const drawerOf = (host: TestElement): TestElement => element(host.querySelector(
 const fieldNamesOf = (host: TestElement): readonly string[] =>
   drawerOf(host)
     .querySelectorAll('input,textarea,select')
-    .map((node) => (node as TestElement).getAttribute('name') ?? '');
+    .map((node) => expectTestElement(node).getAttribute('name') ?? '');
 
 // 某个容器里指定 select 的选项（[{ value, label }]，文档顺序）。
 const optionsOf = (scope: TestElement, name: string): readonly unknown[] =>
   scope
     .querySelectorAll('select')
-    .filter((node) => (node as TestElement).getAttribute('name') === name)
+    .filter((node) => expectTestElement(node).getAttribute('name') === name)
     .flatMap((node) =>
       node.querySelectorAll('option').map((option) => ({
-        value: (option as TestElement).value,
+        value: expectTestElement(option).value,
         label: option.textContent,
       })),
     );
@@ -231,7 +235,7 @@ describe('U3-MFG-4 工单控制台：默认视图与 e2e 文案契约', () => {
     const host = mount(ports);
     const numbers = host
       .querySelectorAll('[data-testid="kt-wo-number"]')
-      .map((node) => (node as TestElement).textContent);
+      .map((node) => expectTestElement(node).textContent);
     expect(numbers).toEqual(['WO-ACTIVE', 'WO-REL', 'WO-KT-2026-001', 'WO-CLOSED']);
     expect(ports.fetchPage).not.toHaveBeenCalled();
     expect(host.textContent).toContain('共 4 张工单 · 累计报工 3 条 · 成品卷 4 卷');
@@ -265,7 +269,7 @@ describe('U3-MFG-4 工单控制台：默认视图与 e2e 文案契约', () => {
     expect(
       host
         .querySelectorAll('[data-testid="kt-wo-number"]')
-        .map((node) => (node as TestElement).textContent),
+        .map((node) => expectTestElement(node).textContent),
     ).toEqual(['WO-PAGE']);
     byTestId(host, 'kt-wo-status-draft').click();
     await flush();
@@ -290,11 +294,11 @@ describe('U3-MFG-4 工单控制台：默认视图与 e2e 文案契约', () => {
     // 行序为 legacy 作业队列（进行中 → 已放行 → 已完成 → 草稿 → 已关闭）。
     const labels = host
       .querySelectorAll('[data-testid="kt-wo-next-action"]')
-      .map((node) => (node as TestElement).textContent);
+      .map((node) => expectTestElement(node).textContent);
     expect(labels).toEqual(['完工确认', '开始生产', '关闭工单', '下达工单']);
     const readonlyLabels = readonly
       .querySelectorAll('[data-testid="kt-wo-next-action"]')
-      .map((node) => (node as TestElement).textContent);
+      .map((node) => expectTestElement(node).textContent);
     expect(readonlyLabels).toEqual([]);
   });
 
@@ -336,15 +340,15 @@ describe('U3-MFG-4 工单控制台：默认视图与 e2e 文案契约', () => {
     expect(host.textContent).toContain('已加载 1 条记录');
     const loadMore = host
       .querySelectorAll('button')
-      .find((node) => (node as TestElement).textContent === '继续加载');
+      .find((node) => expectTestElement(node).textContent === '继续加载');
     if (!loadMore) throw new Error('missing load-more button');
-    (loadMore as TestElement).click();
+    expectTestElement(loadMore).click();
     await flush();
     expect(fetchPage).toHaveBeenLastCalledWith({ query: 'KT', limit: 50, cursor: 'cursor-1' });
     expect(
       host
         .querySelectorAll('[data-testid="kt-wo-number"]')
-        .map((node) => (node as TestElement).textContent),
+        .map((node) => expectTestElement(node).textContent),
     ).toEqual(['WO-KT-2026-001', 'WO-2']);
   });
 });
@@ -390,7 +394,7 @@ describe('U3-MFG-4 工单控制台：详情抽屉', () => {
     expect(steps).toHaveLength(2);
     expect(at(steps, 0).getAttribute('data-state')).toBe('done');
     expect(at(steps, 1).getAttribute('data-state')).toBe('current');
-    expect(steps.map((node) => (node as TestElement).textContent.includes('簇绒'))).toEqual([
+    expect(steps.map((node) => expectTestElement(node).textContent.includes('簇绒'))).toEqual([
       true,
       false,
     ]);
@@ -407,7 +411,7 @@ describe('U3-MFG-4 工单控制台：详情抽屉', () => {
     expect(drawer.textContent).toContain('→');
     const track = byTestId(drawer, 'kt-wo-state-track');
     expect(
-      track.querySelectorAll('.po-state-node').map((node) => (node as TestElement).textContent),
+      track.querySelectorAll('.po-state-node').map((node) => expectTestElement(node).textContent),
     ).toEqual(['草稿', '已放行', '进行中', '已完成', '已关闭']);
     expect(track.querySelector('[data-state="current"]')?.textContent).toBe('进行中');
   });
@@ -450,7 +454,7 @@ describe('U3-MFG-4 工单控制台：详情抽屉', () => {
     expect(
       byTestId(host, 'kt-wo-execution')
         .querySelectorAll('button')
-        .map((node) => (node as TestElement).getAttribute('data-testid')),
+        .map((node) => expectTestElement(node).getAttribute('data-testid')),
     ).toEqual(['kt-wo-report-open', 'kt-wo-material-open', 'kt-wo-output-open']);
     element(drawerOf(host).querySelector('.drawer-close')).click();
     await flush();
@@ -593,7 +597,7 @@ describe('U3-MFG-4 工单控制台：载荷 oracle', () => {
     expect(form.contains(formAlert(drawerOf(host)))).toBe(true);
     const buttonTypes = form
       .querySelectorAll('button')
-      .map((node) => (node as TestElement).getAttribute('type'));
+      .map((node) => expectTestElement(node).getAttribute('type'));
     expect(buttonTypes.at(-1)).toBe('submit');
   });
 
@@ -779,7 +783,7 @@ describe('U3-MFG-5 工单控制台：工序报工', () => {
     ]);
     const scrap = form
       .querySelectorAll('input')
-      .find((node) => (node as TestElement).getAttribute('name') === 'scrapQuantity');
+      .find((node) => expectTestElement(node).getAttribute('name') === 'scrapQuantity');
     expect((scrap as TestElement).value).toBe('0');
     // 数字字段不写 step 的浏览器默认步长 1 会拦下小数（TD-UI-009）——FormSection 输出 step=any
     //（测试替身里 step 是属性而不是内容特性）。

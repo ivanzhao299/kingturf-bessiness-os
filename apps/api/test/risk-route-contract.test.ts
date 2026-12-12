@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Frozen against 0eccaf6 inline risk HTTP. Opaque mocks do not prove SQL algorithms.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -88,18 +89,16 @@ const rows: readonly Row[] = [
     cap: 'risk:evaluate',
     read: 'risk:read',
   },
-  ...(['acknowledge', 'escalate', 'close'] as const).map(
-    (action): Row => ({
-      label: 'task ' + action,
-      kind: 'task',
-      method: 'transitionTask',
-      http: 'POST',
-      path: '/api/v1/risk-tasks/' + id + '/' + action,
-      cap: 'risk:manage',
-      read: 'risk:read',
-      state: { acknowledge: 'ACKNOWLEDGED', escalate: 'ESCALATED', close: 'CLOSED' }[action],
-    }),
-  ),
+  ...(['acknowledge', 'escalate', 'close'] as const).map((action): Row => ({
+    label: 'task ' + action,
+    kind: 'task',
+    method: 'transitionTask',
+    http: 'POST',
+    path: '/api/v1/risk-tasks/' + id + '/' + action,
+    cap: 'risk:manage',
+    read: 'risk:read',
+    state: { acknowledge: 'ACKNOWLEDGED', escalate: 'ESCALATED', close: 'CLOSED' }[action],
+  })),
 ];
 const writes = rows.filter((r) => r.kind !== 'list');
 const lists = rows.filter((r) => r.kind === 'list');
@@ -700,7 +699,7 @@ describe('frozen inline risk HTTP contract at 0eccaf6', () => {
               value: replacement,
               configurable: true,
             });
-            f.dependencies.risks = {} as Repository;
+            f.dependencies.risks = repositoryWithoutMethods<Repository>();
             return original;
           });
           await f.dispatch();

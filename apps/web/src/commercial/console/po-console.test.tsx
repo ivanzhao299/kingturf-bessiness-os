@@ -12,6 +12,7 @@ import {
   TestDocument,
   TestEvent,
   type TestElement,
+  expectTestElement,
 } from '../../../test/fixtures/preact-dom';
 import { confirmAction } from '../../../test/fixtures/confirm-dialog';
 import { PurchaseOrderConsolePage } from './po-console';
@@ -26,7 +27,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const order: PurchaseOrderRow = {
@@ -186,7 +187,8 @@ const fillField = (host: TestElement, name: string, value: string): void => {
   const drawer = element(host.querySelector('.detail-drawer'));
   const select = drawer
     .querySelectorAll('select')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (select) {
     select.value = value;
     select.dispatchEvent(new Event('input', { bubbles: true }));
@@ -194,7 +196,8 @@ const fillField = (host: TestElement, name: string, value: string): void => {
   }
   const input = drawer
     .querySelectorAll('input,textarea')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (!input) throw new Error(`missing field ${name}`);
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));

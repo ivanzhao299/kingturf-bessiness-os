@@ -41,8 +41,7 @@ describe('atomic IAM administration API', () => {
   });
 
   it('separates identity management from role management and validates state input', async () => {
-    const setIdentityActive = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const setIdentityActive = vi.fn(() => {
       return Promise.resolve();
     });
     const identityId = randomUUID();

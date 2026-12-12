@@ -245,14 +245,7 @@ export type DomainEventEnvelope = Readonly<{
 }>;
 export type EventOutboxState = 'PENDING' | 'PROCESSING' | 'DELIVERED' | 'DEAD_LETTER';
 export type BusinessFieldType =
-  | 'string'
-  | 'number'
-  | 'boolean'
-  | 'date'
-  | 'datetime'
-  | 'uuid'
-  | 'json'
-  | 'relationship';
+  'string' | 'number' | 'boolean' | 'date' | 'datetime' | 'uuid' | 'json' | 'relationship';
 export type BusinessObjectField = Readonly<{
   key: string;
   label: string;
@@ -476,12 +469,7 @@ export type OpportunityStatus = 'OPEN' | 'QUALIFIED' | 'PROPOSAL' | 'WON' | 'LOS
 export type CtrStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED';
 export type TechnicalSolutionStatus = 'DRAFT' | 'FINAL';
 export type QuoteStatus =
-  | 'DRAFT'
-  | 'PENDING_APPROVAL'
-  | 'APPROVED'
-  | 'ISSUED'
-  | 'EXPIRED'
-  | 'REJECTED';
+  'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'ISSUED' | 'EXPIRED' | 'REJECTED';
 export type ApprovalDecision = 'APPROVED' | 'REJECTED';
 export type OpportunityDto = VersionReference &
   Readonly<{

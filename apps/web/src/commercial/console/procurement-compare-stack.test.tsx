@@ -7,7 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import {
   COMPARE_TOKEN_MAX_CODE_LENGTH,
   STACKED_COMPARE_WIDTH,
@@ -30,7 +34,7 @@ const settle = async (): Promise<void> => {
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 const cellsOf = (root: TestElement, testId: string): readonly TestElement[] =>
   root.querySelectorAll(`[data-testid="${testId}"]`).map(element);

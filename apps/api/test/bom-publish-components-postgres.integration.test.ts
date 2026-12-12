@@ -14,6 +14,7 @@ import { manufacturingPublishRoutes } from '../src/routes/manufacturing-publish.
 import { ownedHttpApi } from './fixtures/owned-http-api.js';
 import { ownedPostgres } from './fixtures/owned-postgres.js';
 
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // TD-MFG-015（MG2）：BOM 发布要求组件全部已发布（与替代料一致）。迁移 0036 的发布守卫对组件
 // 检查的是「至少一个已发布」，含草稿组件的 BOM 也能发布。迁移 0079 只改触发器函数的 BOM 分支
 // （packages/database/test/migrations.test.ts 机械比对）；仓储的 publish 在发布前先查一遍，把未
@@ -206,7 +207,10 @@ describe('TD-MFG-015 BOM publication requires every component to be published', 
         actor: { employeeId: state().employee, companyId: state().company },
         permissions: grants,
       },
-      dependencies: { commercial: {}, manufacturing: repository } as ApiDependencies,
+      dependencies: {
+        commercial: repositoryWithoutMethods<NonNullable<ApiDependencies['commercial']>>(),
+        manufacturing: repository,
+      } as ApiDependencies,
       correlationId,
     });
   };

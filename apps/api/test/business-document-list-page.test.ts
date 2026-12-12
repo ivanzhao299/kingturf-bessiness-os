@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthorizationContext } from '@kingturf/domain';
+import type { PostgresBusinessDocumentRepository } from '../src/business-document-repositories.ts';
 import { dispatchRoutes } from '../src/routes/types.ts';
 import { businessDocumentListReadRoutes } from '../src/routes/business-document-reads.ts';
 
@@ -12,7 +13,8 @@ const document = {
   title: 'Private quotation',
   route: 'quotes',
 };
-const makeRoutes = (fields: readonly string[] | null, listPage: ReturnType<typeof vi.fn>) => {
+type ListPage = PostgresBusinessDocumentRepository['listPage'];
+const makeRoutes = (fields: readonly string[] | null, listPage: ListPage) => {
   const list = vi.fn().mockResolvedValue([document]);
   const repository = { list, listPage };
   const authorization = {
@@ -31,7 +33,7 @@ const makeRoutes = (fields: readonly string[] | null, listPage: ReturnType<typeo
 
 describe('business documents paginated register', () => {
   it('preserves the legacy envelope while enforcing a read field allowlist on its rows', async () => {
-    const listPage = vi.fn();
+    const listPage = vi.fn<ListPage>();
     const { routes, list } = makeRoutes(['id'], listPage);
     const response = await dispatchRoutes(routes, {
       method: 'GET',
@@ -43,7 +45,7 @@ describe('business documents paginated register', () => {
   });
 
   it('validates explicit page queries and never searches a hidden title field', async () => {
-    const listPage = vi.fn().mockResolvedValue({
+    const listPage = vi.fn<ListPage>().mockResolvedValue({
       items: [document],
       nextCursor: null,
       total: 17,
@@ -68,7 +70,7 @@ describe('business documents paginated register', () => {
   });
 
   it('rejects invalid limits before querying the repository', async () => {
-    const listPage = vi.fn();
+    const listPage = vi.fn<ListPage>();
     const { routes } = makeRoutes(null, listPage);
     await expect(
       dispatchRoutes(routes, {

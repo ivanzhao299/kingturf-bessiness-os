@@ -62,7 +62,9 @@ export function createGovernanceFormActions(
         throw new Error(`${label}必须是键值对象格式`);
       return parsed as Record<string, unknown>;
     } catch (error) {
-      throw new Error(error instanceof Error ? error.message : `${label}格式无效`);
+      throw new Error(error instanceof Error ? error.message : `${label}格式无效`, {
+        cause: error,
+      });
     }
   };
   const requiredValue = (value: string | undefined, label: string): string => {

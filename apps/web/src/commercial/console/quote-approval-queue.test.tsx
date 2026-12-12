@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElements,
+} from '../../../test/fixtures/preact-dom';
 import { QuoteApprovalQueue } from './quote-approval-queue';
 import type { QuoteRow } from './quote-ports';
 
@@ -69,7 +73,7 @@ describe('QuoteApprovalQueue', () => {
     };
     const host = mount(props);
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('当前账号无权查看来源');
-    const buttons = host.querySelectorAll('button') as TestElement[];
+    const buttons = expectTestElements(host.querySelectorAll('button'));
     buttons.find((button) => button.textContent === '查询')?.click();
     buttons.find((button) => button.textContent === '加载更多待办')?.click();
     expect(onSearch).toHaveBeenCalledOnce();

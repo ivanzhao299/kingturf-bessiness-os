@@ -8,6 +8,7 @@ import {
   TestDocument,
   TestEvent,
   type TestElement,
+  expectTestElement,
 } from '../../../test/fixtures/preact-dom';
 import { OpportunityListPage } from './opportunity-list';
 import type { OpportunityListPorts } from './opportunity-list';
@@ -27,7 +28,7 @@ const settle = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const opportunity = (overrides: Record<string, unknown> = {}) => ({

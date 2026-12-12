@@ -15,6 +15,8 @@ export const coverageRoots = Object.freeze([
   'packages/ui',
 ]);
 
+export const coverageToolVersions = Object.freeze({ vitest: '5.1.2', provider: '5.1.2' });
+
 const slash = (value) => value.split(sep).join('/');
 export const sourceHash = (value) => createHash('sha256').update(value).digest('hex');
 // ADR-0014/U1：.tsx 与 .ts 同为受测运行时源（排除口径一致）。
@@ -108,23 +110,39 @@ export function executableLines(data) {
 export function validateLocations(data, source) {
   const lines = source.split(/\r?\n/u);
   for (const statement of Object.values(data.statementMap)) {
-    for (const position of [statement.start, statement.end]) {
-      assert(
-        position && Number.isSafeInteger(position.line) && Number.isSafeInteger(position.column),
-      );
+    const { start, end } = statement;
+    for (const position of [start, end]) {
+      assert(position && Number.isSafeInteger(position.line), 'invalid statement line');
       assert(position.line > 0 && position.line <= lines.length, 'statement line outside source');
-      assert(
-        position.column >= 0 && position.column <= lines[position.line - 1].length,
-        'statement column outside source',
-      );
+    }
+    // The V8 source-map remapper uses Infinity for an end-of-line column.
+    // JSON serializes it as null. Start positions must still be explicit.
+    const endColumn = end.column === null ? lines[end.line - 1].length : end.column;
+    for (const [line, column] of [
+      [start.line, start.column],
+      [end.line, endColumn],
+    ]) {
+      assert(Number.isSafeInteger(column), 'invalid statement column');
+      assert(column >= 0 && column <= lines[line - 1].length, 'statement column outside source');
     }
     assert(
-      statement.end.line > statement.start.line ||
-        (statement.end.line === statement.start.line &&
-          statement.end.column >= statement.start.column),
+      end.line > start.line || (end.line === start.line && endColumn >= start.column),
       'reversed statement range',
     );
   }
+}
+
+function reexportLineCount(source) {
+  const module = ts.createSourceFile('reexports.ts', source, ts.ScriptTarget.Latest, true);
+  const declarations = module.statements.filter(
+    (node) => ts.isExportDeclaration(node) && node.moduleSpecifier,
+  );
+  if (declarations.length !== module.statements.length) return 0;
+  return new Set(
+    declarations
+      .filter((node) => !node.isTypeOnly)
+      .map((node) => module.getLineAndCharacterOfPosition(node.getStart(module)).line),
+  ).size;
 }
 
 function ownedPath(root, owner, value) {
@@ -159,11 +177,15 @@ export function summarizeReports(root, inventory, reports) {
       assert.equal(sourceHash(source), expected.get(path).hash);
       const counts = executableLines(value);
       validateLocations(value, source);
-      if (counts.total === 0)
+      if (counts.total === 0 && !isPureTypeSource(source)) {
+        // Vitest 5 drops re-export declarations from statementMap. Retain their
+        // executable lines as uncovered when the report has no counters for them.
+        counts.total = reexportLineCount(source);
         assert(
-          isPureTypeSource(source),
+          counts.total > 0,
           'executable production source cannot disappear as an empty coverage map',
         );
+      }
       files.set(path, counts);
     }
   }
@@ -226,8 +248,7 @@ export function validateRunManifest(manifest, expected, inventory, reportsDirect
   for (const key of ['runId', 'head', 'inventoryHash', 'startedAtMs'])
     assert.equal(manifest[key], expected[key], 'coverage provenance mismatch: ' + key);
   assert.deepEqual(manifest.versions, expected.versions);
-  assert.equal(manifest.versions.vitest, '3.2.6');
-  assert.equal(manifest.versions.provider, '3.2.6');
+  assert.deepEqual(manifest.versions, coverageToolVersions, 'unsupported coverage tool versions');
   assert.equal(manifest.inventoryHash, sourceHash(JSON.stringify(inventory)));
   assert(Number.isSafeInteger(manifest.finishedAtMs));
   assert(manifest.finishedAtMs >= manifest.startedAtMs);

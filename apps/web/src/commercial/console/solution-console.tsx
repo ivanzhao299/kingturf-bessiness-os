@@ -119,17 +119,15 @@ const solutionFormFields = (
         label: `${ports.textValue(item.code, '技术需求')} · 第 ${ports.textValue(item.version, '1')} 版 · ${ports.textValue(item.title, '')}`,
       })),
     },
-    ...SPEC_FIELDS.map(
-      ([key, label, numeric]): FormSectionField => ({
-        name: key,
-        label,
-        ...(numeric ? { type: 'number' as const } : {}),
-        required: true,
-        value: ports.formValue(specification[key]),
-        ...(key === 'yarnMaterial' ? { placeholder: '聚乙烯单丝 + 曲丝' } : {}),
-        ...(key === 'gauge' ? { placeholder: '3/4 英寸' } : {}),
-      }),
-    ),
+    ...SPEC_FIELDS.map(([key, label, numeric]): FormSectionField => ({
+      name: key,
+      label,
+      ...(numeric ? { type: 'number' as const } : {}),
+      required: true,
+      value: ports.formValue(specification[key]),
+      ...(key === 'yarnMaterial' ? { placeholder: '聚乙烯单丝 + 曲丝' } : {}),
+      ...(key === 'gauge' ? { placeholder: '3/4 英寸' } : {}),
+    })),
     {
       name: 'assumptions',
       label: '工程假设（每行一项）',

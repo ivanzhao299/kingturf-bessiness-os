@@ -170,8 +170,7 @@ export class PostgresManufacturingRepository extends PostgresManufacturingVersio
         )
       ).rows[0];
       if (!bom) throw new Error('BOM insert failed');
-      const { publish: _publish, ...bomContent } = input;
-      void _publish;
+      const { publish, ...bomContent } = input;
       const canonical = { bomId: bom.id, ...bomContent };
       const version = (
         await tx.query<{ id: string }>(
@@ -189,7 +188,7 @@ export class PostgresManufacturingRepository extends PostgresManufacturingVersio
       ).rows[0];
       if (!version) throw new Error('BOM version insert failed');
       await insertBomLines(tx, context.actor.companyId, version.id, input.lines);
-      if (input.publish) {
+      if (publish) {
         await assertComponentsPublished(tx, version.id, context);
         await tx.query(
           "UPDATE manufacturing_bom_versions SET status='PUBLISHED',published_at=now() WHERE id=$1 AND tenant_id=$2",
@@ -200,7 +199,7 @@ export class PostgresManufacturingRepository extends PostgresManufacturingVersio
         id: version.id,
         bomId: bom.id,
         version: 1,
-        status: input.publish ? 'PUBLISHED' : 'DRAFT',
+        status: publish ? 'PUBLISHED' : 'DRAFT',
         ...input,
         canonicalHash: manufacturingContentHash(canonical),
       });
@@ -250,8 +249,7 @@ export class PostgresManufacturingRepository extends PostgresManufacturingVersio
         )
       ).rows[0];
       if (!root) throw new Error('Routing insert failed');
-      const { publish: _publish, ...routingContent } = input;
-      void _publish;
+      const { publish, ...routingContent } = input;
       const canonical = { routingId: root.id, ...routingContent };
       const version = (
         await tx.query<{ id: string }>(
@@ -268,7 +266,7 @@ export class PostgresManufacturingRepository extends PostgresManufacturingVersio
       ).rows[0];
       if (!version) throw new Error('Routing version insert failed');
       await insertRoutingOperations(tx, context.actor.companyId, version.id, input.operations);
-      if (input.publish)
+      if (publish)
         await tx.query(
           "UPDATE manufacturing_routing_versions SET status='PUBLISHED',published_at=now() WHERE id=$1 AND tenant_id=$2",
           [version.id, context.actor.companyId],
@@ -277,7 +275,7 @@ export class PostgresManufacturingRepository extends PostgresManufacturingVersio
         id: version.id,
         routingId: root.id,
         version: 1,
-        status: input.publish ? 'PUBLISHED' : 'DRAFT',
+        status: publish ? 'PUBLISHED' : 'DRAFT',
         ...input,
         canonicalHash: manufacturingContentHash(canonical),
       });

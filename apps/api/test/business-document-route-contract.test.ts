@@ -158,18 +158,16 @@ const rows: readonly Row[] = [
     kind: 'bindings',
     status: 200,
   },
-  ...(['submit', 'approve', 'reject'] as const).map(
-    (action): Row => ({
-      label: action,
-      method: 'POST',
-      path: base + '/' + id + '/' + action,
-      repo: 'transition',
-      cap: action === 'submit' ? 'business-document:manage' : 'business-document:approve',
-      kind: 'review',
-      status: 201,
-      action: action === 'submit' ? 'SUBMITTED' : action === 'approve' ? 'APPROVED' : 'REJECTED',
-    }),
-  ),
+  ...(['submit', 'approve', 'reject'] as const).map((action): Row => ({
+    label: action,
+    method: 'POST',
+    path: base + '/' + id + '/' + action,
+    repo: 'transition',
+    cap: action === 'submit' ? 'business-document:manage' : 'business-document:approve',
+    kind: 'review',
+    status: 201,
+    action: action === 'submit' ? 'SUBMITTED' : action === 'approve' ? 'APPROVED' : 'REJECTED',
+  })),
   {
     label: 'translation',
     method: 'POST',

@@ -1,7 +1,11 @@
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { expect, it, vi } from 'vitest';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { confirmAction, confirmDialogOf } from '../../../test/fixtures/confirm-dialog';
 import { PaymentConsolePage } from './payment-console';
 import { RequestError } from '../../http';
@@ -58,7 +62,7 @@ const renderPage = async (overrides: Partial<PaymentPorts> = {}) => {
 const get = (host: TestElement, selector: string): TestElement => {
   const result = host.querySelector(selector);
   if (!result) throw new Error(`Missing ${selector}`);
-  return result as TestElement;
+  return expectTestElement(result);
 };
 const byId = (host: TestElement, id: string) => get(host, `[data-testid="${id}"]`);
 const click = (control: TestElement) =>

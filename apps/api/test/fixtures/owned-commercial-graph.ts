@@ -273,7 +273,9 @@ export async function ownedCommercialGraph(
     try {
       await close();
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Commercial graph setup and cleanup failed');
+      throw new AggregateError([error, cleanupError], 'Commercial graph setup and cleanup failed', {
+        cause: cleanupError,
+      });
     }
     throw error;
   }

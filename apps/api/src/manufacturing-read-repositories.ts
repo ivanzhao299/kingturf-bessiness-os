@@ -26,10 +26,7 @@ const ITEM_ORDER_PREVIEW = 5;
 // cursor=(sku,version) 复合键集（排序键 ORDER BY i.sku,v.version DESC 与 list 一致；
 // (tenant_id,sku) 与 (tenant_id,item_id,version) 唯一约束保证键集不重不漏）。
 export type ManufacturingItemType =
-  | 'RAW_MATERIAL'
-  | 'SEMI_FINISHED'
-  | 'FINISHED_GOOD'
-  | 'PACKAGING';
+  'RAW_MATERIAL' | 'SEMI_FINISHED' | 'FINISHED_GOOD' | 'PACKAGING';
 export type ManufacturingVersionStatus = 'DRAFT' | 'PUBLISHED' | 'RETIRED';
 export type ItemPageFilter = Readonly<{
   limit?: number;

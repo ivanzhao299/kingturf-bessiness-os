@@ -1,7 +1,11 @@
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { confirmAction, dismissConfirm } from '../../../test/fixtures/confirm-dialog';
 import { InventoryConsolePage, inventoryStatusFromHash } from './inv-console';
 import { inventoryCounts, workOrderChoices } from './inv-data';
@@ -66,7 +70,7 @@ const mount = (io: InventoryPorts) => {
 const locate = (panel: TestElement, selector: string) => {
   const found = panel.querySelector(selector);
   if (!found) throw new Error(`Missing ${selector}`);
-  return found as TestElement;
+  return expectTestElement(found);
 };
 const byId = (panel: TestElement, id: string) => locate(panel, `[data-testid="${id}"]`);
 const click = (node: TestElement) =>

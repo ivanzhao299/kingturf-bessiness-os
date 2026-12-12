@@ -144,7 +144,6 @@ async function main() {
     if (container.connected !== 50) process.exitCode = 1;
   } finally {
     let containerGone = !creationAttempted;
-    let childGone = !child;
     if (creationAttempted) {
       try {
         const owner = execFileSync(
@@ -184,7 +183,7 @@ async function main() {
         clearTimeout(deadline);
       }
     }
-    childGone = !child || child.exitCode !== null || child.signalCode !== null;
+    const childGone = !child || child.exitCode !== null || child.signalCode !== null;
     for (const socket of sockets) socket.destroy();
     if (server.listening) await new Promise((resolve) => server.close(resolve));
     report('tcp-baseline-cleanup', { containerGone, childGone, listenerGone: !server.listening });

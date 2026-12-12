@@ -5,7 +5,11 @@ import { TenantSettingsAppendix } from './tenant-settings-appendix';
 import { describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { IdentityConsolePage } from './identity-page';
 import { OrganizationConsolePage } from './organization-page';
 import { AuditConsolePage } from './audit-page';
@@ -21,7 +25,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 type PortsOverrides = Partial<ConsolePorts>;
@@ -454,7 +458,7 @@ describe('UI-M2 审计控制台', () => {
     const ports = portsFor('governance/audit', {
       '/api/v1/audit-events': { items: [{ id: 'a-1' }], nextCursor: 'c1' },
     });
-    (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation(
+    vi.mocked(ports.fetchPage).mockImplementation(
       (_p: string, params?: Readonly<Record<string, string | undefined>>) => {
         const cursor = params?.cursor;
         return Promise.resolve(
@@ -492,8 +496,7 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     extra: readonly string[] = [],
   ): TestElement => {
     const spec = configConsoleFor(route) as unknown as
-      | ((ports: ConsolePorts) => () => preact.VNode)
-      | undefined;
+      ((ports: ConsolePorts) => () => preact.VNode) | undefined;
     if (!spec) throw new Error('spec missing for ' + route);
     return mount((ports) => spec(ports), cfgPorts(route, views, extra));
   };
@@ -1048,7 +1051,7 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
       },
       ['rule:read', 'rule:update'],
     );
-    (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
+    vi.mocked(ports.fetchPage).mockImplementation((path: string) =>
       Promise.resolve(
         path === '/api/v1/rules'
           ? {
@@ -1112,7 +1115,7 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
         { version: 1, value: 12, status: 'PUBLISHED', publishedAt: '2026-11-18' },
       ],
     };
-    (ports.fetchPage as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
+    vi.mocked(ports.fetchPage).mockImplementation((path: string) =>
       Promise.resolve(
         path === '/api/v1/tenant-settings'
           ? { items: [tenantItem], nextCursor: null }

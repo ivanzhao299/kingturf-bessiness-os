@@ -5,7 +5,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+  expectTestElements,
+} from '../../../test/fixtures/preact-dom';
 import { OpportunityListPage } from './opportunity-list';
 import type { OpportunityListPorts } from './opportunity-list';
 import { isOpportunityOverdue } from './opportunity-list-pipeline';
@@ -18,7 +23,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const opportunity = (overrides: Record<string, unknown> = {}) => ({
@@ -157,7 +162,7 @@ describe('U3-COM-1 商机列表控制台', () => {
     await flush();
     const drawer = element(host.querySelector('.detail-drawer'));
     expect(drawer.textContent).toContain('新建商机');
-    const selects = drawer.querySelectorAll('select') as TestElement[];
+    const selects = expectTestElements(drawer.querySelectorAll('select'));
     const customerSelect = element(
       selects.find((item) => item.getAttribute('name') === 'customerId'),
     );
@@ -168,7 +173,7 @@ describe('U3-COM-1 商机列表控制台', () => {
     );
     currencySelect.value = 'CNY';
     currencySelect.dispatchEvent(new Event('input', { bubbles: true }));
-    const inputs = drawer.querySelectorAll('input') as TestElement[];
+    const inputs = expectTestElements(drawer.querySelectorAll('input'));
     const nameInput = element(inputs.find((item) => item.getAttribute('name') === 'name'));
     nameInput.value = '俱乐部球场';
     nameInput.dispatchEvent(new Event('input', { bubbles: true }));

@@ -37,6 +37,9 @@ const base = {
   organizations: {} as ApiDependencies['organizations'],
   employees: {} as ApiDependencies['employees'],
 } as unknown as ApiDependencies;
+type TestMock<Method extends (...args: never[]) => unknown, Result> = (
+  ...args: Parameters<Method>
+) => Promise<Result>;
 
 describe('foundation secured API and telemetry', () => {
   it.each([
@@ -54,8 +57,9 @@ describe('foundation secured API and telemetry', () => {
   });
 
   it('secures notification creation and binds tenant actor/idempotency context', async () => {
-    const create = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const create = vi.fn<
+      TestMock<NonNullable<ApiDependencies['notifications']>['create'], { id: string }>
+    >(() => {
       return Promise.resolve({ id: randomUUID() });
     });
     const response = await buildApp({
@@ -225,8 +229,7 @@ describe('foundation secured API and telemetry', () => {
   });
 
   it('passes attachment DataScope to object authorization and validates registry input', async () => {
-    const bind = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const bind = vi.fn<NonNullable<ApiDependencies['attachments']>['bind']>(() => {
       return Promise.resolve();
     });
     const attachmentId = randomUUID(),
@@ -259,8 +262,9 @@ describe('foundation secured API and telemetry', () => {
     });
     expect(unknown).toMatchObject({ statusCode: 404, body: { error: { code: 'not_found' } } });
 
-    const create = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const create = vi.fn<
+      TestMock<NonNullable<ApiDependencies['businessObjects']>['create'], { id: string }>
+    >(() => {
       return Promise.resolve({ id: randomUUID() });
     });
     const registry = await buildApp({
@@ -278,18 +282,24 @@ describe('foundation secured API and telemetry', () => {
 
   it('creates and appends online business document versions', async () => {
     const documentId = randomUUID();
-    const create = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const create = vi.fn<
+      TestMock<
+        NonNullable<ApiDependencies['businessDocuments']>['create'],
+        { id: string; currentVersion: number }
+      >
+    >(() => {
       return Promise.resolve({ id: documentId, currentVersion: 1 });
     });
-    const saveVersion = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
-      return Promise.resolve({ id: documentId, currentVersion: 2 });
-    });
-    const transition = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
-      return Promise.resolve({ id: documentId, state: 'IN_REVIEW', currentVersion: 2 });
-    });
+    const saveVersion = vi.fn<NonNullable<ApiDependencies['businessDocuments']>['saveVersion']>(
+      () => {
+        return Promise.resolve({ id: documentId, currentVersion: 2 });
+      },
+    );
+    const transition = vi.fn<NonNullable<ApiDependencies['businessDocuments']>['transition']>(
+      () => {
+        return Promise.resolve({ id: documentId, state: 'IN_REVIEW', currentVersion: 2 });
+      },
+    );
     const app = buildApp({
       ...base,
       businessDocuments: { create, saveVersion, transition } as unknown as NonNullable<
@@ -337,30 +347,32 @@ describe('foundation secured API and telemetry', () => {
   it('governs document translation, customer delivery, connector configuration, and audit', async () => {
     const documentId = randomUUID();
     const translationId = randomUUID();
-    const listConnectors = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const listConnectors = vi.fn<
+      NonNullable<ApiDependencies['businessDocuments']>['listConnectors']
+    >(() => {
       return Promise.resolve([{ connector: 'EMAIL' }]);
     });
-    const configureConnector = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const configureConnector = vi.fn<
+      NonNullable<ApiDependencies['businessDocuments']>['configureConnector']
+    >(() => {
       return Promise.resolve({ connector: 'EMAIL', status: 'READY', version: 1 });
     });
-    const createTranslation = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const createTranslation = vi.fn<
+      NonNullable<ApiDependencies['businessDocuments']>['createTranslation']
+    >(() => {
       return Promise.resolve({ id: translationId, status: 'READY' });
     });
-    const dispatch = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const dispatch = vi.fn<NonNullable<ApiDependencies['businessDocuments']>['dispatch']>(() => {
       return Promise.resolve({ id: randomUUID(), status: 'QUEUED' });
     });
-    const recordClientActivity = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const recordClientActivity = vi.fn(() => {
       return Promise.resolve({ id: documentId, action: 'PRINTED', version: 2 });
     });
-    const activityLog = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
-      return Promise.resolve([{ action: 'business-document.create' }]);
-    });
+    const activityLog = vi.fn<NonNullable<ApiDependencies['businessDocuments']>['activityLog']>(
+      () => {
+        return Promise.resolve([{ action: 'business-document.create' }]);
+      },
+    );
     const app = buildApp({
       ...base,
       businessDocuments: {
