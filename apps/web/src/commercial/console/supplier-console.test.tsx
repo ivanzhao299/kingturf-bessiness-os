@@ -10,6 +10,7 @@ import {
   installGlobalTestDom,
   TestDocument,
   type TestElement,
+  expectTestElement,
 } from '../../../test/fixtures/preact-dom';
 import { SupplierConsolePage } from './supplier-console';
 import { noticeOf } from '../../../test/fixtures/console-notice';
@@ -28,7 +29,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const supplier: SupplierRow = {
@@ -224,7 +225,8 @@ const fillField = (host: TestElement, name: string, value: string): void => {
   const drawer = element(host.querySelector('.detail-drawer'));
   const select = drawer
     .querySelectorAll('select')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (select) {
     select.value = value;
     select.dispatchEvent(new Event('input', { bubbles: true }));
@@ -232,7 +234,8 @@ const fillField = (host: TestElement, name: string, value: string): void => {
   }
   const input = drawer
     .querySelectorAll('input,textarea')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (!input) throw new Error(`missing field ${name}`);
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -520,7 +523,7 @@ describe('U3-PROC-1 供应商控制台', () => {
     expect(
       cells[0]
         ?.querySelectorAll('.status-badge')
-        .map((badge) => (badge as TestElement).getAttribute('data-tone')),
+        .map((badge) => expectTestElement(badge).getAttribute('data-tone')),
     ).toEqual(['success', 'info', 'danger', 'neutral']);
     // 无准入记录的供应商仅呈待准入（= 已发布物料数）。
     expect(cells[1]?.textContent).toBe(`待准入 ${String(itemChoices.length)}`);
@@ -648,7 +651,7 @@ describe('U3-PROC-1 供应商控制台', () => {
     expect(
       tieHost
         .querySelectorAll('[data-testid="kt-supplier-compare-price"]')
-        .map((price) => (price as TestElement).getAttribute('data-best')),
+        .map((price) => expectTestElement(price).getAttribute('data-best')),
     ).toEqual(['true', 'true']);
     const many = Array.from({ length: 8 }, (_, index) => ({
       value: `item-v${String(index + 1)}`,

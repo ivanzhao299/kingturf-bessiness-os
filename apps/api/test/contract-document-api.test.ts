@@ -22,11 +22,18 @@ const base = {
   organizations: {},
   employees: {},
 } as unknown as ApiDependencies;
+type TestMock<Method extends (...args: never[]) => unknown, Result> = (
+  ...args: Parameters<Method>
+) => Promise<Result>;
 
 describe('contract document API', () => {
   it('binds an uploaded file to a purchase order with governed context', async () => {
-    const create = vi.fn((...arguments_: unknown[]) => {
-      void arguments_;
+    const create = vi.fn<
+      TestMock<
+        NonNullable<ApiDependencies['contractDocuments']>['create'],
+        { id: string; state: string }
+      >
+    >(() => {
       return Promise.resolve({ id: randomUUID(), state: 'UPLOADED' });
     });
     const subjectId = randomUUID(),

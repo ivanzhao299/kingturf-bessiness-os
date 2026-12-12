@@ -7,7 +7,11 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { CustomerConsolePage } from './customer-console';
 import type { CustomerConsolePorts } from './customer-ports';
 import { GoodsReceiptConsolePage } from './gr-console';
@@ -38,7 +42,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const textValue = (value: unknown, fallback = ''): string =>
@@ -71,10 +75,10 @@ const fill = async (host: TestElement, name: string, value: string): Promise<voi
   const drawer = element(host.querySelector('.detail-drawer'));
   const control = drawer
     .querySelectorAll('input,textarea,select')
-    .find((item) => (item as TestElement).getAttribute('name') === name);
+    .find((item) => expectTestElement(item).getAttribute('name') === name);
   if (!control) throw new Error(`missing field ${name}`);
-  (control as TestElement).value = value;
-  (control as TestElement).dispatchEvent(new Event('input', { bubbles: true }));
+  expectTestElement(control).value = value;
+  expectTestElement(control).dispatchEvent(new Event('input', { bubbles: true }));
   await flush();
 };
 
@@ -465,7 +469,7 @@ describe('新建表单被服务端拒绝：原因显示在表单自己的提示�
 });
 
 describe('详情抽屉：行内表单的失败给表单，不经表单的动作仍用抽屉顶部的错误位', () => {
-  const leadPorts = (submit: ReturnType<typeof vi.fn>): LeadConsolePorts => ({
+  const leadPorts = (submit: LeadConsolePorts['submit']): LeadConsolePorts => ({
     permissions: new Set(['lead:read', 'lead:lifecycle']),
     initialLeads: [claimedLead],
     poolMode: false,
@@ -621,7 +625,7 @@ describe('提交失败不再写进加载错误面', () => {
   });
 
   const solutionPorts = (
-    submit: ReturnType<typeof vi.fn>,
+    submit: SolutionConsolePorts['submit'],
     permissions: readonly string[],
   ): SolutionConsolePorts => ({
     permissions: new Set(['technical-solution:read', ...permissions]),

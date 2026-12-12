@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Fixed expectations on ae2bd86's inline close/verify routes, before extraction.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -86,7 +87,7 @@ function fixture(
     auth: { authenticate } as unknown as ApiDependencies['auth'],
     employees: {} as ApiDependencies['employees'],
     organizations: {} as ApiDependencies['organizations'],
-    collections: {} as NonNullable<ApiDependencies['collections']>,
+    collections: repositoryWithoutMethods<NonNullable<ApiDependencies['collections']>>(),
     ...(available
       ? { complaints: repository as unknown as NonNullable<ApiDependencies['complaints']> }
       : {}),

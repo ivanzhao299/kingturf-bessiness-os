@@ -1,5 +1,11 @@
 import { render, type ComponentChild, type VNode } from 'preact';
-import { createTestDom, type TestDocument, type TestElement, type TestNode } from './dom';
+import {
+  createTestDom,
+  isTestElement,
+  type TestDocument,
+  type TestElement,
+  type TestNode,
+} from './dom';
 
 export const flush = async (): Promise<void> => {
   await new Promise((resolve) => {
@@ -22,6 +28,6 @@ export const mount = (vnode: ComponentChild | VNode, host: Mounted): void => {
 };
 
 export const asElement = (node: TestNode | null): TestElement => {
-  if (node?.nodeType !== 1) throw new Error('expected an element node');
-  return node as TestElement;
+  if (!node || !isTestElement(node)) throw new Error('expected an element node');
+  return node;
 };

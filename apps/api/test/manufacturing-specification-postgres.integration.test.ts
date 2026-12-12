@@ -8,6 +8,7 @@ import { PostgresManufacturingRepository } from '../src/manufacturing-repositori
 import { dispatchFastifyRouteGroup } from '../src/routes/fastify/registry.js';
 import { ownedPostgres } from './fixtures/owned-postgres.js';
 
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 const effectiveAt = '2026-01-01T00:00:00Z';
 const identifier = (row: JsonObject, key = 'id'): string => {
   const value = row[key];
@@ -50,7 +51,10 @@ describe('TD-MFG-017 manufacturing decimal specifications and unchanged request 
       },
       {
         authorization: { actor: owned.context.actor, permissions },
-        dependencies: { commercial: {}, manufacturing: repository } as ApiDependencies,
+        dependencies: {
+          commercial: repositoryWithoutMethods<NonNullable<ApiDependencies['commercial']>>(),
+          manufacturing: repository,
+        } as ApiDependencies,
         correlationId: randomUUID(),
       },
     );

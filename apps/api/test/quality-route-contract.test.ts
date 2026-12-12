@@ -40,17 +40,15 @@ const rows: readonly Row[] = [
       ['inspections', '/api/v1/quality-inspections', 'quality:read'],
       ['lots', '/api/v1/lot-traceability', 'traceability:read'],
     ] as const
-  ).map(
-    ([view, path, cap]): Row => ({
-      label: view,
-      method: 'list',
-      kind: 'list',
-      path,
-      cap,
-      read: cap,
-      view,
-    }),
-  ),
+  ).map(([view, path, cap]): Row => ({
+    label: view,
+    method: 'list',
+    kind: 'list',
+    path,
+    cap,
+    read: cap,
+    view,
+  })),
   {
     label: 'create plan',
     method: 'createPlan',
@@ -75,17 +73,15 @@ const rows: readonly Row[] = [
     cap: 'quality:inspect',
     read: 'quality:read',
   },
-  ...(['sample', 'complete', 'cancel'] as const).map(
-    (action): Row => ({
-      label: action,
-      method: 'transitionInspection',
-      kind: 'transition',
-      path: '/api/v1/quality-inspections/' + id + '/' + action,
-      cap: 'quality:inspect',
-      read: 'quality:read',
-      state: { sample: 'SAMPLED', complete: 'COMPLETED', cancel: 'CANCELLED' }[action],
-    }),
-  ),
+  ...(['sample', 'complete', 'cancel'] as const).map((action): Row => ({
+    label: action,
+    method: 'transitionInspection',
+    kind: 'transition',
+    path: '/api/v1/quality-inspections/' + id + '/' + action,
+    cap: 'quality:inspect',
+    read: 'quality:read',
+    state: { sample: 'SAMPLED', complete: 'COMPLETED', cancel: 'CANCELLED' }[action],
+  })),
   {
     label: 'record result',
     method: 'recordResult',
@@ -94,17 +90,15 @@ const rows: readonly Row[] = [
     cap: 'quality:inspect',
     read: 'quality:read',
   },
-  ...(['release', 'reject'] as const).map(
-    (action): Row => ({
-      label: action,
-      method: 'dispose',
-      kind: 'dispose',
-      path: '/api/v1/quality-inspections/' + id + '/' + action,
-      cap: 'quality:disposition',
-      read: 'quality:read',
-      state: action === 'release' ? 'RELEASED' : 'REJECTED',
-    }),
-  ),
+  ...(['release', 'reject'] as const).map((action): Row => ({
+    label: action,
+    method: 'dispose',
+    kind: 'dispose',
+    path: '/api/v1/quality-inspections/' + id + '/' + action,
+    cap: 'quality:disposition',
+    read: 'quality:read',
+    state: action === 'release' ? 'RELEASED' : 'REJECTED',
+  })),
 ];
 const lists = rows.filter((r) => r.kind === 'list');
 const writes = rows.filter((r) => r.kind !== 'list');

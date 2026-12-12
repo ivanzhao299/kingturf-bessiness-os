@@ -520,8 +520,7 @@ describe('JTF-P0-E07..E11 PostgreSQL scenarios', () => {
       ]),
     );
     const task = (await repo.listTasks(approverActor, { limit: 50 }, ['COMPANY'])).items[0] as
-      | { id: string }
-      | undefined;
+      { id: string } | undefined;
     expect(task).toBeTruthy();
     if (!task) throw new Error('Expected workflow task');
     const secondRequester = randomUUID();

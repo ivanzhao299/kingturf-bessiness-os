@@ -53,11 +53,7 @@ export type CommercialApi = Readonly<{
 }>;
 
 export type CostMatrixAttention =
-  | 'ALL'
-  | 'NEEDS_INPUT'
-  | 'NEEDS_CALCULATION'
-  | 'READY_FOR_QUOTE'
-  | 'IN_QUOTE';
+  'ALL' | 'NEEDS_INPUT' | 'NEEDS_CALCULATION' | 'READY_FOR_QUOTE' | 'IN_QUOTE';
 export type CostMatrixSort = 'ATTENTION' | 'CODE' | 'UPDATED' | 'COST_DESC';
 export type CostMatrixQuery = Readonly<{
   page: number;

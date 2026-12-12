@@ -19,6 +19,20 @@ let notifications: BroadcastChannel | null = null;
 let listenersInstalled = false;
 let watch: Readonly<{ check: () => Promise<void> }> | null = null;
 const signals = new SessionSignals();
+function createBrandMark(): HTMLImageElement {
+  const image = el('img');
+  image.src = brandMark;
+  image.alt = '';
+  image.height = image.width = 512;
+  return image;
+}
+function createLoginInput(name: string, label: string): HTMLInputElement {
+  const input = el('input');
+  input.name = name;
+  input.setAttribute('aria-label', (input.placeholder = label));
+  input.required = true;
+  return input;
+}
 function notifySessionChange(): void {
   signals.notify();
   notifications?.postMessage('invalidate');
@@ -57,11 +71,7 @@ function startupView(root: HTMLElement, message: string): void {
   const shell = el('main', 'startup-shell');
   shell.setAttribute('aria-busy', 'true');
   shell.setAttribute('aria-live', 'polite');
-  const mark = document.createElement('img');
-  mark.src = brandMark;
-  mark.alt = '';
-  mark.width = 512;
-  mark.height = 512;
+  const mark = createBrandMark();
   const progress = el('span', 'startup-progress');
   progress.setAttribute('aria-hidden', 'true');
   const status = el('p', 'startup-status', message);
@@ -113,12 +123,8 @@ function loginView(root: HTMLElement, initialMessage = ''): void {
   const shell = el('main', 'login-shell');
   const story = el('section', 'login-story');
   const loginBrand = el('div', 'login-brand');
-  const loginLogo = document.createElement('img');
-  loginLogo.src = brandMark;
+  const loginLogo = createBrandMark();
   loginLogo.decoding = 'async';
-  loginLogo.alt = '';
-  loginLogo.width = 512;
-  loginLogo.height = 512;
   const loginIdentity = el('span', 'login-brand-identity');
   loginIdentity.append(el('strong', '', '金特夫'), el('small', '', 'KING TURF'));
   loginBrand.setAttribute('aria-label', '金特夫 King Turf');
@@ -136,20 +142,12 @@ function loginView(root: HTMLElement, initialMessage = ''): void {
     el('h2', '', '登录金特夫'),
     el('p', 'muted', '请输入企业账号和密码'),
   );
-  const identity = el('input');
-  identity.name = 'login';
-  identity.setAttribute('aria-label', '账号');
-  identity.placeholder = '账号';
-  identity.required = true;
+  const identity = createLoginInput('login', '账号');
   identity.autocomplete = 'username';
   identity.autocapitalize = 'none';
   identity.spellcheck = false;
-  const password = el('input');
-  password.name = 'password';
-  password.setAttribute('aria-label', '密码');
+  const password = createLoginInput('password', '密码');
   password.type = 'password';
-  password.placeholder = '密码';
-  password.required = true;
   password.autocomplete = 'current-password';
   const submit = el('button', 'primary', '登录');
   submit.type = 'submit';
@@ -170,7 +168,7 @@ function loginView(root: HTMLElement, initialMessage = ''): void {
     submit.disabled = busy;
     submit.textContent = progress.phase === 'authenticating' ? '正在登录…' : '登录';
     form.setAttribute('aria-busy', String(busy));
-    setOperationStatus(status, progress.phase === 'error' ? 'error' : 'loading', progress.message);
+    setOperationStatus(status, busy ? 'loading' : 'error', progress.message);
   };
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -190,11 +188,6 @@ function loginView(root: HTMLElement, initialMessage = ''): void {
       .then((success) => {
         submitting = false;
         if (!success && root.contains(form)) {
-          identity.disabled = false;
-          password.disabled = false;
-          submit.disabled = false;
-          submit.textContent = '登录';
-          form.setAttribute('aria-busy', 'false');
           password.value = '';
           password.focus();
         }

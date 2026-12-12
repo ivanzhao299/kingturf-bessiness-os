@@ -314,9 +314,8 @@ export const openRowById = (page, openTestid, rowId) =>
 /** 等包含 text 的那一行里出现符合 pattern 的状态文字（同页其它行可能有相同状态，所以按行定位），返回该行文字。 */
 export async function waitRowMatch(page, openTestid, text, pattern, { timeout = 10000 } = {}) {
   const deadline = Date.now() + timeout;
-  let current = '';
   while (Date.now() < deadline) {
-    current = (
+    const current = (
       await row(page, openTestid, text)
         .innerText()
         .catch(() => '')

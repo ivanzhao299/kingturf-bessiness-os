@@ -5,9 +5,9 @@ import { calendarDate, uuid } from '../src/app-values.ts';
 
 describe('A1-P3-1 calendarDate round-trip revalidation', () => {
   it('rejects overflowed calendar dates like 2026-02-30', () => {
-    expect(() => calendarDate('2026-02-30', 'priceEffectiveAt')).toThrowError(DomainError);
-    expect(() => calendarDate('2026-13-01', 'date')).toThrowError(DomainError);
-    expect(() => calendarDate('2024-02-30', 'date')).toThrowError(DomainError);
+    expect(() => calendarDate('2026-02-30', 'priceEffectiveAt')).toThrow(DomainError);
+    expect(() => calendarDate('2026-13-01', 'date')).toThrow(DomainError);
+    expect(() => calendarDate('2024-02-30', 'date')).toThrow(DomainError);
   });
   it('still accepts real calendar dates', () => {
     expect(calendarDate('2026-02-28', 'date')).toBe('2026-02-28');
@@ -22,6 +22,6 @@ describe('A1-P3-2 uuid lowercase normalization', () => {
     expect(uuid(mixed, 'id')).toBe(mixed.toLowerCase());
   });
   it('still rejects non-canonical shapes', () => {
-    expect(() => uuid('not-a-uuid', 'id')).toThrowError(DomainError);
+    expect(() => uuid('not-a-uuid', 'id')).toThrow(DomainError);
   });
 });

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { el } from '../dom';
 import {
   installGlobalTestDom,
+  expectTestElement,
   type TestElement,
   type TestNode,
 } from '../../test/fixtures/preact-dom';
@@ -36,7 +37,7 @@ const shell = () => {
   return { root, content, documents, work };
 };
 
-const asElement = (node: TestNode): TestElement => node as TestElement;
+const asElement = (node: TestNode): TestElement => expectTestElement(node);
 
 const orderOf = (content: HTMLElement): readonly string[] =>
   (content as unknown as TestElement).children.map((child) => asElement(child).className);

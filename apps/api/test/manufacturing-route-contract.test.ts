@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Frozen against e91b078 inline manufacturing HTTP; only old buildApp is imported.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -26,41 +27,35 @@ const actor = { employeeId: id, companyId: 'manufacturing-old-http-mock' };
 const time = '2026-08-01T08:00:00+08:00';
 const iso = '2026-08-01T00:00:00.000Z';
 const rows: readonly Row[] = [
-  ...(['item', 'bom', 'routing'] as const).map(
-    (kind): Row => ({
-      label: kind + ' list',
-      kind: 'list',
-      method: 'list',
-      http: 'GET',
-      path: '/api/v1/manufacturing-' + (kind === 'item' ? 'items' : kind + 's'),
-      cap: kind === 'item' ? 'manufacturing-item:read' : `${kind}:read`,
-      read: kind === 'item' ? 'manufacturing-item:read' : `${kind}:read`,
-      view: kind === 'item' ? 'items' : kind + 's',
-    }),
-  ),
-  ...(['item', 'bom', 'routing'] as const).map(
-    (kind): Row => ({
-      label: kind + ' create',
-      kind,
-      http: 'POST',
-      method: kind === 'item' ? 'createItem' : kind === 'bom' ? 'createBom' : 'createRouting',
-      path: '/api/v1/manufacturing-' + (kind === 'item' ? 'items' : kind + 's'),
-      cap: kind === 'item' ? 'manufacturing-item:manage' : `${kind}:manage`,
-      read: kind === 'item' ? 'manufacturing-item:read' : `${kind}:read`,
-    }),
-  ),
-  ...(['item', 'bom', 'routing'] as const).map(
-    (kind): Row => ({
-      label: kind + ' publish',
-      kind: 'publish',
-      method: 'publish',
-      http: 'POST',
-      path: '/api/v1/manufacturing-' + kind + '-versions/' + id + '/publish',
-      cap: kind === 'item' ? 'manufacturing-item:manage' : `${kind}:manage`,
-      read: kind === 'item' ? 'manufacturing-item:read' : `${kind}:read`,
-      publishedKind: kind,
-    }),
-  ),
+  ...(['item', 'bom', 'routing'] as const).map((kind): Row => ({
+    label: kind + ' list',
+    kind: 'list',
+    method: 'list',
+    http: 'GET',
+    path: '/api/v1/manufacturing-' + (kind === 'item' ? 'items' : kind + 's'),
+    cap: kind === 'item' ? 'manufacturing-item:read' : `${kind}:read`,
+    read: kind === 'item' ? 'manufacturing-item:read' : `${kind}:read`,
+    view: kind === 'item' ? 'items' : kind + 's',
+  })),
+  ...(['item', 'bom', 'routing'] as const).map((kind): Row => ({
+    label: kind + ' create',
+    kind,
+    http: 'POST',
+    method: kind === 'item' ? 'createItem' : kind === 'bom' ? 'createBom' : 'createRouting',
+    path: '/api/v1/manufacturing-' + (kind === 'item' ? 'items' : kind + 's'),
+    cap: kind === 'item' ? 'manufacturing-item:manage' : `${kind}:manage`,
+    read: kind === 'item' ? 'manufacturing-item:read' : `${kind}:read`,
+  })),
+  ...(['item', 'bom', 'routing'] as const).map((kind): Row => ({
+    label: kind + ' publish',
+    kind: 'publish',
+    method: 'publish',
+    http: 'POST',
+    path: '/api/v1/manufacturing-' + kind + '-versions/' + id + '/publish',
+    cap: kind === 'item' ? 'manufacturing-item:manage' : `${kind}:manage`,
+    read: kind === 'item' ? 'manufacturing-item:read' : `${kind}:read`,
+    publishedKind: kind,
+  })),
 ];
 const creates = rows.filter((r) => r.kind !== 'list' && r.kind !== 'publish');
 const lists = rows.filter((r) => r.kind === 'list');
@@ -515,7 +510,8 @@ describe('old wide guard, ordinary prototype lookup and raw publish regex bounda
   });
   it('unknown POST reaches later shared objectBody rather than manufacturing validation', async () => {
     const f = fixture(required(rows[0]));
-    f.dependencies.quoteToCash = {} as NonNullable<ApiDependencies['quoteToCash']>;
+    f.dependencies.quoteToCash =
+      repositoryWithoutMethods<NonNullable<ApiDependencies['quoteToCash']>>();
     error(
       await f.dispatch({ method: 'POST', pathname: '/unmatched', body: null }),
       400,

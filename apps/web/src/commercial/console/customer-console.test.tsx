@@ -5,7 +5,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { CustomerConsolePage } from './customer-console';
 import { noticeOf } from '../../../test/fixtures/console-notice';
 import type { CustomerConsolePorts, CustomerRow } from './customer-ports';
@@ -19,7 +23,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 // 本地时间构造（期望值与机器时区无关）；基准：本地 2026-11-23 10:00。
@@ -95,7 +99,8 @@ const fillField = (host: TestElement, name: string, value: string): void => {
   const drawer = element(host.querySelector('.detail-drawer'));
   const input = drawer
     .querySelectorAll('input')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (!input) throw new Error(`missing field ${name}`);
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -105,7 +110,8 @@ const fillSelect = (host: TestElement, name: string, value: string): void => {
   const drawer = element(host.querySelector('.detail-drawer'));
   const select = drawer
     .querySelectorAll('select')
-    .find((item) => (item as TestElement).getAttribute('name') === name) as TestElement | undefined;
+    .find((item) => expectTestElement(item).getAttribute('name') === name) as
+    TestElement | undefined;
   if (!select) throw new Error(`missing select ${name}`);
   select.value = value;
   select.dispatchEvent(new Event('input', { bubbles: true }));
@@ -388,7 +394,7 @@ describe('CRM-UX 活动时间线', () => {
     expect(
       host
         .querySelectorAll('[data-testid="kt-customer-activity"]')
-        .map((node) => (node as TestElement).getAttribute('data-icon')),
+        .map((node) => expectTestElement(node).getAttribute('data-icon')),
     ).toEqual(['call', 'visit', 'mail', 'expo']);
   });
 
@@ -533,7 +539,7 @@ describe('CRM-UX 商机漏斗与关联卡', () => {
     );
     await openFirst(host);
     const stages = host.querySelectorAll('[data-testid="kt-customer-funnel-stage"]');
-    expect(stages.map((node) => (node as TestElement).getAttribute('data-stage'))).toEqual([
+    expect(stages.map((node) => expectTestElement(node).getAttribute('data-stage'))).toEqual([
       'OPEN',
       'QUALIFIED',
       'PROPOSAL',

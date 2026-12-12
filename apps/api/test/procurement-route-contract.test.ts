@@ -1,3 +1,4 @@
+import { repositoryWithoutMethods } from './fixtures/repository-mock.js';
 // Frozen against bb114ff inline procurement HTTP; opaque mocks are not SQL acceptance.
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
@@ -59,18 +60,16 @@ const rows: readonly Row[] = [
       ['inventory-locations', 'locations', 'inventory:read'],
       ['inventory-balances', 'inventory', 'inventory:read'],
     ] as const
-  ).map(
-    ([path, view, cap]): Row => ({
-      label: view + ' list',
-      kind: 'list',
-      method: 'list',
-      http: 'GET',
-      path: '/api/v1/' + path,
-      view,
-      cap,
-      read: cap,
-    }),
-  ),
+  ).map(([path, view, cap]): Row => ({
+    label: view + ' list',
+    kind: 'list',
+    method: 'list',
+    http: 'GET',
+    path: '/api/v1/' + path,
+    view,
+    cap,
+    read: cap,
+  })),
   {
     label: 'supplier create',
     kind: 'supplier',
@@ -116,22 +115,16 @@ const rows: readonly Row[] = [
     cap: 'procurement:manage',
     read: 'procurement:read',
   },
-  ...(['rfq', 'order'] as const).map(
-    (kind): Row => ({
-      label: kind + ' issue',
-      kind: 'issue',
-      method: kind === 'rfq' ? 'issueRfq' : 'issuePurchaseOrder',
-      http: 'POST',
-      path:
-        '/api/v1/' +
-        (kind === 'rfq' ? 'procurement-rfqs' : 'purchase-orders') +
-        '/' +
-        id +
-        '/issue',
-      cap: 'procurement:manage',
-      read: 'procurement:read',
-    }),
-  ),
+  ...(['rfq', 'order'] as const).map((kind): Row => ({
+    label: kind + ' issue',
+    kind: 'issue',
+    method: kind === 'rfq' ? 'issueRfq' : 'issuePurchaseOrder',
+    http: 'POST',
+    path:
+      '/api/v1/' + (kind === 'rfq' ? 'procurement-rfqs' : 'purchase-orders') + '/' + id + '/issue',
+    cap: 'procurement:manage',
+    read: 'procurement:read',
+  })),
   {
     label: 'location create',
     kind: 'location',
@@ -902,7 +895,9 @@ describe('wide guard, ordinary lookup, raw qualification and issue paths, neighb
   for (const enabled of [false, true])
     it('shared unknown POST null body only when QTC ' + String(enabled), async () => {
       const f = fixture(required(rows[0]));
-      if (enabled) f.dependencies.quoteToCash = {} as NonNullable<ApiDependencies['quoteToCash']>;
+      if (enabled)
+        f.dependencies.quoteToCash =
+          repositoryWithoutMethods<NonNullable<ApiDependencies['quoteToCash']>>();
       error(
         await f.dispatch({ method: 'POST', pathname: '/unmatched', body: null }),
         enabled ? 400 : 404,

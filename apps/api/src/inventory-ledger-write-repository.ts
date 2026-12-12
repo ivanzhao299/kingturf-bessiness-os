@@ -6,12 +6,7 @@ import { company, json, type Context, type Db } from './procurement-read-reposit
 
 export type InventoryMovementInput = Readonly<{
   movementType:
-    | 'ISSUE'
-    | 'RETURN'
-    | 'TRANSFER_IN'
-    | 'TRANSFER_OUT'
-    | 'ADJUSTMENT_IN'
-    | 'ADJUSTMENT_OUT';
+    'ISSUE' | 'RETURN' | 'TRANSFER_IN' | 'TRANSFER_OUT' | 'ADJUSTMENT_IN' | 'ADJUSTMENT_OUT';
   itemVersionId: string;
   lotId: string;
   locationId: string;

@@ -165,8 +165,7 @@ export class PostgresRegistryObjectAccessAuthorizer implements ObjectAccessAutho
   ): Promise<number | null> {
     if (objectType !== 'employee') return null;
     const resolver = this.resolvers.get(objectType) as
-      | VersionedTransactionalObjectInstanceResolver
-      | undefined;
+      VersionedTransactionalObjectInstanceResolver | undefined;
     if (!resolver?.versionInTransaction) return null;
     const registered = await tx.query(REGISTRY_SQL, [
       actor.companyId,

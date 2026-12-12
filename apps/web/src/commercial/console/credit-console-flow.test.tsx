@@ -7,6 +7,8 @@ import {
   installGlobalTestDom,
   TestEvent,
   type TestElement,
+  expectTestElement,
+  expectTestElements,
 } from '../../../test/fixtures/preact-dom';
 import { CreditConsolePage } from './credit-console';
 import { noticeOf } from '../../../test/fixtures/console-notice';
@@ -21,7 +23,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const decision = (overrides: Record<string, unknown> = {}): CreditRow => ({
@@ -104,9 +106,9 @@ const mount = (ports: CreditConsolePorts): TestElement => {
 const flowNode = (host: TestElement, key: string): TestElement =>
   element(host.querySelector(`[data-testid="kt-credit-flow-${key}"]`));
 const rows = (host: TestElement): readonly TestElement[] =>
-  host.querySelectorAll('.data-table tbody tr') as TestElement[];
+  expectTestElements(host.querySelectorAll('.data-table tbody tr'));
 const openRow = async (host: TestElement, index: number): Promise<void> => {
-  (host.querySelectorAll('[data-testid="kt-credit-open"]') as TestElement[])[index]?.click();
+  expectTestElements(host.querySelectorAll('[data-testid="kt-credit-open"]'))[index]?.click();
   await flush();
 };
 
@@ -266,9 +268,9 @@ describe('COM-UX 信用审批流程图', () => {
     // 测试 DOM 没有 select 的选项联动（与其它控制台测试同法）：直接赋值并派发 input 事件。
     // 选项本身在渲染时由已签发报价与额度生成，这里顺带钉住两者各给出一项。
     // 两个下拉各由一条已签发报价与一条额度生成选项。
-    const options = form.querySelectorAll('option') as TestElement[];
+    const options = expectTestElements(form.querySelectorAll('option'));
     expect(options).toHaveLength(2);
-    const selects = form.querySelectorAll('select') as TestElement[];
+    const selects = expectTestElements(form.querySelectorAll('select'));
     expect(selects.map((item) => item.getAttribute('name'))).toEqual([
       'quoteRevisionId',
       'creditLimitId',

@@ -1,7 +1,11 @@
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { expect, it, vi } from 'vitest';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+} from '../../../test/fixtures/preact-dom';
 import { RequestError } from '../../http-core';
 import { recordText, textValue } from '../../shared/business-format';
 import { ArConsolePage } from './ar-console';
@@ -37,7 +41,7 @@ const portsFor = (overrides: Partial<ArConsolePorts> = {}): ArConsolePorts => ({
 const find = (host: TestElement, selector: string): TestElement => {
   const element = host.querySelector(selector);
   if (!element) throw new Error(`Missing ${selector}`);
-  return element as TestElement;
+  return expectTestElement(element);
 };
 const click = async (element: TestElement): Promise<void> => {
   await act(async () => {
@@ -182,7 +186,7 @@ it('filters and follows a cursor while formatting and sorting ledger amounts exa
   expect(fetchPage).toHaveBeenLastCalledWith({ state: 'OVERDUE', summary: true, limit: 50 });
   const more = host.querySelectorAll('button').find((button) => button.textContent === '继续加载');
   if (!more) throw new Error('Missing pagination button');
-  await click(more as TestElement);
+  await click(expectTestElement(more));
   expect(fetchPage).toHaveBeenLastCalledWith({
     state: 'OVERDUE',
     summary: true,

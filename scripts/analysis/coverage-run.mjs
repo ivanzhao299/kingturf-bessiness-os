@@ -6,6 +6,7 @@ import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   coverageRoots,
+  coverageToolVersions,
   coverageDeficits,
   productionInventory,
   sourceHash,
@@ -76,8 +77,11 @@ async function collect() {
     startedAtMs: Date.now(),
     versions: { vitest: version('vitest'), provider: version('@vitest/coverage-v8') },
   };
-  assert.equal(expected.versions.vitest, '3.2.6');
-  assert.equal(expected.versions.provider, '3.2.6');
+  assert.deepEqual(
+    expected.versions,
+    coverageToolVersions,
+    'unsupported installed coverage tool versions',
+  );
   const directory = resolve(root, 'coverage', 'run-' + expected.runId);
   mkdirSync(resolve(root, 'coverage'), { recursive: true });
   mkdirSync(directory); // Exclusive new run: never reuse a previous report directory.
@@ -97,7 +101,6 @@ async function collect() {
         'run',
         '--coverage.enabled',
         '--coverage.provider=v8',
-        '--coverage.all',
         '--coverage.allowExternal=false',
         '--coverage.include=src/**/*.ts',
         '--coverage.include=src/**/*.tsx',

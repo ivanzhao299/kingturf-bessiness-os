@@ -3,7 +3,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { h, render } from 'preact';
 import type { ComponentType } from 'preact';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+  expectTestElements,
+} from '../../../test/fixtures/preact-dom';
 import { QuoteConsolePage } from './quote-console';
 import type { QuoteConsolePorts, QuoteRow, QuoteSnapshot } from './quote-ports';
 import {
@@ -21,7 +26,7 @@ const flush = (): Promise<void> =>
 const element = (node: unknown): TestElement => {
   if (node === null || node === undefined || (node as { nodeType?: number }).nodeType !== 1)
     throw new Error(`expected element, got ${String(node)}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 
 const quote = (overrides: Record<string, unknown> = {}): QuoteRow => ({
@@ -124,7 +129,7 @@ const openRow = async (host: TestElement, id: string): Promise<void> => {
 };
 
 const nodesOf = (host: TestElement): readonly TestElement[] =>
-  host.querySelectorAll('[data-testid="kt-quote-version"]') as TestElement[];
+  expectTestElements(host.querySelectorAll('[data-testid="kt-quote-version"]'));
 
 const meterOf = (scope: TestElement, selector: string): TestElement | null =>
   scope.querySelector(selector) as TestElement | null;

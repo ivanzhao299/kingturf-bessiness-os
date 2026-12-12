@@ -1,0 +1,77 @@
+name: Inventory KingTurf Production Release Copies
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.repository == 'ivanzhao299/kingturf-bessiness-os' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    concurrency:
+      group: kingturf-erp-production
+      cancel-in-progress: false
+    env:
+      RELEASE_SHA: ${{ github.workflow_sha }}
+      RELEASE_CONTROL_SHA: ${{ github.workflow_sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify canonical origin and main history
+        run: node scripts/validate_release.mjs
+      - name: Pin production SSH host key
+        env:
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_PORT: ${{ secrets.PROD_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          path="$RUNNER_TEMP/kingturf-production-known-hosts"
+          cp infra/ssh/production_known_hosts "$path"
+          chmod 600 "$path"
+          host="$PROD_SSH_HOST"
+          if [ "$PROD_SSH_PORT" != 22 ]; then host="[$host]:$PROD_SSH_PORT"; fi
+          ssh-keygen -F "$host" -f "$path" > /dev/null
+          printf 'SSH_KNOWN_HOSTS_FILE=%s\n' "$path" >> "$GITHUB_ENV"
+      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
+      - name: Compare retained archives and extracted OCI copies
+        id: collect
+        env:
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_PORT: ${{ secrets.PROD_SSH_PORT }}
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+        run: |
+          set -euo pipefail
+          ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$SSH_KNOWN_HOSTS_FILE" -o KexAlgorithms=curve25519-sha256 \
+            -o ClearAllForwardings=yes -o ForwardAgent=no -o ConnectTimeout=20 \
+            -p "$PROD_SSH_PORT" -l "$PROD_SSH_USER" -- "$PROD_SSH_HOST" \
+            'nice -n 10 timeout 300s python3 -I -B -' < scripts/operations/inspect_release_copies.py \
+            > "$RUNNER_TEMP/production-release-copies.json"
+          python3 -m json.tool "$RUNNER_TEMP/production-release-copies.json" > /dev/null
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
+        with:
+          name: production-release-copy-inventory
+          path: ${{ runner.temp }}/production-release-copies.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Check inventory observations
+        run: |
+          python3 - "$RUNNER_TEMP/production-release-copies.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          if report.get('status') != 'collected':
+              raise SystemExit('Production release copy inventory incomplete. See the inspection artifact.')
+          PY

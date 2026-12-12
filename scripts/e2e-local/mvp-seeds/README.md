@@ -20,9 +20,7 @@ export async function seedMvpJourneyFixture(
   // Insert only synthetic rows into the supplied disposable database.
   return {
     // Return the fixture for the selected viewport only; M4 uses a separate DB per viewport.
-    [process.env.MVP_JOURNEY_VIEWPORT]: {
-      /* opaque ids and test references */
-    },
+    [process.env.MVP_JOURNEY_VIEWPORT]: {/* opaque ids and test references */},
   };
 }
 ```

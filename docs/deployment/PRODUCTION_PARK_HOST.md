@@ -65,6 +65,12 @@ The API installs production dependencies only. Docker build context excludes rel
 
 Preserving database dumps is not a complete disaster-recovery strategy. Independently verify attachment coverage and an isolated restore exercise, and establish off-host backup retention before claiming a recovery SLA. Existing migration recovery points must remain untouched without separately approved retirement and restore acceptance.
 
+## Read-only production capacity inspection
+
+Run `Inspect KingTurf Production Capacity` from `main` in GitHub Actions via the production environment. The workflow shares the production deployment lock and uploads `production-capacity-report` with aggregate byte counts. It requires an actual `/data` mount and reports available space even below the five GiB release floor.
+
+Directory totals describe approved ERP paths. The deployment and persistent-data totals include their reported children. `lower_bound` means file traversal was incomplete. The joint-backup estimate uses the current PostgreSQL database size, uncompressed attachment tar sizing and the configuration archive, compared with observed application backup file sets. It excludes the separate release package and its extracted copy, Docker import growth and operating reserve. The collection does not certify restore capability or authorize a retry, cleanup or capacity change.
+
 ## Current release safety gates
 
 The immutable release-control checkout supplies `infra/ssh/production_known_hosts`. Its ED25519 fingerprint is `SHA256:Y4WEXMJ24a4r1KxOw0det4qcCFNxj65mZeIG9oQOJcI`, independently confirmed through the approved operations channel. SSH retains strict checking and `KexAlgorithms=curve25519-sha256`; an unmatched hostname or port fails before loading the deployment key. No private key belongs in the repository.

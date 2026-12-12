@@ -5,6 +5,7 @@ import type { ApiRequest } from '../../src/api-types.ts';
 import { buildApp, type ApiDependencies } from '../../src/app.ts';
 import { dispatchFastifyRouteGroup } from '../../src/routes/fastify/registry.ts';
 
+import { repositoryWithoutMethods } from '../fixtures/repository-mock.js';
 // MFG-6：MRP Fastify 组契约测试——四个列表（缺省时过滤对象为空、无 nextCursor 键；筛选 / 游标 /
 // limit 透传）、批次详情（additive，解释行项按读权限门控）、四个写端点（legacy 同解析链：入参
 // oracle 与负例消息逐字一致）、建议决定的守卫拒绝映射（白名单 P0001 → 409 + 中文；其余 500 并
@@ -997,7 +998,8 @@ describe('fastify bridge 行为守恒（mrp 对比 legacy）', () => {
       mrp: repo,
     };
     if (bridged) {
-      dependencies.commercial = {} as NonNullable<ApiDependencies['commercial']>;
+      dependencies.commercial =
+        repositoryWithoutMethods<NonNullable<ApiDependencies['commercial']>>();
       dependencies.logger = {
         write: vi.fn(),
       };

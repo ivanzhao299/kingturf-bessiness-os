@@ -1,6 +1,11 @@
 import { h, render } from 'preact';
 import { describe, expect, it, vi } from 'vitest';
-import { installGlobalTestDom, type TestElement } from '../../../test/fixtures/preact-dom';
+import {
+  installGlobalTestDom,
+  type TestElement,
+  expectTestElement,
+  expectTestElements,
+} from '../../../test/fixtures/preact-dom';
 import { MrpConsolePage } from './mrp-console';
 import { explanationOf } from './mrp-explanation';
 import type { MrpConsolePorts, MrpPage, MrpRow, MrpSnapshot } from './mrp-ports';
@@ -10,7 +15,7 @@ const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 
 const element = (host: TestElement, selector: string): TestElement => {
   const node = host.querySelector(selector);
   if (!node) throw new Error(`missing ${selector}`);
-  return node as TestElement;
+  return expectTestElement(node);
 };
 const byId = (host: TestElement, id: string): TestElement =>
   element(host, `[data-testid="kt-mrp-${id}"]`);
@@ -34,7 +39,7 @@ const confirm = async (host: TestElement, label: string): Promise<void> => {
   const buttons = element(host, '.confirm-dialog').querySelectorAll('button');
   const button = buttons.find((candidate) => candidate.textContent === label);
   if (!button) throw new Error(`missing ${label}`);
-  (button as TestElement).click();
+  expectTestElement(button).click();
   await flush();
 };
 
@@ -847,7 +852,9 @@ describe('MRP console', () => {
       cursor: 'next',
     });
     await open(host, 'tab-runs');
-    const buttons = host.querySelectorAll('[data-testid="kt-mrp-run-proposals"]') as TestElement[];
+    const buttons = expectTestElements(
+      host.querySelectorAll('[data-testid="kt-mrp-run-proposals"]'),
+    );
     buttons[1]?.click();
     await flush();
     expect(fetchProposals).toHaveBeenLastCalledWith({

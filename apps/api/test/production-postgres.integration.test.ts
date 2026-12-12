@@ -543,7 +543,7 @@ describe.each([
       expect(competingDecisions.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
       expect(losingDecision.reason).toMatchObject({ code: 'conflict' });
       let approvedCostRun = costRun;
-      let approvedDecisionReceiptId = '';
+      let approvedDecisionReceiptId: string;
       if (winningDecision.value.state === 'REJECTED') {
         approvedCostRun = await costs.calculate(
           {

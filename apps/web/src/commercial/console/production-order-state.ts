@@ -5,12 +5,7 @@ import type { StatusTone } from '@kingturf/ui';
 import type { ProductionOrderConsolePorts, ProductionOrderRow } from './production-order-ports';
 
 export type ProductionOrderStatus =
-  | 'DRAFT'
-  | 'RELEASED'
-  | 'IN_PROGRESS'
-  | 'COMPLETED'
-  | 'CLOSED'
-  | 'CANCELLED';
+  'DRAFT' | 'RELEASED' | 'IN_PROGRESS' | 'COMPLETED' | 'CLOSED' | 'CANCELLED';
 export type ProductionOrderStatusFilter = 'ALL' | ProductionOrderStatus;
 // 行级状态流转动作（PUT /api/v1/production-orders/:id/state 的 action）。与 vanilla 卡片
 // 的四个按钮逐一对应；legacy 另有 cancel 写路径，vanilla 从未暴露，本批不新增入口。

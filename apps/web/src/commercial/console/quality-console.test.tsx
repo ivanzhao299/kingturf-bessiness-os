@@ -290,7 +290,7 @@ it('applies CAPA search and cursor paging only to the CAPA endpoint', async () =
   const { context } = operationsContext();
   const host = installGlobalTestDom().document.createElement('div');
   const get = vi.fn((url: string) => {
-    void url;
+    expect(url).toContain('/api/v1/capa-work');
     return Promise.resolve({ items: [], nextCursor: null });
   });
   const configured: OperationsViewContext = {

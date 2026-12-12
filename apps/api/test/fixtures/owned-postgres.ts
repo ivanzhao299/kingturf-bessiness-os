@@ -78,7 +78,9 @@ export async function ownedPostgres(prefix: string, migrationDirectory?: string)
     try {
       await close();
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Owned PostgreSQL setup and cleanup failed');
+      throw new AggregateError([error, cleanupError], 'Owned PostgreSQL setup and cleanup failed', {
+        cause: cleanupError,
+      });
     }
     throw error;
   }

@@ -17,8 +17,10 @@ import { createGovernanceConsoleHost } from './console/host';
 // UI-M2b：九个 governance 子页全部 Preact 控制台化（identity/organization/audit 试点
 // + master-data/numbering/rules/workflow/notifications/system 六配置页）；原 subpage
 // 卡片墙装配体随九页迁移整体退役（概览 #/governance 卡片墙保留，见 workspace.ts）。
-export function createGovernanceSubpage(ports: Readonly<{ replaceRouteView: unknown }>) {
-  void ports;
+export function createGovernanceSubpage(
+  _ports: Readonly<{ replaceRouteView: unknown }>,
+): (controller: GovernanceController, route: AppRoute) => HTMLElement;
+export function createGovernanceSubpage() {
   return (controller: GovernanceController, route: AppRoute): HTMLElement =>
     createGovernanceConsoleHost(route, controller);
 }

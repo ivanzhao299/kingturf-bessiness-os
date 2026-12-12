@@ -155,9 +155,36 @@ test('only proven pure type files may report N/A and new runtime extensions requ
   assert.throws(() => productionInventory(root), /scope review/u);
 });
 
+test('Vitest 5 empty re-export maps retain declaration lines as uncovered', (t) => {
+  const { root, reports } = fixture(t);
+  const path = resolve(root, 'packages/types/src/index.ts');
+  const reexports = [
+    "export { one, type Test } from './one.js';",
+    "export type { Other } from './other.js';",
+    "export { two } from './two.js'; export { three } from './three.js';",
+    '',
+  ].join('\n');
+  writeFileSync(path, reexports);
+  reports['packages/types'][path] = fileCoverage(path, []);
+  const summary = summarizeReports(root, productionInventory(root), reports);
+  assert.deepEqual(summary.packages['packages/types'], { covered: 0, total: 2 });
+
+  writeFileSync(path, reexports + 'export const missing = 1;\n');
+  assert.throws(
+    () => summarizeReports(root, productionInventory(root), reports),
+    /empty coverage map/u,
+  );
+});
+
 test('statement line/column ranges must refer to real source positions', () => {
   const source = 'const value = 1;\n';
   validateLocations(fileCoverage('/fixed/path.ts'), source);
+  const lineEnd = fileCoverage('/fixed/path.ts');
+  lineEnd.statementMap['0'].start.column = 12;
+  lineEnd.statementMap['0'].end.column = null;
+  validateLocations(lineEnd, source);
+  lineEnd.statementMap['0'].start.column = null;
+  assert.throws(() => validateLocations(lineEnd, source), /invalid statement column/u);
   const outsideLine = fileCoverage('/fixed/path.ts', [1, 0, 0]);
   assert.throws(() => validateLocations(outsideLine, source), /outside source/u);
   const outsideColumn = fileCoverage('/fixed/path.ts');
@@ -178,7 +205,7 @@ test('fresh run provenance rejects unchanged-source old reports and incomplete e
     head: 'a'.repeat(40),
     inventoryHash: sourceHash(JSON.stringify(inventory)),
     startedAtMs,
-    versions: { vitest: '3.2.6', provider: '3.2.6' },
+    versions: { vitest: '5.1.2', provider: '5.1.2' },
   };
   const packages = coverageRoots.map((owner) => {
     const output = resolve(directory, owner.replaceAll('/', '-'));
@@ -202,6 +229,17 @@ test('fresh run provenance rejects unchanged-source old reports and incomplete e
   });
   const manifest = { schemaVersion: 1, ...expected, packages, finishedAtMs: Date.now() };
   validateRunManifest(manifest, expected, inventory, directory);
+  const oldVersions = { vitest: '3.2.6', provider: '3.2.6' };
+  assert.throws(
+    () =>
+      validateRunManifest(
+        { ...manifest, versions: oldVersions },
+        { ...expected, versions: oldVersions },
+        inventory,
+        directory,
+      ),
+    /unsupported coverage tool versions/u,
+  );
   assert.throws(
     () => validateRunManifest({ ...manifest, runId: 'old-run' }, expected, inventory, directory),
     /provenance mismatch/u,
