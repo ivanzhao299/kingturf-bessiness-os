@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+from zoneinfo import ZoneInfo
 
 
 EVENT_FROM = '2026-12-13T02:43:00+00:00'
@@ -19,6 +20,8 @@ CRON = re.compile(r'^\(([a-zA-Z0-9_.-]{1,32})\) CMD \((.*)\)$')
 SSH = re.compile(r'^Accepted (publickey|password|keyboard-interactive(?:/pam)?) for ([a-zA-Z0-9_.-]{1,32}) from ')
 SUDO = re.compile(r'^\s*([a-zA-Z0-9_.-]{1,32})\s+?:')
 SYSTEMD_UNIT = re.compile(r'[a-zA-Z0-9_.@-]{1,90}\.(?:service|timer|scope)')
+LOG_TIMESTAMP = r'(\d{4}-\d{2}-\d{2}T\S+|[A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d)'
+MONTHS = {name: index for index, name in enumerate('Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(), 1)}
 KNOWN_COMMANDS = {'bash', 'sh', 'python', 'python3', 'find', 'rm', 'mv', 'rmdir', 'rsync', 'tar',
                   'flock', 'run-parts', 'docker', 'systemd-tmpfiles', 'restic', 'borg', 'rclone', 'logrotate'}
 
@@ -91,10 +94,26 @@ def unit_event(at, item):
     return {'at_utc': fmt(at), 'unit': unit, 'action': action[1], **scope(message)}
 
 
+def parse_log_timestamp(stamp, window_start, host_timezone):
+    if re.match(r'^\d{4}-', stamp):
+        instant = datetime.fromisoformat(stamp)
+        return instant if instant.tzinfo else instant.replace(tzinfo=host_timezone)
+    mon, date, clock = stamp.split()
+    hour, minute, second = map(int, clock.split(':'))
+    return datetime(window_start.astimezone(host_timezone).year, MONTHS[mon], int(date),
+                    hour, minute, second, tzinfo=host_timezone)
+
+
 def tail_logs(paths, pattern, reader, start, end):
     low, high = datetime.fromisoformat(start), datetime.fromisoformat(end)
     coverage = {'visible_files': 0, 'unavailable': 0, 'truncated_files': 0, 'unparsed_relevant_time': 0}
     records = []
+    try:
+        with Path('/etc/localtime').open('rb') as source:
+            host_timezone = ZoneInfo.from_file(source)
+    except (OSError, ValueError):
+        coverage['host_timezone_unavailable'] = True
+        return coverage, records
     for path in paths:
         try:
             info = path.lstat()
@@ -118,10 +137,8 @@ def tail_logs(paths, pattern, reader, start, end):
                 continue
             stamp, message = match.groups()
             try:
-                at = datetime.fromisoformat(stamp)
-                if at.tzinfo is None:
-                    raise ValueError
-            except ValueError:
+                at = parse_log_timestamp(stamp, low, host_timezone)
+            except (KeyError, ValueError):
                 coverage['unparsed_relevant_time'] += 1
                 continue
             if low <= at <= high:
@@ -150,15 +167,19 @@ def main():
                          'command_family': family(message.partition('COMMAND=')[2]), **scope(message)})
     if not cron:
         backup_cron, cron_files = tail_logs([Path('/var/log') / name for name in ('syslog', 'syslog.1', 'cron.log', 'cron.log.1')],
-            re.compile(r'^(\S+)\s+\S+\s+(?:CRON|cron)(?:\[\d+\])?:\s*(.*)$'), cron_event, EVENT_FROM, EVENT_TO)
+            re.compile(r'^'+LOG_TIMESTAMP+r'\s+\S+\s+(?:CRON|cron)(?:\[\d+\])?:\s*(.*)$'), cron_event, EVENT_FROM, EVENT_TO)
     else:
         backup_cron, cron_files = None, []
     if not ssh:
         backup_ssh, ssh_files = tail_logs([Path('/var/log') / name for name in ('auth.log','auth.log.1','secure','secure.1')],
-            re.compile(r'^(\S+)\s+\S+\s+(?:sshd|sshd-session)(?:\[\d+\])?:\s*(.*)$'), ssh_event, SSH_FROM, SSH_TO)
+            re.compile(r'^'+LOG_TIMESTAMP+r'\s+\S+\s+(?:sshd|sshd-session)(?:\[\d+\])?:\s*(.*)$'), ssh_event, SSH_FROM, SSH_TO)
     else:
         backup_ssh, ssh_files = None, []
-    status = 'collected' if all(value != 'unavailable' for value in (cron_status, units_status, ssh_status, sudo_status)) else 'partial'
+    complete_fallback = all(report is None or (report['visible_files'] > 0 and not any(
+        report.get(key) for key in ('unavailable', 'truncated_files', 'unparsed_relevant_time', 'host_timezone_unavailable')))
+        for report in (backup_cron, backup_ssh))
+    status = ('collected' if complete_fallback and
+              all(value != 'unavailable' for value in (cron_status, units_status, ssh_status, sudo_status)) else 'partial')
     return {'status': status, 'inspected_at_utc': fmt(datetime.now(timezone.utc)), 'scheduler_window_utc': [EVENT_FROM, EVENT_TO],
             'ssh_window_utc': [SSH_FROM, SSH_TO], 'cron': {'journal': cron_status, 'events': (cron + cron_files)[:100], 'fallback': backup_cron},
             'systemd': {'journal': units_status, 'events': systemd[:100]},

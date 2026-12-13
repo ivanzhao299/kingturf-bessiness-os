@@ -1,7 +1,10 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
+import re
+from unittest.mock import patch
 
 
 SPEC = importlib.util.spec_from_file_location('release_activity', Path(__file__).resolve().parents[2] / 'scripts/operations/inspect_release_activity.py')
@@ -31,3 +34,17 @@ class ReleaseActivityInspectionTest(unittest.TestCase):
         self.assertEqual(row['action'], 'Started')
         self.assertNotIn('fixture', repr(row))
         self.assertIsNone(activity.unit_event(AT, {'UNIT': 'misleading raw value', 'MESSAGE': 'Started a unit'}))
+
+    def test_legacy_syslog_uses_host_timezone(self):
+        host = timezone(timedelta(hours=8))
+        self.assertEqual(activity.parse_log_timestamp('Dec 13 10:45:00', AT, host), AT)
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / 'syslog'
+            file.write_text('Dec 13 02:45:00 test CRON[42]: (root) CMD (/usr/bin/find target)\n')
+            pattern = re.compile(r'^'+activity.LOG_TIMESTAMP+r'\s+\S+\s+CRON\[\d+\]:\s*(.*)$')
+            with patch.object(activity, 'ZoneInfo') as zone:
+                zone.from_file.return_value = timezone.utc
+                coverage, rows = activity.tail_logs([file], pattern, activity.cron_event,
+                                                    activity.EVENT_FROM, activity.EVENT_TO)
+        self.assertEqual(coverage['unparsed_relevant_time'], 0)
+        self.assertEqual(rows[0]['at_utc'], activity.fmt(AT))
