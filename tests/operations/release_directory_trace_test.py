@@ -18,7 +18,7 @@ class ReleaseTraceTest(unittest.TestCase):
         header = f'msg=audit({start}:23)'
         stream = [
             f'type=PATH {header} name="/data/backups/renamed" nametype=CREATE',
-            f'type=PATH {header} name="{trace.RUN}" nametype=DELETE',
+            f'type=PATH {header} name="{trace.RUN}" mode=040700 nametype=DELETE',
             f'type=CWD {header} cwd="{trace.PARENT}"',
             f'type=SYSCALL {header} arch=c000003e syscall=316 success=yes auid=1001 uid=0 pid=12 comm="mv"',
         ]
@@ -26,7 +26,7 @@ class ReleaseTraceTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['syscall'], 'renameat2')
         self.assertEqual(rows[0]['auid'], 1001)
-        self.assertTrue(rows[0]['target_is_directory_path'])
+        self.assertTrue(rows[0]['exact_target_path'])
         self.assertEqual(rows[0]['evidence'], 'observed_successful_rename')
         self.assertTrue(rows[0]['destination']['outside_project_archive_scope'])
         self.assertNotIn('/data/backups/renamed', str(rows[0]))
@@ -38,7 +38,16 @@ class ReleaseTraceTest(unittest.TestCase):
             f'type=SYSCALL {header} arch=c000003e syscall=263 success=yes auid=1001 uid=0',
         ])
         self.assertEqual(rows[0]['syscall'], 'unlinkat')
-        self.assertFalse(rows[0]['target_is_directory_path'])
+        self.assertFalse(rows[0]['exact_target_path'])
+
+    def test_directory_removal_requires_directory_syscall_flag(self):
+        header = f'msg=audit({trace.START_SECONDS + 1}:26)'
+        path = f'type=PATH {header} name="{trace.TARGET}" nametype=DELETE'
+        for flags, summary in (('0', 'inconclusive'), ('200', 'observed_successful_removal')):
+            with self.subTest(flags=flags):
+                rows, _ = trace.audited_operations([
+                    path, f'type=SYSCALL {header} arch=c000003e syscall=263 success=yes a2={flags}'])
+                self.assertEqual(rows[0]['evidence'], summary)
 
     def test_renamed_run_copy_is_verified_in_the_project_archive_root(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -50,6 +59,7 @@ class ReleaseTraceTest(unittest.TestCase):
             original.write_bytes(payload)
             (root / 'same-size').write_bytes(b'x' * len(payload))
             with (patch.object(trace, 'BASES', (temp,)), patch.object(trace, 'CONTENT_ROOTS', (root,)),
+                  patch.object(trace, 'PARENT', root),
                   patch.object(trace, 'ORIGINALS', {len(payload): ('test', hashlib.sha256(payload).hexdigest())})):
                 report = trace.search()
         self.assertEqual([item['path'] for item in report['original_byte_matches']], [str(original)])

@@ -32,8 +32,8 @@ PRUNED = ('/data/docker', '/data/containerd', '/var/lib/docker', '/var/lib/conta
 EXCLUDED_NAMES = ('.git', '.cache', 'node_modules', 'lost+found')
 AUDIT_LINE = re.compile(r'\btype=([A-Z_]+).*?audit\((\d+(?:\.\d+)?):(\d+)\)')
 AUDIT_ID = re.compile(r'audit\((\d+(?:\.\d+)?:\d+)\)')
-FIELD = re.compile(r'\b([a-z_]+)=(?:"([^"\r\n]*)"|([^\s]+))')
-AUDIT_FIELDS = {'name', 'cwd', 'nametype', 'arch', 'syscall', 'success', 'auid', 'uid', 'euid',
+FIELD = re.compile(r'\b([a-z_][a-z0-9_]*)=(?:"([^"\r\n]*)"|([^\s]+))')
+AUDIT_FIELDS = {'name', 'cwd', 'nametype', 'mode', 'a2', 'arch', 'syscall', 'success', 'auid', 'uid', 'euid',
                 'ses', 'pid', 'ppid', 'comm', 'exe'}
 COMMANDS = {'rm', 'rmdir', 'mv', 'rsync', 'cp', 'tar', 'bash', 'sh', 'dash', 'python3', 'python',
             'find', 'sudo', 'sshd', 'docker', 'systemd-tmpfiles', 'restic', 'borg', 'rclone'}
@@ -111,16 +111,18 @@ def audited_operations(lines):
             path = Path(original)
             if not path.is_absolute() and cwd and Path(cwd).is_absolute():
                 path = Path(cwd) / path
-            paths.append((Path(os.path.normpath(path)), record.get('nametype')))
-        if not any(path == TARGET or TARGET in path.parents for path, _ in paths):
+            file_mode = record.get('mode', '')
+            is_directory = bool(re.fullmatch(r'[0-7]{1,8}', file_mode) and stat.S_ISDIR(int(file_mode, 8)))
+            paths.append((Path(os.path.normpath(path)), record.get('nametype'), is_directory))
+        if not any(path == TARGET or TARGET in path.parents for path, _, _ in paths):
             continue
         syscall = next((x for kind, x in records if kind == 'SYSCALL'), {})
         number = syscall.get('syscall', '')
         operation = OPERATIONS.get(syscall.get('arch', ''), {}).get(int(number), 'other') if number.isdecimal() else 'unknown'
         row = {'at_utc': utc(when), 'audit_serial': serial, 'syscall': operation,
                'success': syscall.get('success') if syscall.get('success') in ('yes', 'no') else None,
-               'target_is_directory_path': any(path == TARGET and mode != 'PARENT' for path, mode in paths),
-               'target_path_roles': sorted({mode for path, mode in paths if path == TARGET and mode in ('CREATE','DELETE','NORMAL','PARENT')})}
+               'exact_target_path': any(path == TARGET and mode != 'PARENT' for path, mode, _ in paths),
+               'target_path_roles': sorted({mode for path, mode, _ in paths if path == TARGET and mode in ('CREATE','DELETE','NORMAL','PARENT')})}
         for key in ('auid', 'uid', 'euid', 'ses', 'pid', 'ppid'):
             value = syscall.get(key, '')
             if value.isdecimal():
@@ -129,13 +131,16 @@ def audited_operations(lines):
             value = Path(syscall.get(key, '')).name
             if value:
                 row[key] = value if value in COMMANDS else 'other'
-        destinations = {path for path, mode in paths if mode == 'CREATE' and path.is_absolute() and path != TARGET}
-        if (row['success'] == 'yes' and operation.startswith('rename') and row['target_is_directory_path']
-                and 'DELETE' in row['target_path_roles'] and len(destinations) == 1):
+        destinations = {path for path, mode, _ in paths if mode == 'CREATE' and path.is_absolute() and path != TARGET}
+        directory_source = any(path == TARGET and mode == 'DELETE' and is_directory for path, mode, is_directory in paths)
+        a2 = syscall.get('a2', '')
+        directory_removal_call = operation == 'rmdir' or (operation == 'unlinkat'
+            and re.fullmatch(r'[a-fA-F0-9]{1,16}', a2) and int(a2, 16) & 0x200 != 0)
+        if (row['success'] == 'yes' and operation.startswith('rename') and directory_source and len(destinations) == 1):
             row['evidence'] = 'observed_successful_rename'
             row['destination'] = safe_location(destinations.pop())
-        elif (row['success'] == 'yes' and operation in ('rmdir', 'unlinkat', 'unlink')
-              and row['target_is_directory_path'] and 'DELETE' in row['target_path_roles']):
+        elif (row['success'] == 'yes' and directory_removal_call
+              and row['exact_target_path'] and 'DELETE' in row['target_path_roles']):
             row['evidence'] = 'observed_successful_removal'
         else:
             row['evidence'] = 'inconclusive'
@@ -299,8 +304,11 @@ def metadata(path):
 
 
 def verify_copy(path):
-    if not in_content_scope(path) or (path.name not in ARCHIVE_NAMES and not
-            (any(RUN in term for term in path.parts) and path.suffix in ('.gz', '.zip'))):
+    named_archive = path.name in ARCHIVE_NAMES
+    run_bound = RUN in path.parts[:-1] or path.name in (f'recovery-bundle-{RUN}.tar.gz', f'approved-application-image-bundle-{RUN}.zip')
+    if not in_content_scope(path) or not (named_archive or run_bound and path.suffix in ('.gz', '.zip')):
+        return None
+    if PARENT not in path.parents and not run_bound:
         return None
     info = path.lstat()
     identity = ORIGINALS.get(info.st_size)
