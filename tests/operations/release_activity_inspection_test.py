@@ -48,3 +48,12 @@ class ReleaseActivityInspectionTest(unittest.TestCase):
                                                     activity.EVENT_FROM, activity.EVENT_TO)
         self.assertEqual(coverage['unparsed_relevant_time'], 0)
         self.assertEqual(rows[0]['at_utc'], activity.fmt(AT))
+
+    def test_receipt_requires_completed_action_for_the_exact_run(self):
+        run = activity.RUN
+        self.assertEqual(activity.receipt_outcome(f'removed {activity.ROOT}/{run}'), 'reported_removed')
+        self.assertEqual(activity.receipt_outcome(f'moved old recovery directory {run}'), 'reported_moved')
+        self.assertEqual(activity.receipt_outcome(f'would remove {run}'), 'reference_without_completed_operation')
+        self.assertEqual(activity.receipt_outcome(f'failed to remove {run}'), 'reference_without_completed_operation')
+        self.assertEqual(activity.receipt_outcome(f'kept {run}; removed 48208278664-1'), 'reference_without_completed_operation')
+        self.assertEqual(activity.receipt_outcome(f'{{"removed":["{run}"],"kept":["48208278664-1"]}}'), 'reported_removed')
