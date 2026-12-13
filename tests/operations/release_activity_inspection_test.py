@@ -1,0 +1,33 @@
+from datetime import datetime, timezone
+import importlib.util
+from pathlib import Path
+import unittest
+
+
+SPEC = importlib.util.spec_from_file_location('release_activity', Path(__file__).resolve().parents[2] / 'scripts/operations/inspect_release_activity.py')
+activity = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(activity)
+AT = datetime(2026, 12, 13, 2, 45, tzinfo=timezone.utc)
+
+
+class ReleaseActivityInspectionTest(unittest.TestCase):
+    def test_cron_reports_actor_and_scope_without_raw_command(self):
+        row = activity.cron_event(AT, f' (root) CMD (/usr/bin/find {activity.ROOT}/{activity.RUN} --token=fixture) ', 'fixture')
+        self.assertEqual(row['actor'], 'root')
+        self.assertEqual(row['command_family'], 'find')
+        self.assertTrue(row['mentions_exact_old_run'])
+        self.assertNotIn('--token', repr(row))
+
+    def test_ssh_keeps_identity_and_time_but_excludes_address_and_key(self):
+        row = activity.ssh_event(AT, 'Accepted publickey for fixture from 192.0.2.8 port 12 ssh2: SHA256:fixture', 'fixture')
+        self.assertEqual(row['actor'], 'fixture')
+        self.assertEqual(row['method'], 'publickey')
+        self.assertNotIn('192.0.2.8', repr(row))
+        self.assertNotIn('SHA256', repr(row))
+
+    def test_units_are_matched_by_structured_name_and_action(self):
+        row = activity.unit_event(AT, {'UNIT': 'backup.timer', 'MESSAGE': 'Started backup timer with fixture metadata.'})
+        self.assertEqual(row['unit'], 'backup.timer')
+        self.assertEqual(row['action'], 'Started')
+        self.assertNotIn('fixture', repr(row))
+        self.assertIsNone(activity.unit_event(AT, {'UNIT': 'misleading raw value', 'MESSAGE': 'Started a unit'}))
