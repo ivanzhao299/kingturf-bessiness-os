@@ -19,3 +19,9 @@ The token format, server secret and sessions schema are unchanged. Existing sess
 Web requests receiving 401 for the current token clear it and reload to login with an expiry message. A successful self-service password change does so immediately. Delayed 401 responses from an earlier login cannot clear a newer session; 403 permission errors do not sign users out. Reloading discards unsaved workspace input, which is the explicit UX tradeoff for a revoked session. Bearer integrations must reauthenticate after their identity password changes; unchanged identities keep the existing token contract.
 
 Production activation requires all API instances to run the reviewed implementation before claiming the concurrency guarantee. An older instance can still create sessions without the new reset lock. Reverting to old code removes the guarantee but does not restore already revoked tokens. Production deployment, migrations and session cleanup are outside this batch's authorization.
+
+## Session lifetime (2026-12-11)
+
+Production sessions last 30 days from login, with a 30-day idle window; the Cookie Max-Age inherits the same value. The deadline is absolute and is not extended by activity. `SESSION_TTL_SECONDS` and `SESSION_IDLE_WINDOW_SECONDS` in `infra/docker/compose.production.yaml` hold the defaults and `.env.production` may override them. Sessions issued before the change keep their original expiry.
+
+The longer lifetime relies on the immediate revocation rules above: disabling an employee, identity, membership or organization, and changing or resetting a password, still end every affected session at once. The lifetime applies to every device, including shared computers, where users must sign out.
