@@ -27,6 +27,7 @@ export { governanceNextAction, governanceChannelLabel } from './governance/prese
 import { createGovernanceWorkspace } from './governance/workspace';
 import { createGovernanceSubpage } from './governance/console-entry';
 import { mustChangeGate } from './must-change-screen';
+import { announceWorkbenchResult } from './workbench-link';
 import { governanceInitialSurfaces, mountGovernanceViews } from './governance/route-loading';
 import { createDocumentReadService } from './shared/document-read-service';
 import { createDocumentConnectorRenderer } from './shared/document-connectors';
@@ -763,6 +764,7 @@ export async function mountWorkspace(
   }
   if (!isCurrent()) return;
   root.replaceChildren(shell);
+  announceWorkbenchResult(); // After a workbench link; kept out of the login bundle.
   context.owner.onDispose(() => {
     navigationDisposers.get(shell)?.();
     disposeCommercialRouteNavigation(shell);

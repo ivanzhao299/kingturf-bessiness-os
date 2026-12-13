@@ -6,6 +6,7 @@ import { brandMark } from '../brand';
 import { openForm } from '../shared/forms';
 import { createPasswordChangeForm } from '../password-change-form';
 import { createMyProfileDrawer } from '../profile-self-service';
+import { workbenchLinkSection } from '../workbench-link';
 import { bindProfileLabel } from '../profile-label';
 import type { SessionContext } from '../session';
 import { createUiKitSection } from '../ui-kit/view';
@@ -320,7 +321,7 @@ function createProfileMenu(
   profileButton.addEventListener('click', () => {
     if (!context?.owner.isCurrent()) return;
     profile.open = false;
-    const drawer = createMyProfileDrawer(context, summary);
+    const drawer = createMyProfileDrawer(context, summary, workbenchLinkSection(context));
     document.body.append(drawer);
     drawer.querySelector<HTMLElement>('.drawer-close')?.focus();
   });

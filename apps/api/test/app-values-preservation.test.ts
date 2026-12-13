@@ -127,6 +127,7 @@ it('retains all public HTTP types and the canonical injected repository contract
   if (typeof dep !== 'string') throw new Error('ApiDependencies contract missing');
   const approved = [
     /\n\s*businessData\?: import\('\.\/business-data\/repository\.ts'\)\.BusinessDataRepository;/u,
+    /\n\s*workbenchLogin\?: WorkbenchLoginService;/u,
     /\n\s*objectAccess\?: ObjectAccessAuthorizer;/u,
     /\n\s*quoteApprovalTasks\?: PostgresQuoteApprovalTaskRepository;/u,
     /\n\s*businessDocumentArchive\?: PostgresBusinessDocumentArchiveRepository;/u,

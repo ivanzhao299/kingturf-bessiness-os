@@ -113,6 +113,7 @@ export function formatSessionCookie(
   return `${csrf ? config.csrfCookieName : config.sessionCookieName}=${value}; Path=${config.cookiePath}; Max-Age=${String(maxAge)};${csrf ? '' : ' HttpOnly;'} Secure; SameSite=Lax`;
 }
 export function browserAuthResponse(request: ApiRequest, config: BrowserSessionConfig): boolean {
+  if (request.pathname.startsWith('/api/v1/auth/workbench')) return true;
   if (request.pathname === '/api/v1/auth/login' && request.method === 'POST') return true;
   if (request.pathname === '/api/v1/auth/token-login' && request.method === 'POST') return true;
   if (request.pathname === '/api/v1/auth/login-context' && request.method === 'GET') return true;

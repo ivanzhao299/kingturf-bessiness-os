@@ -196,6 +196,7 @@ function loginView(root: HTMLElement, initialMessage = ''): void {
   shell.append(story, form);
   root.replaceChildren(shell);
   if ((globalThis.innerWidth || 1280) > 820) identity.focus();
+  void loadModule(() => import('./session-actions')).then((auth) => auth.offer(form));
 }
 
 async function bootstrapApplication(root: HTMLElement, epoch: number): Promise<void> {

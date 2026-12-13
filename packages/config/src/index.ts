@@ -1,6 +1,8 @@
 import { parseLoginRateLimitEnvironment, type LoginRateLimitConfig } from './login-rate-limit.ts';
 import { parseCspEnforce } from './csp.ts';
 import { parseBrowserSessionEnvironment, type BrowserSessionConfig } from './browser-session.ts';
+import { parseWorkbenchOidcEnvironment, type WorkbenchOidcConfig } from './workbench-oidc.ts';
+export type { WorkbenchOidcConfig } from './workbench-oidc.ts';
 export { DEFAULT_BROWSER_SESSION, canonicalSessionOrigin } from './browser-session.ts';
 export type { BrowserSessionConfig } from './browser-session.ts';
 export { CONTENT_SECURITY_POLICY } from './csp.ts';
@@ -28,6 +30,7 @@ export type AppConfig = Readonly<{
   loginRateLimit: LoginRateLimitConfig;
   cspEnforce: boolean;
   browserSession: BrowserSessionConfig;
+  workbenchOidc: WorkbenchOidcConfig | null;
 }>;
 
 export class ConfigurationError extends Error {}
@@ -86,7 +89,10 @@ export function parseEnvironment(env: EnvironmentRecord): AppConfig {
   )
     throw new ConfigurationError('Production local attachment storage must use /var/lib/kingturf/');
   const sessionTtlSeconds = integer(env, 'SESSION_TTL_SECONDS', 60, 2_592_000);
-  const config: Omit<AppConfig, 'loginRateLimit' | 'cspEnforce' | 'browserSession'> = {
+  const config: Omit<
+    AppConfig,
+    'loginRateLimit' | 'cspEnforce' | 'browserSession' | 'workbenchOidc'
+  > = {
     nodeEnv: nodeEnv as AppConfig['nodeEnv'],
     databaseUrl,
     api: { host: required(env, 'API_HOST'), port: integer(env, 'API_PORT', 1, 65_535) },
@@ -143,6 +149,9 @@ export function parseEnvironment(env: EnvironmentRecord): AppConfig {
         throw new ConfigurationError(message);
       },
     ),
+    workbenchOidc: parseWorkbenchOidcEnvironment(env, config.nodeEnv, (message) => {
+      throw new ConfigurationError(message);
+    }),
     api: Object.freeze(config.api),
     session: Object.freeze(config.session),
     password: Object.freeze(config.password),
