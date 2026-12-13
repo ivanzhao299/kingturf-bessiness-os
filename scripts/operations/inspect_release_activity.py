@@ -1,6 +1,7 @@
 """Inspect scheduler and SSH activity around a fixed production observation."""
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,13 @@ SSH_FROM = '2026-12-13T02:36:00+00:00'
 SSH_TO = '2026-12-13T03:16:30+00:00'
 RUN = '47780536589-1'
 ROOT = '/data/kingturf-erp/.release-image-recovery'
+SERVICE = 'kingturf-release-recovery-retention.service'
+TIMER = 'kingturf-release-recovery-retention.timer'
+INVOCATION_FROM = '2026-12-13T02:44:55+00:00'
+INVOCATION_TO = '2026-12-13T02:45:06+00:00'
+RUN_ID = re.compile(r'(?<![0-9])\d{8,20}-\d{1,5}(?![0-9])')
+SCRIPT_ROOTS = (Path('/usr/local/bin'), Path('/usr/local/sbin'), Path('/usr/local/libexec'),
+                Path('/opt/kingturf'), Path('/data/kingturf-erp/scripts'))
 CRON = re.compile(r'^\(([a-zA-Z0-9_.-]{1,32})\) CMD \((.*)\)$')
 SSH = re.compile(r'^Accepted (publickey|password|keyboard-interactive(?:/pam)?) for ([a-zA-Z0-9_.-]{1,32}) from ')
 SUDO = re.compile(r'^\s*([a-zA-Z0-9_.-]{1,32})\s+?:')
@@ -42,7 +50,7 @@ def journal(start, end, selectors, pattern=None):
         return value.replace('T', ' ').replace('+00:00', ' UTC')
     options = ['--grep', pattern] if pattern else []
     result = command(['journalctl', '--utc', '--no-pager', '--output=json',
-                      '--output-fields=MESSAGE,_COMM,UNIT,OBJECT_SYSTEMD_UNIT,SYSLOG_IDENTIFIER',
+                      '--output-fields=MESSAGE,_COMM,UNIT,OBJECT_SYSTEMD_UNIT,SYSLOG_IDENTIFIER,_UID,_PID,_SYSTEMD_UNIT,_SYSTEMD_INVOCATION_ID,INVOCATION_ID',
                       '--since', expression(start), '--until', expression(end), *options, *selectors])
     if result is None or result.returncode not in (0, 1) or (result.returncode and result.stderr.strip()):
         return 'unavailable', []
@@ -148,6 +156,119 @@ def tail_logs(paths, pattern, reader, start, end):
     return coverage, records[:100]
 
 
+def receipt_outcome(message):
+    if RUN not in RUN_ID.findall(message):
+        return 'unrelated'
+    result = {'removed': 'reported_removed', 'deleted': 'reported_removed', 'pruned': 'reported_removed',
+              'purged': 'reported_removed', 'moved': 'reported_moved', 'renamed': 'reported_moved',
+              'archived': 'reported_moved', 'relocated': 'reported_moved'}
+    try:
+        structured = json.loads(message)
+    except ValueError:
+        structured = None
+    if isinstance(structured, dict):
+        if (structured.get('dry_run') is True or structured.get('success') is False or structured.get('error')
+                or structured.get('status') in ('failed','planned','skipped','refused','dry-run')):
+            return 'reference_without_completed_operation'
+        operations = set()
+        for label, outcome in result.items():
+            if label in structured and RUN in RUN_ID.findall(json.dumps(structured[label])):
+                operations.add(outcome)
+        for key in ('action', 'event', 'outcome', 'status'):
+            value = structured.get(key)
+            if isinstance(value, str):
+                for name in re.split(r'[^a-z]+', value.lower()):
+                    if name in result and set(RUN_ID.findall(message)) == {RUN}:
+                        operations.add(result[name])
+        if len(operations) == 1:
+            return operations.pop()
+        return 'reference_without_completed_operation'
+    if re.search(r'(?<![a-z])(?:not|would|will|already|previously|simulated|planned|skipping|skipped|failed|failure|refused|error|dry[-_ ]run)(?![a-z])', message, re.I):
+        return 'reference_without_completed_operation'
+    if set(RUN_ID.findall(message)) == {RUN}:
+        beginning = re.match(r'^\s*(?:\[(?:kingturf-release-recovery-retention|retention)\]\s*|'
+                             r'(?:kingturf-release-recovery-retention|retention)\s*:\s*)?('
+                             + '|'.join(result) + r')\s+', message, re.I)
+        if beginning and (ROOT + '/' + RUN in message or re.search(r'\b(?:directory|bundle|run)\b', message, re.I)):
+            return result[beginning[1].lower()]
+    return 'reference_without_completed_operation'
+
+
+def unit_properties(unit, property_names):
+    result = command(['systemctl', '--system', '--no-pager', 'show', unit,
+                      *['--property=' + value for value in property_names]])
+    if result is None or result.returncode:
+        return None
+    return dict(line.split('=', 1) for line in result.stdout.decode(errors='replace').splitlines() if '=' in line)
+
+
+def policy_script(exec_start):
+    hints = {Path(name) for name in re.findall(r'/[^ ;\[\]\n"\']{1,150}', exec_start)}
+    candidates = sorted(path for path in hints if any(root in path.parents for root in SCRIPT_ROOTS)
+                        and re.fullmatch(r'kingturf[-_]release[-_]recovery[-_]retention(?:\.(?:sh|py|bash))?', path.name))
+    if len(candidates) != 1:
+        return {'status': 'allowlisted_script_path_not_found'}
+    path = candidates[0]
+    try:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or path.resolve(strict=True) != path or info.st_size > 256 * 1024):
+            return {'status': 'unverifiable'}
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as raw:
+            opened = os.fstat(raw.fileno())
+            if (opened.st_ino, opened.st_dev, opened.st_size) != (info.st_ino, info.st_dev, info.st_size):
+                return {'status': 'changed'}
+            data = raw.read(256 * 1024 + 1)
+            if len(data) != info.st_size or os.fstat(raw.fileno()).st_ctime_ns != info.st_ctime_ns:
+                return {'status': 'changed'}
+    except OSError:
+        return {'status': 'unavailable'}
+    body = data.decode(errors='replace')
+    return {'status': 'readable', 'path': str(path), 'sha256': hashlib.sha256(data).hexdigest(),
+            'mtime_utc': fmt(datetime.fromtimestamp(info.st_mtime, timezone.utc)),
+            'ctime_utc': fmt(datetime.fromtimestamp(info.st_ctime, timezone.utc)),
+            'mentions_release_directory': ROOT in body or '.release-image-recovery' in body,
+            'mentions_removal_primitive': bool(re.search(r'\b(?:rmtree|unlink|rmdir)\s*\(|\brm\s+-[^\n]*[rf]|\bfind\b[^\n]*\s-delete\b', body)),
+            'mentions_move_primitive': bool(re.search(r'\b(?:rename|replace|move)\s*\(|\bmv\s+', body))}
+
+
+def retention_receipt():
+    status, items = journal(INVOCATION_FROM, INVOCATION_TO, ['--unit=' + SERVICE])
+    rows = []
+    for timestamp, item in items:
+        message = item.get('MESSAGE')
+        if not isinstance(message, str):
+            continue
+        origin = 'systemd_manager' if item.get('_PID') == '1' else 'retention_service' if item.get('_SYSTEMD_UNIT') == SERVICE else 'unit_related'
+        invocation = item.get('_SYSTEMD_INVOCATION_ID') or item.get('INVOCATION_ID')
+        uid = item.get('_UID')
+        rows.append({'at_utc': fmt(timestamp), 'origin': origin,
+                     'uid': int(uid) if isinstance(uid, str) and uid.isdecimal() else None,
+                     'invocation_id': invocation if isinstance(invocation, str) and re.fullmatch(r'[a-f0-9]{32}', invocation) else None,
+                     'quoted_action': receipt_outcome(message) if origin == 'retention_service' else 'not_a_service_receipt',
+                     **scope(message)})
+    service = unit_properties(SERVICE, ('LoadState', 'User', 'Group', 'Result', 'ExecMainStatus', 'ExecStart', 'TriggeredBy',
+                                        'ExecMainStartTimestamp', 'ExecMainExitTimestamp'))
+    timer = unit_properties(TIMER, ('LoadState', 'Unit', 'LastTriggerUSec'))
+    unit_data = {}
+    if service is not None:
+        for key in ('LoadState', 'User', 'Group', 'Result', 'ExecMainStatus'):
+            value = service.get(key, '')
+            if re.fullmatch(r'[a-zA-Z0-9_.-]{1,40}', value):
+                unit_data[key] = value
+        if not service.get('User'):
+            unit_data['effective_default_user'] = 'root'
+        unit_data['expected_timer_is_current_trigger'] = TIMER in service.get('TriggeredBy', '').split()
+    for label, properties, key in [('service_start', service, 'ExecMainStartTimestamp'),
+                                    ('service_exit', service, 'ExecMainExitTimestamp'),
+                                    ('timer_last_trigger', timer, 'LastTriggerUSec')]:
+        value = (properties or {}).get(key, '')
+        if re.fullmatch(r'[a-zA-Z0-9: +.-]{1,60}', value):
+            unit_data[label] = value
+    return {'unit': SERVICE, 'timer': TIMER, 'journal': status, 'window_utc': [INVOCATION_FROM, INVOCATION_TO],
+            'events': rows[:100], 'unit_properties': unit_data,
+            'current_policy_script': policy_script((service or {}).get('ExecStart', ''))}
+
+
 def main():
     cron_status, cron_rows = journal(EVENT_FROM, EVENT_TO, ['_COMM=cron', '+', 'SYSLOG_IDENTIFIER=CRON', '+', 'SYSLOG_IDENTIFIER=cron'])
     units_status, unit_rows = journal(EVENT_FROM, EVENT_TO, ['_PID=1'], '^(Starting|Started|Finished|Stopping|Stopped|Failed)')
@@ -178,13 +299,15 @@ def main():
     complete_fallback = all(report is None or (report['visible_files'] > 0 and not any(
         report.get(key) for key in ('unavailable', 'truncated_files', 'unparsed_relevant_time', 'host_timezone_unavailable')))
         for report in (backup_cron, backup_ssh))
-    status = ('collected' if complete_fallback and
+    receipt = retention_receipt()
+    status = ('collected' if complete_fallback and receipt['journal'] != 'unavailable' and
               all(value != 'unavailable' for value in (cron_status, units_status, ssh_status, sudo_status)) else 'partial')
     return {'status': status, 'inspected_at_utc': fmt(datetime.now(timezone.utc)), 'scheduler_window_utc': [EVENT_FROM, EVENT_TO],
             'ssh_window_utc': [SSH_FROM, SSH_TO], 'cron': {'journal': cron_status, 'events': (cron + cron_files)[:100], 'fallback': backup_cron},
             'systemd': {'journal': units_status, 'events': systemd[:100]},
             'sudo': {'journal': sudo_status, 'events': sudo[:100]},
             'accepted_ssh': {'journal': ssh_status, 'events': (ssh + ssh_files)[:100], 'fallback': backup_ssh},
+            'retention_receipt': receipt,
             'activity_only': True}
 
 
