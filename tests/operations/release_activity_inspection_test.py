@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 import importlib.util
 from pathlib import Path
 import unittest
@@ -59,3 +60,13 @@ class ReleaseActivityInspectionTest(unittest.TestCase):
         self.assertEqual(activity.receipt_outcome(f'already deleted old directory {run}'), 'reference_without_completed_operation')
         self.assertEqual(activity.receipt_outcome(f'kept {run}; removed 48208278664-1'), 'reference_without_completed_operation')
         self.assertEqual(activity.receipt_outcome(f'{{"removed":["{run}"],"kept":["48208278664-1"]}}'), 'reported_removed')
+
+    def test_matched_receipt_evidence_keeps_only_fixed_tokens_and_the_hash(self):
+        raw = f'retention: kept 48208278664-1; pruned={activity.RUN}, to=/hidden/example bearer=LOREM1234'
+        observed = activity.matched_receipt_evidence(raw)
+        self.assertEqual(observed['message_sha256'], hashlib.sha256(raw.encode()).hexdigest())
+        self.assertEqual(observed['grammar'][:11], ['retention', ':', 'kept', 'another_run', ';', 'pruned', '=',
+                                                   'observed_run', ',', 'to', '='])
+        for sensitive in ('48208278664-1', activity.RUN, 'hidden', 'example', 'bearer', 'LOREM1234'):
+            self.assertNotIn(sensitive, repr(observed))
+        self.assertEqual(activity.matched_receipt_evidence('x' * 2049)['grammar'], [])

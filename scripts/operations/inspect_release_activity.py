@@ -21,7 +21,19 @@ SERVICE = 'kingturf-release-recovery-retention.service'
 TIMER = 'kingturf-release-recovery-retention.timer'
 INVOCATION_FROM = '2026-12-13T02:44:55+00:00'
 INVOCATION_TO = '2026-12-13T02:45:06+00:00'
+MATCHED_INVOCATION = 'c78d46e54289419c9e883bcb52876152'
+MATCHED_RECEIPT_TIME = '2026-12-13T02:45:00.468+00:00'
 RUN_ID = re.compile(r'(?<![0-9])\d{8,20}-\d{1,5}(?![0-9])')
+RECEIPT_TOKEN = re.compile(r'\d{8,20}-\d{1,5}|[A-Za-z]+|[=:\[\]{},;→]|[^\s]+?')
+RECEIPT_PUNCTUATION = frozenset('=:[]{},;→')
+RECEIPT_WORDS = frozenset('''
+    action actions already archive archived archiving attempt backup bundle candidate candidates clean cleaned
+    cleaning cleanup completed deleting deletion delete deleted directory directories dry error evict evicted expired
+    fail failed failure from keep kept latest move moved moving no not old other plan planned preserve preserved prune
+    pruned pruning purge purged purging recovery release releases remove removed removing rename renamed renamedir
+    result retain retained retention run runs set skip skipped skipping status success successful successfully target
+    to trash trashed would
+'''.split())
 SCRIPT_ROOTS = (Path('/usr/local/bin'), Path('/usr/local/sbin'), Path('/usr/local/libexec'),
                 Path('/opt/kingturf'), Path('/data/kingturf-erp/scripts'))
 CRON = re.compile(r'^\(([a-zA-Z0-9_.-]{1,32})\) CMD \((.*)\)$')
@@ -194,6 +206,30 @@ def receipt_outcome(message):
     return 'reference_without_completed_operation'
 
 
+def matched_receipt_evidence(message):
+    """Keep the grammar of a single matched receipt without exporting its values."""
+    raw = message.encode()
+    evidence = {'message_sha256': hashlib.sha256(raw).hexdigest(), 'grammar': []}
+    if len(raw) > 2048:
+        return evidence
+    grammar = evidence['grammar']
+    for match in RECEIPT_TOKEN.finditer(message):
+        token = match[0].lower()
+        if match[0] == RUN:
+            label = 'observed_run'
+        elif RUN_ID.fullmatch(match[0]):
+            label = 'another_run'
+        elif token in RECEIPT_WORDS or token in RECEIPT_PUNCTUATION:
+            label = token
+        else:
+            label = 'redacted'
+        if not grammar or grammar[-1] != label:
+            grammar.append(label)
+        if len(grammar) == 72:
+            break
+    return evidence
+
+
 def unit_properties(unit, property_names):
     result = command(['systemctl', '--system', '--no-pager', 'show', unit,
                       *['--property=' + value for value in property_names]])
@@ -241,11 +277,15 @@ def retention_receipt():
         origin = 'systemd_manager' if item.get('_PID') == '1' else 'retention_service' if item.get('_SYSTEMD_UNIT') == SERVICE else 'unit_related'
         invocation = item.get('_SYSTEMD_INVOCATION_ID') or item.get('INVOCATION_ID')
         uid = item.get('_UID')
-        rows.append({'at_utc': fmt(timestamp), 'origin': origin,
-                     'uid': int(uid) if isinstance(uid, str) and uid.isdecimal() else None,
-                     'invocation_id': invocation if isinstance(invocation, str) and re.fullmatch(r'[a-f0-9]{32}', invocation) else None,
-                     'quoted_action': receipt_outcome(message) if origin == 'retention_service' else 'not_a_service_receipt',
-                     **scope(message)})
+        event = {'at_utc': fmt(timestamp), 'origin': origin,
+                 'uid': int(uid) if isinstance(uid, str) and uid.isdecimal() else None,
+                 'invocation_id': invocation if isinstance(invocation, str) and re.fullmatch(r'[a-f0-9]{32}', invocation) else None,
+                 'quoted_action': receipt_outcome(message) if origin == 'retention_service' else 'not_a_service_receipt',
+                 **scope(message)}
+        if (origin == 'retention_service' and invocation == MATCHED_INVOCATION and
+                event['at_utc'] == MATCHED_RECEIPT_TIME and RUN in RUN_ID.findall(message)):
+            event['matched_receipt_evidence'] = matched_receipt_evidence(message)
+        rows.append(event)
     service = unit_properties(SERVICE, ('LoadState', 'User', 'Group', 'Result', 'ExecMainStatus', 'ExecStart', 'TriggeredBy',
                                         'ExecMainStartTimestamp', 'ExecMainExitTimestamp'))
     timer = unit_properties(TIMER, ('LoadState', 'Unit', 'LastTriggerUSec'))
