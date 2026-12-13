@@ -55,5 +55,7 @@ class ReleaseActivityInspectionTest(unittest.TestCase):
         self.assertEqual(activity.receipt_outcome(f'moved old recovery directory {run}'), 'reported_moved')
         self.assertEqual(activity.receipt_outcome(f'would remove {run}'), 'reference_without_completed_operation')
         self.assertEqual(activity.receipt_outcome(f'failed to remove {run}'), 'reference_without_completed_operation')
+        self.assertEqual(activity.receipt_outcome(f'not removed directory {run}'), 'reference_without_completed_operation')
+        self.assertEqual(activity.receipt_outcome(f'already deleted old directory {run}'), 'reference_without_completed_operation')
         self.assertEqual(activity.receipt_outcome(f'kept {run}; removed 48208278664-1'), 'reference_without_completed_operation')
         self.assertEqual(activity.receipt_outcome(f'{{"removed":["{run}"],"kept":["48208278664-1"]}}'), 'reported_removed')

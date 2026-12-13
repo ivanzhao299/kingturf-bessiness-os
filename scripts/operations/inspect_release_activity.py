@@ -183,12 +183,14 @@ def receipt_outcome(message):
         if len(operations) == 1:
             return operations.pop()
         return 'reference_without_completed_operation'
-    if re.search(r'(?<![a-z])(?:would|planned|skipping|skipped|failed|failure|refused|error|dry[-_ ]run)(?![a-z])', message, re.I):
+    if re.search(r'(?<![a-z])(?:not|would|will|already|previously|simulated|planned|skipping|skipped|failed|failure|refused|error|dry[-_ ]run)(?![a-z])', message, re.I):
         return 'reference_without_completed_operation'
     if set(RUN_ID.findall(message)) == {RUN}:
-        verbs = {result[verb.lower()] for verb in re.findall(r'\b(?:'+ '|'.join(result) +r')\b', message, re.I)}
-        if len(verbs) == 1 and not message.lstrip().startswith(('+', '$', '>')):
-            return verbs.pop()
+        beginning = re.match(r'^\s*(?:\[(?:kingturf-release-recovery-retention|retention)\]\s*|'
+                             r'(?:kingturf-release-recovery-retention|retention)\s*:\s*)?('
+                             + '|'.join(result) + r')\s+', message, re.I)
+        if beginning and (ROOT + '/' + RUN in message or re.search(r'\b(?:directory|bundle|run)\b', message, re.I)):
+            return result[beginning[1].lower()]
     return 'reference_without_completed_operation'
 
 
@@ -297,14 +299,15 @@ def main():
     complete_fallback = all(report is None or (report['visible_files'] > 0 and not any(
         report.get(key) for key in ('unavailable', 'truncated_files', 'unparsed_relevant_time', 'host_timezone_unavailable')))
         for report in (backup_cron, backup_ssh))
-    status = ('collected' if complete_fallback and
+    receipt = retention_receipt()
+    status = ('collected' if complete_fallback and receipt['journal'] != 'unavailable' and
               all(value != 'unavailable' for value in (cron_status, units_status, ssh_status, sudo_status)) else 'partial')
     return {'status': status, 'inspected_at_utc': fmt(datetime.now(timezone.utc)), 'scheduler_window_utc': [EVENT_FROM, EVENT_TO],
             'ssh_window_utc': [SSH_FROM, SSH_TO], 'cron': {'journal': cron_status, 'events': (cron + cron_files)[:100], 'fallback': backup_cron},
             'systemd': {'journal': units_status, 'events': systemd[:100]},
             'sudo': {'journal': sudo_status, 'events': sudo[:100]},
             'accepted_ssh': {'journal': ssh_status, 'events': (ssh + ssh_files)[:100], 'fallback': backup_ssh},
-            'retention_receipt': retention_receipt(),
+            'retention_receipt': receipt,
             'activity_only': True}
 
 
