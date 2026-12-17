@@ -157,7 +157,7 @@ test('queue submission retains idempotency on retry, blocks double submit and ne
 }) => {
   await openDocument(page);
   await page.route('**/api/v1/document-connectors', (route) => route.fulfill({ json: ready }));
-  const keys: string[] = [];
+  const keys: (string | undefined)[] = [];
   await page.route('**/api/v1/business-documents/*/send', async (route) => {
     const key = route.request().headers()['idempotency-key'];
     if (!key) throw new Error('Document send omitted its idempotency key');
