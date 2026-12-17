@@ -1,3 +1,4 @@
+import { OpportunityQuoteAction } from './quick-quote-actions';
 import {
   DataTable,
   DetailDrawer,
@@ -137,6 +138,16 @@ const OpportunityDrawer = ({ state }: Readonly<{ state: OpportunityPageState }>)
           {String(opportunity.version ?? '—')}
         </p>
       </div>
+      {state.quoteLauncher ? (
+        <OpportunityQuoteAction
+          key={opportunity.id}
+          opportunity={opportunity}
+          launcher={state.quoteLauncher}
+          close={() => {
+            state.open(null);
+          }}
+        />
+      ) : null}
       {!opportunity.customerId &&
       Boolean(opportunity.leadId) &&
       state.permissions.has('opportunity:update') &&
@@ -179,7 +190,7 @@ const OpportunityDrawer = ({ state }: Readonly<{ state: OpportunityPageState }>)
             onSubmit={(values) => state.runTransition(opportunity, nextStage, values.reason ?? '')}
           />
         </div>
-      ) : (
+      ) : state.quoteLauncher ? null : (
         <EmptyState title="暂无可用操作" description="推进商机需要 lifecycle 权限或已到终态" />
       )}
     </DetailDrawer>

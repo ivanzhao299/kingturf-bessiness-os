@@ -1,6 +1,6 @@
 import { appRouteFromHash, type AppRoute } from '../shared/navigation';
 import type { CommercialRouteState } from './store/route-state';
-import { flushRelatedRecord } from './related-record';
+import { flushRelatedRecord, quoteDrafts } from './related-record';
 import { commercialDataRoutes } from './store/route-dependencies';
 import {
   markCommercialDataVisibility,
@@ -104,6 +104,8 @@ export function installCommercialRouteNavigation(
   };
   const apply = () => {
     const route = activeRoute(shell);
+    const workspace = currentWorkspace();
+    if (workspace && route !== 'quotes') quoteDrafts.cancel(workspace);
     if (route && (route === 'overview' || commercialDataRoutes.includes(route))) void run(route);
     else {
       releasePrevious?.();

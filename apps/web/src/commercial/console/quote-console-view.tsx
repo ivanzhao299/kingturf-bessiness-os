@@ -278,7 +278,7 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
 };
 
 const CreateDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => (
-  <DetailDrawer title="新建销售报价" onClose={state.closeCreate}>
+  <DetailDrawer title={state.draft ? '起草销售报价' : '新建销售报价'} onClose={state.closeCreate}>
     {/* 提交失败的原因显示在表单自己的提示区（CreateForm 的 error）：此前它渲染在抽屉顶部，
         长表单下滚到提交按钮时已经在视口上方（TD-WF-012）。 */}
     <CreateForm state={state} />
@@ -393,7 +393,9 @@ export const QuoteView = (state: QuotePageState) => {
         emptyDescription="新建报价后会出现在这里"
       />
       {state.selected ? <QuoteDrawer state={state} /> : null}
-      {state.activeForm === 'create' ? <CreateDrawer state={state} /> : null}
+      {state.activeForm === 'create' ? (
+        <CreateDrawer key={state.draft ? state.draftSequence : 'new'} state={state} />
+      ) : null}
     </div>
   );
 };

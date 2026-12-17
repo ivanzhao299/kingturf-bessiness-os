@@ -1,6 +1,7 @@
 import { signal, type Signal } from '@preact/signals';
 import type { OpportunityPipelineSummary } from '../readiness';
 import type { Opportunity } from '../types';
+import type { QuoteLauncher } from '../quote-draft';
 import { dropTarget, stageLabel } from './opportunity-list-pipeline';
 import { failureMessage } from '../../shared/api-error-message';
 import { OpportunityView } from './opportunity-list-view';
@@ -13,6 +14,7 @@ import { OpportunityView } from './opportunity-list-view';
 export type OpportunityCreator = Readonly<{ id: string; name?: string | null }>;
 
 export type OpportunityListPorts = Readonly<{
+  quoteLauncher?: QuoteLauncher;
   permissions: ReadonlySet<string>;
   initialOpportunities: readonly Opportunity[];
   initialNextCursor?: string | null;
@@ -56,6 +58,7 @@ export type PendingMove = Readonly<{ opportunity: Opportunity; target: string }>
 export type OpportunityViewMode = 'pipeline' | 'list';
 
 export type OpportunityPageState = Readonly<{
+  quoteLauncher: QuoteLauncher | undefined;
   items: readonly Opportunity[];
   query: string;
   nextCursor: string | null;
@@ -331,6 +334,7 @@ export function OpportunityListPage(ports: OpportunityListPorts) {
   };
 
   const state = (): OpportunityPageState => ({
+    quoteLauncher: ports.quoteLauncher,
     items: items.value,
     query: query.value,
     nextCursor: nextCursor.value,

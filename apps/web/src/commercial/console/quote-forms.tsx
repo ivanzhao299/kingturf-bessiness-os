@@ -1,40 +1,10 @@
 import { FormSection, type FormSectionField } from '@kingturf/ui';
-import { formatBusinessDateTime } from '../../shared/business-date';
 import type { QuotePageState } from './quote-console';
+import type { QuoteDraft } from '../quote-draft';
+import { quoteCostOptions } from './quote-cost';
 
 // U3-COM-3（G1 拆分）：报价表单子组件（新建/修订/批准/签发），与主列表页共享状态面。
 export { ReviseForm, ApproveForm, CreateForm };
-
-const costDecisionOptions = (state: QuotePageState) => {
-  const { ports } = state;
-  const options = state.snapshot.costs
-    .map((item) => {
-      const id = ports.textValue(item.id, '');
-      const revisionId = ports.textValue(item.technicalSolutionRevisionId, '');
-      const solution = state.snapshot.solutions.find((row) => row.id === revisionId);
-      const code = ports.textValue(solution?.code, '');
-      const revision = ports.textValue(solution?.revision, '');
-      const currency = ports.textValue(item.currency, '');
-      const amount = ports.textValue(item.total, '');
-      const evaluatedAt = ports.textValue(item.evaluatedAt, '');
-      const date = evaluatedAt === '' ? null : new Date(evaluatedAt);
-      const time = date && Number.isFinite(date.getTime()) ? formatBusinessDateTime(date) : '';
-      const details = [
-        code === '' ? '' : `方案 ${code}${revision === '' ? '' : ` · 第 ${revision} 版`}`,
-        [currency, amount].filter(Boolean).join(' '),
-        time === '' ? '' : `核算于 ${time}`,
-      ].filter(Boolean);
-      return { value: id, label: details.length > 0 ? details.join('｜') : id };
-    })
-    .filter((option) => option.value !== '');
-  const counts = new Map<string, number>();
-  for (const option of options) counts.set(option.label, (counts.get(option.label) ?? 0) + 1);
-  return options.map((option) =>
-    (counts.get(option.label) ?? 0) > 1
-      ? { ...option, label: `${option.label} · ${option.value}` }
-      : option,
-  );
-};
 
 const ReviseForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
   const quote = state.selected;
@@ -75,89 +45,158 @@ const ApproveForm = ({ state }: Readonly<{ state: QuotePageState }>) => (
   />
 );
 
+function draftFields(draft: QuoteDraft): readonly FormSectionField[] {
+  const contacts = draft.contacts.map((contact, index) => ({
+    ...contact,
+    value: String(index),
+  }));
+  const primary = contacts.filter((contact) => contact.primary);
+  const selected =
+    contacts.length === 1 ? contacts[0] : primary.length === 1 ? primary[0] : undefined;
+  return [
+    {
+      name: 'customerId',
+      label: '客户',
+      type: 'select',
+      value: draft.customerId,
+      options: [{ value: draft.customerId, label: draft.customerName }],
+    },
+    {
+      name: 'draftContact',
+      label: '联系人',
+      type: 'select',
+      value: selected?.value ?? '',
+      options: [
+        { value: '', label: draft.contacts.length ? '请选择联系人' : '暂无可见联系人' },
+        ...contacts.map((contact) => ({ value: contact.value, label: contact.name })),
+      ],
+      hint: '联系人仅供本次起草核对。',
+    },
+    {
+      name: 'opportunityId',
+      label: '商机',
+      type: 'select',
+      value: draft.opportunityId,
+      options: [{ value: draft.opportunityId, label: draft.opportunityName }],
+      fullWidth: true,
+    },
+  ];
+}
+
 const CreateForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
-  const { ports } = state;
-  const preferredCostDecisionId = ports.initialSnapshot.preferredCostDecisionId;
-  const options = costDecisionOptions(state);
-  const preferredIsAvailable = options.some((item) => item.value === preferredCostDecisionId);
+  const { ports, draft, snapshot } = state;
+  const costs = quoteCostOptions(snapshot, draft);
+  const preferred = costs.find((item) => item.value === snapshot.preferredCostDecisionId);
   const costDecisionHint =
-    preferredCostDecisionId && !preferredIsAvailable
+    snapshot.preferredCostDecisionId && !preferred
       ? '原先选中的成本决策已不在当前列表，请重新选择。'
       : '';
+  const missing = !costs.length
+    ? '暂无可见的匹配成本决策，请先核算成本或核对可见范围。'
+    : !snapshot.policies.length
+      ? '暂无可见的已发布销售政策，请先核对政策。'
+      : '';
   const fields: readonly FormSectionField[] = [
+    ...(draft ? draftFields(draft) : []),
     { name: 'quoteNumber', label: '报价编号', required: true, placeholder: 'Q-2026-001' },
     {
       name: 'costDecisionId',
       label: '成本决策',
       type: 'select',
       required: true,
-      ...(preferredIsAvailable ? { value: preferredCostDecisionId } : {}),
+      fullWidth: true,
+      showSelectedLabel: true,
+      value: preferred?.value ?? '',
       ...(costDecisionHint ? { hint: costDecisionHint } : {}),
-      options: [{ value: '', label: '请选择成本决策' }, ...options],
+      options: [{ value: '', label: '请选择成本决策' }, ...costs],
     },
     {
       name: 'policyVersionId',
       label: '销售政策版本',
       type: 'select',
       required: true,
-      options: state.snapshot.policies.map((item) => ({
-        value: ports.textValue(item.id, ''),
-        label: `${ports.textValue(item.code, '政策')} · 第 ${ports.textValue(item.version, '1')} 版`,
-      })),
+      options: [
+        { value: '', label: '请选择销售政策版本' },
+        ...state.snapshot.policies.map((item) => ({
+          value: ports.textValue(item.id, ''),
+          label: `${ports.textValue(item.code, '政策')} · 第 ${ports.textValue(item.version, '1')} 版`,
+        })),
+      ],
     },
     {
       name: 'turfQuantity',
       label: '草坪数量（㎡）',
       type: 'number',
       required: true,
-      value: '8050',
+      value: draft ? '' : '8050',
     },
     {
       name: 'turfPrice',
       label: '草坪销售单价（元/㎡）',
       type: 'number',
       required: true,
-      value: '108',
+      value: draft ? '' : '108',
     },
     {
       name: 'installationQuantity',
       label: '铺装数量（㎡）',
       type: 'number',
-      required: true,
-      value: '8050',
+      required: !draft,
+      value: draft ? '' : '8050',
     },
     {
       name: 'installationPrice',
       label: '铺装销售单价（元/㎡）',
       type: 'number',
-      required: true,
-      value: '28',
+      required: !draft,
+      value: draft ? '' : '28',
     },
     {
       name: 'serviceQuantity',
       label: '项目服务项数量',
       type: 'number',
-      required: true,
-      value: '1',
+      required: !draft,
+      value: draft ? '' : '1',
     },
     {
       name: 'servicePrice',
       label: '项目服务费（元）',
       type: 'number',
-      required: true,
-      value: '60000',
+      required: !draft,
+      value: draft ? '' : '60000',
     },
     { name: 'discountPercent', label: '整单折扣（%）', type: 'number', required: true, value: '0' },
     { name: 'validUntil', label: '报价有效期至', type: 'date', required: true },
   ];
   return (
-    <FormSection
-      title="新建销售报价"
-      description="系统先校验销售政策，再由服务器重算每一行、折扣与毛利。"
-      fields={fields}
-      submitLabel="校验并创建报价"
-      error={state.submitError}
-      onSubmit={(values) => state.runCreate(values)}
-    />
+    <>
+      {missing || state.submitError ? (
+        <div class="console-actions">
+          {missing ? <p class="console-hint">{missing}</p> : null}
+          <button
+            type="button"
+            class="secondary"
+            disabled={state.loading}
+            onClick={() => {
+              void state.runRefresh();
+            }}
+          >
+            刷新报价资料
+          </button>
+        </div>
+      ) : null}
+      <FormSection
+        title={draft ? '标准报价' : '新建销售报价'}
+        description={
+          draft
+            ? '铺装和项目服务可留空。如需报价，请同时填写数量和单价。提交后按现有销售政策校验。'
+            : '系统先校验销售政策，再由服务器重算每一行、折扣与毛利。'
+        }
+        fields={fields}
+        submitLabel="校验并创建报价"
+        error={state.submitError}
+        onSubmit={(values) => state.runCreate(values)}
+      />
+    </>
   );
 };

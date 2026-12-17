@@ -1,6 +1,7 @@
 // U3-CRM-2：客户控制台端口层——视图数据/提交经最小面
 //（页面不依赖 CrmController，行为测试注入 double）。
 import type { CustomerCreditSummary } from '../../crm/crm-ux';
+import type { QuoteLauncher } from '../quote-draft';
 
 export type CustomerRow = Readonly<Record<string, unknown>>;
 
@@ -10,6 +11,7 @@ export type CustomerRow = Readonly<Record<string, unknown>>;
 //   展示最新生效额度、最近评估敞口与最近决定。360 响应若内嵌 credit 分区则优先于本端口。
 // - highValue：「高价值客户」口径暂缓（TD-CRM-006），生产不注入，卡片保持隐藏。
 export type CustomerConsolePorts = Readonly<{
+  startQuote?: QuoteLauncher['open'];
   permissions: ReadonlySet<string>;
   initialCustomers: readonly CustomerRow[];
   opportunities: readonly Record<string, unknown>[];

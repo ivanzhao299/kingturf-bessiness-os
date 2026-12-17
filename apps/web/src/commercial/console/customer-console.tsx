@@ -10,6 +10,7 @@ import {
 } from '@kingturf/ui';
 import type { CustomerConsolePorts, CustomerRow } from './customer-ports';
 import { Customer360Detail, type Customer360State } from './customer-console-360';
+import { CustomerQuoteAction } from './quick-quote-actions';
 import {
   customerStatsOf,
   customerStatusLabel,
@@ -198,6 +199,17 @@ const CustomerDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => {
           </button>
         ) : null}
       </div>
+      {ports.startQuote && state.view360 && !state.contactForm && !state.activityForm ? (
+        <CustomerQuoteAction
+          key={ports.textValue(customer.id)}
+          customer={customer}
+          view={state.view360}
+          start={ports.startQuote}
+          close={() => {
+            state.open(null);
+          }}
+        />
+      ) : null}
       {/* TD-WF-005 / TD-WF-012：行内表单开着时，提交失败显示在该表单自己的提示区（FormSection 的
           error，紧挨提交按钮）；这里的错误位只留给不经表单的动作。 */}
       {!state.contactForm && !state.activityForm && state.submitError !== '' ? (

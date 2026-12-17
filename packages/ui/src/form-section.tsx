@@ -27,6 +27,8 @@ export type FormSectionField = Readonly<{
   step?: number;
   section?: string;
   fullWidth?: boolean;
+  /** 下拉项较长时，在选择框下方换行显示当前选项全文。 */
+  showSelectedLabel?: boolean;
   options?: readonly Readonly<{ value: string; label: string }>[];
 }>;
 
@@ -119,6 +121,11 @@ const validateField = (field: FormSectionField, value: string): string | null =>
   }
   return null;
 };
+
+const selectedOptionLabel = (field: FormSectionField, value: string | undefined) =>
+  field.showSelectedLabel && value
+    ? field.options?.find((option) => option.value === value)?.label
+    : undefined;
 
 // 配置页/抽屉内结构化表单区（解剖模板「结构化表单」）：兼容既有表单校验/敏感词语义。
 export const FormSection = (props: FormSectionProps) => {
@@ -235,6 +242,7 @@ export const FormSection = (props: FormSectionProps) => {
       {props.fields.map((field) => {
         const Tag = controlTag(field);
         const isInvalid = invalid.has(field.name);
+        const selectedLabel = selectedOptionLabel(field, values[field.name]);
         const constraints: Record<string, string | number | boolean> = {};
         if (field.required === true) {
           // TD-WF-009 / TD-UI-013：必填字段不带原生 required（保留 aria-required）。带了的话，空值提交会先被
@@ -285,6 +293,11 @@ export const FormSection = (props: FormSectionProps) => {
                   ))
                 : null}
             </Tag>
+            {selectedLabel ? (
+              <small class="field-hint" style={{ overflowWrap: 'anywhere' }}>
+                {selectedLabel}
+              </small>
+            ) : null}
             {field.hint !== undefined && field.hint !== '' ? (
               <small class="field-hint">{field.hint}</small>
             ) : null}

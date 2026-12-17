@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[业务部 CRM 与报价工具对照评估](tasks/kingturf-crm-local-review-2026-12-17.md) 记录两套系统的代码对照、主流产品依据、独立复核修订与第一批标准报价快速起草的本地实施和回归结果。
+
 [发货、报价和线索修复生产只读验收](evidence/shipment-quote-lead-production-acceptance-2026-12-09.md) 收录 `b10fe183` 三项独立复核、48 个 Web 文件的核验明细及正式机器回执。
 
 [发货申请、报价成本选择与线索负责人 MVP](tasks/shipment-quote-lead-mvp-2026-12-08.md) 记录独立复审，说明按最新主线实现的入口、权限、交接与岗位验收。

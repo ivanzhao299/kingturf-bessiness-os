@@ -24,6 +24,7 @@ import type { LeadConsolePorts } from './console/lead-ports';
 import type { CustomerConsolePorts } from './console/customer-ports';
 import { creditPortFor } from './console/customer-credit-port';
 import { setAppRoute } from '../shared/navigation';
+import { quoteDrafts } from './related-record';
 import type { ConsoleMountPorts } from './console/mount';
 
 const createConsoleHost = (
@@ -49,6 +50,7 @@ export function appendOpportunityConsole(
 ): void {
   const loadPage = controller.loadOpportunityPage?.bind(controller);
   const ports: OpportunityListPorts = {
+    ...(controller.quoteLauncher ? { quoteLauncher: controller.quoteLauncher } : {}),
     permissions,
     initialOpportunities: controller.opportunities,
     ...(controller.opportunityNextCursor === undefined
@@ -137,6 +139,7 @@ export function appendQuoteConsole(
   pricingViewPorts: PricingViewPorts,
 ): void {
   const getQuoteApprovalTasks = controller.api.get;
+  let preferredCostDecisionId = controller.preferredQuoteCostDecisionId;
   const initialSnapshot = (): QuoteSnapshot => ({
     quotes: controller.views.get('/api/v1/quotes') ?? [],
     costs: controller.views.get('/api/v1/cost-evaluations') ?? [],
@@ -145,9 +148,13 @@ export function appendQuoteConsole(
     ),
     solutions: controller.views.get('/api/v1/technical-solutions') ?? [],
     ctrs: controller.views.get('/api/v1/ctrs') ?? [],
-    preferredCostDecisionId: controller.preferredQuoteCostDecisionId,
+    preferredCostDecisionId,
   });
   const ports: QuoteConsolePorts = {
+    currentSnapshot: initialSnapshot,
+    onDraft: (open) => {
+      quoteDrafts.register(workspace, host, 'quotes', open);
+    },
     permissions,
     initialSnapshot: initialSnapshot(),
     textValue: (value, fallback = '') => pricingViewPorts.textValue(value, fallback),
@@ -164,7 +171,7 @@ export function appendQuoteConsole(
       await controller.quoteCommand(revisionId, action, payload);
     },
     clearPreferredCostDecisionId: () => {
-      controller.preferredQuoteCostDecisionId = '';
+      preferredCostDecisionId = '';
     },
     refresh: async () => {
       await controller.load();
@@ -210,7 +217,8 @@ export function appendQuoteConsole(
       : {}),
   };
   controller.preferredQuoteCostDecisionId = '';
-  workspace.append(createConsoleHost('quotes', 'kt-commercial-quotes', { kind: 'quotes', ports }));
+  const host = createConsoleHost('quotes', 'kt-commercial-quotes', { kind: 'quotes', ports });
+  workspace.append(host);
 }
 
 export function appendCostMatrixConsole(
@@ -507,6 +515,7 @@ function reasonArg(state: Record<string, unknown>): string {
 
 export function appendCustomerConsole(content: HTMLElement, controller: CrmController): void {
   const ports: CustomerConsolePorts = {
+    ...(controller.quoteLauncher ? { startQuote: controller.quoteLauncher.open } : {}),
     permissions: controller.permissions,
     initialCustomers: controller.customers,
     initialNextCursor: controller.customerNextCursor,

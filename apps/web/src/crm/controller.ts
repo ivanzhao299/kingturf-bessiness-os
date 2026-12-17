@@ -1,3 +1,4 @@
+import type { QuoteLauncher } from '../commercial/quote-draft';
 import type {
   CrmPermission,
   CrmApi,
@@ -64,6 +65,7 @@ export class CrmController {
   public constructor(
     public readonly permissions: ReadonlySet<CrmPermission>,
     private readonly api: CrmApi,
+    public readonly quoteLauncher?: QuoteLauncher,
   ) {
     this.hasCreditReads =
       api.listCreditLimits !== undefined && api.listCreditDecisions !== undefined;
