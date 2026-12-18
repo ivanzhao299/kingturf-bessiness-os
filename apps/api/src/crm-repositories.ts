@@ -289,7 +289,7 @@ export class PostgresCrmRepository {
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
     includeUnownedPool = false,
-    lock = true,
+    lock: 'update' | 'no-key-update' = 'update',
   ): Promise<CustomerRow | LeadRow> {
     const alias = table === 'customers' ? 'c' : 'l';
     const authorized = recordScopeSql(
@@ -302,7 +302,7 @@ export class PostgresCrmRepository {
     );
     const row = (
       await tx.query<CustomerRow | LeadRow>(
-        `SELECT ${alias}.* FROM ${table} ${alias} WHERE ${alias}.id=$1 AND ${alias}.tenant_id=$2 AND ${alias}.deleted_at IS NULL AND ${authorized.sql}${lock ? ' FOR UPDATE' : ''}`,
+        `SELECT ${alias}.* FROM ${table} ${alias} WHERE ${alias}.id=$1 AND ${alias}.tenant_id=$2 AND ${alias}.deleted_at IS NULL AND ${authorized.sql}${lock === 'update' ? ' FOR UPDATE' : ' FOR NO KEY UPDATE'}`,
         [id, actor.companyId, ...authorized.values],
       )
     ).rows[0];
@@ -1372,6 +1372,13 @@ export class PostgresCrmRepository {
           details: prior.details,
         } satisfies ActivityDto;
       }
+      if (input.leadId !== null) {
+        // Acquire the lead FK lock before the customer lock, as lead conversion does.
+        await tx.query(
+          'SELECT id FROM leads WHERE id=$1 AND customer_id=$2 AND tenant_id=$3 FOR KEY SHARE',
+          [input.leadId, customerId, actor.companyId],
+        );
+      }
       await this.requireScopedSubject(tx, 'customers', customerId, actor, scopes, anchors);
       const row = (
         await tx.query<ActivityRow>(
@@ -1457,27 +1464,8 @@ export class PostgresCrmRepository {
         actor.companyId,
         idempotencyKey,
       ]);
-      // Existing customer activity commands lock the customer before inserting a lead reference.
-      const visible = (await this.requireScopedSubject(
-        tx,
-        'leads',
-        leadId,
-        actor,
-        lead.scopes,
-        lead.anchors,
-        false,
-        false,
-      )) as LeadRow;
-      const customerId = visible.customer_id;
-      if (customerId)
-        await this.requireScopedSubject(
-          tx,
-          'customers',
-          customerId,
-          actor,
-          activity.scopes,
-          activity.anchors,
-        );
+      // Match lead conversion's lead-then-customer lock order. Non-key locks
+      // keep foreign-key checks for concurrent customer activities compatible.
       const locked = (await this.requireScopedSubject(
         tx,
         'leads',
@@ -1485,9 +1473,9 @@ export class PostgresCrmRepository {
         actor,
         lead.scopes,
         lead.anchors,
+        false,
+        'no-key-update',
       )) as LeadRow;
-      if (locked.customer_id !== customerId)
-        throw new DomainError('conflict', '线索的客户关联已变更，请刷新');
       await this.requireScopedSubject(
         tx,
         'leads',
@@ -1495,16 +1483,31 @@ export class PostgresCrmRepository {
         actor,
         activity.scopes,
         activity.anchors,
+        false,
+        'no-key-update',
       );
+      const customerId = locked.customer_id;
       const prior = (
         await tx.query<ActivityRow>(
           'SELECT * FROM customer_activities WHERE tenant_id=$1 AND idempotency_key=$2',
           [actor.companyId, idempotencyKey],
         )
       ).rows[0];
+      // A replay of a lead-only activity still authorizes against the recorded subject.
+      if (customerId && prior?.customer_id !== null)
+        await this.requireScopedSubject(
+          tx,
+          'customers',
+          customerId,
+          actor,
+          activity.scopes,
+          activity.anchors,
+          false,
+          'no-key-update',
+        );
       if (prior) {
         if (
-          prior.customer_id !== customerId ||
+          (prior.customer_id !== null && prior.customer_id !== customerId) ||
           prior.lead_id !== leadId ||
           prior.activity_type !== input.type ||
           prior.summary !== input.summary ||

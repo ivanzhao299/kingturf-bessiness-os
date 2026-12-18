@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { SqlClient } from '@kingturf/database';
 import type { AuthorizationContext } from '@kingturf/domain';
 import type { ApiDependencies } from '../src/app.js';
 import type { DataScope, PermissionKey } from '@kingturf/types';
@@ -13,6 +14,14 @@ const id = (value: unknown): string => {
   return value;
 };
 const idOf = (value: { id: string }): string => id(value.id);
+
+function barrier() {
+  let release: () => void = () => undefined;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
 
 // TD-CRM-003（TD-TEST-022 同类缺口）：线索列表的加性键 lastActivityAt 由 listLeadPage 的一条
 // 参数化聚合 SQL 产生。这里让它在真实 PostgreSQL schema 上执行，钉定四件事：
@@ -452,5 +461,203 @@ describe('lead lastActivityAt aggregate on the real PostgreSQL schema (TD-CRM-00
       },
     );
     expect(view?.activities).toMatchObject([{ id: result.id, leadId: lead.id }]);
+  });
+
+  it.each(['customer', 'lead'] as const)(
+    'serializes lead conversion with a concurrent linked %s activity',
+    async (entry) => {
+      if (!fixture) throw new Error('Owned fixture not initialized');
+      const {
+        db,
+        context: { actor, scopes, anchors },
+      } = fixture;
+      const grant = { scopes, anchors };
+      const customer = await repository.createCustomer(
+        { name: 'Concurrent conversion customer', customerNumber: 'C02-CONCURRENT', tags: [] },
+        actor,
+        randomUUID(),
+      );
+      const lead = await repository.createLead(
+        { title: 'Concurrent lead', source: 'EXPO', customerId: customer.id, pool: true },
+        actor,
+        randomUUID(),
+        scopes,
+        anchors,
+      );
+      const claimed = await repository.claimLead(
+        lead.id,
+        lead.version,
+        actor,
+        randomUUID(),
+        randomUUID(),
+        scopes,
+        anchors,
+      );
+      const leadLocked = barrier();
+      const activityUsingLead = barrier();
+      // Pause conversion after PG grants its lead lock. The activity transaction then
+      // runs until it attempts its first lead lock, explicit or through the FK.
+      const intercept = (tx: SqlClient, conversion: boolean): SqlClient => ({
+        // Keep the query's typed projection while coordinating the two transactions.
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters
+        query: async <T extends Record<string, unknown>>(
+          sql: string,
+          values?: readonly unknown[],
+        ): Promise<Readonly<{ rows: T[]; rowCount: number | null }>> => {
+          const leadLock = /FROM leads .* FOR (?:UPDATE|NO KEY UPDATE|KEY SHARE)$/u.test(sql);
+          const activityInsert = sql.startsWith('INSERT INTO customer_activities(');
+          if (!conversion && (leadLock || activityInsert)) activityUsingLead.release();
+          const result = await tx.query<T>(sql, values);
+          if (conversion && leadLock) {
+            leadLocked.release();
+            await activityUsingLead.wait;
+          }
+          return result;
+        },
+      });
+      const observed = (conversion: boolean) =>
+        new PostgresCrmRepository({
+          query: db.query.bind(db),
+          transaction: (work) => db.transaction((tx) => work(intercept(tx, conversion))),
+        });
+      const converting = observed(true).convertLead(
+        lead.id,
+        {
+          customerId: customer.id,
+          expectedVersion: claimed.version,
+          opportunityName: 'C02 conversion',
+          value: '100.00',
+          currency: 'USD',
+          probabilityBasisPoints: 5000,
+          expectedCloseDate: '2030-01-01',
+          reason: 'Qualified sample',
+        },
+        actor,
+        randomUUID(),
+        randomUUID(),
+        scopes,
+        anchors,
+      );
+      await Promise.race([leadLocked.wait, converting]);
+      const writer = observed(false);
+      const input = {
+        type: 'NOTE',
+        summary: 'Concurrent activity',
+        occurredAt: '2026-12-17T12:00:00Z',
+        details: {},
+      };
+      const writing =
+        entry === 'lead'
+          ? writer.createLeadActivity(
+              lead.id,
+              input,
+              actor,
+              randomUUID(),
+              randomUUID(),
+              grant,
+              grant,
+            )
+          : writer.createActivity(
+              customer.id,
+              { ...input, leadId: lead.id },
+              actor,
+              randomUUID(),
+              randomUUID(),
+              scopes,
+              anchors,
+            );
+      const [converted, written] = await Promise.allSettled([converting, writing]);
+      expect(converted).toMatchObject({ status: 'fulfilled', value: { status: 'CONVERTED' } });
+      expect(written).toMatchObject({
+        status: 'fulfilled',
+        value: { customerId: customer.id, leadId: lead.id },
+      });
+      expect(await repository.listLeadActivities(lead.id, actor, grant, grant)).toMatchObject([
+        { customerId: customer.id, summary: input.summary },
+      ]);
+    },
+    15_000,
+  );
+
+  it('replays an activity on its original lead and keeps the open follow-up there after conversion', async () => {
+    if (!fixture) throw new Error('Owned fixture not initialized');
+    const { actor, scopes, anchors } = fixture.context;
+    const company = { scopes, anchors };
+    const self = { scopes: ['SELF'] as const, anchors };
+    const customer = await repository.createCustomer(
+      { name: 'Customer for later conversion', customerNumber: 'L01-CONVERSION', tags: [] },
+      actor,
+      randomUUID(),
+    );
+    const lead = await repository.createLead(
+      { title: 'L01 conversion', source: 'EXPO', customerId: null, pool: true },
+      actor,
+      randomUUID(),
+      scopes,
+      anchors,
+    );
+    const claimed = await repository.claimLead(
+      lead.id,
+      lead.version,
+      actor,
+      randomUUID(),
+      randomUUID(),
+      scopes,
+      anchors,
+    );
+    const input = {
+      type: 'NOTE',
+      summary: 'Before conversion',
+      occurredAt: '2026-12-17T12:00:00Z',
+      details: {},
+    };
+    const key = randomUUID();
+    const write = () =>
+      repository.createLeadActivity(lead.id, input, actor, randomUUID(), key, self, self);
+    const created = await write();
+    const followUp = await repository.followUps.write(
+      'LEAD',
+      lead.id,
+      actor,
+      { subject: self, action: self },
+      {
+        action: 'schedule',
+        id: null,
+        expectedVersion: 0,
+        summary: 'Call again',
+        dueOn: '2030-01-01',
+      },
+      randomUUID(),
+    );
+    await repository.convertLead(
+      lead.id,
+      {
+        customerId: customer.id,
+        expectedVersion: claimed.version,
+        opportunityName: 'L01 opportunity',
+        value: '100.00',
+        currency: 'USD',
+        probabilityBasisPoints: 5000,
+        expectedCloseDate: '2030-01-01',
+        reason: 'Qualified sample',
+      },
+      actor,
+      randomUUID(),
+      randomUUID(),
+      scopes,
+      anchors,
+    );
+    expect(await write()).toEqual(created);
+    expect(await repository.listLeadActivities(lead.id, actor, self, self)).toMatchObject([
+      { id: created.id, customerId: null },
+    ]);
+    expect(await repository.listActivities(customer.id, actor, scopes, anchors)).toEqual([]);
+    const companyAccess = { subject: company, action: company, supervisor: company };
+    expect(await repository.followUps.get('LEAD', lead.id, actor, companyAccess)).toMatchObject({
+      id: followUp.id,
+    });
+    expect(
+      await repository.followUps.get('CUSTOMER', customer.id, actor, companyAccess),
+    ).toBeNull();
   });
 });
