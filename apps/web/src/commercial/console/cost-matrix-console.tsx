@@ -9,6 +9,7 @@ import {
 } from '@kingturf/ui';
 import type { CostMatrixPage, CostMatrixQuery } from '../types';
 import type { CostMatrixConsolePorts, CostMatrixRow } from './cost-matrix-ports';
+import { TurfFieldCostTools } from './turf-field-cost-tools';
 import { CompareBar, ComparePanel, type ComparisonState } from './cost-matrix-console-compare';
 import { CreateDrawer, FactorForm } from './cost-matrix-console-forms';
 import { FocusAnchor } from './focus-anchor';
@@ -385,6 +386,7 @@ const MatrixView = (state: MatrixPageState) => {
           </>
         }
       />
+      <TurfFieldCostTools ports={ports} />
       <div class="commercial-console-metrics" data-testid="kt-matrix-summary">
         <article class="pipeline-metric info">
           <span>本页矩阵</span>

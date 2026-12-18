@@ -15,13 +15,13 @@ import type { PermissionKey } from '@kingturf/types';
 // 仓储端口自真实依赖派生（S4：禁止结构重注解抹掉 provenance）。
 export type ActivityRepository = Pick<
   NonNullable<ApiDependencies['crm']>,
-  'listActivities' | 'findActivity' | 'createActivity'
+  'listActivities' | 'findActivity' | 'createActivity' | 'listLeadActivities' | 'createLeadActivity'
 >;
 
 const ACTIVITY_ROW_SCHEMA = z
   .looseObject({
     id: z.string(),
-    customerId: z.string(),
+    customerId: z.string().nullable(),
     leadId: z.string().nullable(),
     type: z.string(),
     occurredAt: z.string(),
@@ -74,6 +74,8 @@ export function registerActivityRoutes(app: FastifyRouteGroupApp, scope: Fastify
   const readFields = scope.authorization.permissions.get('customer-activity:read')?.fields;
   const customerIdOf = (request: unknown) =>
     (request as { params: { customerId: string } }).params.customerId.toLowerCase();
+
+  registerLeadActivityRoutes(app, scope, requireRepository);
 
   // GET 列表：additive 只读（customer-activity:read）。
   app.get(
@@ -176,4 +178,71 @@ export function registerActivityRoutes(app: FastifyRouteGroupApp, scope: Fastify
     void reply.code(201);
     return mutation(created, scope.authorization, 'customer-activity:read');
   });
+}
+
+function registerLeadActivityRoutes(
+  app: FastifyRouteGroupApp,
+  scope: FastifyRouteScope,
+  repository: () => ActivityRepository,
+) {
+  const { authorization } = scope;
+  const path = '/api/v1/leads/:leadId/activities';
+  const leadIdOf = (request: { params: unknown }) =>
+    uuid((request.params as { leadId: string }).leadId, 'leadId');
+
+  app.get(path, { config: { rateLimit: { max: 120, timeWindow: 60_000 } } }, async (request) => {
+    const lead = authorizeQuery(authorization, 'lead:read');
+    const activity = authorizeQuery(authorization, 'customer-activity:read');
+    const rows = await repository().listLeadActivities(
+      leadIdOf(request),
+      authorization.actor,
+      lead,
+      activity,
+    );
+    return {
+      items: rows.map((row) =>
+        permittedDto(
+          normalizeTimestamps(row),
+          authorization.permissions.get('customer-activity:read')?.fields ?? null,
+        ),
+      ),
+    };
+  });
+
+  app.post(
+    path,
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } } },
+    async (request, reply) => {
+      const fields = ['type', 'occurredAt', 'summary', 'details'];
+      const lead = authorizeQuery(authorization, 'lead:read');
+      const activity = authorizeQuery(authorization, 'customer-activity:create', fields);
+      const key = request.headers['idempotency-key'];
+      if (typeof key !== 'string' || !key.trim() || key.length > 128)
+        throw new DomainError(
+          'invalid_request',
+          'Idempotency-Key is required and must be at most 128 characters',
+        );
+      const body = objectBody(request.body);
+      allow(body, fields);
+      const summary = string(body.summary, 'summary');
+      if (summary.length > 500)
+        throw new DomainError('invalid_request', 'Activity summary must be at most 500 characters');
+      const created = await repository().createLeadActivity(
+        leadIdOf(request),
+        {
+          type: string(body.type, 'type'),
+          occurredAt: timestamp(body.occurredAt, 'occurredAt'),
+          summary,
+          details: (body.details === undefined ? {} : objectBody(body.details)) as never,
+        },
+        authorization.actor,
+        scope.correlationId,
+        key,
+        lead,
+        activity,
+      );
+      void reply.code(201);
+      return { id: created.id };
+    },
+  );
 }

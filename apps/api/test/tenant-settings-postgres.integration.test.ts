@@ -8,6 +8,7 @@ import {
   validateTenantSettingValue,
 } from '../src/tenant-settings-repositories.js';
 import { DomainError } from '@kingturf/domain';
+import { FIELD_QUOTE_PILOT_EMPLOYEES } from '@kingturf/types';
 
 const connection = process.env.DATABASE_URL;
 if (!connection) throw new Error('DATABASE_URL required; tenant settings tests may not be skipped');
@@ -266,5 +267,40 @@ describe('tenant settings on real PostgreSQL (D5)', () => {
     );
     const items = await repository.list(other);
     expect(items.find((item) => item.key === 'security.password.minLength')?.value).toBe(8);
+  });
+  it('limits field quote pilot access to published active employees in the same tenant', async () => {
+    const setting = { tenantId: company, key: FIELD_QUOTE_PILOT_EMPLOYEES, actor };
+    const other = { employeeId: randomUUID(), companyId: randomUUID() };
+    const put = (value: string) =>
+      repository.put({
+        ...setting,
+        value,
+        idempotencyKey: randomUUID(),
+        correlationId: randomUUID(),
+      });
+    const publish = (expectedVersion: number) =>
+      repository.publish({
+        ...setting,
+        expectedVersion,
+        idempotencyKey: randomUUID(),
+        correlationId: randomUUID(),
+      });
+    expect(await repository.canUseFieldQuotePilot(actor)).toBe(false);
+    await expect(put(other.employeeId)).rejects.toMatchObject({ code: 'invalid_request' });
+    await expect(put(actor.employeeId + ',' + actor.employeeId)).rejects.toMatchObject({
+      code: 'invalid_request',
+    });
+    const draft = await put(actor.employeeId.toUpperCase());
+    expect(await repository.canUseFieldQuotePilot(actor)).toBe(false);
+    await publish(draft.version);
+    expect(await repository.canUseFieldQuotePilot(actor)).toBe(true);
+    expect(await repository.canUseFieldQuotePilot({ ...actor, employeeId: other.employeeId })).toBe(
+      false,
+    );
+    expect(await repository.canUseFieldQuotePilot({ ...other, employeeId: actor.employeeId })).toBe(
+      false,
+    );
+    await publish((await put('')).version);
+    expect(await repository.canUseFieldQuotePilot(actor)).toBe(false);
   });
 });

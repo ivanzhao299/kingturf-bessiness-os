@@ -11,6 +11,7 @@ export type Opportunity = Readonly<{
 }>;
 
 export type CommercialApi = Readonly<{
+  fieldQuotePilot?: true;
   listOpportunities(): Promise<readonly Opportunity[]>;
   listOpportunityPage?: (
     query: string,

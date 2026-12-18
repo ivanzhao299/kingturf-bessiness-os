@@ -1,4 +1,4 @@
-import { signal, type Signal } from '@preact/signals';
+import { signal } from '@preact/signals';
 import {
   DataTable,
   DetailDrawer,
@@ -9,92 +9,33 @@ import {
   type FormSectionField,
 } from '@kingturf/ui';
 import type { CustomerConsolePorts, CustomerRow } from './customer-ports';
-import { Customer360Detail, type Customer360State } from './customer-console-360';
+import { Customer360Detail } from './customer-console-360';
+import { FollowUpQueue } from './crm-follow-up-panel';
+import { CustomerFollowUpActions } from './customer-ownership-panel';
+import { CustomerQuoteAction } from './quick-quote-actions';
 import {
   customerStatsOf,
   customerStatusLabel,
   customerStatusTone,
   recordOf,
   type CustomerCreditSummary,
-  type CustomerStats,
 } from '../../crm/crm-ux';
 import { failureMessage } from '../../shared/api-error-message';
 import { FocusAnchor } from './focus-anchor';
 import { ConsoleNotice } from './console-notice';
 import { CustomerStatsBar } from './customer-console-summary';
+import {
+  STATUS_FILTERS,
+  type CustomerBundle,
+  type CustomerFormKind,
+  type CustomerPageState,
+  type CustomerStatusFilter,
+} from './customer-console-state';
 
 // U3-CRM-2（ADR-0014 分域重写）：客户控制台——原 vanilla customer-records 能力面
 // 等价迁移（新建/客户 360 详情/联系人/活动时间线/商机关联/归属历史）。
 // CRM-UX：列表顶部统计卡 + 360 抽屉增强（时间线/联系人卡/商机漏斗/信用概要），
 // 详见 customer-console-360.tsx；写路径、载荷与权限门不变。
-type CustomerFormKind = 'create' | null;
-type CustomerStatusFilter = 'ALL' | 'PROSPECT' | 'ACTIVE' | 'INACTIVE';
-const STATUS_FILTERS: readonly CustomerStatusFilter[] = ['ALL', 'PROSPECT', 'ACTIVE', 'INACTIVE'];
-
-type CustomerBundle = Readonly<{
-  customers: Signal<readonly CustomerRow[]>;
-  statusFilter: Signal<CustomerStatusFilter>;
-  search: Signal<string>;
-  loadError: Signal<string>;
-  submitError: Signal<string>;
-  // TD-WF-014①：最近一次写操作的成功提示。
-  notice: Signal<string>;
-  loading: Signal<boolean>;
-  selected: Signal<CustomerRow | null>;
-  view360: Signal<Readonly<Record<string, unknown>> | null>;
-  activeForm: Signal<CustomerFormKind>;
-  contactForm: Signal<boolean>;
-  activityForm: Signal<boolean>;
-  activityTypeFilter: Signal<string>;
-  contactsVisible: Signal<boolean>;
-  highlight: Signal<string>;
-  credit: Signal<CustomerCreditSummary | null | undefined>;
-  /** TD-CRM-006：信用概要加载失败的原因（空串 = 无失败）；只显示在信用概要卡内。 */
-  creditError: Signal<string>;
-  shownCount: Signal<number>;
-  nextCursor: Signal<string | null>;
-  serverSummary: Signal<Readonly<{ total: number; active: number; newThisMonth: number }> | null>;
-}>;
-
-export type CustomerPageState = Customer360State &
-  Readonly<{
-    customers: readonly CustomerRow[];
-    stats: CustomerStats;
-    /** 高价值客户口径（宿主注入；未注入时不渲染该卡）。 */
-    highValue: Readonly<{ label: string; hint: string; count: number }> | null;
-    shownCount: number;
-    nextCursor: string | null;
-    canLoadMore: boolean;
-    statusFilter: CustomerStatusFilter;
-    search: string;
-    loadError: string;
-    submitError: string;
-    // TD-WF-014①：最近一次写操作的成功提示。
-    notice: string;
-    loading: boolean;
-    selected: CustomerRow | null;
-    view360: Readonly<Record<string, unknown>> | null;
-    activeForm: CustomerFormKind;
-    permissions: ReadonlySet<string>;
-    ports: CustomerConsolePorts;
-    open: (row: CustomerRow | null) => void;
-    openForm: (kind: CustomerFormKind) => void;
-    contactForm: boolean;
-    openContactForm: () => void;
-    closeContactForm: () => void;
-    runAddContact: (values: Readonly<Record<string, string>>) => Promise<void>;
-    activityForm: boolean;
-    openActivityForm: () => void;
-    closeActivityForm: () => void;
-    runAddActivity: (values: Readonly<Record<string, string>>) => Promise<void>;
-    closeForm: () => void;
-    setStatusFilter: (next: CustomerStatusFilter) => void;
-    setSearch: (next: string) => void;
-    runRefresh: () => Promise<void>;
-    runCreate: (values: Readonly<Record<string, string>>) => Promise<void>;
-    showMore: () => Promise<void>;
-  }>;
-
 const columns = (state: CustomerPageState): readonly DataTableColumn<CustomerRow>[] => [
   {
     key: 'customerNumber',
@@ -198,6 +139,25 @@ const CustomerDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => {
           </button>
         ) : null}
       </div>
+      {state.view360 && !state.contactForm && !state.activityForm ? (
+        <CustomerFollowUpActions
+          customer={customer}
+          view={state.view360}
+          ports={ports}
+          onChanged={state.refreshFollowUps}
+        />
+      ) : null}
+      {ports.startQuote && state.view360 && !state.contactForm && !state.activityForm ? (
+        <CustomerQuoteAction
+          key={ports.textValue(customer.id)}
+          customer={customer}
+          view={state.view360}
+          start={ports.startQuote}
+          close={() => {
+            state.open(null);
+          }}
+        />
+      ) : null}
       {/* TD-WF-005 / TD-WF-012：行内表单开着时，提交失败显示在该表单自己的提示区（FormSection 的
           error，紧挨提交按钮）；这里的错误位只留给不经表单的动作。 */}
       {!state.contactForm && !state.activityForm && state.submitError !== '' ? (
@@ -329,6 +289,9 @@ const CustomerView = (state: CustomerPageState) => {
       {/* TD-WF-014①：详情抽屉没开着时，写成功的提示显示在页头下方。 */}
       {state.selected ? null : <ConsoleNotice message={state.notice} />}
       <CustomerStatsBar state={state} />
+      {state.ports.followUps ? (
+        <FollowUpQueue ports={state.ports.followUps} revision={state.followUpRevision} />
+      ) : null}
       <div class="crm-toolbar commercial-console-filters">
         {STATUS_FILTERS.map((option) => (
           <button
@@ -610,6 +573,7 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
     shownCount: signal(20),
     nextCursor: signal(ports.initialNextCursor ?? null),
     serverSummary: signal(ports.initialSummary ?? null),
+    followUpRevision: signal(0),
   };
   const closeForm = (): void => {
     bundle.activeForm.value = null;
@@ -620,7 +584,10 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
   };
 
   const pageSequence = { current: 0 };
-  const runRefresh = (): Promise<void> => refreshCustomers(bundle, ports, pageSequence);
+  const runRefresh = async (): Promise<void> => {
+    await refreshCustomers(bundle, ports, pageSequence);
+    bundle.followUpRevision.value += 1;
+  };
 
   const runCreate = (values: Readonly<Record<string, string>>): Promise<void> =>
     createCustomer(bundle, ports, runRefresh, closeForm, values);
@@ -752,6 +719,12 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
       },
       showMore: () => loadMoreCustomers(bundle, ports, pageSequence),
       runRefresh,
+      followUpRevision: bundle.followUpRevision.value,
+      refreshFollowUps: () => {
+        bundle.followUpRevision.value += 1;
+        const current = bundle.selected.value;
+        if (current !== null) loadDetail(bundle, ports, current);
+      },
       runCreate,
     };
   };

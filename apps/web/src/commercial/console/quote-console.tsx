@@ -1,6 +1,10 @@
 import { signal, type Signal } from '@preact/signals';
 import type { QuoteConsolePorts, QuoteRow, QuoteSnapshot } from './quote-ports';
 import { normalizePricingDecimal, multiplyPricingDecimals, quoteEconomics } from '../decimal';
+import type { QuoteDraft } from '../quote-draft';
+import { quoteCostSelection } from './quote-cost';
+import { fieldEconomics } from './quote-economics';
+import { fieldQuoteRows } from './field-quote-data';
 import { failureMessage } from '../../shared/api-error-message';
 import { syncSelected } from './selected-sync';
 import { useQuoteConsoleLifecycle } from './quote-console-lifecycle';
@@ -15,6 +19,8 @@ import './quote-approval-queue.css';
 // COM-UX：毛利列附毛利率仪表条，详情抽屉以水平版本时间线承载版本历史（节点可切换版本）。
 export type QuotePageState = Readonly<{
   snapshot: QuoteSnapshot;
+  draft: QuoteDraft | null;
+  draftSequence: number;
   shownCount: number;
   statusFilter: QuoteStatusFilter;
   search: string;
@@ -59,17 +65,31 @@ const LINE_INPUTS: readonly (readonly [string, string, string, string])[] = [
   ['项目技术服务', 'serviceQuantity', 'EA', 'servicePrice'],
 ];
 
-const quoteLinesFrom = (values: Readonly<Record<string, string>>) =>
-  LINE_INPUTS.map(([description, quantityKey, unitCode, priceKey]) => {
-    const quantity = normalizePricingDecimal(values[quantityKey] ?? '0');
-    const unitPrice = normalizePricingDecimal(values[priceKey] ?? '0');
-    return {
-      description,
-      quantity,
-      unitCode,
-      unitPrice,
-      total: multiplyPricingDecimals(quantity, unitPrice),
-    };
+const quoteLinesFrom = (values: Readonly<Record<string, string>>, quick: boolean) =>
+  LINE_INPUTS.flatMap(([description, quantityKey, unitCode, priceKey], index) => {
+    const rawQuantity = values[quantityKey] ?? '';
+    const rawPrice = values[priceKey] ?? '';
+    if (quick && index !== 0 && !rawQuantity && !rawPrice) return [];
+    const quantity = normalizePricingDecimal(rawQuantity);
+    const unitPrice = normalizePricingDecimal(rawPrice);
+    if (
+      quick &&
+      (!rawQuantity ||
+        !rawPrice ||
+        quantity === '0' ||
+        quantity.startsWith('-') ||
+        unitPrice.startsWith('-'))
+    )
+      throw new Error(`请填写${description}的正数数量和非负单价`);
+    return [
+      {
+        description,
+        quantity,
+        unitCode,
+        unitPrice,
+        total: multiplyPricingDecimals(quantity, unitPrice),
+      },
+    ];
   });
 
 const revisableLines = (ports: QuoteConsolePorts, quote: QuoteRow) =>
@@ -89,6 +109,7 @@ const revisableLines = (ports: QuoteConsolePorts, quote: QuoteRow) =>
 // G5 拆分：动作工厂独立于状态工厂（每函数 ≤200 行）。
 type QuoteSignalBundle = Readonly<{
   snapshot: Signal<QuoteSnapshot>;
+  draft: Signal<QuoteDraft | null>;
   loadError: Signal<string>;
   submitError: Signal<string>;
   // TD-WF-014①：最近一次写操作的成功提示。
@@ -125,6 +146,7 @@ const applySnapshot = (
   });
 };
 const closeForm = (bundle: QuoteSignalBundle): void => {
+  bundle.draft.value = null;
   bundle.activeForm.value = null;
   bundle.submitError.value = '';
 };
@@ -137,6 +159,7 @@ const fail = (error: unknown, bundle: QuoteSignalBundle, fallback: string): void
 const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): QuoteActions => {
   const runRefresh = async (): Promise<void> => {
     bundle.loading.value = true;
+    bundle.submitError.value = '';
     try {
       applySnapshot(ports, bundle, await ports.refresh());
     } catch (error: unknown) {
@@ -150,27 +173,40 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
     bundle.loading.value = true;
     bundle.submitError.value = '';
     try {
-      const cost = bundle.snapshot.value.costs.find((item) => item.id === values.costDecisionId);
-      if (!cost) throw new Error('所选成本决策已不在当前列表，请重新选择。');
-      const solutionId = ports.textValue(cost.technicalSolutionRevisionId, '');
-      const solution = bundle.snapshot.value.solutions.find((item) => item.id === solutionId);
-      if (!solution)
-        throw new Error('当前报价资料缺少成本决策关联的技术方案，请刷新或核对可见范围。');
-      const ctrVersionId = ports.textValue(solution.ctrVersionId, '');
-      const opportunityId = ports.textValue(cost.opportunityId, '');
+      const snapshot = ports.currentSnapshot?.() ?? bundle.snapshot.value;
+      bundle.snapshot.value = snapshot;
+      const draft = bundle.draft.value;
+      const selected = snapshot.costs.find((item) => item.id === values.costDecisionId);
+      const opportunityId = ports.textValue(selected?.opportunityId, '');
+      if (!selected || (draft && draft.opportunityId !== opportunityId))
+        throw new Error('成本决策已不可用，请重新选择');
       const preparationCtrs = ports.loadQuotePreparationCtrs
         ? await ports.loadQuotePreparationCtrs(opportunityId)
-        : bundle.snapshot.value.ctrs;
-      const ctr = preparationCtrs.find(
-        (item) => item.id === ctrVersionId && item.status === 'APPROVED',
+        : snapshot.ctrs;
+      const isField = values.fieldProject === 'true';
+      const { cost, solutionId, ctrVersionId } = quoteCostSelection(
+        { ...snapshot, ctrs: preparationCtrs },
+        draft,
+        values.costDecisionId ?? '',
+        isField,
       );
-      if (!ctr) throw new Error('当前报价资料缺少关联的已批准技术需求版本，请刷新或核对可见范围。');
-      const lines = quoteLinesFrom(values);
-      const economics = quoteEconomics(
-        lines,
-        values.discountPercent ?? '',
-        ports.textValue(cost.total, '0'),
-      );
+      if (draft && !snapshot.policies.some((policy) => policy.id === values.policyVersionId))
+        throw new Error('销售政策已不可用，请重新选择');
+      const field = isField
+        ? await fieldEconomics(
+            ports,
+            fieldQuoteRows(cost).map((row) => ({
+              ...row,
+              unitPrice: values[`price-${row.key}`] ?? '',
+            })),
+            values.discountPercent?.trim() ?? '',
+            ports.textValue(cost.total, ''),
+          )
+        : undefined;
+      const lines = field?.lines ?? quoteLinesFrom(values, draft !== null);
+      const economics =
+        field ??
+        quoteEconomics(lines, values.discountPercent ?? '', ports.textValue(cost.total, '0'));
       const policyEvaluation = recordOf(
         await ports.submit('/api/v1/quotes/policy-evaluation', {
           policyVersionId: values.policyVersionId ?? '',
@@ -187,6 +223,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
         throw new Error(`销售政策未通过${reasons.length > 0 ? `：${reasons.join('；')}` : ''}`);
       }
       await ports.submit('/api/v1/quotes', {
+        ...(isField ? { fieldProject: true } : {}),
         quoteNumber: values.quoteNumber ?? '',
         opportunityId,
         ctrVersionId,
@@ -198,16 +235,20 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
         subtotal: economics.subtotal,
         discount: economics.discount,
         total: economics.total,
-        costTotal: ports.textValue(cost.total, '0'),
+        costTotal: field?.costTotal ?? ports.textValue(cost.total, '0'),
         margin: economics.margin,
         marginBasisPoints: economics.marginBasisPoints,
         validUntil: new Date(`${values.validUntil ?? ''}T23:59:59.000Z`).toISOString(),
         lines,
       });
       ports.clearPreferredCostDecisionId();
-      applySnapshot(ports, bundle, await ports.refresh());
       closeForm(bundle);
       bundle.notice.value = `已创建报价 ${values.quoteNumber ?? ''}`;
+      try {
+        applySnapshot(ports, bundle, await ports.refresh());
+      } catch {
+        bundle.loadError.value = '报价已创建，列表刷新失败。请点击刷新查看，无需重复提交。';
+      }
     } catch (error: unknown) {
       fail(error, bundle, '报价创建失败');
     } finally {
@@ -223,11 +264,11 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
     bundle.submitError.value = '';
     try {
       const lines = revisableLines(ports, quote);
-      const economics = quoteEconomics(
-        lines,
-        values.discountPercent ?? '',
-        ports.textValue(quote.costTotal, '0'),
-      );
+      const isField = quote.fieldProject === true;
+      const costTotal = ports.textValue(quote.costTotal, '0');
+      const economics = isField
+        ? await fieldEconomics(ports, lines, values.discountPercent?.trim() ?? '', costTotal, true)
+        : quoteEconomics(lines, values.discountPercent ?? '', costTotal);
       const policyEvaluation = recordOf(
         await ports.submit('/api/v1/quotes/policy-evaluation', {
           policyVersionId: ports.textValue(quote.policyVersionId, ''),
@@ -241,6 +282,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
       await ports.submit(
         `/api/v1/quotes/${ports.textValue(quote.quoteId, '')}`,
         {
+          ...(isField ? { fieldProject: true } : {}),
           quoteNumber: ports.textValue(quote.quoteNumber, ''),
           opportunityId: ports.textValue(quote.opportunityId, ''),
           ctrVersionId: ports.textValue(quote.ctrVersionId, ''),
@@ -303,6 +345,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
 export function QuoteConsolePage(ports: QuoteConsolePorts) {
   const bundle: QuoteSignalBundle = {
     snapshot: signal<QuoteSnapshot>(ports.initialSnapshot),
+    draft: signal<QuoteDraft | null>(null),
     loadError: signal(''),
     submitError: signal(''),
     notice: signal(''),
@@ -334,8 +377,22 @@ export function QuoteConsolePage(ports: QuoteConsolePorts) {
     loading: approvalTaskLoading,
   });
 
+  let draftSequence = 0;
+  ports.onDraft?.((draft) => {
+    if (!ports.permissions.has('quote:create') || bundle.loading.value) return;
+    bundle.selected.value = null;
+    bundle.snapshot.value = ports.currentSnapshot?.() ?? bundle.snapshot.value;
+    draftSequence += 1;
+    bundle.draft.value = draft;
+    bundle.submitError.value = '';
+    bundle.notice.value = '';
+    bundle.activeForm.value = 'create';
+  });
+
   const state = (): QuotePageState => ({
     snapshot: bundle.snapshot.value,
+    draft: bundle.draft.value,
+    draftSequence,
     shownCount: shownCount.value,
     statusFilter: statusFilter.value,
     search: search.value,
@@ -356,18 +413,20 @@ export function QuoteConsolePage(ports: QuoteConsolePorts) {
     // 开始下一个动作时清掉上一次的成功提示（与 submitError 同一处）。
     open: (quote) => {
       bundle.selected.value = quote;
-      bundle.activeForm.value = null;
-      bundle.submitError.value = '';
+      closeForm(bundle);
       bundle.notice.value = '';
     },
     openForm: (kind) => {
+      if (kind === 'create') {
+        bundle.draft.value = null;
+        bundle.snapshot.value = ports.currentSnapshot?.() ?? bundle.snapshot.value;
+      }
       bundle.activeForm.value = kind;
       bundle.submitError.value = '';
       bundle.notice.value = '';
     },
     closeCreate: () => {
-      bundle.activeForm.value = null;
-      bundle.submitError.value = '';
+      closeForm(bundle);
       bundle.notice.value = '';
     },
     setStatusFilter: (next) => {

@@ -11,6 +11,8 @@ import {
   expectTestElement,
 } from '../../../test/fixtures/preact-dom';
 import { QuoteConsolePage } from './quote-console';
+import type { QuoteDraft } from '../quote-draft';
+import { displayTime } from '../../shared/business-format';
 import { noticeOf } from '../../../test/fixtures/console-notice';
 import type { QuoteConsolePorts, QuoteSnapshot } from './quote-ports';
 
@@ -152,7 +154,221 @@ const CREATE_FORM: readonly (readonly [string, string])[] = [
   ['validUntil', '2026-12-31'],
 ];
 
+const draft: QuoteDraft = {
+  customerId: 'cust-1',
+  customerName: '学校',
+  opportunityId: 'op-1',
+  opportunityName: '球场',
+  contacts: [
+    { name: '联系人甲', primary: false },
+    { name: '联系人乙', primary: true },
+  ],
+};
+
+function mountDraft(overrides: Partial<QuoteConsolePorts> = {}) {
+  let open!: (value: QuoteDraft) => void;
+  const ports = portsFor(['quote:create'], {
+    ...overrides,
+    onDraft: (receive) => {
+      open = receive;
+    },
+  });
+  const host = mount(ports);
+  open(draft);
+  return { host, ports, open };
+}
+
+async function submitForm(host: TestElement) {
+  await flush();
+  element(host.querySelector('.detail-drawer button[type="submit"]')).click();
+  await flush();
+}
+
+describe('标准报价快速起草', () => {
+  it('客户、主联系人和商机预填，过滤其他商机成本、清除演示值，关闭后普通新建不带入客户', async () => {
+    const { host, ports } = mountDraft({
+      initialSnapshot: {
+        ...snapshot(),
+        preferredCostDecisionId: 'cost-2',
+        costs: [...snapshot().costs, { id: 'cost-2', opportunityId: 'op-2', total: '500000' }],
+      },
+    });
+    await flush();
+    const field = (name: string) => element(host.querySelector(`[name="${name}"]`));
+    expect(field('customerId').value).toBe('cust-1');
+    expect(field('opportunityId').value).toBe('op-1');
+    expect(field('draftContact').value).toBe('1');
+    expect(field('costDecisionId').value).toBe('');
+    expect(field('costDecisionId').textContent).not.toContain('500000');
+    for (const name of ['turfPrice', 'turfQuantity', 'installationPrice', 'servicePrice'])
+      expect(field(name).value).toBe('');
+    for (const [name, value] of CREATE_FORM)
+      fillField(host, name, name === 'costDecisionId' ? 'cost-2' : value);
+    await submitForm(host);
+    expect(host.textContent).toContain('请重新选择');
+    expect(ports.submit).not.toHaveBeenCalled();
+    element(host.querySelector('.drawer-close')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    expect(host.querySelector('[name="draftContact"]')).toBeNull();
+    expect(field('costDecisionId').value).toBe('cost-2');
+    expect(field('turfPrice').value).toBe('108');
+  });
+
+  it('无匹配成本时可刷新后继续同一份草稿，选填行必须成对，报价合同不额外携带客户与联系人', async () => {
+    const { host, ports } = mountDraft({ initialSnapshot: { ...snapshot(), costs: [] } });
+    await flush();
+    expect(host.textContent).toContain('暂无可见的匹配成本');
+    for (const [name, value] of CREATE_FORM.slice(0, 5))
+      if (name !== 'costDecisionId') fillField(host, name, value);
+    fillField(host, 'validUntil', '2099-06-30');
+    await submitForm(host);
+    expect(ports.submit).not.toHaveBeenCalled();
+    element(host.querySelector('.detail-drawer .console-actions button')).click();
+    await flush();
+    expect(element(host.querySelector('[name="quoteNumber"]')).value).toBe('Q-2026-009');
+    fillField(host, 'costDecisionId', 'cost-1');
+    fillField(host, 'installationQuantity', '12');
+    await submitForm(host);
+    expect(host.textContent).toContain('铺装施工服务');
+    expect(ports.submit).not.toHaveBeenCalled();
+    fillField(host, 'installationQuantity', '');
+    await submitForm(host);
+    expect(ports.submit).toHaveBeenCalledTimes(2);
+    const payload = vi.mocked(ports.submit).mock.calls[1]?.[1];
+    expect(payload).toMatchObject({
+      opportunityId: 'op-1',
+      costDecisionId: 'cost-1',
+      lines: [{ quantity: '8050', unitPrice: '108' }],
+    });
+    expect(payload).not.toHaveProperty('draftContact');
+    expect(payload).not.toHaveProperty('customerId');
+  });
+
+  it('新商机重新起草清空上一份输入，多位非主联系人不自动选择', async () => {
+    const { host, open } = mountDraft();
+    await flush();
+    fillField(host, 'quoteNumber', 'DISCARD');
+    open({
+      ...draft,
+      opportunityId: 'op-2',
+      contacts: draft.contacts.map((contact) => ({ ...contact, primary: false })),
+    });
+    await flush();
+    expect(element(host.querySelector('[name="draftContact"]')).value).toBe('');
+    expect(element(host.querySelector('[name="quoteNumber"]')).value).toBe('');
+    expect(host.textContent).not.toContain('652050');
+  });
+
+  it.each(['', 'gone'])('无有效成本预选 "%s" 时不得替选首条', async (preferredCostDecisionId) => {
+    const { host, ports } = mountDraft({
+      initialSnapshot: { ...snapshot(), preferredCostDecisionId },
+    });
+    await flush();
+    for (const [name, value] of CREATE_FORM)
+      if (name !== 'costDecisionId') fillField(host, name, value);
+    await submitForm(host);
+    expect(host.textContent).toContain('请选择成本决策');
+    expect(ports.submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['已选成本消失', { costs: [{ ...snapshot().costs[0], id: 'new-cost' }] }, '请重新选择'],
+    ['无方案', { solutions: [] }, '缺少关联方案／已批准需求'],
+    ['无需求', { ctrs: [] }, '缺少关联方案／已批准需求'],
+    [
+      '需求关联其他商机',
+      { ctrs: [{ id: 'ctr-v1', status: 'APPROVED', opportunityId: 'other' }] },
+      '商机不一致',
+    ],
+    ['成本缺少金额', { costs: [{ ...snapshot().costs[0], total: null }] }, '成本币种或金额不可用'],
+    ['政策失效', { policies: [] }, '销售政策已不可用'],
+  ] as const)('%s 时在发送预校验前拦下，保留报价编号', async (_name, change, reason) => {
+    let current = snapshot();
+    const { host, ports } = mountDraft({ currentSnapshot: () => current });
+    await flush();
+    for (const [name, value] of CREATE_FORM) fillField(host, name, value);
+    current = { ...current, ...change };
+    await submitForm(host);
+    expect(host.textContent).toContain(reason);
+    expect(element(host.querySelector('[name="quoteNumber"]')).value).toBe('Q-2026-009');
+    expect(ports.submit).not.toHaveBeenCalled();
+  });
+
+  it('已创建后刷新失败仍保留成功回执，只重试读取', async () => {
+    const refresh = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('刷新中断'))
+      .mockResolvedValue(snapshot());
+    const { host, ports } = mountDraft({ refresh });
+    await flush();
+    for (const [name, value] of CREATE_FORM) fillField(host, name, value);
+    await submitForm(host);
+    expect(host.textContent).toContain('已创建报价 Q-2026-009');
+    expect(host.textContent).toContain('无需重复提交');
+    expect(host.querySelector('.detail-drawer')).toBeNull();
+    element(host.querySelector('[data-testid="kt-quote-refresh"]')).click();
+    await flush();
+    expect(ports.submit).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain('无需重复提交');
+  });
+});
+
 describe('U3-COM-3 报价控制台', () => {
+  it('同金额成本按方案版次和核算时间辨识，实际重名才展示完整编号', async () => {
+    const first = '01234567-0000-4000-8000-000000000001';
+    const second = '01234567-0000-4000-8000-000000000002';
+    const evaluatedAt = '2026-12-08T06:32:03Z';
+    const costs = [first, second, 'other-version', 'other-time', 'partial'].map((id, i) => ({
+      ...snapshot().costs[0],
+      id,
+      evaluatedAt: i === 3 ? '2026-12-09T06:36:00Z' : i === 4 ? 'invalid' : evaluatedAt,
+      technicalSolutionRevisionId: i === 2 ? 'sol-2' : i === 4 ? 'sol-3' : 'sol-1',
+    }));
+    const ports = portsFor(['quote:create'], {
+      initialSnapshot: {
+        ...snapshot(),
+        costs,
+        solutions: [
+          { id: 'sol-1', code: 'SOL-18', revision: 1, ctrVersionId: 'ctr-v1' },
+          { id: 'sol-2', code: 'SOL-18', revision: 2, ctrVersionId: 'ctr-v1' },
+          { id: 'sol-3', ctrVersionId: 'ctr-v1' },
+        ],
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    const select = element(host.querySelector('select[name="costDecisionId"]'));
+    const labels = select.querySelectorAll('option').map((option) => option.textContent);
+    expect(labels[0]).toContain('请选择');
+    expect(labels[1]).toContain('方案 SOL-18 · 第 1 版');
+    expect(labels[1]).toContain('CNY 652050');
+    expect(labels[1]).toContain(displayTime(evaluatedAt));
+    expect(labels[1]).toContain(first);
+    expect(labels[2]).toContain(second);
+    expect(labels[3]).toContain('第 2 版');
+    expect(labels[4]).toContain(displayTime('2026-12-09T06:36:00Z'));
+    expect(labels[5]).toContain('partial');
+    expect(labels[5]).not.toContain('Invalid');
+    for (const [name, value] of CREATE_FORM)
+      fillField(host, name, name === 'costDecisionId' ? second : value);
+    await flush();
+    expect(host.querySelector('.detail-drawer .field-hint')?.textContent).toBe(labels[2]);
+    element(host.querySelector('.detail-drawer button[type="submit"]')).click();
+    await flush();
+    expect(ports.submit).toHaveBeenNthCalledWith(
+      1,
+      '/api/v1/quotes/policy-evaluation',
+      expect.objectContaining({ costDecisionId: second }),
+    );
+    expect(ports.submit).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/quotes',
+      expect.objectContaining({ costDecisionId: second, technicalSolutionRevisionId: 'sol-1' }),
+    );
+  });
   it('渲染页头与主列表（报价·版本/状态/总额/毛利/有效期）', () => {
     const host = mount(portsFor());
     expect(host.textContent).toContain('销售报价');

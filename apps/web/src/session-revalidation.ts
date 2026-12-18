@@ -5,6 +5,7 @@ function sameSessionIdentity(context: SessionContext, value: SessionResponse): b
     context.session.employeeId === value.employeeId &&
     context.session.companyId === value.companyId &&
     (context.session.credentialState ?? 'OK') === (value.credentialState ?? 'OK') &&
+    context.session.fieldQuotePilot === value.fieldQuotePilot &&
     context.session.permissions.length === value.permissions.length &&
     context.session.permissions.every((permission) => value.permissions.includes(permission))
   );

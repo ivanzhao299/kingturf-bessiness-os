@@ -35,8 +35,8 @@ import {
   waitRowMatch,
 } from './write-smoke-kit.mjs';
 
-// 审批人账号的显示名（scripts/e2e-local/bootstrap.mjs SYNTHETIC_ACCOUNTS 里的常量）。
-const APPROVER_NAME = '本地 e2e 信用审批';
+// 线索改派使用不同的合成员工，显示名来自自举账号。
+const LEAD_ASSIGNEE_NAME = '本地 e2e 治理只读';
 const UUID_IN_PRODUCT = /产品 [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/u;
 const DRAFT = /草稿 · 第 1 版/u;
 const PUBLISHED = /已发布 · 第 1 版/u;
@@ -140,7 +140,7 @@ export async function leadFlow(t) {
 
   await t.must('改派：负责人变为另一账号（填写分配原因）', async (e) => {
     await click(page, 'kt-lead-assign');
-    await fill(page, 'assigneeId', APPROVER_NAME);
+    await fill(page, 'assigneeId', LEAD_ASSIGNEE_NAME);
     world.lead.assigneeId = (await options(page, 'assigneeId')).find(
       (option) => option.selected,
     )?.value;
@@ -149,7 +149,7 @@ export async function leadFlow(t) {
       submit(page, '确认分配', post(/\/api\/v1\/leads\/[^/]+\/reassign$/u)),
     );
     e.request = brief(response);
-    e.ownerShown = (await drawerText(page)).includes(APPROVER_NAME);
+    e.ownerShown = (await drawerText(page)).includes(LEAD_ASSIGNEE_NAME);
     return response?.ok === true && e.ownerShown;
   });
 
@@ -1269,7 +1269,7 @@ export async function quoteFlow(t) {
     decimal: `Q-E2EWS3-${stamp}`,
   };
   world.quote = { number: quote.number };
-  const fillQuote = async (number, price, quantity, installPrice, servicePrice) => {
+  const fillQuote = async (number, price, quantity, installPrice, servicePrice, discount = '5') => {
     await fill(page, 'quoteNumber', number);
     await fill(page, 'costDecisionId', 'CNY 721000', 'contains');
     await fill(page, 'policyVersionId', 'SP-KT-P1-DEMO', 'contains');
@@ -1279,13 +1279,13 @@ export async function quoteFlow(t) {
     await fill(page, 'installationPrice', installPrice);
     await fill(page, 'serviceQuantity', '1');
     await fill(page, 'servicePrice', servicePrice);
-    await fill(page, 'discountPercent', '5');
+    await fill(page, 'discountPercent', discount);
     await fill(page, 'validUntil', world.day(180));
   };
   const createQuote = () => submit(page, '校验并创建报价', post(/^\/api\/v1\/quotes$/u));
   // 界面先做销售政策校验，再创建报价；未过政策时只发出前一个请求。
   const evaluatePolicy = () =>
-    submit(page, '校验并创建报价', post(/\/api\/v1\/sales-policy-evaluations$/u));
+    submit(page, '校验并创建报价', post(/\/api\/v1\/quotes\/policy-evaluation$/u));
 
   await t.probe(
     DEFECTS.integerOnlyNumbers,
@@ -1323,7 +1323,8 @@ export async function quoteFlow(t) {
 
   await t.must('新建报价（通过销售政策校验）：提交后列表出现该报价（草稿）', async (e) => {
     await ensureForm(t, 'kt-quote-create', () => undefined);
-    await fillQuote(quote.number, '108', '8050', '28', '60000');
+    // P1 政策在折扣超过 8% 时要求批准。
+    await fillQuote(quote.number, '108', '8050', '28', '60000', '9');
     const response = await t.write(createQuote());
     e.request = brief(response);
     e.visibleError = await visibleError(page);

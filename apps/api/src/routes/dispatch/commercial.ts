@@ -21,6 +21,7 @@ import {
   version,
 } from '../../app-values.ts';
 import { authorizeQuery } from '../../policy.ts';
+import { DomainError } from '@kingturf/domain';
 import { commercialDefinitionRoutes } from '../commercial-definitions.ts';
 import { commercialEvaluationRoutes } from '../commercial-evaluations.ts';
 import { commercialNestedReadRoutes } from '../commercial-nested-reads.ts';
@@ -212,6 +213,10 @@ function* commercialPart1(scope: RouteDispatchContext): RouteAttempts {
         commercialEvaluationRoutes({
           repository: dependencies.commercial,
           authorization: context,
+          requireFieldPilot: async () => {
+            if (!(await dependencies.tenantSettings?.canUseFieldQuotePilot(context.actor)))
+              throw new DomainError('forbidden', '当前账号未获场地报价试点权限');
+          },
           correlationId,
           authorize: (capability, fields) => authorizeQuery(context, capability, fields),
           mutationDto: (value, capability) => mutationDto(value, context, capability),

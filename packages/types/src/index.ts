@@ -151,6 +151,7 @@ export type TenantSettingDefinition = Readonly<{
   default: TenantSettingValue;
 }>;
 export const MINIMUM_PASSWORD_LENGTH = 8;
+export const FIELD_QUOTE_PILOT_EMPLOYEES = 'commercial.fieldQuotePilotEmployees';
 
 export const TENANT_SETTING_DEFINITIONS: readonly TenantSettingDefinition[] = [
   {
@@ -180,6 +181,16 @@ export const TENANT_SETTING_DEFINITIONS: readonly TenantSettingDefinition[] = [
     consumer: 'RESERVED',
     valueType: 'string',
     maxLength: 500,
+    default: '',
+  },
+  {
+    key: FIELD_QUOTE_PILOT_EMPLOYEES,
+    label: '场地报价试点人员',
+    description:
+      '填写本组织员工的系统 ID，以英文逗号分隔。发布空值可关闭试点。员工仍须具备各环节的岗位权限。',
+    consumer: 'ACTIVE',
+    valueType: 'string',
+    maxLength: 1000,
     default: '',
   },
 ];
@@ -399,7 +410,7 @@ export type AssignmentDto = VersionReference &
   }>;
 export type ActivityDto = Readonly<{
   id: Identifier;
-  customerId: Identifier;
+  customerId: Identifier | null;
   leadId: Identifier | null;
   type: string;
   occurredAt: string;

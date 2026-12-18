@@ -5,6 +5,7 @@ export type SessionDto = Readonly<{
   employeeNumber: string | null;
   preferredName?: string | null;
   permissions: readonly string[];
+  fieldQuotePilot?: true;
   // A1（TD-SEC-011）：加性字段；MUST_CHANGE 时前端进入强制改密屏。
   credentialState?: 'OK' | 'MUST_CHANGE';
 }>;
@@ -100,6 +101,7 @@ export class SessionState {
       employeeNumber: value.employeeNumber,
       preferredName: value.preferredName ?? null,
       permissions: Object.freeze([...value.permissions]),
+      ...(value.fieldQuotePilot === true ? { fieldQuotePilot: true as const } : {}),
       credentialState: value.credentialState ?? 'OK',
     });
     const context = Object.freeze({

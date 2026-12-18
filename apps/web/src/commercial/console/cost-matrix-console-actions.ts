@@ -203,7 +203,8 @@ export const costMatrixActions = (
       );
       // 成功后的去向是报价页（那里会预选这个成本决策）；状态行留在本页，回到本页时看得到。
       bundle.notice.value = '已生成报价成本决策，请到「销售报价」选用';
-      if (typeof result.costDecisionId === 'string') ports.navigateToQuotes(result.costDecisionId);
+      if (typeof result.costDecisionId === 'string')
+        await ports.navigateToQuotes(result.costDecisionId);
     } catch (error: unknown) {
       fail(error, bundle, '报价成本决策创建失败');
     } finally {

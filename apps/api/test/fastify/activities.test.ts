@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
 import type { ApiRequest } from '../../src/api-types.ts';
@@ -207,4 +208,69 @@ describe('activities fastify bridge track', () => {
     expect(response?.statusCode).toBe(403);
     expect((response?.body as { error: { code: string } }).error.code).toBe('forbidden');
   });
+});
+
+const leadPath = '/api/v1/leads/55555555-5555-4555-8555-555555555555';
+const customerPath = '/api/v1/customers/22222222-2222-4222-8222-222222222222';
+const activityCommand = { type: 'NOTE', occurredAt: activity.occurredAt, summary: '一次跟进' };
+const followUpCommand = {
+  action: 'schedule',
+  summary: '提醒',
+  dueOn: '2099-06-30',
+  expectedVersion: 0,
+};
+
+describe('lead activity and follow-up rate limits', () => {
+  it.each([
+    ['GET', leadPath + '/activities', undefined, 200],
+    ['POST', leadPath + '/activities', activityCommand, 201],
+    ['PUT', leadPath + '/follow-up', followUpCommand, 200],
+    ['PUT', customerPath + '/follow-up', followUpCommand, 200],
+  ] as const)(
+    '%s %s limits the authenticated actor before the repository',
+    async (method, pathname, body, status) => {
+      const called = vi.fn();
+      const repo = {
+        listLeadActivities: vi.fn(() => {
+          called();
+          return Promise.resolve([]);
+        }),
+        createLeadActivity: vi.fn(() => {
+          called();
+          return Promise.resolve({ id: activity.id });
+        }),
+        followUps: {
+          write: vi.fn(() => {
+            called();
+            return Promise.resolve({});
+          }),
+        },
+      } as unknown as NonNullable<ApiDependencies['crm']>;
+      const scope = scopeFor(repo);
+      const permissions = new Map(scope.authorization.permissions);
+      permissions.set('lead:read', { scopes: ['COMPANY'], fields: null });
+      permissions.set('customer:read', { scopes: ['COMPANY'], fields: null });
+      const authorization = {
+        ...scope.authorization,
+        actor: { ...scope.authorization.actor, employeeId: randomUUID() },
+        permissions,
+      };
+      const scoped = { ...scope, authorization };
+      const request = requestFor({ method, pathname, body });
+      for (let attempt = 0; attempt < 120; attempt++) {
+        expect((await dispatchFastifyRouteGroup(request, scoped))?.statusCode).toBe(status);
+      }
+      const anotherSubject = pathname.replace(
+        /\/[a-f0-9-]+(?=\/(?:activities|follow-up)$)/u,
+        '/' + randomUUID(),
+      );
+      const limited = await dispatchFastifyRouteGroup(
+        { ...request, pathname: anotherSubject },
+        scoped,
+      );
+      expect(limited?.statusCode).toBe(429);
+      expect(limited?.body).toMatchObject({ error: { code: 'rate_limited' } });
+      expect(called).toHaveBeenCalledTimes(120);
+    },
+  );
 });

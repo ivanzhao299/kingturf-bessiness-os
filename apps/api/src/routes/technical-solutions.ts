@@ -3,6 +3,7 @@ import type { PermissionKey } from '@kingturf/types';
 import type { ApiDependencies } from '../app.ts';
 import type { AuthorizedQuery } from '../policy.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
+import { readFieldSpecification } from '../field-project-cost.ts';
 
 type SolutionRepository = Pick<
   NonNullable<ApiDependencies['commercial']>,
@@ -48,7 +49,9 @@ export function technicalSolutionRoutes(context: SolutionContext): readonly Rout
             opportunityId: p.uuid(body.opportunityId, 'opportunityId'),
             code: p.string(body.code, 'code'),
             ctrVersionId: p.uuid(body.ctrVersionId, 'ctrVersionId'),
-            specification: p.jsonObject(body.specification, 'specification'),
+            specification: readFieldSpecification(
+              p.jsonObject(body.specification, 'specification'),
+            ),
             assumptions: p.strings(body.assumptions, 'assumptions'),
             final: body.final === true,
           },
@@ -82,7 +85,9 @@ export function technicalSolutionRoutes(context: SolutionContext): readonly Rout
           solutionId: p.uuid(match.params[0], 'technicalSolutionId'),
           input: {
             ctrVersionId: p.uuid(body.ctrVersionId, 'ctrVersionId'),
-            specification: p.jsonObject(body.specification, 'specification'),
+            specification: readFieldSpecification(
+              p.jsonObject(body.specification, 'specification'),
+            ),
             assumptions: p.strings(body.assumptions, 'assumptions'),
             final: body.final === true,
           },

@@ -5,6 +5,7 @@ import type { CostMatrixPage, CostMatrixQuery } from '../types';
 export type CostMatrixRow = Readonly<Record<string, unknown>>;
 
 export type CostMatrixConsolePorts = Readonly<{
+  fieldQuotePilot?: boolean;
   permissions: ReadonlySet<string>;
   initialQuery: CostMatrixQuery;
   /** 首绘数据（flat 视图行，与 vanilla ledger 首屏同语义）；后续经 summaries 查询。 */
@@ -14,6 +15,11 @@ export type CostMatrixConsolePorts = Readonly<{
   costModelVersions?: readonly Readonly<{ value: string; label: string }>[];
   approvedSolutions?: readonly Readonly<{ value: string; label: string }>[];
   roleGuidance: (permissions: ReadonlySet<string>) => string;
+  fieldCostSources?: () => Readonly<{
+    solutions: readonly CostMatrixRow[];
+    models: readonly CostMatrixRow[];
+  }>;
+  refreshFieldCostSources?: () => Promise<void>;
   textValue: (value: unknown, fallback?: string) => string;
   recordValue: (value: unknown) => Readonly<Record<string, unknown>>;
   decimalValue: (value: number) => string;
@@ -24,6 +30,6 @@ export type CostMatrixConsolePorts = Readonly<{
     payload: Record<string, unknown>,
     method?: 'POST' | 'PATCH' | 'PUT',
   ) => Promise<Readonly<Record<string, unknown>> | null>;
-  navigateToQuotes: (costDecisionId: string) => void;
+  navigateToQuotes: (costDecisionId: string, project?: boolean) => void | Promise<void>;
   refresh: () => Promise<CostMatrixPage>;
 }>;

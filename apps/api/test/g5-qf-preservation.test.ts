@@ -4,7 +4,8 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { foundationRoutes, type FoundationRouteContext } from '../src/routes/foundation.js';
 
-// Frozen before the authorized mechanical move; approved future behavior changes require a new baseline.
+// Policy and foundation fixtures trace back to the mechanical extraction at 0751594.
+// The createQuote baseline includes the field quote cost and revision checks.
 const baseline = JSON.parse(
   readFileSync(new URL('./fixtures/g5-qf-preservation.json', import.meta.url), 'utf8'),
 ) as {
@@ -56,7 +57,7 @@ function digest(text: string) {
 }
 
 describe('G5 Q/F behavior-preserving extraction against 0751594', () => {
-  it('moves only the two original quote policy guards with the original evaluation order', () => {
+  it('pins quote creation including field cost checks, and preserves the original policy guards', () => {
     const method = nodes(
       source('../src/commercial-repositories.ts'),
       (n) => ts.isMethodDeclaration(n) && n.name.getText() === 'createQuote',

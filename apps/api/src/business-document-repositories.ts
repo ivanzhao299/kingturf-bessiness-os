@@ -3,6 +3,7 @@ import { canonicalize, DomainError, type Actor } from '@kingturf/domain';
 import type { Database } from '@kingturf/database';
 import type { DataScope, JsonObject } from '@kingturf/types';
 import { PostgresBusinessDocumentListRepository } from './business-document-list-repositories.ts';
+import { requireDocumentBeyondIssue } from './field-quote-pilot.ts';
 import {
   writeBusinessDocumentBindingsAudit,
   writeBusinessDocumentCreateAudit,
@@ -618,6 +619,7 @@ export class PostgresBusinessDocumentRepository {
     correlationId: string,
   ) {
     return this.db.transaction(async (tx) => {
+      await requireDocumentBeyondIssue(tx, id, context.actor, companyWide(context));
       const requestHash = digest({
         id,
         version: input.expectedVersion,

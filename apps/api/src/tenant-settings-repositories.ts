@@ -1,9 +1,14 @@
 // D5（ADR-0013）：租户设置仓储——稳定身份 + 追加版本 + 单向发布；
 // 键目录白名单与每键 schema 手写校验（零新依赖）；写入同事务审计。
 import { DomainError, type Actor } from '@kingturf/domain';
-import { TENANT_SETTING_DEFINITIONS, type TenantSettingValue } from '@kingturf/types';
+import {
+  FIELD_QUOTE_PILOT_EMPLOYEES,
+  TENANT_SETTING_DEFINITIONS,
+  type TenantSettingValue,
+} from '@kingturf/types';
 import type { Database, SqlClient } from '@kingturf/database';
 import { TransactionalAuditWriter } from './platform-repositories.ts';
+import { canUseFieldQuotePilot, pilotEmployeeIds } from './field-quote-pilot.ts';
 
 const definitionOf = (key: string) => {
   const definition = TENANT_SETTING_DEFINITIONS.find((item) => item.key === key);
@@ -45,7 +50,7 @@ function validateStringSetting(
       'invalid_request',
       `${key} must be at most ${String(definition.maxLength)} characters`,
     );
-  return value;
+  return key === FIELD_QUOTE_PILOT_EMPLOYEES ? pilotEmployeeIds(value).join(',') : value;
 }
 
 export type TenantSettingVersionView = Readonly<{
@@ -89,9 +94,25 @@ async function lockSetting(tx: SqlClient, tenantId: string, key: string): Promis
   ]);
 }
 
+async function checkPilotEmployees(tx: SqlClient, tenantId: string, value: TenantSettingValue) {
+  if (typeof value !== 'string') throw new DomainError('invalid_request', '试点名单字段无效');
+  const ids = pilotEmployeeIds(value);
+  if (ids.length === 0) return;
+  const active = await tx.query(
+    'SELECT id FROM employees WHERE company_id=$1 AND id=ANY($2::uuid[]) AND active AND deleted_at IS NULL',
+    [tenantId, ids],
+  );
+  if (active.rowCount !== ids.length)
+    throw new DomainError('invalid_request', '场地报价试点名单须使用本组织在职员工的系统 ID');
+}
+
 export class PostgresTenantSettingsRepository {
   private readonly audit = new TransactionalAuditWriter();
   public constructor(private readonly db: Database) {}
+
+  public canUseFieldQuotePilot(actor: Actor): Promise<boolean> {
+    return canUseFieldQuotePilot(this.db, actor);
+  }
 
   public async list(tenantId: string): Promise<readonly TenantSettingStateView[]> {
     const rows = (
@@ -153,6 +174,8 @@ export class PostgresTenantSettingsRepository {
           throw new DomainError('conflict', 'Draft key belongs to another value');
         return { version: replay.version, value: replay.value, status: 'DRAFT', publishedAt: null };
       }
+      if (input.key === FIELD_QUOTE_PILOT_EMPLOYEES)
+        await checkPilotEmployees(tx, input.tenantId, value);
       const next = (
         await tx.query<{ version: number }>(
           'SELECT coalesce(max(version),0)+1 version FROM tenant_setting_versions WHERE tenant_id=$1 AND key=$2',
@@ -225,8 +248,8 @@ export class PostgresTenantSettingsRepository {
         };
       }
       const latest = (
-        await tx.query<{ id: string; version: number; status: string }>(
-          'SELECT id,version,status FROM tenant_setting_versions WHERE tenant_id=$1 AND key=$2 ORDER BY version DESC LIMIT 1',
+        await tx.query<{ id: string; version: number; status: string; value: TenantSettingValue }>(
+          'SELECT id,version,status,value FROM tenant_setting_versions WHERE tenant_id=$1 AND key=$2 ORDER BY version DESC LIMIT 1',
           [input.tenantId, input.key],
         )
       ).rows[0];
@@ -235,6 +258,8 @@ export class PostgresTenantSettingsRepository {
         throw new DomainError('conflict', 'Draft version changed. Refresh before publishing');
       if (latest.status !== 'DRAFT')
         throw new DomainError('conflict', 'Latest tenant setting version is already published');
+      if (input.key === FIELD_QUOTE_PILOT_EMPLOYEES)
+        await checkPilotEmployees(tx, input.tenantId, latest.value);
       const stored = (
         await tx.query<VersionRow>(
           "UPDATE tenant_setting_versions SET status='PUBLISHED',published_at=now(),publish_idempotency_key=$2 WHERE id=$1 AND status='DRAFT' RETURNING version,value,status,published_at",

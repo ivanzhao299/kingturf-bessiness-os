@@ -3,6 +3,7 @@ import type { PermissionKey } from '@kingturf/types';
 import type { ApiDependencies, ApiRequest } from '../app.ts';
 import type { AuthorizedQuery } from '../policy.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
+import { costError } from '../turf-field-measurement.ts';
 
 type QuoteRepository = Pick<
   NonNullable<ApiDependencies['commercial']>,
@@ -47,6 +48,7 @@ export const quoteFields = [
   'marginBasisPoints',
   'validUntil',
   'lines',
+  'fieldProject',
 ] as const;
 
 export function bodyAndLines(
@@ -73,7 +75,10 @@ export function bodyAndLines(
 
 export function quoteValues(context: QuoteContext, body: Record<string, unknown>) {
   const p = context.parsers;
+  if (body.fieldProject !== undefined && body.fieldProject !== true)
+    return costError('场地报价标识无效');
   return {
+    ...(body.fieldProject === true ? { fieldProject: true as const } : {}),
     quoteNumber: p.string(body.quoteNumber, 'quoteNumber'),
     opportunityId: p.uuid(body.opportunityId, 'opportunityId'),
     ctrVersionId: p.uuid(body.ctrVersionId, 'ctrVersionId'),

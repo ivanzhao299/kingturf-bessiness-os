@@ -1,4 +1,5 @@
 import type { Customer, Employee } from '../../crm/types';
+import type { QuoteLauncher } from '../quote-draft';
 import type { CommercialPermission } from '../permissions';
 import type { CommercialApi, Opportunity, CostMatrixQuery, CostMatrixPage } from '../types';
 import { initialCostMatrixQuery } from './cost-query';
@@ -52,7 +53,11 @@ export class CommercialController {
     public readonly api: CommercialApi,
     public readonly permissions: ReadonlySet<CommercialPermission> = new Set(),
     public readonly currentEmployeeId?: string,
+    public readonly quoteLauncher?: QuoteLauncher,
   ) {}
+  public get fieldQuotePilot(): boolean {
+    return this.api.fieldQuotePilot === true;
+  }
   public async load(): Promise<void> {
     const finish = beginCommercialRead(this);
     try {

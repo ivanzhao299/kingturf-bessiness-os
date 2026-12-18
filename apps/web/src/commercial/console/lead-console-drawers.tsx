@@ -1,3 +1,5 @@
+import { FollowUpEditor } from './crm-follow-up-panel';
+import { LeadActivityPanel } from './lead-activity-panel';
 import { DetailDrawer, FormSection, StatusBadge } from '@kingturf/ui';
 import type { LeadPageState } from './lead-console-state';
 import { Avatar } from '../../crm/crm-ux-parts';
@@ -120,6 +122,24 @@ export const LeadDrawer = ({ state }: Readonly<{ state: LeadPageState }>) => {
       footer={state.notice === '' ? undefined : <ConsoleNotice message={state.notice} />}
     >
       <LeadDetail state={state} />
+      {typeof lead.id === 'string' && ports.activities && state.activeForm === null ? (
+        <LeadActivityPanel
+          key={lead.id}
+          leadId={lead.id}
+          refreshVersion={state.followUpRevision}
+          activities={ports.activities}
+          refreshLead={state.runRefresh}
+        />
+      ) : null}
+      {typeof lead.id === 'string' && ports.followUps && state.activeForm === null ? (
+        <FollowUpEditor
+          key={`${lead.id}:${ports.textValue(owner)}`}
+          subjectId={lead.id}
+          ports={ports.followUps}
+          hasOwner={typeof owner === 'string'}
+          onChanged={state.refreshFollowUps}
+        />
+      ) : null}
       {state.activeForm === null && state.submitError !== '' ? (
         <p class="console-error" role="alert" data-testid="kt-lead-submit-error">
           {state.submitError}

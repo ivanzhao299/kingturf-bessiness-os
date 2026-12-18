@@ -1,5 +1,6 @@
 // U3-COM-3：报价控制台端口层——控制器能力到组件 Props 的最小面
 //（页面不依赖 CommercialController/pricing ports，行为测试注入 double）。
+import type { QuoteDraft } from '../quote-draft';
 export type QuoteRow = Readonly<Record<string, unknown>>;
 
 export type QuoteSnapshot = Readonly<{
@@ -19,7 +20,10 @@ export type QuoteApprovalTaskPage = Readonly<{
 
 export type QuoteConsolePorts = Readonly<{
   permissions: ReadonlySet<string>;
+  fieldQuotePilot?: boolean;
   initialSnapshot: QuoteSnapshot;
+  currentSnapshot?: () => QuoteSnapshot;
+  onDraft?: (open: (draft: QuoteDraft) => void) => void;
   textValue: (value: unknown, fallback?: string) => string;
   recordValue: (value: unknown) => Readonly<Record<string, unknown>>;
   decimalValue: (value: number) => string;

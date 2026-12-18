@@ -24,6 +24,7 @@ import type { LeadConsolePorts } from './console/lead-ports';
 import type { CustomerConsolePorts } from './console/customer-ports';
 import { creditPortFor } from './console/customer-credit-port';
 import { setAppRoute } from '../shared/navigation';
+import { quoteDrafts } from './related-record';
 import type { ConsoleMountPorts } from './console/mount';
 
 const createConsoleHost = (
@@ -49,6 +50,7 @@ export function appendOpportunityConsole(
 ): void {
   const loadPage = controller.loadOpportunityPage?.bind(controller);
   const ports: OpportunityListPorts = {
+    ...(controller.quoteLauncher ? { quoteLauncher: controller.quoteLauncher } : {}),
     permissions,
     initialOpportunities: controller.opportunities,
     ...(controller.opportunityNextCursor === undefined
@@ -104,6 +106,7 @@ export function appendSolutionConsole(
   salesViewPorts: SalesViewPorts,
 ): void {
   const ports: SolutionConsolePorts = {
+    fieldQuotePilot: controller.fieldQuotePilot === true,
     permissions,
     initialSolutions: controller.views.get('/api/v1/technical-solutions') ?? [],
     initialCtrs: controller.views.get('/api/v1/ctrs') ?? [],
@@ -137,6 +140,7 @@ export function appendQuoteConsole(
   pricingViewPorts: PricingViewPorts,
 ): void {
   const getQuoteApprovalTasks = controller.api.get;
+  let preferredCostDecisionId = controller.preferredQuoteCostDecisionId;
   const initialSnapshot = (): QuoteSnapshot => ({
     quotes: controller.views.get('/api/v1/quotes') ?? [],
     costs: controller.views.get('/api/v1/cost-evaluations') ?? [],
@@ -145,9 +149,17 @@ export function appendQuoteConsole(
     ),
     solutions: controller.views.get('/api/v1/technical-solutions') ?? [],
     ctrs: controller.views.get('/api/v1/ctrs') ?? [],
-    preferredCostDecisionId: controller.preferredQuoteCostDecisionId,
+    preferredCostDecisionId:
+      controller.preferredQuoteCostDecisionId === ''
+        ? preferredCostDecisionId
+        : controller.preferredQuoteCostDecisionId,
   });
   const ports: QuoteConsolePorts = {
+    fieldQuotePilot: controller.fieldQuotePilot === true,
+    currentSnapshot: initialSnapshot,
+    onDraft: (open) => {
+      quoteDrafts.register(workspace, host, 'quotes', open);
+    },
     permissions,
     initialSnapshot: initialSnapshot(),
     textValue: (value, fallback = '') => pricingViewPorts.textValue(value, fallback),
@@ -164,6 +176,7 @@ export function appendQuoteConsole(
       await controller.quoteCommand(revisionId, action, payload);
     },
     clearPreferredCostDecisionId: () => {
+      preferredCostDecisionId = '';
       controller.preferredQuoteCostDecisionId = '';
     },
     refresh: async () => {
@@ -210,7 +223,8 @@ export function appendQuoteConsole(
       : {}),
   };
   controller.preferredQuoteCostDecisionId = '';
-  workspace.append(createConsoleHost('quotes', 'kt-commercial-quotes', { kind: 'quotes', ports }));
+  const host = createConsoleHost('quotes', 'kt-commercial-quotes', { kind: 'quotes', ports });
+  workspace.append(host);
 }
 
 export function appendCostMatrixConsole(
@@ -222,6 +236,7 @@ export function appendCostMatrixConsole(
   const summaries = controller.api.listCostMatrixSummaries?.bind(controller.api);
   const initialMatrices = controller.views.get('/api/v1/cost-matrices') ?? [];
   const ports: CostMatrixConsolePorts = {
+    fieldQuotePilot: controller.fieldQuotePilot === true,
     permissions,
     initialQuery: controller.costMatrixQuery,
     initialPage: {
@@ -247,6 +262,16 @@ export function appendCostMatrixConsole(
         label: `${pricingViewPorts.textValue(item.code, '技术方案')} · 第 ${pricingViewPorts.textValue(item.revision, '1')} 版`,
       })),
     roleGuidance: (rolePermissions) => pricingViewPorts.costMatrixRoleGuidance(rolePermissions),
+    fieldCostSources: () => ({
+      solutions: controller.views.get('/api/v1/technical-solutions') ?? [],
+      models: controller.views.get('/api/v1/cost-models') ?? [],
+    }),
+    ...(permissions.has('technical-solution:read') && permissions.has('cost-model:read')
+      ? {
+          refreshFieldCostSources: () =>
+            controller.refreshViews(['/api/v1/technical-solutions', '/api/v1/cost-models']),
+        }
+      : {}),
     textValue: (value, fallback = '') => pricingViewPorts.textValue(value, fallback),
     recordValue: (value) => pricingViewPorts.recordValue(value),
     decimalValue: (value) => pricingViewPorts.decimalValue(value),
@@ -265,7 +290,8 @@ export function appendCostMatrixConsole(
       await controller.submit(path, payload, method);
       return controller.revisionState;
     },
-    navigateToQuotes: (costDecisionId) => {
+    navigateToQuotes: async (costDecisionId, project = false) => {
+      if (project) await controller.refreshViews(['/api/v1/cost-evaluations']);
       controller.preferredQuoteCostDecisionId = costDecisionId;
       setAppRoute('quotes');
     },
@@ -435,9 +461,12 @@ export function appendLeadConsole(workspace: HTMLElement, controller: CrmControl
     () => controller.employeeDirectoryRows,
     (employee) => employee.active === true,
   );
+  const followUps = controller.followUpPorts('leads');
   const ports: LeadConsolePorts = {
+    ...(followUps ? { followUps } : {}),
     permissions: controller.permissions,
     initialLeads: controller.leads,
+    activities: controller.leadActivityPorts(),
     poolMode: false,
     get employeeChoices(): LeadConsolePorts['employeeChoices'] {
       return displayChoices();
@@ -506,7 +535,17 @@ function reasonArg(state: Record<string, unknown>): string {
 }
 
 export function appendCustomerConsole(content: HTMLElement, controller: CrmController): void {
+  const followUps = controller.followUpPorts('customers');
   const ports: CustomerConsolePorts = {
+    ...(followUps ? { followUps } : {}),
+    ownership: {
+      choices: () =>
+        controller.employees
+          .filter((item) => item.active !== false)
+          .map((item) => ({ value: item.id, label: item.displayName ?? item.id })),
+      assign: (customer, assignee, reason) => controller.assignCustomer(customer, assignee, reason),
+    },
+    ...(controller.quoteLauncher ? { startQuote: controller.quoteLauncher.open } : {}),
     permissions: controller.permissions,
     initialCustomers: controller.customers,
     initialNextCursor: controller.customerNextCursor,

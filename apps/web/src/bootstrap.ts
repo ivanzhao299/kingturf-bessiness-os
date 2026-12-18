@@ -1,5 +1,6 @@
 import { mountBusinessData } from './business-data/workspace';
 import { CommercialController } from './commercial/store/controller';
+import { quoteLauncherFor } from './commercial/quote-draft';
 import { createCommercialRouteState, commercialRouteStateOf } from './commercial/store/route-state';
 import {
   initialCommercialRoute,
@@ -645,6 +646,7 @@ export async function mountWorkspace(
     'customer:lifecycle',
     'customer-ownership:assign',
     'customer-ownership:reassign',
+    'customer-activity:read',
     'customer-activity:create',
     'customer-360:read',
     'lead:read',
@@ -664,13 +666,17 @@ export async function mountWorkspace(
     session.permissions.filter((item): item is CrmPermission => allowed.has(item as CrmPermission)),
   );
   const allPermissions = new Set(session.permissions);
-  const controller = new CrmController(permissions, createFetchCrmApi(context));
+  const crmApi = createFetchCrmApi(context);
+  const launcher = quoteLauncherFor(allPermissions, crmApi, () =>
+    shell.querySelector<HTMLElement>('.commercial-workspace'),
+  );
+  const controller = new CrmController(permissions, crmApi, launcher);
   const commercialPermissions = new Set(session.permissions.filter(isCommercialPermission));
   const commercialApi = () => createFetchCommercialApi(context);
   const commercialController = Object.values(visibleCommercialSections(commercialPermissions)).some(
     Boolean,
   )
-    ? new CommercialController(commercialApi(), commercialPermissions, session.employeeId)
+    ? new CommercialController(commercialApi(), commercialPermissions, session.employeeId, launcher)
     : null;
   const governanceController =
     visibleGovernanceSurfaces(allPermissions).length > 0
