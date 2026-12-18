@@ -104,6 +104,10 @@ for (const viewport of ['desktop-1440', 'mobile-390']) {
       await form.getByLabel('发货事由').fill('MVP pinned source');
       let writePayload: Record<string, unknown> | undefined;
       await page.route('**/api/v1/shipment-releases', async (r) => {
+        if (r.request().method() !== 'POST') {
+          await r.fallback();
+          return;
+        }
         writePayload = r.request().postDataJSON() as Record<string, unknown>;
         await r.fulfill({
           status: 200,
