@@ -4,6 +4,7 @@ import type { QuoteLauncher } from './quote-draft';
 
 // Structural type only: every view receives the original controller object, not a copy.
 export type SalesViewController = {
+  readonly fieldQuotePilot?: boolean;
   readonly quoteLauncher?: QuoteLauncher | undefined;
   opportunities: readonly Opportunity[];
   opportunityNextCursor?: string | null;

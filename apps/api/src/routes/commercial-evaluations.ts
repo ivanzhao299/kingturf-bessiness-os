@@ -13,6 +13,7 @@ type EvaluationRepository = Pick<
 type EvaluationContext = Readonly<{
   repository: EvaluationRepository;
   authorization: AuthorizationContext;
+  requireFieldPilot: () => Promise<void>;
   correlationId: string;
   authorize: (capability: PermissionKey, fields: readonly string[]) => AuthorizedQuery;
   mutationDto: (value: Record<string, unknown>, capability: PermissionKey) => unknown;
@@ -57,7 +58,10 @@ export function commercialEvaluationRoutes(context: EvaluationContext): readonly
         context.authorize(body.revision === true ? 'quote:update' : 'quote:create', []);
         return p.jsonObject(body, '场地报价试算');
       },
-      handler: (_request, _match, body) => ({ statusCode: 200, body: fieldQuoteTotals(body) }),
+      handler: async (_request, _match, body) => {
+        await context.requireFieldPilot();
+        return { statusCode: 200, body: fieldQuoteTotals(body) };
+      },
     }),
     defineRoute({
       method: 'POST',
@@ -85,10 +89,13 @@ export function commercialEvaluationRoutes(context: EvaluationContext): readonly
         context.authorize('cost:evaluate', Object.keys(body));
         return body.fieldProject;
       },
-      handler: (_request, _match, project) => ({
-        statusCode: 200,
-        body: context.mutationDto(fieldProjectScope(project), 'cost:read'),
-      }),
+      handler: async (_request, _match, project) => {
+        await context.requireFieldPilot();
+        return {
+          statusCode: 200,
+          body: context.mutationDto(fieldProjectScope(project), 'cost:read'),
+        };
+      },
     }),
     defineRoute({
       method: 'POST',

@@ -171,13 +171,17 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
   if (!quote) return null;
   const { ports, permissions } = state;
   const status = ports.textValue(quote.status, 'DRAFT');
-  const mayRevise = permissions.has('quote:update') && ['ISSUED', 'REJECTED'].includes(status);
+  const mayWrite = quote.fieldProject !== true || ports.fieldQuotePilot === true;
+  const mayRevise =
+    mayWrite && permissions.has('quote:update') && ['ISSUED', 'REJECTED'].includes(status);
   const approvalRequired = quote.approvalRequired === true;
   const mayApprove =
+    mayWrite &&
     ['DRAFT', 'PENDING_APPROVAL'].includes(status) &&
     approvalRequired &&
     permissions.has('quote:approve');
   const mayIssue =
+    mayWrite &&
     permissions.has('quote:issue') &&
     (status === 'APPROVED' || (status === 'DRAFT' && !approvalRequired));
   return (

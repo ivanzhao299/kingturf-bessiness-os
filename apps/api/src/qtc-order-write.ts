@@ -49,17 +49,6 @@ function matchesDiscountAllocation(
   );
 }
 
-async function rejectMixedFieldOrder(tx: SqlClient, input: QtcOrderInput, tenantId: string) {
-  const field = (
-    await tx.query<{ mixed_units: boolean }>(
-      "SELECT s.snapshot ? 'fieldProject' AND (SELECT count(DISTINCT l->>'unit_code') FROM jsonb_array_elements(s.snapshot->'lines') l)>1 AS mixed_units FROM quote_issued_snapshots s WHERE s.id=$1 AND s.quote_revision_id=$2 AND s.tenant_id=$3",
-      [input.quoteSnapshotId, input.quoteRevisionId, tenantId],
-    )
-  ).rows[0];
-  if (field?.mixed_units)
-    throw new DomainError('conflict', '销售订单尚不支持混合计量单位的场地报价');
-}
-
 export async function createOrderRecord(
   tx: SqlClient,
   input: QtcOrderInput,
@@ -67,7 +56,6 @@ export async function createOrderRecord(
   context: OrderContext,
   correlationId: string,
 ): Promise<JsonObject> {
-  await rejectMixedFieldOrder(tx, input, context.actor.companyId);
   const signed = (
     await tx.query<{ payment_plan_version_id: string | null }>(
       'SELECT payment_plan_version_id FROM contract_signature_evidence WHERE id=$1 AND tenant_id=$2 AND contract_revision_id=$3',

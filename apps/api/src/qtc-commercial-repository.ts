@@ -5,6 +5,7 @@ import type { JsonObject } from '@kingturf/types';
 import { writeAuditOutbox as evidence } from './audit-outbox.ts';
 import { PostgresPaymentReadRepository } from './payment-read-repositories.ts';
 import { createOrderRecord } from './qtc-order-write.ts';
+import { requireSnapshotBeyondIssue } from './field-quote-pilot.ts';
 import {
   command,
   qtcHash as hash,
@@ -15,6 +16,22 @@ import {
 } from './qtc-write-support.ts';
 
 type Context = QtcContext;
+
+type QuotePins = Readonly<{ quoteRevisionId: string; quoteSnapshotId: string }>;
+
+async function authorizeDownstreamQuote(
+  tx: SqlClient,
+  input: QuotePins & Readonly<{ customerId: string }>,
+  context: Context,
+): Promise<void> {
+  await requireCustomer(tx, input.customerId, context);
+  await requireSnapshotBeyondIssue(
+    tx,
+    context.actor.companyId,
+    input.quoteRevisionId,
+    input.quoteSnapshotId,
+  );
+}
 
 async function setCreditLimitWork(
   tx: SqlClient,
@@ -501,13 +518,25 @@ async function signContractWork(
 }
 
 async function authorizeCreditDecision(tx: SqlClient, id: string, context: Context): Promise<void> {
-  const secured = await tx.query<{ customer_id: string }>(
-    'SELECT customer_id FROM credit_decisions WHERE id=$1 AND tenant_id=$2',
+  const secured = await tx.query<{
+    customer_id: string;
+    quote_revision_id: string;
+    quote_snapshot_id: string;
+  }>(
+    'SELECT customer_id,quote_revision_id,quote_snapshot_id FROM credit_decisions WHERE id=$1 AND tenant_id=$2',
     [id, context.actor.companyId],
   );
   const decision = secured.rows[0];
   if (!decision) throw new DomainError('not_found', 'Credit decision not found');
-  await requireCustomer(tx, decision.customer_id, context);
+  await authorizeDownstreamQuote(
+    tx,
+    {
+      customerId: decision.customer_id,
+      quoteRevisionId: decision.quote_revision_id,
+      quoteSnapshotId: decision.quote_snapshot_id,
+    },
+    context,
+  );
 }
 
 async function authorizeContractCustomer(
@@ -515,13 +544,25 @@ async function authorizeContractCustomer(
   id: string,
   context: Context,
 ): Promise<void> {
-  const secured = await tx.query<{ customer_id: string }>(
-    'SELECT c.customer_id FROM contract_revisions r JOIN contracts c ON c.id=r.contract_id AND c.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2',
+  const secured = await tx.query<{
+    customer_id: string;
+    quote_revision_id: string;
+    quote_snapshot_id: string;
+  }>(
+    'SELECT c.customer_id,r.quote_revision_id,r.quote_snapshot_id FROM contract_revisions r JOIN contracts c ON c.id=r.contract_id AND c.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2',
     [id, context.actor.companyId],
   );
   const contract = secured.rows[0];
   if (!contract) throw new DomainError('not_found', 'Contract revision not found');
-  await requireCustomer(tx, contract.customer_id, context);
+  await authorizeDownstreamQuote(
+    tx,
+    {
+      customerId: contract.customer_id,
+      quoteRevisionId: contract.quote_revision_id,
+      quoteSnapshotId: contract.quote_snapshot_id,
+    },
+    context,
+  );
 }
 
 export class PostgresQtcCommercialRepository extends PostgresPaymentReadRepository {
@@ -575,7 +616,7 @@ export class PostgresQtcCommercialRepository extends PostgresPaymentReadReposito
         input.quoteRevisionId,
         context.actor,
         input,
-        () => requireCustomer(tx, input.customerId, context),
+        () => authorizeDownstreamQuote(tx, input, context),
         () => evaluateCreditWork(tx, input, key, context, correlationId),
       ),
     );
@@ -632,7 +673,7 @@ export class PostgresQtcCommercialRepository extends PostgresPaymentReadReposito
         input.opportunityId,
         context.actor,
         input,
-        () => requireCustomer(tx, input.customerId, context),
+        () => authorizeDownstreamQuote(tx, input, context),
         () => createContractWork(tx, input, key, context, correlationId),
       ),
     );
@@ -701,7 +742,7 @@ export class PostgresQtcCommercialRepository extends PostgresPaymentReadReposito
         input.opportunityId,
         context.actor,
         input,
-        () => requireCustomer(tx, input.customerId, context),
+        () => authorizeDownstreamQuote(tx, input, context),
         () => createOrderRecord(tx, input, key, context, correlationId),
       ),
     );

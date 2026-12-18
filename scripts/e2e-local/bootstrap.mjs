@@ -81,6 +81,27 @@ export async function bootstrapAccounts(connectionString) {
     for (const account of SYNTHETIC_ACCOUNTS) {
       accounts[account.key] = await seedUser(database, hasher, companyId, account);
     }
+    if (process.env.E2E_LOCAL_FIELD_QUOTE_PILOT === '1') {
+      for (const [key, roleTemplateCode] of Object.entries({
+        engineer: 'KT_SOLUTION_ENGINEER',
+        cost: 'KT_COST_ANALYST',
+        policy: 'KT_SALES_POLICY_ADMIN',
+        editor: 'KT_QUOTE_EDITOR',
+        outside: 'KT_QUOTE_EDITOR',
+        approval: 'KT_QUOTE_APPROVER',
+        issuer: 'KT_QUOTE_ISSUER',
+        credit: 'KT_CREDIT_ANALYST',
+        contract: 'KT_CONTRACT_SPECIALIST',
+        order: 'KT_ORDER_OPERATOR',
+      })) {
+        accounts['field_' + key] = await seedUser(database, hasher, companyId, {
+          roleKey: 'FIELD_' + key,
+          roleTemplateCode,
+          login: 'field.pilot.' + key,
+          displayName: '场地试点验收 ' + key,
+        });
+      }
+    }
     const governanceWorkflowAcceptance =
       process.env.E2E_LOCAL_MVP_ACCEPTANCE === '1' && process.env.E2E_LOCAL_MVP_JOURNEYS !== '1';
     if (process.env.E2E_LOCAL_GOVERNANCE === '1') {

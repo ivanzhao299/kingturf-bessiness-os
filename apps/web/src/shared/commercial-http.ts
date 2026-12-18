@@ -10,6 +10,7 @@ import {
 } from './api-response-parser';
 
 export const createFetchCommercialApi = (context: SessionContext): CommercialApi => ({
+  ...(context.session.fieldQuotePilot === true ? { fieldQuotePilot: true as const } : {}),
   async listOpportunities() {
     const response = await json<{
       items: readonly Opportunity[];

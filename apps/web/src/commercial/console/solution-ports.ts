@@ -3,6 +3,7 @@
 export type SolutionRow = Readonly<Record<string, unknown>>;
 
 export type SolutionConsolePorts = Readonly<{
+  fieldQuotePilot?: boolean;
   permissions: ReadonlySet<string>;
   initialSolutions: readonly SolutionRow[];
   initialCtrs: readonly SolutionRow[];

@@ -20,6 +20,7 @@ export type QuoteApprovalTaskPage = Readonly<{
 
 export type QuoteConsolePorts = Readonly<{
   permissions: ReadonlySet<string>;
+  fieldQuotePilot?: boolean;
   initialSnapshot: QuoteSnapshot;
   currentSnapshot?: () => QuoteSnapshot;
   onDraft?: (open: (draft: QuoteDraft) => void) => void;

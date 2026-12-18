@@ -5,6 +5,7 @@ import type { CostMatrixPage, CostMatrixQuery } from '../types';
 export type CostMatrixRow = Readonly<Record<string, unknown>>;
 
 export type CostMatrixConsolePorts = Readonly<{
+  fieldQuotePilot?: boolean;
   permissions: ReadonlySet<string>;
   initialQuery: CostMatrixQuery;
   /** 首绘数据（flat 视图行，与 vanilla ledger 首屏同语义）；后续经 summaries 查询。 */

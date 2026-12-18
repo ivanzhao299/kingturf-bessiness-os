@@ -2,6 +2,7 @@ import type { CommercialApi, CostMatrixQuery } from './types';
 
 // Type-only ports: views share the original controller, never a copied state object.
 export type PricingViewController = {
+  readonly fieldQuotePilot?: boolean;
   views: ReadonlyMap<string, readonly Record<string, unknown>[]>;
   api: CommercialApi;
   message: string;

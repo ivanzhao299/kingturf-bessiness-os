@@ -340,7 +340,7 @@ export function TurfFieldCostTools({ ports }: { ports: CostMatrixConsolePorts })
         >
           草坪成本试算
         </button>
-        {ports.refreshFieldCostSources ? (
+        {ports.fieldQuotePilot && ports.refreshFieldCostSources ? (
           <button
             type="button"
             class="secondary"

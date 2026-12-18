@@ -42,6 +42,7 @@ type SecuredAuthContext = AuthRouteContext &
     token: string;
     carrier: SessionCarrier;
     employees: ApiDependencies['employees'];
+    fieldQuotePilot: (actor: AuthorizationContext['actor']) => Promise<boolean> | undefined;
   }>;
 
 async function authenticateLogin(
@@ -227,6 +228,7 @@ export function sessionRoutes(context: SecuredAuthContext): readonly RouteDefini
               ? previous
               : context.auth.issueCsrfProof(context.token)
             : undefined;
+        const fieldQuotePilot = await context.fieldQuotePilot(actor);
         return {
           statusCode: 200,
           ...(csrfToken !== undefined && !reuse
@@ -246,6 +248,7 @@ export function sessionRoutes(context: SecuredAuthContext): readonly RouteDefini
             // A1（TD-SEC-011）：加性字段；MUST_CHANGE 前端跳改密屏。
             credentialState: context.authorization.credentialState ?? 'OK',
             permissions: [...context.authorization.permissions.keys()].sort(),
+            ...(fieldQuotePilot ? { fieldQuotePilot: true } : {}),
             ...(cookie ? { generation: context.auth.sessionGeneration(context.token) } : {}),
             ...(csrfToken !== undefined ? { csrfToken } : {}),
           },

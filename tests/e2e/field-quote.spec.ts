@@ -8,7 +8,20 @@ import {
   q01Sale,
 } from '../../apps/api/test/fixtures/field-samples';
 
-import { createApprovalPilotPolicy, pilotApi as api } from './fixtures/quote-pilot';
+import {
+  configureFieldQuotePilot,
+  createApprovalPilotPolicy,
+  pilotApi as api,
+} from './fixtures/quote-pilot';
+
+import {
+  expectFieldQuoteStops,
+  expectStandardDocumentStillQueues,
+  fieldPilotEmployeeIds,
+  fieldPilotPage,
+  hasFieldPilotRoles,
+  type FieldRole,
+} from './fixtures/field-pilot-accounts';
 
 async function login(page: Page, width: number) {
   expect(new URL(process.env.KINGTURF_BASE_URL ?? '').hostname).toBe('127.0.0.1');
@@ -22,7 +35,7 @@ async function login(page: Page, width: number) {
   await expect(page.getByPlaceholder('密码')).toHaveCount(0);
 }
 
-async function seedField(page: Page) {
+async function seedField(page: Page, analyst: Page) {
   const seeded = (await api(page, 'technical-solutions')).body.items as Record<string, unknown>[];
   const legacy = seeded.find((row) => row.code === 'TS-KT-P1-DEMO');
   if (!legacy) throw new Error('缺少 P1 技术方案前置');
@@ -38,7 +51,7 @@ async function seedField(page: Page) {
   });
   expect(solution.status, JSON.stringify(solution.body)).toBe(201);
   const modelCode = 'CM-Q01-' + stamp;
-  const model = await api(page, 'cost-models', {
+  const model = await api(analyst, 'cost-models', {
     code: modelCode,
     name: '场地验收模型',
     currency: 'CNY',
@@ -95,16 +108,33 @@ test('C01 草坪试算，余量与收缩率空白，收缩增量单列', async (
 });
 
 for (const width of [1440, 390]) {
-  test(`Q01 项目整单成本、政策、审批与签发 · ${String(width)}px`, async ({ page, context }) => {
-    test.setTimeout(65000);
-    await login(page, width);
-    const seeded = await seedField(page);
+  test(`Q01 项目整单成本、政策、审批与签发 · ${String(width)}px`, async ({
+    page: admin,
+    browser,
+  }) => {
+    test.setTimeout(105000);
+    const staged = hasFieldPilotRoles();
+    const opened: Page[] = [];
+    const byRole = async (role: FieldRole) => {
+      if (!staged) return admin;
+      const page = await fieldPilotPage(browser, role, width);
+      opened.push(page);
+      return page;
+    };
+    await login(admin, width);
+    await configureFieldQuotePilot(admin, []);
+    const denied = await api(admin, 'field-project-previews', { fieldProject: q01Project });
+    expect(denied.status).toBe(403);
+    await configureFieldQuotePilot(admin, staged ? fieldPilotEmployeeIds() : undefined);
+    await admin.reload();
+    const analyst = await byRole('cost');
+    const seeded = await seedField(await byRole('engineer'), analyst);
     const policy =
       width === 1440
-        ? await createApprovalPilotPolicy(page, 'AP-' + seeded.quoteNumber)
+        ? await createApprovalPilotPolicy(await byRole('policy'), 'AP-' + seeded.quoteNumber)
         : 'SP-KT-P1-DEMO';
     if (width === 1440) {
-      const perSquare = await api(page, 'cost-evaluations', {
+      const perSquare = await api(analyst, 'cost-evaluations', {
         modelVersionId: seeded.modelId,
         technicalSolutionRevisionId: seeded.solutionId,
         currency: 'CNY',
@@ -123,9 +153,9 @@ for (const width of [1440, 390]) {
       expect(perSquare.status).toBe(400);
       expect(JSON.stringify(perSquare.body)).toContain('项目整单成本');
     }
-    await page.goto('/#/costing');
-    await page.getByRole('button', { name: '项目整单成本', exact: true }).click();
-    const cost = page.getByRole('dialog', { name: '项目整单成本' });
+    await analyst.goto('/#/costing');
+    await analyst.getByRole('button', { name: '项目整单成本', exact: true }).click();
+    const cost = analyst.getByRole('dialog', { name: '项目整单成本' });
     await choose(cost, 'technicalSolutionRevisionId', seeded.tsCode);
     await choose(cost, 'modelVersionId', seeded.modelCode);
     await cost.getByRole('button', { name: '核对场地用量' }).click();
@@ -137,15 +167,23 @@ for (const width of [1440, 390]) {
       if (price.unit === 'TON' || price.unit === 'KG')
         await field(cost, 'unit-' + key).selectOption(price.unit);
     }
+    const decisionRequest = analyst.waitForResponse(
+      (response) =>
+        response.url().endsWith('/field-cost-decisions') && response.request().method() === 'POST',
+    );
     await cost.getByRole('button', { name: '生成项目整单成本' }).click();
     await expect(cost.getByTestId('kt-field-cost-result')).toContainText('9706.3528');
-    await cost.getByRole('button', { name: '前往场地报价' }).click();
+    const decision = (await (await decisionRequest).json()) as { id: string };
+    const page = await byRole('editor');
+    if (staged) await page.goto('/#/quotes');
+    else await cost.getByRole('button', { name: '前往场地报价' }).click();
     await page.getByTestId('kt-quote-create').click();
     const drawer = page.getByRole('dialog', { name: '新建销售报价' });
     if (!(await drawer.getByTestId('kt-field-quote-form').isVisible()))
       await drawer.getByRole('button', { name: '场地报价', exact: true }).click();
     const form = drawer.getByTestId('kt-field-quote-form');
-    await expect(form.getByLabel('项目整单成本')).toHaveValue(/^[0-9a-f-]+$/u);
+    if (staged) await form.getByLabel('项目整单成本').selectOption(decision.id);
+    await expect(form.getByLabel('项目整单成本')).toHaveValue(decision.id);
     await field(form, 'quoteNumber').fill(seeded.quoteNumber);
     await choose(form, 'policyVersionId', policy);
     await field(form, 'discountPercent').fill('5');
@@ -189,54 +227,74 @@ for (const width of [1440, 390]) {
       });
       expect(missingBasis.status).toBe(400);
     }
-    const row = page.getByRole('row').filter({ hasText: seeded.quoteNumber });
-    await row.getByTestId('kt-quote-open').click();
-    if (width === 1440) {
-      await expect(page.getByTestId('kt-quote-issue')).toHaveCount(0);
-      await page.getByTestId('kt-quote-approve').click();
-      await page.getByRole('dialog').locator('[name="reason"]').fill('按合成项目核对规格和单位');
-      await page.getByRole('button', { name: '确认批准', exact: true }).click();
-      await expect(row).toContainText('已批准');
-    } else {
-      await expect(page.getByTestId('kt-quote-approve')).toHaveCount(0);
+    const created = (await response.json()) as { id: string };
+    if (staged && width === 1440) {
+      const outside = await byRole('outside');
+      await outside.goto('/#/quotes');
+      await outside.getByTestId('kt-quote-create').click();
+      await expect(outside.getByRole('button', { name: '场地报价', exact: true })).toHaveCount(0);
+      const denied = await api(outside, 'quotes', {
+        ...payload,
+        quoteNumber: seeded.quoteNumber + '-SCOPE',
+      });
+      expect(denied.status).toBe(403);
+      expect(JSON.stringify(denied.body)).toContain('当前账号未获场地报价试点权限');
+      expect((await api(page, 'quote-revisions/' + created.id + '/issue', {})).status).toBe(403);
     }
-    await page.getByTestId('kt-quote-issue').click();
-    const issue = page.waitForResponse(
+    const approver = width === 1440 ? await byRole('approval') : page;
+    if (width === 1440) {
+      if (staged) await approver.goto('/#/quotes');
+      const pending = approver.getByRole('row').filter({ hasText: seeded.quoteNumber });
+      await pending.getByTestId('kt-quote-open').click();
+      await expect(approver.getByTestId('kt-quote-issue')).toHaveCount(0);
+      const approved = approver.waitForResponse(
+        (item) => item.url().endsWith('/approve') && item.request().method() === 'POST',
+      );
+      await approver.getByTestId('kt-quote-approve').click();
+      await approver
+        .getByRole('dialog')
+        .locator('[name="reason"]')
+        .fill('按合成项目核对规格和单位');
+      await approver.getByRole('button', { name: '确认批准', exact: true }).click();
+      expect((await approved).status()).toBe(200);
+      await expect(pending).toContainText('已批准');
+    }
+    const issuer = await byRole('issuer');
+    if (staged) await issuer.goto('/#/quotes');
+    const row = issuer.getByRole('row').filter({ hasText: seeded.quoteNumber });
+    if (staged || width !== 1440) await row.getByTestId('kt-quote-open').click();
+    if (width === 390) await expect(issuer.getByTestId('kt-quote-approve')).toHaveCount(0);
+    await issuer.getByTestId('kt-quote-issue').click();
+    const issue = issuer.waitForResponse(
       (res) => res.url().endsWith('/issue') && res.request().method() === 'POST',
     );
-    await page.getByRole('alertdialog').getByRole('button', { name: '确认签发' }).click();
+    await issuer.getByRole('alertdialog').getByRole('button', { name: '确认签发' }).click();
     const issued = await issue;
     expect(issued.ok(), await issued.text()).toBe(true);
     await expect(row).toContainText('已签发');
     if (width === 1440) {
-      const created = (await response.json()) as { id: string };
       const detail = await api(page, `quotes/${created.id}`);
       expect(detail.body.fieldProject).toBe(true);
-      const order = await api(page, 'sales-orders', {
-        customerId: detail.body.customerId,
-        opportunityId: detail.body.opportunityId,
-        quoteRevisionId: created.id,
-        quoteSnapshotId: detail.body.issuedSnapshotId,
-        orderNumber: 'Q01-禁止混合单位转单',
-        creditDecisionId: randomUUID(),
-        contractRevisionId: randomUUID(),
-        signatureEvidenceId: randomUUID(),
-        currency: 'CNY',
-        total: '15294.05',
-        lines: [
-          { description: '错误的汇总行', quantity: '1', unitPrice: '15294.05', total: '15294.05' },
-        ],
-      });
-      expect(order.status).toBe(409);
-      expect(JSON.stringify(order.body)).toContain('混合计量单位');
+      const downstream = {
+        editor: page,
+        approver,
+        issuer,
+        credit: await byRole('credit'),
+        contract: await byRole('contract'),
+        order: await byRole('order'),
+      };
+      await configureFieldQuotePilot(admin, []);
+      await expectFieldQuoteStops(downstream, detail.body, created.id);
+      await expectStandardDocumentStillQueues(admin, downstream);
     }
-    const printed = context.waitForEvent('page');
-    await page.getByTestId('kt-quote-print').click();
+    const printed = issuer.context().waitForEvent('page');
+    await issuer.getByTestId('kt-quote-print').click();
     const output = await printed;
     await expect(output.getByRole('heading', { name: '场地报价单（人民币未税）' })).toBeVisible();
     await expect(output.getByRole('row').filter({ hasText: '橡胶颗粒' })).toContainText('375');
     await expect(output.locator('body')).toContainText('15294.05');
     await expect(output.locator('body')).not.toContainText(/预计毛利|版本证据|9706\.35/u);
     await output.close();
+    await Promise.all(opened.map((page) => page.context().close()));
   });
 }

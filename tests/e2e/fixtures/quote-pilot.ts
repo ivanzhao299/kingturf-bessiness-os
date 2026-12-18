@@ -2,9 +2,14 @@ import type { Page } from '@playwright/test';
 
 type ApiResult = { status: number; body: Record<string, unknown> };
 
-export async function pilotApi(page: Page, path: string, payload?: Record<string, unknown>) {
+export async function pilotApi(
+  page: Page,
+  path: string,
+  payload?: Record<string, unknown>,
+  method: 'POST' | 'PUT' = 'POST',
+) {
   return page.evaluate(
-    async ({ path, payload }) => {
+    async ({ path, payload, method }) => {
       const init: RequestInit = {};
       if (payload !== undefined) {
         const session = await fetch('/api/v1/auth/session', {
@@ -12,7 +17,7 @@ export async function pilotApi(page: Page, path: string, payload?: Record<string
         });
         const data = (await session.json()) as { csrfToken?: string; generation?: string };
         if (!session.ok || !data.csrfToken || !data.generation) throw new Error('无法恢复测试会话');
-        init.method = 'POST';
+        init.method = method;
         init.headers = {
           'content-type': 'application/json',
           'idempotency-key': crypto.randomUUID(),
@@ -25,8 +30,31 @@ export async function pilotApi(page: Page, path: string, payload?: Record<string
       const body = (await response.json()) as ApiResult['body'];
       return { status: response.status, body };
     },
-    { path, payload },
+    { path, payload, method },
   );
+}
+
+export async function configureFieldQuotePilot(page: Page, employees?: readonly string[]) {
+  const current = await pilotApi(page, 'auth/session');
+  const employeeId = current.body.employeeId;
+  if (current.status !== 200 || typeof employeeId !== 'string')
+    throw new Error('无法确认试点配置账号');
+  const key = 'commercial.fieldQuotePilotEmployees';
+  const draft = await pilotApi(
+    page,
+    'tenant-settings',
+    {
+      key,
+      value: (employees ?? [employeeId]).join(','),
+    },
+    'PUT',
+  );
+  if (draft.status !== 201) throw new Error('无法保存试点名单');
+  const published = await pilotApi(page, 'tenant-settings/publish', {
+    key,
+    expectedVersion: draft.body.version,
+  });
+  if (published.status !== 200) throw new Error('无法发布试点名单');
 }
 
 export async function createApprovalPilotPolicy(page: Page, code: string) {

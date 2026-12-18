@@ -55,6 +55,9 @@ export class CommercialController {
     public readonly currentEmployeeId?: string,
     public readonly quoteLauncher?: QuoteLauncher,
   ) {}
+  public get fieldQuotePilot(): boolean {
+    return this.api.fieldQuotePilot === true;
+  }
   public async load(): Promise<void> {
     const finish = beginCommercialRead(this);
     try {

@@ -1,3 +1,4 @@
+import { requireFieldQuotePilot } from './field-quote-pilot.ts';
 import { assertQuotePolicyEvaluation } from './quote-policy-validation.ts';
 import {
   checkFieldQuoteScope,
@@ -152,6 +153,44 @@ function validatedQuoteSubtotal(
       throw new DomainError('invalid_request', 'Quote line total is inconsistent');
     return addDecimal(subtotal, total);
   }, '0');
+}
+
+async function requireQuoteCostPin(
+  tx: SqlClient,
+  actor: Actor,
+  input: Readonly<{
+    costDecisionId: string;
+    currency: string;
+    technicalSolutionRevisionId: string;
+    fieldProject?: true;
+    lines: Parameters<typeof checkFieldQuoteScope>[2]['lines'];
+    discount: string;
+  }>,
+  subtotal: string,
+) {
+  const costPin = (
+    await tx.query<{
+      total: string;
+      currency: string;
+      technical_solution_revision_id: string;
+      canonical_input?: JsonObject;
+    }>(
+      'SELECT total,currency,technical_solution_revision_id,canonical_input FROM cost_sheet_decisions WHERE id=$1 AND tenant_id=$2',
+      [input.costDecisionId, actor.companyId],
+    )
+  ).rows[0];
+  if (
+    costPin?.currency !== input.currency ||
+    costPin.technical_solution_revision_id !== input.technicalSolutionRevisionId
+  )
+    throw new DomainError('invalid_request', 'Quote cost decision or currency is inconsistent');
+  if (input.fieldProject) await requireFieldQuotePilot(tx, actor);
+  checkFieldQuoteScope(frozenProjectScope(costPin.canonical_input), input.fieldProject, {
+    lines: input.lines,
+    subtotal,
+    discount: input.discount,
+  });
+  return costPin;
 }
 
 // U3-COM-3（ADR-0015）：报价视图 SELECT 提取为共享常量——listCommercialView('quotes')
@@ -1678,6 +1717,7 @@ export class PostgresCommercialRepository {
   ) {
     return this.db.transaction(async (tx) => {
       await this.requireOpportunityScope(tx, input.opportunityId, actor, scopes, anchors);
+      if (input.specification.fieldProject !== undefined) await requireFieldQuotePilot(tx, actor);
       if (input.final)
         await this.requireApprovedCtrPin(
           tx,
@@ -1743,6 +1783,7 @@ export class PostgresCommercialRepository {
       ).rows[0];
       if (!root) throw new DomainError('not_found', 'Technical solution not found');
       await this.requireOpportunityScope(tx, root.opportunity_id, actor, scopes, anchors);
+      if (input.specification.fieldProject !== undefined) await requireFieldQuotePilot(tx, actor);
       if (input.final)
         await this.requireApprovedCtrPin(
           tx,
@@ -1943,6 +1984,7 @@ export class PostgresCommercialRepository {
       ).rows[0];
       if (!solution) throw new DomainError('not_found', 'Final technical solution not found');
       await this.requireOpportunityScope(tx, solution.opportunity_id, actor, scopes, anchors);
+      if (input.projectPrices !== undefined) await requireFieldQuotePilot(tx, actor);
       if (input.projectPrices === undefined && solution.specification.fieldProject !== undefined)
         throw new DomainError('invalid_request', '场地方案须先核算项目整单成本');
       const retained = await replayCommand(tx, actor.companyId, input.idempotencyKey, identity);
@@ -2054,6 +2096,7 @@ export class PostgresCommercialRepository {
       ).rows[0];
       if (!costSubject) throw new DomainError('not_found', 'Cost decision not found');
       await this.requireOpportunityScope(tx, costSubject.opportunity_id, actor, scopes, anchors);
+      if (frozenProjectScope(costSubject.canonical_input)) await requireFieldQuotePilot(tx, actor);
       const retained = await replayCommand(tx, actor.companyId, input.idempotencyKey, identity);
       if (retained) return retained;
       const proposedEconomics = Object.fromEntries(
@@ -2275,27 +2318,7 @@ export class PostgresCommercialRepository {
   ) {
     return this.db.transaction(async (tx) => {
       const serverSubtotal = validatedQuoteSubtotal(input.lines);
-      const costPin = (
-        await tx.query<{
-          total: string;
-          currency: string;
-          technical_solution_revision_id: string;
-          canonical_input?: JsonObject;
-        }>(
-          'SELECT total,currency,technical_solution_revision_id,canonical_input FROM cost_sheet_decisions WHERE id=$1 AND tenant_id=$2',
-          [input.costDecisionId, actor.companyId],
-        )
-      ).rows[0];
-      if (
-        costPin?.currency !== input.currency ||
-        costPin.technical_solution_revision_id !== input.technicalSolutionRevisionId
-      )
-        throw new DomainError('invalid_request', 'Quote cost decision or currency is inconsistent');
-      checkFieldQuoteScope(frozenProjectScope(costPin.canonical_input), input.fieldProject, {
-        lines: input.lines,
-        subtotal: serverSubtotal,
-        discount: input.discount,
-      });
+      const costPin = await requireQuoteCostPin(tx, actor, input, serverSubtotal);
       const serverTotal = addDecimal(serverSubtotal, `-${input.discount}`);
       const serverMargin = addDecimal(serverTotal, `-${costPin.total}`);
       const serverMarginBasisPoints = calculateBasisPoints(serverMargin, serverTotal);
@@ -2461,13 +2484,15 @@ export class PostgresCommercialRepository {
           opportunity_id: string;
           status: string;
           approval_required: boolean;
+          field_project: boolean;
         }>(
-          'SELECT r.quote_id,r.revision,q.opportunity_id,r.status,spe.approval_required FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r',
+          "SELECT r.quote_id,r.revision,q.opportunity_id,r.status,spe.approval_required,(d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL) AS field_project FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id JOIN cost_sheet_decisions d ON d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r",
           [revisionId, actor.companyId],
         )
       ).rows[0];
       if (!row) throw new DomainError('not_found', 'Quote revision not found');
       await this.requireOpportunityScope(tx, row.opportunity_id, actor, scopes, anchors);
+      if (row.field_project) await requireFieldQuotePilot(tx, actor);
       const retained = await replayCommand(tx, actor.companyId, idempotencyKey, identity);
       if (retained) return retained;
       if (!['DRAFT', 'PENDING_APPROVAL'].includes(row.status))
@@ -2519,13 +2544,15 @@ export class PostgresCommercialRepository {
           opportunity_id: string;
           status: string;
           approval_required: boolean;
+          field_project: boolean;
         }>(
-          'SELECT r.quote_id,r.revision,q.opportunity_id,r.status,spe.approval_required FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r',
+          "SELECT r.quote_id,r.revision,q.opportunity_id,r.status,spe.approval_required,(d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL) AS field_project FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id JOIN cost_sheet_decisions d ON d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r",
           [revisionId, actor.companyId],
         )
       ).rows[0];
       if (!row) throw new DomainError('not_found', 'Issuable quote revision not found');
       await this.requireOpportunityScope(tx, row.opportunity_id, actor, scopes, anchors);
+      if (row.field_project) await requireFieldQuotePilot(tx, actor);
       const retained = await replayCommand(tx, actor.companyId, idempotencyKey, identity);
       if (retained) return retained;
       if (!(row.status === 'APPROVED' || (row.status === 'DRAFT' && !row.approval_required)))

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { canonicalize, DomainError, type Actor, type ScopeAnchor } from '@kingturf/domain';
-import type { Database } from '@kingturf/database';
+import type { Database, SqlClient } from '@kingturf/database';
 import { writeContractAudit as audit } from './audit-outbox.ts';
+import { requireContractBeyondIssue } from './field-quote-pilot.ts';
 import type { DataScope, JsonObject } from '@kingturf/types';
 
 type Context = Readonly<{
@@ -14,6 +15,14 @@ const company = (context: Context) => {
   if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
     throw new DomainError('forbidden', 'Contract document operations require company scope');
 };
+
+async function requireDocumentContractBeyondIssue(tx: SqlClient, tenantId: string, id: string) {
+  const document = await tx.query<{ subject_id: string }>(
+    "SELECT subject_id FROM contract_documents WHERE tenant_id=$1 AND id=$2 AND subject_type='contract-revision'",
+    [tenantId, id],
+  );
+  if (document.rows[0]) await requireContractBeyondIssue(tx, tenantId, document.rows[0].subject_id);
+}
 
 export class PostgresContractDocumentRepository {
   public constructor(private readonly db: Database) {}
@@ -49,6 +58,8 @@ export class PostgresContractDocumentRepository {
       );
       if (!subject.rows[0])
         throw new DomainError('not_found', 'Contract business record not found');
+      if (input.subjectType === 'contract-revision')
+        await requireContractBeyondIssue(tx, context.actor.companyId, input.subjectId);
       const row = (
         await tx.query<{ id: string }>(
           `INSERT INTO contract_documents(tenant_id,business_type,subject_type,subject_id,attachment_id,title,created_by)
@@ -90,6 +101,7 @@ export class PostgresContractDocumentRepository {
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
+      await requireDocumentContractBeyondIssue(tx, context.actor.companyId, id);
       const event = reviewed ? 'REVIEWED' : 'SUCCEEDED';
       const state = reviewed ? 'READY_TO_SIGN' : 'OCR_REVIEW';
       const row = (
@@ -157,6 +169,7 @@ export class PostgresContractDocumentRepository {
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
+      await requireDocumentContractBeyondIssue(tx, context.actor.companyId, id);
       const row = (
         await tx.query<{ id: string }>(
           `INSERT INTO contract_signature_envelopes(tenant_id,contract_document_id,provider,provider_envelope_id,state,signing_order,expires_at,sent_at,created_by)
@@ -218,6 +231,14 @@ export class PostgresContractDocumentRepository {
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
+      const document = await tx.query<{ subject_id: string }>(
+        `SELECT d.subject_id FROM contract_documents d JOIN contract_signature_envelopes e
+         ON e.tenant_id=d.tenant_id AND e.contract_document_id=d.id
+         WHERE e.tenant_id=$1 AND e.id=$2 AND d.subject_type='contract-revision'`,
+        [context.actor.companyId, envelopeId],
+      );
+      if (document.rows[0])
+        await requireContractBeyondIssue(tx, context.actor.companyId, document.rows[0].subject_id);
       const evidenceHash = hash(input.evidence);
       const row = (
         await tx.query<{ document_id: string }>(

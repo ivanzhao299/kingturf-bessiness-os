@@ -208,6 +208,7 @@ function CreateForm({ state }: Readonly<{ state: QuotePageState }>) {
     (cost) => cost.value === state.snapshot.preferredCostDecisionId,
   );
   const [mode, setMode] = useState(preferredProject ? 'field' : 'standard');
+  if (!state.ports.fieldQuotePilot) return <StandardQuoteForm state={state} />;
   return (
     <>
       <div class="com-view-toggle" role="group" aria-label="报价类型">

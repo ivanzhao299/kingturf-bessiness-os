@@ -272,6 +272,10 @@ export function buildApp(
           carrier,
           authorization: context,
           employees: dependencies.employees,
+          fieldQuotePilot: (actor: typeof context.actor) =>
+            Object.hasOwn(dependencies, 'tenantSettings')
+              ? dependencies.tenantSettings?.canUseFieldQuotePilot(actor)
+              : undefined,
         };
         const sessionResponse = await dispatchRoutes(sessionRoutes(securedAuthContext), request);
         if (sessionResponse) return sessionResponse;

@@ -106,6 +106,7 @@ export function appendSolutionConsole(
   salesViewPorts: SalesViewPorts,
 ): void {
   const ports: SolutionConsolePorts = {
+    fieldQuotePilot: controller.fieldQuotePilot === true,
     permissions,
     initialSolutions: controller.views.get('/api/v1/technical-solutions') ?? [],
     initialCtrs: controller.views.get('/api/v1/ctrs') ?? [],
@@ -154,6 +155,7 @@ export function appendQuoteConsole(
         : controller.preferredQuoteCostDecisionId,
   });
   const ports: QuoteConsolePorts = {
+    fieldQuotePilot: controller.fieldQuotePilot === true,
     currentSnapshot: initialSnapshot,
     onDraft: (open) => {
       quoteDrafts.register(workspace, host, 'quotes', open);
@@ -234,6 +236,7 @@ export function appendCostMatrixConsole(
   const summaries = controller.api.listCostMatrixSummaries?.bind(controller.api);
   const initialMatrices = controller.views.get('/api/v1/cost-matrices') ?? [];
   const ports: CostMatrixConsolePorts = {
+    fieldQuotePilot: controller.fieldQuotePilot === true,
     permissions,
     initialQuery: controller.costMatrixQuery,
     initialPage: {
