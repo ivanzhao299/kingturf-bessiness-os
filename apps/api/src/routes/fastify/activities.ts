@@ -190,7 +190,7 @@ function registerLeadActivityRoutes(
   const leadIdOf = (request: { params: unknown }) =>
     uuid((request.params as { leadId: string }).leadId, 'leadId');
 
-  app.get(path, async (request) => {
+  app.get(path, { config: { rateLimit: { max: 120, timeWindow: 60_000 } } }, async (request) => {
     const lead = authorizeQuery(authorization, 'lead:read');
     const activity = authorizeQuery(authorization, 'customer-activity:read');
     const rows = await repository().listLeadActivities(
@@ -209,36 +209,40 @@ function registerLeadActivityRoutes(
     };
   });
 
-  app.post(path, async (request, reply) => {
-    const fields = ['type', 'occurredAt', 'summary', 'details'];
-    const lead = authorizeQuery(authorization, 'lead:read');
-    const activity = authorizeQuery(authorization, 'customer-activity:create', fields);
-    const key = request.headers['idempotency-key'];
-    if (typeof key !== 'string' || !key.trim() || key.length > 128)
-      throw new DomainError(
-        'invalid_request',
-        'Idempotency-Key is required and must be at most 128 characters',
+  app.post(
+    path,
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } } },
+    async (request, reply) => {
+      const fields = ['type', 'occurredAt', 'summary', 'details'];
+      const lead = authorizeQuery(authorization, 'lead:read');
+      const activity = authorizeQuery(authorization, 'customer-activity:create', fields);
+      const key = request.headers['idempotency-key'];
+      if (typeof key !== 'string' || !key.trim() || key.length > 128)
+        throw new DomainError(
+          'invalid_request',
+          'Idempotency-Key is required and must be at most 128 characters',
+        );
+      const body = objectBody(request.body);
+      allow(body, fields);
+      const summary = string(body.summary, 'summary');
+      if (summary.length > 500)
+        throw new DomainError('invalid_request', 'Activity summary must be at most 500 characters');
+      const created = await repository().createLeadActivity(
+        leadIdOf(request),
+        {
+          type: string(body.type, 'type'),
+          occurredAt: timestamp(body.occurredAt, 'occurredAt'),
+          summary,
+          details: (body.details === undefined ? {} : objectBody(body.details)) as never,
+        },
+        authorization.actor,
+        scope.correlationId,
+        key,
+        lead,
+        activity,
       );
-    const body = objectBody(request.body);
-    allow(body, fields);
-    const summary = string(body.summary, 'summary');
-    if (summary.length > 500)
-      throw new DomainError('invalid_request', 'Activity summary must be at most 500 characters');
-    const created = await repository().createLeadActivity(
-      leadIdOf(request),
-      {
-        type: string(body.type, 'type'),
-        occurredAt: timestamp(body.occurredAt, 'occurredAt'),
-        summary,
-        details: (body.details === undefined ? {} : objectBody(body.details)) as never,
-      },
-      authorization.actor,
-      scope.correlationId,
-      key,
-      lead,
-      activity,
-    );
-    void reply.code(201);
-    return { id: created.id };
-  });
+      void reply.code(201);
+      return { id: created.id };
+    },
+  );
 }

@@ -123,7 +123,7 @@ export function registerCrmFollowUpRoutes(app: FastifyRouteGroupApp, scope: Fast
     app.get(path, async (request) => ({
       item: await repository().get(kind, subjectId(request.params), actor, readAccess()),
     }));
-    app.put(path, async (request) => {
+    app.put(path, { config: { rateLimit: { max: 120, timeWindow: 60_000 } } }, async (request) => {
       const subject = authorizeQuery(authorization, read);
       const command = commandOf(request.body);
       const action = authorizeQuery(
