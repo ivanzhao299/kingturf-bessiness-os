@@ -75,6 +75,7 @@ const QUOTE_ROW_SCHEMA = z
     approvals: z.array(z.unknown()),
     issuedSnapshotId: z.string().nullable(),
     issuedSnapshotHash: z.string().nullable(),
+    fieldProject: z.boolean().nullable(),
   })
   .partial();
 const listQuerySchema = z.object({

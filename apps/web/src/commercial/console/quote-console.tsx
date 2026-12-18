@@ -3,6 +3,8 @@ import type { QuoteConsolePorts, QuoteRow, QuoteSnapshot } from './quote-ports';
 import { normalizePricingDecimal, multiplyPricingDecimals, quoteEconomics } from '../decimal';
 import type { QuoteDraft } from '../quote-draft';
 import { quoteCostSelection } from './quote-cost';
+import { fieldEconomics } from './quote-economics';
+import { fieldQuoteRows } from './field-quote-data';
 import { failureMessage } from '../../shared/api-error-message';
 import { syncSelected } from './selected-sync';
 import { useQuoteConsoleLifecycle } from './quote-console-lifecycle';
@@ -181,19 +183,30 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
       const preparationCtrs = ports.loadQuotePreparationCtrs
         ? await ports.loadQuotePreparationCtrs(opportunityId)
         : snapshot.ctrs;
+      const isField = values.fieldProject === 'true';
       const { cost, solutionId, ctrVersionId } = quoteCostSelection(
         { ...snapshot, ctrs: preparationCtrs },
         draft,
         values.costDecisionId ?? '',
+        isField,
       );
       if (draft && !snapshot.policies.some((policy) => policy.id === values.policyVersionId))
         throw new Error('销售政策已不可用，请重新选择');
-      const lines = quoteLinesFrom(values, draft !== null);
-      const economics = quoteEconomics(
-        lines,
-        values.discountPercent ?? '',
-        ports.textValue(cost.total, '0'),
-      );
+      const field = isField
+        ? await fieldEconomics(
+            ports,
+            fieldQuoteRows(cost).map((row) => ({
+              ...row,
+              unitPrice: values[`price-${row.key}`] ?? '',
+            })),
+            values.discountPercent?.trim() || '0',
+            ports.textValue(cost.total, ''),
+          )
+        : undefined;
+      const lines = field?.lines ?? quoteLinesFrom(values, draft !== null);
+      const economics =
+        field ??
+        quoteEconomics(lines, values.discountPercent ?? '', ports.textValue(cost.total, '0'));
       const policyEvaluation = recordOf(
         await ports.submit('/api/v1/quotes/policy-evaluation', {
           policyVersionId: values.policyVersionId ?? '',
@@ -210,6 +223,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
         throw new Error(`销售政策未通过${reasons.length > 0 ? `：${reasons.join('；')}` : ''}`);
       }
       await ports.submit('/api/v1/quotes', {
+        ...(isField ? { fieldProject: true } : {}),
         quoteNumber: values.quoteNumber ?? '',
         opportunityId,
         ctrVersionId,
@@ -221,7 +235,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
         subtotal: economics.subtotal,
         discount: economics.discount,
         total: economics.total,
-        costTotal: ports.textValue(cost.total, '0'),
+        costTotal: field?.costTotal ?? ports.textValue(cost.total, '0'),
         margin: economics.margin,
         marginBasisPoints: economics.marginBasisPoints,
         validUntil: new Date(`${values.validUntil ?? ''}T23:59:59.000Z`).toISOString(),
@@ -250,11 +264,11 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
     bundle.submitError.value = '';
     try {
       const lines = revisableLines(ports, quote);
-      const economics = quoteEconomics(
-        lines,
-        values.discountPercent ?? '',
-        ports.textValue(quote.costTotal, '0'),
-      );
+      const isField = quote.fieldProject === true;
+      const costTotal = ports.textValue(quote.costTotal, '0');
+      const economics = isField
+        ? await fieldEconomics(ports, lines, values.discountPercent?.trim() || '0', costTotal, true)
+        : quoteEconomics(lines, values.discountPercent ?? '', costTotal);
       const policyEvaluation = recordOf(
         await ports.submit('/api/v1/quotes/policy-evaluation', {
           policyVersionId: ports.textValue(quote.policyVersionId, ''),
@@ -268,6 +282,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
       await ports.submit(
         `/api/v1/quotes/${ports.textValue(quote.quoteId, '')}`,
         {
+          ...(isField ? { fieldProject: true } : {}),
           quoteNumber: ports.textValue(quote.quoteNumber, ''),
           opportunityId: ports.textValue(quote.opportunityId, ''),
           ctrVersionId: ports.textValue(quote.ctrVersionId, ''),

@@ -3,6 +3,8 @@ import type { PermissionKey } from '@kingturf/types';
 import type { ApiDependencies, ApiRequest } from '../app.ts';
 import type { AuthorizedQuery } from '../policy.ts';
 import { defineRoute, type RouteDefinition } from './types.ts';
+import { fieldProjectScope, fieldQuoteTotals } from '../field-project-cost.ts';
+import { turfTrial, turfUsage } from '../turf-field-measurement.ts';
 
 type EvaluationRepository = Pick<
   NonNullable<ApiDependencies['commercial']>,
@@ -46,6 +48,85 @@ function costLines(context: EvaluationContext, value: unknown) {
 export function commercialEvaluationRoutes(context: EvaluationContext): readonly RouteDefinition[] {
   const p = context.parsers;
   return [
+    defineRoute({
+      method: 'POST',
+      match: (pathname) => (pathname === '/api/v1/field-quote-totals' ? { params: [] } : null),
+      validate: (request) => {
+        const body = p.objectBody(request.body);
+        p.allow(body, ['lines', 'discountPercent', 'costTotal', 'revision']);
+        context.authorize(body.revision === true ? 'quote:update' : 'quote:create', []);
+        return p.jsonObject(body, '场地报价试算');
+      },
+      handler: (_request, _match, body) => ({ statusCode: 200, body: fieldQuoteTotals(body) }),
+    }),
+    defineRoute({
+      method: 'POST',
+      match: (pathname) => (pathname === '/api/v1/turf-cost-preview' ? { params: [] } : null),
+      validate: (request) => {
+        const body = p.objectBody(request.body);
+        p.allow(body, ['turf', 'prices']);
+        context.authorize('cost:evaluate', Object.keys(body));
+        return body;
+      },
+      handler: (_request, _match, body) => ({
+        statusCode: 200,
+        body: context.mutationDto(
+          body.prices === undefined ? turfUsage(body.turf) : turfTrial(body.turf, body.prices),
+          'cost:read',
+        ),
+      }),
+    }),
+    defineRoute({
+      method: 'POST',
+      match: (pathname) => (pathname === '/api/v1/field-project-previews' ? { params: [] } : null),
+      validate: (request) => {
+        const body = p.objectBody(request.body);
+        p.allow(body, ['fieldProject']);
+        context.authorize('cost:evaluate', Object.keys(body));
+        return body.fieldProject;
+      },
+      handler: (_request, _match, project) => ({
+        statusCode: 200,
+        body: context.mutationDto(fieldProjectScope(project), 'cost:read'),
+      }),
+    }),
+    defineRoute({
+      method: 'POST',
+      match: (pathname) => (pathname === '/api/v1/field-cost-decisions' ? { params: [] } : null),
+      validate: (request) => {
+        const body = p.objectBody(request.body);
+        p.allow(body, ['modelVersionId', 'technicalSolutionRevisionId', 'projectPrices']);
+        const grant = context.authorize('cost:evaluate', Object.keys(body));
+        return {
+          grant,
+          input: {
+            modelVersionId: p.uuid(body.modelVersionId, 'modelVersionId'),
+            technicalSolutionRevisionId: p.uuid(
+              body.technicalSolutionRevisionId,
+              'technicalSolutionRevisionId',
+            ),
+            currency: 'CNY',
+            lines: [],
+            context: {},
+            projectPrices: p.jsonObject(body.projectPrices, 'projectPrices'),
+            idempotencyKey: p.idempotency(request),
+          },
+        };
+      },
+      handler: async (_request, _match, input) => ({
+        statusCode: 201,
+        body: context.mutationDto(
+          await context.repository.evaluateCost(
+            input.input,
+            context.authorization.actor,
+            input.grant.scopes,
+            input.grant.anchors,
+            context.correlationId,
+          ),
+          'cost:read',
+        ),
+      }),
+    }),
     defineRoute({
       method: 'POST',
       match: (pathname) => (pathname === '/api/v1/cost-evaluations' ? { params: [] } : null),

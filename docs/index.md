@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[草坪成本与场地报价设计](tasks/kingturf-turf-cost-field-quote-design-2026-12-17.md) 记录公式复核、ERP 改造边界和脱敏验收用例。
+
 [业务部 CRM 与报价工具对照评估](tasks/kingturf-crm-local-review-2026-12-17.md) 记录两套系统的代码对照、主流产品依据、独立复核修订与第一批标准报价快速起草的本地实施和回归结果。
 
 [发货、报价和线索修复生产只读验收](evidence/shipment-quote-lead-production-acceptance-2026-12-09.md) 收录 `b10fe183` 三项独立复核、48 个 Web 文件的核验明细及正式机器回执。

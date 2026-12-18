@@ -66,7 +66,7 @@ for (const width of [1440, 390]) {
       const path = new URL(request.url()).pathname;
       if (
         request.method() === 'POST' &&
-        ['/api/v1/sales-policy-evaluations', '/api/v1/quotes'].includes(path)
+        ['/api/v1/quotes/policy-evaluation', '/api/v1/quotes'].includes(path)
       )
         writes.push(path);
     });
@@ -119,7 +119,7 @@ for (const width of [1440, 390]) {
     });
     expect(payload).not.toHaveProperty('draftContact');
     expect(payload).not.toHaveProperty('customerId');
-    expect(writes).toEqual(['/api/v1/sales-policy-evaluations', '/api/v1/quotes']);
+    expect(writes).toEqual(['/api/v1/quotes/policy-evaluation', '/api/v1/quotes']);
     const row = page.getByRole('row').filter({ hasText: number });
     await expect(row).toContainText('草稿');
     await row.getByTestId('kt-quote-open').click();

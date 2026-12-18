@@ -129,6 +129,14 @@ const solutionFormFields = (
       ...(key === 'gauge' ? { placeholder: '3/4 英寸' } : {}),
     })),
     {
+      name: 'fieldProjectSpec',
+      label: '场地测量与配套（JSON，可选）',
+      type: 'textarea',
+      fullWidth: true,
+      value: specification.fieldProject ? JSON.stringify(specification.fieldProject, null, 2) : '',
+      hint: '仅场地用。填净面积、草坪计价面积、排版依据、草丝规格及配套，数值用字符串。定稿后按此核算。',
+    },
+    {
       name: 'assumptions',
       label: '工程假设（每行一项）',
       type: 'textarea',
@@ -166,6 +174,7 @@ const solutionPayload = (values: Readonly<Record<string, string>>, final: boolea
     drainageRate: Number(values.drainageRate ?? 0),
     infill: values.infill ?? '',
     warrantyYears: Number(values.warrantyYears ?? 0),
+    ...(values.fieldProjectSpec?.trim() ? { fieldProject: values.fieldProjectSpec.trim() } : {}),
   },
   assumptions: (values.assumptions ?? '')
     .split('\n')

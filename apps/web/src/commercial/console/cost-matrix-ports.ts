@@ -14,6 +14,11 @@ export type CostMatrixConsolePorts = Readonly<{
   costModelVersions?: readonly Readonly<{ value: string; label: string }>[];
   approvedSolutions?: readonly Readonly<{ value: string; label: string }>[];
   roleGuidance: (permissions: ReadonlySet<string>) => string;
+  fieldCostSources?: () => Readonly<{
+    solutions: readonly CostMatrixRow[];
+    models: readonly CostMatrixRow[];
+  }>;
+  refreshFieldCostSources?: () => Promise<void>;
   textValue: (value: unknown, fallback?: string) => string;
   recordValue: (value: unknown) => Readonly<Record<string, unknown>>;
   decimalValue: (value: number) => string;
@@ -24,6 +29,6 @@ export type CostMatrixConsolePorts = Readonly<{
     payload: Record<string, unknown>,
     method?: 'POST' | 'PATCH' | 'PUT',
   ) => Promise<Readonly<Record<string, unknown>> | null>;
-  navigateToQuotes: (costDecisionId: string) => void;
+  navigateToQuotes: (costDecisionId: string, project?: boolean) => void | Promise<void>;
   refresh: () => Promise<CostMatrixPage>;
 }>;

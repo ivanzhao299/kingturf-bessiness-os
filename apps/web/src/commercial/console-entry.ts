@@ -255,6 +255,16 @@ export function appendCostMatrixConsole(
         label: `${pricingViewPorts.textValue(item.code, '技术方案')} · 第 ${pricingViewPorts.textValue(item.revision, '1')} 版`,
       })),
     roleGuidance: (rolePermissions) => pricingViewPorts.costMatrixRoleGuidance(rolePermissions),
+    fieldCostSources: () => ({
+      solutions: controller.views.get('/api/v1/technical-solutions') ?? [],
+      models: controller.views.get('/api/v1/cost-models') ?? [],
+    }),
+    ...(permissions.has('technical-solution:read') && permissions.has('cost-model:read')
+      ? {
+          refreshFieldCostSources: () =>
+            controller.refreshViews(['/api/v1/technical-solutions', '/api/v1/cost-models']),
+        }
+      : {}),
     textValue: (value, fallback = '') => pricingViewPorts.textValue(value, fallback),
     recordValue: (value) => pricingViewPorts.recordValue(value),
     decimalValue: (value) => pricingViewPorts.decimalValue(value),
@@ -273,7 +283,8 @@ export function appendCostMatrixConsole(
       await controller.submit(path, payload, method);
       return controller.revisionState;
     },
-    navigateToQuotes: (costDecisionId) => {
+    navigateToQuotes: async (costDecisionId, project = false) => {
+      if (project) await controller.refreshViews(['/api/v1/cost-evaluations']);
       controller.preferredQuoteCostDecisionId = costDecisionId;
       setAppRoute('quotes');
     },

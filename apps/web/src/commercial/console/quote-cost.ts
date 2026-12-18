@@ -2,12 +2,14 @@ import { formValue } from '../../shared/business-format';
 import { formatBusinessDateTime } from '../../shared/business-date';
 import type { QuoteDraft } from '../quote-draft';
 import type { QuoteRow, QuoteSnapshot } from './quote-ports';
+import { scopeOf } from './field-quote-data';
 
-const visibleCosts = (snapshot: QuoteSnapshot, draft: QuoteDraft | null) =>
+const visibleCosts = (snapshot: QuoteSnapshot, draft: QuoteDraft | null, field: boolean) =>
   snapshot.costs.filter(
     (cost) =>
       typeof cost.id === 'string' &&
       cost.id.trim() !== '' &&
+      (scopeOf(cost).basis === 'PROJECT_TOTAL') === field &&
       (!draft || cost.opportunityId === draft.opportunityId),
   );
 
@@ -34,9 +36,9 @@ function costLabel(cost: QuoteRow, solution: QuoteRow | undefined) {
   };
 }
 
-export function quoteCostOptions(snapshot: QuoteSnapshot, draft: QuoteDraft | null) {
+export function quoteCostOptions(snapshot: QuoteSnapshot, draft: QuoteDraft | null, field = false) {
   const solutions = new Map(snapshot.solutions.map((row) => [row.id, row]));
-  const labels = visibleCosts(snapshot, draft).map((cost) =>
+  const labels = visibleCosts(snapshot, draft, field).map((cost) =>
     costLabel(cost, solutions.get(cost.technicalSolutionRevisionId)),
   );
   // 不同时间戳可能格式化成同一分钟，按用户看到的文字判重。
@@ -48,8 +50,13 @@ export function quoteCostOptions(snapshot: QuoteSnapshot, draft: QuoteDraft | nu
   }));
 }
 
-export function quoteCostSelection(snapshot: QuoteSnapshot, draft: QuoteDraft | null, id: string) {
-  const cost = visibleCosts(snapshot, draft).find((row) => row.id === id);
+export function quoteCostSelection(
+  snapshot: QuoteSnapshot,
+  draft: QuoteDraft | null,
+  id: string,
+  field = false,
+) {
+  const cost = visibleCosts(snapshot, draft, field).find((row) => row.id === id);
   if (!cost) throw new Error('成本决策已不可用，请重新选择');
   const solutionId = formValue(cost.technicalSolutionRevisionId);
   const solution = snapshot.solutions.find((row) => row.id === solutionId);

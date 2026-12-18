@@ -1,4 +1,10 @@
 import { assertQuotePolicyEvaluation } from './quote-policy-validation.ts';
+import {
+  checkFieldQuoteScope,
+  fieldProjectEngineInput,
+  frozenProjectScope,
+} from './field-project-cost.ts';
+import { FIELD_COST_CONTEXT } from './turf-field-measurement.ts';
 import { createHash } from 'node:crypto';
 import {
   DomainError,
@@ -126,16 +132,43 @@ const retainCommand = (
   payload: JsonObject,
 ) => retainCommercialCommand(tx, tenantId, key, identity, payload);
 
+async function requireQuoteKind(tx: SqlClient, quoteId: string, tenantId: string, field: boolean) {
+  const previous = (
+    await tx.query<{ field_project: boolean }>(
+      "SELECT d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL AS field_project FROM quote_revisions r JOIN cost_sheet_decisions d ON d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id WHERE r.quote_id=$1 AND r.tenant_id=$2 ORDER BY r.revision DESC LIMIT 1",
+      [quoteId, tenantId],
+    )
+  ).rows[0];
+  if (previous && previous.field_project !== field)
+    throw new DomainError('invalid_request', '报价修订须保持原报价类型');
+}
+
+function validatedQuoteSubtotal(
+  lines: readonly { quantity: string; unitPrice: string; total: string }[],
+) {
+  return lines.reduce((subtotal, line) => {
+    const total = multiplyDecimal(line.quantity, line.unitPrice);
+    if (total !== line.total)
+      throw new DomainError('invalid_request', 'Quote line total is inconsistent');
+    return addDecimal(subtotal, total);
+  }, '0');
+}
+
 // U3-COM-3（ADR-0015）：报价视图 SELECT 提取为共享常量——listCommercialView('quotes')
 // / listQuotePage / findQuoteRevision 三处复用，SQL 字节与提取前逐字一致。
 // TD-WF-001：加选 o.customer_id（报价 → 商机 → 客户）。信用评估的创建要求 customerId，而此前视图
 // 不带客户字段，控制台「执行信用评估」拿不到客户、请求发不出去。视图本就 JOIN opportunities，行数不变。
 const QUOTES_VIEW_SELECT = `SELECT r.id,q.id AS "quoteId",q.opportunity_id AS "opportunityId",o.customer_id AS "customerId",q.quote_number AS "quoteNumber",r.revision,r.status,r.opportunity_version AS "opportunityVersion",r.opportunity_snapshot_id AS "opportunitySnapshotId",r.ctr_version_id AS "ctrVersionId",r.technical_solution_revision_id AS "technicalSolutionRevisionId",r.cost_decision_id AS "costDecisionId",r.sales_policy_version_id AS "policyVersionId",r.sales_policy_evaluation_id AS "policyEvaluationId",spe.approval_required AS "approvalRequired",r.currency,r.subtotal,r.discount,r.total,r.cost_total AS "costTotal",r.margin,r.margin_basis_points AS "marginBasisPoints",r.valid_until AS "validUntil",r.issued_at AS "issuedAt",
-        (SELECT coalesce(jsonb_agg(to_jsonb(l) ORDER BY l.line_number),'[]'::jsonb) FROM quote_lines l WHERE l.tenant_id=r.tenant_id AND l.quote_revision_id=r.id) lines,
+        (SELECT coalesce(jsonb_agg(CASE WHEN f.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL
+          THEN to_jsonb(l) || jsonb_build_object('quantity',l.quantity::text,'unit_price',l.unit_price::text,'total',l.total::text)
+          ELSE to_jsonb(l) END ORDER BY l.line_number),'[]'::jsonb) FROM quote_lines l WHERE l.tenant_id=r.tenant_id AND l.quote_revision_id=r.id) lines,
         (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.decided_at),'[]'::jsonb) FROM quote_approvals a WHERE a.tenant_id=r.tenant_id AND a.quote_revision_id=r.id) approvals,
         (SELECT s.id FROM quote_issued_snapshots s WHERE s.tenant_id=r.tenant_id AND s.quote_revision_id=r.id) AS "issuedSnapshotId",
-        (SELECT s.snapshot_hash FROM quote_issued_snapshots s WHERE s.tenant_id=r.tenant_id AND s.quote_revision_id=r.id) AS "issuedSnapshotHash"
-        FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN opportunities o ON o.id=q.opportunity_id AND o.tenant_id=q.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id`;
+        (SELECT s.snapshot_hash FROM quote_issued_snapshots s WHERE s.tenant_id=r.tenant_id AND s.quote_revision_id=r.id) AS "issuedSnapshotHash",
+        (SELECT d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL FROM cost_sheet_decisions d WHERE d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id) AS "fieldProject"
+        FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN opportunities o ON o.id=q.opportunity_id AND o.tenant_id=q.tenant_id
+        JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id
+        LEFT JOIN cost_sheet_decisions f ON f.id=r.cost_decision_id AND f.tenant_id=r.tenant_id`;
 
 // U3-COM-5（ADR-0015）：CTR 视图 SELECT 提取为共享常量（listCommercialView /
 // findCtr 两处复用，SQL 字节与提取前逐字一致）。
@@ -655,13 +688,15 @@ export class PostgresCommercialRepository {
     return this.db.transaction(async (tx) => {
       const identity = commandIdentity('MATRIX_QUOTE_COST_DECISION', calculationId, actor, input);
       const solution = (
-        await tx.query<{ opportunity_id: string }>(
-          "SELECT s.opportunity_id FROM technical_solution_revisions r JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 AND r.status='FINAL' FOR UPDATE OF r",
+        await tx.query<{ opportunity_id: string; is_field: boolean }>(
+          "SELECT s.opportunity_id,r.specification ? 'fieldProject' AS is_field FROM technical_solution_revisions r JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 AND r.status='FINAL' FOR UPDATE OF r",
           [input.technicalSolutionRevisionId, actor.companyId],
         )
       ).rows[0];
       if (!solution) throw new DomainError('not_found', 'Final technical solution not found');
       await this.requireOpportunityScope(tx, solution.opportunity_id, actor, scopes, anchors);
+      if (solution.is_field)
+        throw new DomainError('invalid_request', '场地方案须先核算项目整单成本');
       const retained = await replayCommand(tx, actor.companyId, input.idempotencyKey, identity);
       if (retained) return retained;
       const calculation = (
@@ -944,7 +979,7 @@ export class PostgresCommercialRepository {
       ctrs: CTRS_VIEW_SELECT,
       solutions:
         'SELECT r.id,s.id AS "technicalSolutionId",s.opportunity_id AS "opportunityId",s.code,r.revision,r.status,r.ctr_version_id AS "ctrVersionId",r.specification,r.assumptions,r.created_at AS "createdAt" FROM technical_solution_revisions r JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id JOIN opportunities o ON o.id=s.opportunity_id AND o.tenant_id=s.tenant_id',
-      costs: `SELECT d.id,s.opportunity_id AS "opportunityId",d.technical_solution_revision_id AS "technicalSolutionRevisionId",d.cost_model_version_id AS "modelVersionId",d.input_hash AS "inputHash",d.canonical_input AS "canonicalInput",d.currency,d.subtotal,d.total,d.trace,d.evaluated_at AS "evaluatedAt",
+      costs: `SELECT d.id,s.opportunity_id AS "opportunityId",d.technical_solution_revision_id AS "technicalSolutionRevisionId",d.cost_model_version_id AS "modelVersionId",d.input_hash AS "inputHash",d.canonical_input AS "canonicalInput",d.canonical_input->'context'->'fieldProject'->'scope' AS "projectScope",d.currency,d.subtotal,d.total,d.trace,d.evaluated_at AS "evaluatedAt",
         (SELECT coalesce(jsonb_agg(to_jsonb(l) ORDER BY l.line_number),'[]'::jsonb) FROM cost_sheet_lines l WHERE l.tenant_id=d.tenant_id AND l.decision_id=d.id) lines
         FROM cost_sheet_decisions d JOIN technical_solution_revisions r ON r.id=d.technical_solution_revision_id AND r.tenant_id=d.tenant_id JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id JOIN opportunities o ON o.id=s.opportunity_id AND o.tenant_id=s.tenant_id`,
       policies:
@@ -1879,28 +1914,37 @@ export class PostgresCommercialRepository {
   }
 
   public async evaluateCost(
-    input: CostEngineInput & { technicalSolutionRevisionId: string; idempotencyKey: string },
+    input: CostEngineInput & {
+      technicalSolutionRevisionId: string;
+      idempotencyKey: string;
+      projectPrices?: JsonObject;
+    },
     actor: Actor,
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
     correlationId: string,
   ) {
     return this.db.transaction(async (tx) => {
+      if (Object.hasOwn(input.context, FIELD_COST_CONTEXT))
+        throw new DomainError('invalid_request', '场地成本证据须由项目核算生成');
       const identity = commandIdentity('COST_EVALUATE', input.technicalSolutionRevisionId, actor, {
         modelVersionId: input.modelVersionId,
         technicalSolutionRevisionId: input.technicalSolutionRevisionId,
         currency: input.currency,
         lines: input.lines,
         context: input.context,
+        ...(input.projectPrices === undefined ? {} : { projectPrices: input.projectPrices }),
       });
       const solution = (
-        await tx.query<{ opportunity_id: string }>(
-          "SELECT s.opportunity_id FROM technical_solution_revisions r JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 AND r.status='FINAL' FOR UPDATE OF r",
+        await tx.query<{ opportunity_id: string; specification: JsonObject }>(
+          "SELECT s.opportunity_id,r.specification FROM technical_solution_revisions r JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 AND r.status='FINAL' FOR UPDATE OF r",
           [input.technicalSolutionRevisionId, actor.companyId],
         )
       ).rows[0];
       if (!solution) throw new DomainError('not_found', 'Final technical solution not found');
       await this.requireOpportunityScope(tx, solution.opportunity_id, actor, scopes, anchors);
+      if (input.projectPrices === undefined && solution.specification.fieldProject !== undefined)
+        throw new DomainError('invalid_request', '场地方案须先核算项目整单成本');
       const retained = await replayCommand(tx, actor.companyId, input.idempotencyKey, identity);
       if (retained) return retained;
       const model = (
@@ -1912,13 +1956,22 @@ export class PostgresCommercialRepository {
       if (!model) throw new DomainError('not_found', 'Published cost model not found');
       if (model.currency !== input.currency)
         throw new DomainError('invalid_request', 'Cost model currency does not match input');
-      const engineInput: CostEngineInput = {
-        modelVersionId: input.modelVersionId,
-        currency: input.currency,
-        lines: input.lines,
-        context: input.context,
-      };
+      const engineInput: CostEngineInput =
+        input.projectPrices === undefined
+          ? {
+              modelVersionId: input.modelVersionId,
+              currency: input.currency,
+              lines: input.lines,
+              context: input.context,
+            }
+          : fieldProjectEngineInput(
+              input.modelVersionId,
+              solution.specification,
+              input.projectPrices,
+            );
       const calculated = calculateCost(engineInput, model.rules);
+      if (input.projectPrices !== undefined && Number(calculated.total) <= 0)
+        throw new DomainError('invalid_request', '项目整单成本必须大于零');
       const hash = createHash('sha256').update(canonicalize(engineInput)).digest('hex');
       const decision = (
         await tx.query<{ id: string; evaluated_at: string }>(
@@ -1939,7 +1992,7 @@ export class PostgresCommercialRepository {
         )
       ).rows[0];
       if (!decision) throw new DomainError('conflict', 'Cost decision failed');
-      for (const [i, line] of input.lines.entries())
+      for (const [i, line] of engineInput.lines.entries())
         await tx.query(
           'INSERT INTO cost_sheet_lines(tenant_id,decision_id,line_number,description,quantity,unit_code,unit_cost,total,applied_rule_versions) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
           [
@@ -2191,6 +2244,7 @@ export class PostgresCommercialRepository {
   public async createQuote(
     input: {
       quoteId?: string;
+      fieldProject?: true;
       quoteNumber: string;
       opportunityId: string;
       ctrVersionId: string;
@@ -2220,20 +2274,15 @@ export class PostgresCommercialRepository {
     correlationId: string,
   ) {
     return this.db.transaction(async (tx) => {
-      let serverSubtotal = '0';
-      for (const line of input.lines) {
-        const serverLineTotal = multiplyDecimal(line.quantity, line.unitPrice);
-        if (serverLineTotal !== line.total)
-          throw new DomainError('invalid_request', 'Quote line total is inconsistent');
-        serverSubtotal = addDecimal(serverSubtotal, serverLineTotal);
-      }
+      const serverSubtotal = validatedQuoteSubtotal(input.lines);
       const costPin = (
         await tx.query<{
           total: string;
           currency: string;
           technical_solution_revision_id: string;
+          canonical_input?: JsonObject;
         }>(
-          'SELECT total,currency,technical_solution_revision_id FROM cost_sheet_decisions WHERE id=$1 AND tenant_id=$2',
+          'SELECT total,currency,technical_solution_revision_id,canonical_input FROM cost_sheet_decisions WHERE id=$1 AND tenant_id=$2',
           [input.costDecisionId, actor.companyId],
         )
       ).rows[0];
@@ -2242,6 +2291,11 @@ export class PostgresCommercialRepository {
         costPin.technical_solution_revision_id !== input.technicalSolutionRevisionId
       )
         throw new DomainError('invalid_request', 'Quote cost decision or currency is inconsistent');
+      checkFieldQuoteScope(frozenProjectScope(costPin.canonical_input), input.fieldProject, {
+        lines: input.lines,
+        subtotal: serverSubtotal,
+        discount: input.discount,
+      });
       const serverTotal = addDecimal(serverSubtotal, `-${input.discount}`);
       const serverMargin = addDecimal(serverTotal, `-${costPin.total}`);
       const serverMarginBasisPoints = calculateBasisPoints(serverMargin, serverTotal);
@@ -2332,6 +2386,8 @@ export class PostgresCommercialRepository {
             )
           ).rows[0];
       if (!quote) throw new DomainError('conflict', 'Quote could not be created');
+      if (input.quoteId)
+        await requireQuoteKind(tx, quote.id, actor.companyId, input.fieldProject === true);
       const revision = (
         await tx.query<JsonObject>(
           'INSERT INTO quote_revisions(tenant_id,quote_id,revision,opportunity_version,opportunity_snapshot_id,ctr_version_id,technical_solution_revision_id,cost_decision_id,sales_policy_version_id,sales_policy_evaluation_id,currency,subtotal,discount,total,cost_total,margin,margin_basis_points,valid_until,created_by) SELECT $1,$2,coalesce(max(revision),0)+1,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18 FROM quote_revisions WHERE tenant_id=$1 AND quote_id=$2 RETURNING id,quote_id AS "quoteId",revision,status,opportunity_version AS "opportunityVersion",opportunity_snapshot_id AS "opportunitySnapshotId",ctr_version_id AS "ctrVersionId",technical_solution_revision_id AS "technicalSolutionRevisionId",cost_decision_id AS "costDecisionId",sales_policy_version_id AS "policyVersionId",sales_policy_evaluation_id AS "policyEvaluationId",currency,subtotal,discount,total,cost_total AS "costTotal",margin,margin_basis_points AS "marginBasisPoints",valid_until AS "validUntil",issued_at AS "issuedAt",created_at AS "createdAt"',
@@ -2480,7 +2536,14 @@ export class PostgresCommercialRepository {
       );
       const snapshot = (
         await tx.query<{ snapshot: JsonObject }>(
-          "SELECT (to_jsonb(r)-ARRAY['subtotal','discount','total','cost_total','margin']) || jsonb_build_object('subtotal',CASE WHEN r.subtotal=trunc(r.subtotal) AND abs(r.subtotal)<=9007199254740991::numeric THEN to_jsonb(r.subtotal::bigint) ELSE to_jsonb(r.subtotal::text) END,'discount',CASE WHEN r.discount=trunc(r.discount) AND abs(r.discount)<=9007199254740991::numeric THEN to_jsonb(r.discount::bigint) ELSE to_jsonb(r.discount::text) END,'total',CASE WHEN r.total=trunc(r.total) AND abs(r.total)<=9007199254740991::numeric THEN to_jsonb(r.total::bigint) ELSE to_jsonb(r.total::text) END,'cost_total',CASE WHEN r.cost_total=trunc(r.cost_total) AND abs(r.cost_total)<=9007199254740991::numeric THEN to_jsonb(r.cost_total::bigint) ELSE to_jsonb(r.cost_total::text) END,'margin',CASE WHEN r.margin=trunc(r.margin) AND abs(r.margin)<=9007199254740991::numeric THEN to_jsonb(r.margin::bigint) ELSE to_jsonb(r.margin::text) END,'lines',(SELECT coalesce(jsonb_agg((to_jsonb(l)-ARRAY['quantity','unit_price','total']) || jsonb_build_object('quantity',CASE WHEN l.quantity=trunc(l.quantity) AND abs(l.quantity)<=9007199254740991::numeric THEN to_jsonb(l.quantity::bigint) ELSE to_jsonb(l.quantity::text) END,'unit_price',CASE WHEN l.unit_price=trunc(l.unit_price) AND abs(l.unit_price)<=9007199254740991::numeric THEN to_jsonb(l.unit_price::bigint) ELSE to_jsonb(l.unit_price::text) END,'total',CASE WHEN l.total=trunc(l.total) AND abs(l.total)<=9007199254740991::numeric THEN to_jsonb(l.total::bigint) ELSE to_jsonb(l.total::text) END) ORDER BY l.line_number),'[]'::jsonb) FROM quote_lines l WHERE l.tenant_id=r.tenant_id AND l.quote_revision_id=r.id),'approvals',(SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.decided_at),'[]'::jsonb) FROM quote_approvals a WHERE a.tenant_id=r.tenant_id AND a.quote_revision_id=r.id)) AS snapshot FROM quote_revisions r WHERE r.id=$1 AND r.tenant_id=$2",
+          `SELECT (to_jsonb(r)-ARRAY['subtotal','discount','total','cost_total','margin']) || jsonb_build_object('subtotal',CASE WHEN f.scope IS NULL AND r.subtotal=trunc(r.subtotal) AND abs(r.subtotal)<=9007199254740991::numeric THEN to_jsonb(r.subtotal::bigint) ELSE to_jsonb(r.subtotal::text) END,'discount',CASE WHEN f.scope IS NULL AND r.discount=trunc(r.discount) AND abs(r.discount)<=9007199254740991::numeric THEN to_jsonb(r.discount::bigint) ELSE to_jsonb(r.discount::text) END,'total',CASE WHEN f.scope IS NULL AND r.total=trunc(r.total) AND abs(r.total)<=9007199254740991::numeric THEN to_jsonb(r.total::bigint) ELSE to_jsonb(r.total::text) END,'cost_total',CASE WHEN f.scope IS NULL AND r.cost_total=trunc(r.cost_total) AND abs(r.cost_total)<=9007199254740991::numeric THEN to_jsonb(r.cost_total::bigint) ELSE to_jsonb(r.cost_total::text) END,'margin',CASE WHEN f.scope IS NULL AND r.margin=trunc(r.margin) AND abs(r.margin)<=9007199254740991::numeric THEN to_jsonb(r.margin::bigint) ELSE to_jsonb(r.margin::text) END,'lines',(SELECT coalesce(jsonb_agg((to_jsonb(l)-ARRAY['quantity','unit_price','total']) || jsonb_build_object('quantity',CASE WHEN f.scope IS NULL AND l.quantity=trunc(l.quantity) AND abs(l.quantity)<=9007199254740991::numeric THEN to_jsonb(l.quantity::bigint) ELSE to_jsonb(l.quantity::text) END,'unit_price',CASE WHEN f.scope IS NULL AND l.unit_price=trunc(l.unit_price) AND abs(l.unit_price)<=9007199254740991::numeric THEN to_jsonb(l.unit_price::bigint) ELSE to_jsonb(l.unit_price::text) END,'total',CASE WHEN f.scope IS NULL AND l.total=trunc(l.total) AND abs(l.total)<=9007199254740991::numeric THEN to_jsonb(l.total::bigint) ELSE to_jsonb(l.total::text) END) ORDER BY l.line_number),'[]'::jsonb) FROM quote_lines l WHERE l.tenant_id=r.tenant_id AND l.quote_revision_id=r.id),'approvals',(SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.decided_at),'[]'::jsonb) FROM quote_approvals a WHERE a.tenant_id=r.tenant_id AND a.quote_revision_id=r.id))
+           || CASE WHEN f.scope IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('fieldProject',f.scope) END AS snapshot
+           FROM quote_revisions r
+           LEFT JOIN LATERAL (
+             SELECT d.canonical_input->'context'->'fieldProject'->'scope' AS scope
+             FROM cost_sheet_decisions d WHERE d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id
+           ) f ON true
+           WHERE r.id=$1 AND r.tenant_id=$2`,
           [revisionId, actor.companyId],
         )
       ).rows[0]?.snapshot;

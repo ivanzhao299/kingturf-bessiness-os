@@ -1,7 +1,9 @@
 import { FormSection, type FormSectionField } from '@kingturf/ui';
+import { useState } from 'preact/hooks';
 import type { QuotePageState } from './quote-console';
 import type { QuoteDraft } from '../quote-draft';
 import { quoteCostOptions } from './quote-cost';
+import { FieldQuoteForm } from './field-quote-form';
 
 // U3-COM-3（G1 拆分）：报价表单子组件（新建/修订/批准/签发），与主列表页共享状态面。
 export { ReviseForm, ApproveForm, CreateForm };
@@ -83,7 +85,7 @@ function draftFields(draft: QuoteDraft): readonly FormSectionField[] {
   ];
 }
 
-const CreateForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
+const StandardQuoteForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
   const { ports, draft, snapshot } = state;
   const costs = quoteCostOptions(snapshot, draft);
   const preferred = costs.find((item) => item.value === snapshot.preferredCostDecisionId);
@@ -200,3 +202,39 @@ const CreateForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
     </>
   );
 };
+
+function CreateForm({ state }: Readonly<{ state: QuotePageState }>) {
+  const preferredProject = quoteCostOptions(state.snapshot, state.draft, true).some(
+    (cost) => cost.value === state.snapshot.preferredCostDecisionId,
+  );
+  const [mode, setMode] = useState(preferredProject ? 'field' : 'standard');
+  return (
+    <>
+      <div class="com-view-toggle" role="group" aria-label="报价类型">
+        <button
+          type="button"
+          class="secondary compact"
+          aria-pressed={mode === 'standard'}
+          disabled={state.loading}
+          onClick={() => {
+            setMode('standard');
+          }}
+        >
+          标准报价
+        </button>
+        <button
+          type="button"
+          class="secondary compact"
+          aria-pressed={mode === 'field'}
+          disabled={state.loading}
+          onClick={() => {
+            setMode('field');
+          }}
+        >
+          场地报价
+        </button>
+      </div>
+      {mode === 'field' ? <FieldQuoteForm state={state} /> : <StandardQuoteForm state={state} />}
+    </>
+  );
+}

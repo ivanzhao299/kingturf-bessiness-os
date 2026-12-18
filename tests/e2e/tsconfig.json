@@ -22,6 +22,7 @@
     "mvp-d1-workflow.spec.ts",
     "mvp-journeys/**/*.ts",
     "quick-quote.spec.ts",
+    "field-quote.spec.ts",
     "production-role-uat.spec.ts",
     "production-cost-policy-material-options.spec.ts",
     "shell-navigation.spec.ts",

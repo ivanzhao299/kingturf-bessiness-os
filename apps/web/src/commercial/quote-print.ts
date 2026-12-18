@@ -2,8 +2,10 @@ import { textValue, recordValue } from '../shared/business-format';
 import { businessStateLabel } from '../shared/business-labels';
 
 export function printIssuedQuote(quote: Record<string, unknown>): void {
-  const popup = globalThis.open('', '_blank', 'noopener,noreferrer');
+  const popup = globalThis.open('', '_blank');
   if (!popup) throw new Error('浏览器阻止了报价打印窗口，请允许本站弹出窗口');
+  popup.opener = null;
+  const fieldProject = quote.fieldProject === true;
   popup.document.title = `${textValue(quote.quoteNumber, '金特夫报价')}-第${textValue(quote.revision, '1')}版`;
   const style = popup.document.createElement('style');
   style.textContent = `
@@ -30,7 +32,7 @@ export function printIssuedQuote(quote: Record<string, unknown>): void {
   const brand = popup.document.createElement('div');
   brand.innerHTML = '<h1>金特夫</h1><small>企业经营管理系统</small>';
   const title = popup.document.createElement('h2');
-  title.textContent = '正式报价单';
+  title.textContent = fieldProject ? '场地报价单（人民币未税）' : '正式报价单';
   header.append(brand, title);
   const metadata = popup.document.createElement('table');
   metadata.className = 'meta';
@@ -80,11 +82,15 @@ export function printIssuedQuote(quote: Record<string, unknown>): void {
     ['报价小计', textValue(quote.subtotal, '—'), ''],
     ['整单折扣', `- ${textValue(quote.discount, '0')}`, ''],
     ['报价总额', textValue(quote.total, '—'), 'grand'],
-    [
-      '预计毛利',
-      `${textValue(quote.margin, '—')} (${String(Number(quote.marginBasisPoints ?? 0) / 100)}%)`,
-      '',
-    ],
+    ...(!fieldProject
+      ? [
+          [
+            '预计毛利',
+            `${textValue(quote.margin, '—')} (${String(Number(quote.marginBasisPoints ?? 0) / 100)}%)`,
+            '',
+          ] as const,
+        ]
+      : []),
   ] as const) {
     const row = popup.document.createElement('div');
     row.className = className;
@@ -100,7 +106,7 @@ export function printIssuedQuote(quote: Record<string, unknown>): void {
   pins.textContent = `版本证据：技术需求 ${textValue(quote.ctrVersionId, '')} · 技术方案 ${textValue(quote.technicalSolutionRevisionId, '')} · 成本 ${textValue(quote.costDecisionId, '')} · 政策 ${textValue(quote.policyVersionId, '')} · 签发快照 ${textValue(quote.issuedSnapshotHash, '')}`;
   const footer = popup.document.createElement('footer');
   footer.textContent = '金特夫 KingTurf · 系统签发报价 · 签发版本只读';
-  body.append(header, metadata, heading, table, totals, pins, footer);
+  body.append(header, metadata, heading, table, totals, ...(!fieldProject ? [pins] : []), footer);
   popup.focus();
   popup.print();
 }
