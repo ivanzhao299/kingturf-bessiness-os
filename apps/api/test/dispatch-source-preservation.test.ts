@@ -43,6 +43,22 @@ function tokens(fragment: string) {
   };
   return serialize(file);
 }
+function omitFieldPilotProperty(source: string, name: string, expected: string): string {
+  const file = ts.createSourceFile('pilot-property.ts', source, ts.ScriptTarget.Latest, true);
+  const properties = findAll(
+    file,
+    (node) => ts.isPropertyAssignment(node) && node.name.getText(file) === name,
+  );
+  expect(properties).toHaveLength(1);
+  const property = properties[0];
+  if (!property) throw new Error(`Missing field quote pilot property ${name}`);
+  expect(tokens(`const proof = { ${property.getText(file)}, };`)).toEqual(
+    tokens(`const proof = { ${expected}, };`),
+  );
+  expect(source[property.end]).toBe(',');
+  return source.slice(0, property.pos) + source.slice(property.end + 1);
+}
+
 function firstDifference(a: unknown, b: unknown, path = ''): unknown {
   if (Object.is(a, b)) return null;
   if (Array.isArray(a) && Array.isArray(b)) {
@@ -643,6 +659,16 @@ describe('dispatch group inverse source preservation against fixed f3', () => {
           sourceWithoutApprovedAdditions =
             sourceWithoutApprovedAdditions.slice(0, node.pos) +
             sourceWithoutApprovedAdditions.slice(node.end);
+        if (group.file === 'commercial.ts') {
+          sourceWithoutApprovedAdditions = omitFieldPilotProperty(
+            sourceWithoutApprovedAdditions,
+            'requireFieldPilot',
+            `requireFieldPilot: async () => {
+              if (!(await dependencies.tenantSettings?.canUseFieldQuotePilot(context.actor)))
+                throw new DomainError('forbidden', '当前账号未获场地报价试点权限');
+            }`,
+          );
+        }
         const currentWithoutApprovedAdditions = ts.createSourceFile(
           rawPath,
           sourceWithoutApprovedAdditions,
@@ -840,17 +866,22 @@ it('root authentication, errors, lifecycle, completion and acceptance modes inve
       ts.isExpressionStatement(node) && node.getText(current).startsWith('recordRequestFailure('),
   );
   if (!failureLog) throw new Error('Approved TD-API-004 failure log missing');
-  const expanded = fn.body
-    ?.getText(current)
+  if (!fn.body) throw new Error('Current root missing');
+  const expanded = omitFieldPilotProperty(
+    fn.body.getText(current),
+    'fieldQuotePilot',
+    `fieldQuotePilot: (actor: typeof context.actor) =>
+      Object.hasOwn(dependencies, 'tenantSettings')
+        ? dependencies.tenantSettings?.canUseFieldQuotePilot(actor)
+        : undefined`,
+  )
     .replace(loop.getText(current), middle)
     .replace(tail.getText(current), completionBody)
     .replace(gate.getText(current), '')
     .replace(ledgerMount.getText(current), '')
     .replace(fastifyMount.getText(current), '')
     .replace(failureLog.getText(current), '');
-  expect(
-    firstDifference(tokens(expanded ?? ''), tokens(original.body?.getText(old) ?? '')),
-  ).toBeNull();
+  expect(firstDifference(tokens(expanded), tokens(original.body?.getText(old) ?? ''))).toBeNull();
   expect(fn.parameters.map((p) => tokens(p.getText(current)))).toEqual(
     original.parameters.map((p) => tokens(p.getText(old))),
   );
