@@ -1,0 +1,1 @@
+{"health": {"status": "ok"}, "ready": {"status": "ready"}, "version": {"builtAt": "application-50277414595-1", "environment": "production", "sha": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc"}}

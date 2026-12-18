@@ -1,0 +1,71 @@
+{
+  "workflowRunId": "50277414595",
+  "artifactId": "17220971609",
+  "sourceArchiveSha256": "656d6f32dd570fa64f8afee08be2cfc04b515736a6a5b07cc174d3f245973e4c",
+  "steps": [
+    {
+      "step": "validate-inputs",
+      "at_utc": "2026-12-18T11:13:33Z",
+      "status": "PASS",
+      "candidate_sha": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc",
+      "migrations": 108,
+      "suffixes": ["0107_lead_activities.sql", "0108_crm_follow_ups.sql"]
+    },
+    {
+      "step": "registry-precheck",
+      "at_utc": "2026-12-18T11:13:33Z",
+      "status": "PASS",
+      "count": 106
+    },
+    {
+      "step": "plan",
+      "at_utc": "2026-12-18T11:13:33Z",
+      "status": "PASS",
+      "classification": "MATCHED_PREFIX_PENDING",
+      "pending": ["0107_lead_activities.sql", "0108_crm_follow_ups.sql"]
+    },
+    {
+      "step": "write-fence",
+      "at_utc": "2026-12-18T11:13:44Z",
+      "status": "PASS",
+      "api_release_sha": "8274019c94e4b36eec62ef3ab99d7dd7afd7e193",
+      "method": "controlled_old_api_shutdown",
+      "write_probe_status": 503
+    },
+    {
+      "step": "task-drain",
+      "at_utc": "2026-12-18T11:13:44Z",
+      "status": "PASS",
+      "in_flight": 0,
+      "legacy_undelivered": 0
+    },
+    {
+      "step": "backup-restore",
+      "at_utc": "2026-12-18T11:13:47Z",
+      "status": "PASS",
+      "restored_registry": 106,
+      "sha256": "693fb886b69e0914e2b91cf2f50455bc22745b546efff992342cb1eb69f69abb"
+    },
+    {
+      "step": "check-evidence",
+      "at_utc": "2026-12-18T11:13:50Z",
+      "status": "PASS",
+      "check_evidence": "PASS",
+      "pending": ["0107_lead_activities.sql", "0108_crm_follow_ups.sql"]
+    },
+    {
+      "step": "execute",
+      "at_utc": "2026-12-18T11:13:53Z",
+      "status": "PASS",
+      "verdict": "COMPLETED"
+    },
+    {
+      "step": "postcheck",
+      "at_utc": "2026-12-18T11:13:53Z",
+      "status": "PASS",
+      "classification": "FULLY_MATCHED",
+      "final_count": 108,
+      "postcheck": "PASS"
+    }
+  ]
+}

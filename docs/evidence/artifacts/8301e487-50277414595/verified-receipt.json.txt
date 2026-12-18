@@ -1,0 +1,21 @@
+{
+  "candidate": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc",
+  "checksumMismatches": 0,
+  "completedBeijing": "2026-12-18T19:15:39+08:00",
+  "control": "1099cd4490ab604d7637448fd4966b35af3de6b5",
+  "migrationsApplied": [
+    "0107_lead_activities.sql",
+    "0108_crm_follow_ups.sql"
+  ],
+  "openPilotTenants": 0,
+  "publicHealth": "ok",
+  "publicReadiness": "ready",
+  "recovery": "9949755a53b5467c82b2b2fcb6696ef83c774b3c",
+  "registryClassification": "FULLY_MATCHED",
+  "registryCount": 108,
+  "releaseRun": "50277414595",
+  "verifiedM4Viewports": 14,
+  "verifiedSelfServiceViewports": 10,
+  "webPathsMatched": 48,
+  "workflowReceiptSha256": "0346c36391d8bff05de69f0b70c081edabbfdf3619ba359acbed845d0dda7085"
+}
