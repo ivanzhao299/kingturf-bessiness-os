@@ -646,6 +646,7 @@ export async function mountWorkspace(
     'customer:lifecycle',
     'customer-ownership:assign',
     'customer-ownership:reassign',
+    'customer-activity:read',
     'customer-activity:create',
     'customer-360:read',
     'lead:read',

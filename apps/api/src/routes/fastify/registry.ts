@@ -105,6 +105,8 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['GET', /^\/api\/v1\/leads\/[0-9a-f-]+$/u],
   ['POST', /^\/api\/v1\/leads$/u],
   ['PUT', /^\/api\/v1\/leads\/[0-9a-f-]+\/state$/u],
+  ['GET', /^\/api\/v1\/leads\/[0-9a-f-]+\/activities$/u],
+  ['POST', /^\/api\/v1\/leads\/[0-9a-f-]+\/activities$/u],
   ['GET', /^\/api\/v1\/customers$/u],
   ['GET', /^\/api\/v1\/customers\/[0-9a-f-]+$/u],
   ['GET', /^\/api\/v1\/customers\/[0-9a-f-]+\/360$/u],

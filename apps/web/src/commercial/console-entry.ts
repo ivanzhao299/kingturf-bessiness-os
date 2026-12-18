@@ -457,6 +457,7 @@ export function appendLeadConsole(workspace: HTMLElement, controller: CrmControl
   const ports: LeadConsolePorts = {
     permissions: controller.permissions,
     initialLeads: controller.leads,
+    activities: controller.leadActivityPorts(),
     poolMode: false,
     get employeeChoices(): LeadConsolePorts['employeeChoices'] {
       return displayChoices();

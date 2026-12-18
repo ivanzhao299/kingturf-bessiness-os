@@ -399,7 +399,7 @@ export type AssignmentDto = VersionReference &
   }>;
 export type ActivityDto = Readonly<{
   id: Identifier;
-  customerId: Identifier;
+  customerId: Identifier | null;
   leadId: Identifier | null;
   type: string;
   occurredAt: string;

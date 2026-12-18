@@ -1,6 +1,6 @@
 import type { SessionContext } from '../session';
 import { json, requestId } from '../http';
-import type { CrmApi, Customer, Employee, Lead } from '../crm/types';
+import type { ActivityDisplayRow, CrmApi, Customer, Employee, Lead } from '../crm/types';
 import { parseResponseRecord, type ResponseParser } from './response-parser';
 import {
   parseResponseItems,
@@ -164,6 +164,23 @@ export function createFetchCrmApi(context: SessionContext): CrmApi {
           reassignment: customer.ownerId !== null,
         },
         undefined,
+        parseResponseRecord,
+      ),
+    async listLeadActivities(leadId) {
+      return (
+        await json<{ items: ActivityDisplayRow[] }>(
+          `/api/v1/leads/${leadId}/activities`,
+          context,
+          undefined,
+          parseResponseItems,
+        )
+      ).items;
+    },
+    createLeadActivity: (leadId, input, key) =>
+      post(
+        `/api/v1/leads/${leadId}/activities`,
+        input,
+        { 'idempotency-key': key },
         parseResponseRecord,
       ),
     async listPool() {

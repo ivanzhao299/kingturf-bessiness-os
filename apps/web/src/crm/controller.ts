@@ -240,6 +240,21 @@ export class CrmController {
     const decisions = await this.api.listCreditDecisions?.();
     return creditSummaryFromLedgers(customerId, limits ?? [], decisions ?? [], Date.now());
   }
+  public leadActivityPorts(): Pick<CrmApi, 'listLeadActivities' | 'createLeadActivity'> {
+    const { listLeadActivities, createLeadActivity } = this.api;
+    return {
+      ...(listLeadActivities &&
+      this.permissions.has('lead:read') &&
+      this.permissions.has('customer-activity:read')
+        ? { listLeadActivities }
+        : {}),
+      ...(createLeadActivity &&
+      this.permissions.has('lead:read') &&
+      this.permissions.has('customer-activity:create')
+        ? { createLeadActivity }
+        : {}),
+    };
+  }
   public async createLead(input: LeadInput): Promise<void> {
     if (!this.permissions.has('lead:create')) return;
     await this.api.createLead(input);

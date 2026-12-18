@@ -292,7 +292,7 @@ describe('Batch4 app extraction against fixed f3 complete request traces', () =>
                 ['COMPANY'],
                 [],
                 { limit: 100, pool: row.name.endsWith('pool') },
-                { scopes: ['COMPANY'], anchors: [] },
+                { scopes: ['COMPANY'], anchors: [], leads: { scopes: ['COMPANY'], anchors: [] } },
               ],
             ],
           ]);

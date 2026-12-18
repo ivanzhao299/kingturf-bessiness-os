@@ -123,6 +123,7 @@ describe('leads fastify bridge track — lastActivityAt additive key (TD-CRM-003
       expect(args[4]).toEqual({
         scopes: ['TEAM'],
         anchors: [{ scope: 'TEAM', organizationId: team }],
+        leads: { scopes: ['COMPANY'], anchors: [] },
       });
       expect(itemsOf(response)).toEqual([row]);
     });

@@ -55,7 +55,7 @@ type LeadRow = {
 };
 type ActivityRow = {
   id: string;
-  customer_id: string;
+  customer_id: string | null;
   lead_id: string | null;
   activity_type: string;
   occurred_at: string;
@@ -64,6 +64,12 @@ type ActivityRow = {
   details: JsonObject;
   idempotency_key: string;
 };
+type ActivityInput = Readonly<{
+  type: string;
+  occurredAt: string;
+  summary: string;
+  details: JsonObject;
+}>;
 type ContactRow = {
   id: string;
   customer_id: string;
@@ -192,10 +198,38 @@ export type LeadPageFilter = Readonly<{
 export type LeadPageItem = ReturnType<typeof lead> & Readonly<{ lastActivityAt: string | null }>;
 // TD-CRM-003：最近一次活动的可见范围——路由按 customer-activity:read 授权给出（项目所有者
 // 2026-11-26 确认按来源域读权限门控）；null = 无活动读权限，不聚合，字段恒为 null。
-export type LeadActivityGrant = Readonly<{
+type CrmGrant = Readonly<{
   scopes: readonly DataScope[];
   anchors: readonly ScopeAnchor[];
 }>;
+export type LeadActivityGrant = CrmGrant & Readonly<{ leads?: CrmGrant }>;
+
+function visibleLeadActivities(actor: Actor, activity: CrmGrant, values: unknown[]) {
+  const scoped = recordScopeSql(
+    activity.scopes,
+    activity.anchors,
+    actor,
+    'act_c',
+    values.length + 1,
+    CRM_SCOPE,
+  );
+  values.push(...scoped.values);
+  const leadScope = recordScopeSql(
+    activity.scopes,
+    activity.anchors,
+    actor,
+    'l',
+    values.length + 1,
+    CRM_SCOPE,
+  );
+  values.push(...leadScope.values);
+  return {
+    sql: `((a.customer_id IS NULL AND ${leadScope.sql}) OR EXISTS(
+    SELECT 1 FROM customers act_c WHERE act_c.id=a.customer_id AND act_c.tenant_id=a.tenant_id
+    AND act_c.deleted_at IS NULL AND ${scoped.sql}
+  ))`,
+  };
+}
 export type LeadPage = Readonly<{
   items: readonly LeadPageItem[];
   nextCursor: string | null;
@@ -251,6 +285,7 @@ export class PostgresCrmRepository {
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
     includeUnownedPool = false,
+    lock = true,
   ): Promise<CustomerRow | LeadRow> {
     const alias = table === 'customers' ? 'c' : 'l';
     const authorized = recordScopeSql(
@@ -263,7 +298,7 @@ export class PostgresCrmRepository {
     );
     const row = (
       await tx.query<CustomerRow | LeadRow>(
-        `SELECT ${alias}.* FROM ${table} ${alias} WHERE ${alias}.id=$1 AND ${alias}.tenant_id=$2 AND ${alias}.deleted_at IS NULL AND ${authorized.sql} FOR UPDATE`,
+        `SELECT ${alias}.* FROM ${table} ${alias} WHERE ${alias}.id=$1 AND ${alias}.tenant_id=$2 AND ${alias}.deleted_at IS NULL AND ${authorized.sql}${lock ? ' FOR UPDATE' : ''}`,
         [id, actor.companyId, ...authorized.values],
       )
     ).rows[0];
@@ -682,22 +717,22 @@ export class PostgresCrmRepository {
         `(l.created_at,l.id)>(SELECT x.created_at,x.id FROM leads x WHERE x.tenant_id=$1 AND x.id=${parameter}::uuid)`,
       );
     }
-    // TD-CRM-003：活动可见范围谓词（共享 recordScopeSql，不复制 DataScope）；参数续在筛选参数之后、
-    // LIMIT 之前编号。无授权 → 作用域为空 → FALSE。
-    const scoped = recordScopeSql(
-      activity?.scopes ?? [],
-      activity?.anchors ?? [],
+    const subject = activity?.leads ?? { scopes, anchors };
+    const leadScope = recordScopeSql(
+      subject.scopes,
+      subject.anchors,
       actor,
-      'act_c',
+      'l',
       values.length + 1,
       CRM_SCOPE,
     );
-    values.push(...scoped.values);
+    values.push(...leadScope.values);
+    const scoped = visibleLeadActivities(actor, activity ?? { scopes: [], anchors: [] }, values);
     const limit = Math.min(Math.max(filter.limit, 1), 100);
     values.push(limit + 1);
     const rows = (
       await this.db.query<LeadActivityRow>(
-        `SELECT l.*,(SELECT max(a.occurred_at) FROM customer_activities a WHERE a.tenant_id=l.tenant_id AND a.lead_id=l.id AND EXISTS(SELECT 1 FROM customers act_c WHERE act_c.id=a.customer_id AND act_c.tenant_id=a.tenant_id AND act_c.deleted_at IS NULL AND ${scoped.sql})) AS last_activity_at FROM leads l WHERE l.tenant_id=$1 AND l.deleted_at IS NULL AND ${predicate}${clauses.length > 0 ? ` AND ${clauses.join(' AND ')}` : ''} ORDER BY l.created_at,l.id LIMIT $${String(values.length)}`,
+        `SELECT l.*,(SELECT max(a.occurred_at) FROM customer_activities a WHERE a.tenant_id=l.tenant_id AND a.lead_id=l.id AND ${leadScope.sql} AND ${scoped.sql}) AS last_activity_at FROM leads l WHERE l.tenant_id=$1 AND l.deleted_at IS NULL AND ${predicate}${clauses.length > 0 ? ` AND ${clauses.join(' AND ')}` : ''} ORDER BY l.created_at,l.id LIMIT $${String(values.length)}`,
         values,
       )
     ).rows;
@@ -1355,6 +1390,143 @@ export class PostgresCrmRepository {
         summary: row.summary,
         details: row.details,
       } satisfies ActivityDto;
+    });
+  }
+  public async listLeadActivities(
+    leadId: string,
+    actor: Actor,
+    lead: CrmGrant,
+    activity: CrmGrant,
+  ) {
+    const values: unknown[] = [actor.companyId, leadId];
+    const scope = recordScopeSql(
+      lead.scopes,
+      lead.anchors,
+      actor,
+      'l',
+      values.length + 1,
+      CRM_SCOPE,
+    );
+    values.push(...scope.values);
+    const scoped = visibleLeadActivities(actor, activity, values);
+    const rows = (
+      await this.db.query<ActivityRow | { id: null }>(
+        `SELECT a.* FROM leads l
+         LEFT JOIN customer_activities a ON a.tenant_id=l.tenant_id AND a.lead_id=l.id AND ${scoped.sql}
+         WHERE l.tenant_id=$1 AND l.id=$2 AND l.deleted_at IS NULL AND ${scope.sql}
+         ORDER BY a.occurred_at DESC,a.id LIMIT 100`,
+        values,
+      )
+    ).rows;
+    if (rows.length === 0) throw new DomainError('not_found', 'Lead not found');
+    return rows.filter((row): row is ActivityRow => row.id !== null).map(activityDto);
+  }
+
+  public async createLeadActivity(
+    leadId: string,
+    input: ActivityInput,
+    actor: Actor,
+    correlationId: string,
+    idempotencyKey: string,
+    lead: CrmGrant,
+    activity: CrmGrant,
+  ) {
+    return this.db.transaction(async (tx) => {
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))', [
+        actor.companyId,
+        idempotencyKey,
+      ]);
+      // Existing customer activity commands lock the customer before inserting a lead reference.
+      const visible = (await this.requireScopedSubject(
+        tx,
+        'leads',
+        leadId,
+        actor,
+        lead.scopes,
+        lead.anchors,
+        false,
+        false,
+      )) as LeadRow;
+      const customerId = visible.customer_id;
+      if (customerId)
+        await this.requireScopedSubject(
+          tx,
+          'customers',
+          customerId,
+          actor,
+          activity.scopes,
+          activity.anchors,
+        );
+      const locked = (await this.requireScopedSubject(
+        tx,
+        'leads',
+        leadId,
+        actor,
+        lead.scopes,
+        lead.anchors,
+      )) as LeadRow;
+      if (locked.customer_id !== customerId)
+        throw new DomainError('conflict', '线索的客户关联已变更，请刷新');
+      await this.requireScopedSubject(
+        tx,
+        'leads',
+        leadId,
+        actor,
+        activity.scopes,
+        activity.anchors,
+      );
+      const prior = (
+        await tx.query<ActivityRow>(
+          'SELECT * FROM customer_activities WHERE tenant_id=$1 AND idempotency_key=$2',
+          [actor.companyId, idempotencyKey],
+        )
+      ).rows[0];
+      if (prior) {
+        if (
+          prior.customer_id !== customerId ||
+          prior.lead_id !== leadId ||
+          prior.activity_type !== input.type ||
+          prior.summary !== input.summary ||
+          new Date(prior.occurred_at).toISOString() !== new Date(input.occurredAt).toISOString() ||
+          canonicalJson(prior.details) !== canonicalJson(input.details)
+        )
+          throw new DomainError('conflict', 'Idempotency-Key was used for a different activity');
+        return activityDto(prior);
+      }
+      const row = required(
+        (
+          await tx.query<ActivityRow>(
+            'INSERT INTO customer_activities(tenant_id,lead_id,customer_id,activity_type,occurred_at,actor_id,summary,details,idempotency_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
+            [
+              actor.companyId,
+              leadId,
+              customerId,
+              input.type,
+              input.occurredAt,
+              actor.employeeId,
+              input.summary,
+              input.details,
+              idempotencyKey,
+            ],
+          )
+        ).rows[0],
+        'Lead activity could not be created',
+      );
+      await auditEvent(
+        tx,
+        'lead.activity-created',
+        actor,
+        'lead',
+        leadId,
+        correlationId,
+        1,
+        {
+          activityId: row.id,
+          type: row.activity_type,
+        },
+        { type: 'customer-activity', id: row.id, version: 1 },
+      );
+      return activityDto(row);
     });
   }
   public async customer360(

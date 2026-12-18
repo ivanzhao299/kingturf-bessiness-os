@@ -9,6 +9,7 @@
 // 读权限门控：账号同时具备线索读权限与 customer-activity:read 才聚合（项目所有者
 // 2026-11-26 确认）；既有键的顺序与取值不变，legacy 轨不受影响。
 import { z } from 'zod';
+import type { AuthorizationContext } from '@kingturf/domain';
 import { authorizeQuery } from '../../policy.ts';
 import {
   allow,
@@ -98,6 +99,27 @@ function permitted(row: Record<string, unknown>, fields: readonly string[] | nul
   return Object.fromEntries(Object.entries(row).filter(([key]) => visible.has(key)));
 }
 
+// TD-CRM-003：最近一次活动按来源域读权限门控（项目所有者 2026-11-26 确认）——
+// lead:read 与 customer-activity:read 均存在且作用域非空才聚合（assertPermission 同口径，
+// U3-MFG-1 关联聚合先例）。公海列表仍只需 lead-pool:read 可读，缺少 lead:read 时只隐藏跟进时间。
+function leadActivityGrant(authorization: AuthorizationContext): LeadActivityGrant | null {
+  const leadRead = authorization.permissions.get('lead:read');
+  if (leadRead === undefined || leadRead.scopes.length === 0) return null;
+  const grant = authorization.permissions.get('customer-activity:read');
+  return grant !== undefined &&
+    grant.scopes.length > 0 &&
+    (grant.fields === null || grant.fields.includes('occurredAt'))
+    ? {
+        scopes: grant.scopes,
+        anchors: authorization.scopeAnchors?.get('customer-activity:read') ?? [],
+        leads: {
+          scopes: leadRead.scopes,
+          anchors: authorization.scopeAnchors?.get('lead:read') ?? [],
+        },
+      }
+    : null;
+}
+
 export function registerLeadRoutes(app: FastifyRouteGroupApp, scope: FastifyRouteScope): void {
   const repository: LeadRepository | null = scope.dependencies.crm ?? null;
   const readFields = scope.authorization.permissions.get('lead:read')?.fields;
@@ -105,21 +127,6 @@ export function registerLeadRoutes(app: FastifyRouteGroupApp, scope: FastifyRout
     if (!repository)
       throw Object.assign(new Error('CRM dependency unavailable'), { statusCode: 503 });
     return repository;
-  };
-
-  // TD-CRM-003：最近一次活动按来源域读权限门控（项目所有者 2026-11-26 确认）——
-  // lead:read 与 customer-activity:read 均存在且作用域非空才聚合（assertPermission 同口径，
-  // U3-MFG-1 关联聚合先例）。公海列表仍只需 lead-pool:read 可读，缺少 lead:read 时只隐藏跟进时间。
-  const activityGrant = (): LeadActivityGrant | null => {
-    const leadRead = scope.authorization.permissions.get('lead:read');
-    if (leadRead === undefined || leadRead.scopes.length === 0) return null;
-    const grant = scope.authorization.permissions.get('customer-activity:read');
-    return grant !== undefined && grant.scopes.length > 0
-      ? {
-          scopes: grant.scopes,
-          anchors: scope.authorization.scopeAnchors?.get('customer-activity:read') ?? [],
-        }
-      : null;
   };
 
   const listRoute = (path: string, pool: boolean) => {
@@ -144,7 +151,7 @@ export function registerLeadRoutes(app: FastifyRouteGroupApp, scope: FastifyRout
           grant.scopes,
           grant.anchors,
           filter,
-          activityGrant(),
+          leadActivityGrant(scope.authorization),
         );
         return {
           items: result.items.map((item) =>
