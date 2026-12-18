@@ -8,7 +8,7 @@ import {
   q01Sale,
 } from '../../apps/api/test/fixtures/field-samples';
 
-type ApiResult = { status: number; body: Record<string, unknown> };
+import { createApprovalPilotPolicy, pilotApi as api } from './fixtures/quote-pilot';
 
 async function login(page: Page, width: number) {
   expect(new URL(process.env.KINGTURF_BASE_URL ?? '').hostname).toBe('127.0.0.1');
@@ -20,33 +20,6 @@ async function login(page: Page, width: number) {
   await page.getByPlaceholder('密码').fill(password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await expect(page.getByPlaceholder('密码')).toHaveCount(0);
-}
-
-async function api(page: Page, path: string, payload?: Record<string, unknown>) {
-  return page.evaluate(
-    async ({ path, payload }) => {
-      const init: RequestInit = {};
-      if (payload !== undefined) {
-        const session = await fetch('/api/v1/auth/session', {
-          headers: { 'x-kingturf-session-intent': 'restore' },
-        });
-        const data = (await session.json()) as { csrfToken?: string; generation?: string };
-        if (!session.ok || !data.csrfToken || !data.generation) throw new Error('无法恢复测试会话');
-        init.method = 'POST';
-        init.headers = {
-          'content-type': 'application/json',
-          'idempotency-key': crypto.randomUUID(),
-          'x-kingturf-csrf': data.csrfToken,
-          'x-kingturf-session-generation': data.generation,
-        };
-        init.body = JSON.stringify(payload);
-      }
-      const response = await fetch('/api/v1/' + path, init);
-      const body = (await response.json()) as ApiResult['body'];
-      return { status: response.status, body };
-    },
-    { path, payload },
-  );
 }
 
 async function seedField(page: Page) {
@@ -126,6 +99,10 @@ for (const width of [1440, 390]) {
     test.setTimeout(65000);
     await login(page, width);
     const seeded = await seedField(page);
+    const policy =
+      width === 1440
+        ? await createApprovalPilotPolicy(page, 'AP-' + seeded.quoteNumber)
+        : 'SP-KT-P1-DEMO';
     if (width === 1440) {
       const perSquare = await api(page, 'cost-evaluations', {
         modelVersionId: seeded.modelId,
@@ -170,7 +147,7 @@ for (const width of [1440, 390]) {
     const form = drawer.getByTestId('kt-field-quote-form');
     await expect(form.getByLabel('项目整单成本')).toHaveValue(/^[0-9a-f-]+$/u);
     await field(form, 'quoteNumber').fill(seeded.quoteNumber);
-    await choose(form, 'policyVersionId', 'SP-KT-P1-DEMO');
+    await choose(form, 'policyVersionId', policy);
     await field(form, 'discountPercent').fill('5');
     await field(form, 'validUntil').fill('2099-06-30');
     for (const [key, price] of Object.entries(q01Sale))
@@ -214,10 +191,15 @@ for (const width of [1440, 390]) {
     }
     const row = page.getByRole('row').filter({ hasText: seeded.quoteNumber });
     await row.getByTestId('kt-quote-open').click();
-    await page.getByTestId('kt-quote-approve').click();
-    await page.getByRole('dialog').locator('[name="reason"]').fill('按合成项目核对规格和单位');
-    await page.getByRole('button', { name: '确认批准', exact: true }).click();
-    await expect(row).toContainText('已批准');
+    if (width === 1440) {
+      await expect(page.getByTestId('kt-quote-issue')).toHaveCount(0);
+      await page.getByTestId('kt-quote-approve').click();
+      await page.getByRole('dialog').locator('[name="reason"]').fill('按合成项目核对规格和单位');
+      await page.getByRole('button', { name: '确认批准', exact: true }).click();
+      await expect(row).toContainText('已批准');
+    } else {
+      await expect(page.getByTestId('kt-quote-approve')).toHaveCount(0);
+    }
     await page.getByTestId('kt-quote-issue').click();
     const issue = page.waitForResponse(
       (res) => res.url().endsWith('/issue') && res.request().method() === 'POST',

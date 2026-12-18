@@ -19,7 +19,7 @@ export async function fieldEconomics(
 ): Promise<FieldEconomics> {
   const result = await ports.submit('/api/v1/field-quote-totals', {
     lines,
-    discountPercent,
+    discountPercent: discountPercent === '' ? '0' : discountPercent,
     costTotal,
     revision,
   });

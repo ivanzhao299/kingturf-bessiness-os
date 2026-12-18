@@ -275,9 +275,13 @@ describe('标准报价快速起草', () => {
 
   it.each([
     ['已选成本消失', { costs: [{ ...snapshot().costs[0], id: 'new-cost' }] }, '请重新选择'],
-    ['无方案', { solutions: [] }, '缺少关联方案／需求'],
-    ['无需求', { ctrs: [] }, '缺少关联方案／需求'],
-    ['需求关联其他商机', { ctrs: [{ id: 'ctr-v1', opportunityId: 'other' }] }, '商机不一致'],
+    ['无方案', { solutions: [] }, '缺少关联方案／已批准需求'],
+    ['无需求', { ctrs: [] }, '缺少关联方案／已批准需求'],
+    [
+      '需求关联其他商机',
+      { ctrs: [{ id: 'ctr-v1', status: 'APPROVED', opportunityId: 'other' }] },
+      '商机不一致',
+    ],
     ['成本缺少金额', { costs: [{ ...snapshot().costs[0], total: null }] }, '成本币种或金额不可用'],
     ['政策失效', { policies: [] }, '销售政策已不可用'],
   ] as const)('%s 时在发送预校验前拦下，保留报价编号', async (_name, change, reason) => {
@@ -356,7 +360,7 @@ describe('U3-COM-3 报价控制台', () => {
     await flush();
     expect(ports.submit).toHaveBeenNthCalledWith(
       1,
-      '/api/v1/sales-policy-evaluations',
+      '/api/v1/quotes/policy-evaluation',
       expect.objectContaining({ costDecisionId: second }),
     );
     expect(ports.submit).toHaveBeenNthCalledWith(

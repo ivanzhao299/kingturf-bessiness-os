@@ -44,11 +44,11 @@ test('L01 无客户线索活动、逾期待办和改派交接 · 1440px', async 
   await expect(activities.getByText(activity, { exact: true })).toBeVisible();
   await setFollowUp(drawer, followUp, '2001-01-01');
   await drawer.getByTestId('kt-lead-assign').click();
-  await drawer.locator('[name="assigneeId"]').selectOption({ label: '本地 e2e 信用审批' });
+  await drawer.locator('[name="assigneeId"]').selectOption({ label: '本地 e2e 治理只读' });
   await drawer.locator('[name="reason"]').fill('L01 接续跟进');
   await drawer.getByRole('button', { name: '确认分配' }).click();
   await expect(drawer.getByText('已改派线索', { exact: true })).toBeVisible();
-  await expect(drawer.getByTestId('kt-follow-up-editor')).toContainText('本地 e2e 信用审批');
+  await expect(drawer.getByTestId('kt-follow-up-editor')).toContainText('本地 e2e 治理只读');
   await drawer.getByLabel('关闭详情').click();
   await page.getByTestId('kt-lead-tab-private').click();
   const queue = page.getByTestId('kt-follow-up-queue');

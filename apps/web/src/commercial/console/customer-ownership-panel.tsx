@@ -2,7 +2,9 @@ import { useState } from 'preact/hooks';
 import { FormSection } from '@kingturf/ui';
 import type { Customer } from '../../crm/types';
 import { failureMessage } from '../../shared/api-error-message';
-import type { CustomerConsolePorts } from './customer-ports';
+import { recordOf } from '../../crm/crm-ux';
+import { FollowUpEditor } from './crm-follow-up-panel';
+import type { CustomerConsolePorts, CustomerRow } from './customer-ports';
 
 type Props = Readonly<{
   customer: Customer;
@@ -76,5 +78,49 @@ export function CustomerOwnershipPanel({ customer, ownership, onChanged }: Props
         </button>
       )}
     </section>
+  );
+}
+
+export function CustomerFollowUpActions({
+  customer,
+  view,
+  ports,
+  onChanged,
+}: Readonly<{
+  customer: CustomerRow;
+  view: Readonly<Record<string, unknown>>;
+  ports: CustomerConsolePorts;
+  onChanged: () => void;
+}>) {
+  const shownCustomer = recordOf(view.customer);
+  const { ownerId, version } = shownCustomer;
+  const subjectId = customer.id;
+  if (typeof subjectId !== 'string') return null;
+  const canAssign = ports.permissions.has(
+    ownerId === null ? 'customer-ownership:assign' : 'customer-ownership:reassign',
+  );
+  return (
+    <>
+      {ports.ownership &&
+      canAssign &&
+      (typeof ownerId === 'string' || ownerId === null) &&
+      typeof version === 'number' ? (
+        <CustomerOwnershipPanel
+          key={subjectId}
+          customer={{ id: subjectId, ownerId, version }}
+          ownership={ports.ownership}
+          onChanged={onChanged}
+        />
+      ) : null}
+      {ports.followUps ? (
+        <FollowUpEditor
+          key={`${subjectId}:${typeof ownerId === 'string' ? ownerId : ''}`}
+          subjectId={subjectId}
+          hasOwner={typeof ownerId === 'string'}
+          ports={ports.followUps}
+          onChanged={onChanged}
+        />
+      ) : null}
+    </>
   );
 }

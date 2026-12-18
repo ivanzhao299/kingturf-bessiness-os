@@ -61,6 +61,30 @@ function createFollowUps(
   };
 }
 
+function createLeadActivityApi(
+  context: SessionContext,
+): Pick<CrmApi, 'listLeadActivities' | 'createLeadActivity'> {
+  return {
+    async listLeadActivities(leadId) {
+      return (
+        await json<{ items: ActivityDisplayRow[] }>(
+          `/api/v1/leads/${leadId}/activities`,
+          context,
+          undefined,
+          parseResponseItems,
+        )
+      ).items;
+    },
+    createLeadActivity: (leadId, input, key) =>
+      json(
+        `/api/v1/leads/${leadId}/activities`,
+        context,
+        { method: 'POST', body: JSON.stringify(input), headers: { 'idempotency-key': key } },
+        parseResponseRecord,
+      ),
+  };
+}
+
 export function createFetchCrmApi(context: SessionContext): CrmApi {
   const post = <T>(
     path: string,
@@ -208,23 +232,7 @@ export function createFetchCrmApi(context: SessionContext): CrmApi {
         parseResponseRecord,
       ),
     followUps: (root) => createFollowUps(root, context),
-    async listLeadActivities(leadId) {
-      return (
-        await json<{ items: ActivityDisplayRow[] }>(
-          `/api/v1/leads/${leadId}/activities`,
-          context,
-          undefined,
-          parseResponseItems,
-        )
-      ).items;
-    },
-    createLeadActivity: (leadId, input, key) =>
-      post(
-        `/api/v1/leads/${leadId}/activities`,
-        input,
-        { 'idempotency-key': key },
-        parseResponseRecord,
-      ),
+    ...createLeadActivityApi(context),
     async listPool() {
       return (
         await json<{ items: Lead[] }>('/api/v1/leads/pool', context, undefined, parseResponseItems)

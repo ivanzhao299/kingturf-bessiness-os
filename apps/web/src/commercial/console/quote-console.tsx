@@ -199,7 +199,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
               ...row,
               unitPrice: values[`price-${row.key}`] ?? '',
             })),
-            values.discountPercent?.trim() || '0',
+            values.discountPercent?.trim() ?? '',
             ports.textValue(cost.total, ''),
           )
         : undefined;
@@ -267,7 +267,7 @@ const quoteActions = (ports: QuoteConsolePorts, bundle: QuoteSignalBundle): Quot
       const isField = quote.fieldProject === true;
       const costTotal = ports.textValue(quote.costTotal, '0');
       const economics = isField
-        ? await fieldEconomics(ports, lines, values.discountPercent?.trim() || '0', costTotal, true)
+        ? await fieldEconomics(ports, lines, values.discountPercent?.trim() ?? '', costTotal, true)
         : quoteEconomics(lines, values.discountPercent ?? '', costTotal);
       const policyEvaluation = recordOf(
         await ports.submit('/api/v1/quotes/policy-evaluation', {

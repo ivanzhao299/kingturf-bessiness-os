@@ -1,4 +1,4 @@
-import type { CustomerPageState } from './customer-console';
+import type { CustomerPageState } from './customer-console-state';
 
 const percentOf = (part: number, total: number): string =>
   total === 0 ? '—' : `${String(Math.round((part / total) * 100))}%`;

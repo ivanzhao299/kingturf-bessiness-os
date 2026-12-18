@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { createApprovalPilotPolicy } from './fixtures/quote-pilot';
 
 const customer = '金特夫 P1 全链路演示客户';
 const opportunity = 'KingTurf P1 全链路演示项目';
@@ -61,6 +62,10 @@ for (const width of [1440, 390]) {
     await page.getByPlaceholder('密码').fill(password);
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await expect(page.getByPlaceholder('密码')).toHaveCount(0);
+    const policy =
+      width === 1440
+        ? await createApprovalPilotPolicy(page, 'AP-FAST-' + randomUUID().slice(0, 8))
+        : 'SP-KT-P1-DEMO';
     const writes: string[] = [];
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
@@ -97,7 +102,7 @@ for (const width of [1440, 390]) {
       await field('costDecisionId').locator('option:checked').innerText(),
     );
     expect(await detail.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-    const policyVersionId = await select('policyVersionId', 'SP-KT-P1-DEMO');
+    const policyVersionId = await select('policyVersionId', policy);
     const opportunityId = await field('opportunityId').inputValue();
     await field('turfQuantity').fill('8000');
     await field('turfPrice').fill('125');
@@ -123,11 +128,15 @@ for (const width of [1440, 390]) {
     const row = page.getByRole('row').filter({ hasText: number });
     await expect(row).toContainText('草稿');
     await row.getByTestId('kt-quote-open').click();
-    await expect(page.getByTestId('kt-quote-issue')).toHaveCount(0);
-    await page.getByTestId('kt-quote-approve').click();
-    await page.getByRole('dialog').locator('[name="reason"]').fill('核对标准报价与来源成本');
-    await page.getByRole('button', { name: '确认批准', exact: true }).click();
-    await expect(row).toContainText('已批准');
+    if (width === 1440) {
+      await expect(page.getByTestId('kt-quote-issue')).toHaveCount(0);
+      await page.getByTestId('kt-quote-approve').click();
+      await page.getByRole('dialog').locator('[name="reason"]').fill('核对标准报价与来源成本');
+      await page.getByRole('button', { name: '确认批准', exact: true }).click();
+      await expect(row).toContainText('已批准');
+    } else {
+      await expect(page.getByTestId('kt-quote-approve')).toHaveCount(0);
+    }
     await page.getByTestId('kt-quote-issue').click();
     await page.getByRole('alertdialog').getByRole('button', { name: '确认签发' }).click();
     await expect(row).toContainText('已签发');

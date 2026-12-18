@@ -148,7 +148,10 @@ export function appendQuoteConsole(
     ),
     solutions: controller.views.get('/api/v1/technical-solutions') ?? [],
     ctrs: controller.views.get('/api/v1/ctrs') ?? [],
-    preferredCostDecisionId,
+    preferredCostDecisionId:
+      controller.preferredQuoteCostDecisionId === ''
+        ? preferredCostDecisionId
+        : controller.preferredQuoteCostDecisionId,
   });
   const ports: QuoteConsolePorts = {
     currentSnapshot: initialSnapshot,
@@ -172,6 +175,7 @@ export function appendQuoteConsole(
     },
     clearPreferredCostDecisionId: () => {
       preferredCostDecisionId = '';
+      controller.preferredQuoteCostDecisionId = '';
     },
     refresh: async () => {
       await controller.load();

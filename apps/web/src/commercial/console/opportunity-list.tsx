@@ -254,8 +254,6 @@ export function OpportunityListPage(ports: OpportunityListPorts) {
   // 把手按下才允许拖动（非响应式标记：只在事件间传递，不触发渲染）。
   const dragArm = { id: '' };
 
-  // 失败文案统一经 failureMessage：接口的常见英文消息转成中文，其余原样（TD-WF-006）。
-  const messageOf = failureMessage;
   const applyItems = (next: readonly Opportunity[]): void => {
     items.value = next;
     loadError.value = '';
@@ -263,7 +261,7 @@ export function OpportunityListPage(ports: OpportunityListPorts) {
   let searchTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
   const pageSequence = { current: 0 };
   const fail = (error: unknown, fallback: string): void => {
-    loadError.value = messageOf(error, fallback);
+    loadError.value = failureMessage(error, fallback);
   };
   const mayManage = (): boolean => ports.permissions.has('opportunity:lifecycle');
   const draggedItem = (): Opportunity | undefined =>
@@ -308,7 +306,7 @@ export function OpportunityListPage(ports: OpportunityListPorts) {
     },
     applyItems,
     runRefresh,
-    messageOf,
+    failureMessage,
   );
   const loadMore = (): Promise<void> =>
     loadMoreOpportunities(
