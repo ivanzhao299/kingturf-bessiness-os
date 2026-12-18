@@ -1,6 +1,15 @@
 import type { SessionContext } from '../session';
 import { json, requestId } from '../http';
-import type { ActivityDisplayRow, CrmApi, Customer, Employee, Lead } from '../crm/types';
+import type {
+  ActivityDisplayRow,
+  CrmApi,
+  Customer,
+  Employee,
+  FollowUpPorts,
+  FollowUpRoot,
+  FollowUpRow,
+  Lead,
+} from '../crm/types';
 import { parseResponseRecord, type ResponseParser } from './response-parser';
 import {
   parseResponseItems,
@@ -18,6 +27,38 @@ function listActiveEmployeePage(context: SessionContext, cursor?: string) {
     undefined,
     parseCursorPage,
   );
+}
+
+function createFollowUps(
+  root: FollowUpRoot,
+  context: SessionContext,
+): Omit<FollowUpPorts, 'canSeeAll'> {
+  const base = `/api/v1/${root}`;
+  return {
+    list: (all) =>
+      json(
+        `${base}/follow-ups?view=${all ? 'all' : 'mine'}`,
+        context,
+        undefined,
+        parseResponseRecord,
+      ),
+    get: async (id) =>
+      (
+        await json<{ item: FollowUpRow | null }>(
+          `${base}/${id}/follow-up`,
+          context,
+          undefined,
+          parseResponseRecord,
+        )
+      ).item,
+    write: (id, command) =>
+      json(
+        `${base}/${id}/follow-up`,
+        context,
+        { method: 'PUT', body: JSON.stringify(command) },
+        parseResponseRecord,
+      ),
+  };
 }
 
 export function createFetchCrmApi(context: SessionContext): CrmApi {
@@ -166,6 +207,7 @@ export function createFetchCrmApi(context: SessionContext): CrmApi {
         undefined,
         parseResponseRecord,
       ),
+    followUps: (root) => createFollowUps(root, context),
     async listLeadActivities(leadId) {
       return (
         await json<{ items: ActivityDisplayRow[] }>(

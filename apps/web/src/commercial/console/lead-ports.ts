@@ -1,4 +1,4 @@
-import type { CrmApi } from '../../crm/types';
+import type { CrmApi, FollowUpPorts } from '../../crm/types';
 
 // U3-CRM-1：线索控制台端口层——视图数据/提交/认领经最小面
 //（页面不依赖 CrmController，行为测试注入 double）。
@@ -57,4 +57,5 @@ export type LeadConsolePorts = Readonly<{
   // CRM-UX（可选，宿主未注入时取系统时钟）：卡片「最近更新」相对时间的基准，单测注入固定值。
   now?: () => number;
   activities?: Pick<CrmApi, 'listLeadActivities' | 'createLeadActivity'>;
+  followUps?: FollowUpPorts;
 }>;

@@ -1,5 +1,6 @@
 // U3-CRM-2：客户控制台端口层——视图数据/提交经最小面
 //（页面不依赖 CrmController，行为测试注入 double）。
+import type { Customer, FollowUpPorts } from '../../crm/types';
 import type { CustomerCreditSummary } from '../../crm/crm-ux';
 import type { QuoteLauncher } from '../quote-draft';
 
@@ -12,6 +13,11 @@ export type CustomerRow = Readonly<Record<string, unknown>>;
 // - highValue：「高价值客户」口径暂缓（TD-CRM-006），生产不注入，卡片保持隐藏。
 export type CustomerConsolePorts = Readonly<{
   startQuote?: QuoteLauncher['open'];
+  followUps?: FollowUpPorts;
+  ownership?: Readonly<{
+    choices: () => readonly Readonly<{ value: string; label: string }>[];
+    assign: (customer: Customer, assignee: string, reason: string) => Promise<void>;
+  }>;
   permissions: ReadonlySet<string>;
   initialCustomers: readonly CustomerRow[];
   opportunities: readonly Record<string, unknown>[];

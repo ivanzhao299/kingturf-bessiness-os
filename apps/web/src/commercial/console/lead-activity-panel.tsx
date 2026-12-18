@@ -9,9 +9,10 @@ type Props = Readonly<{
   leadId: string;
   activities: Pick<CrmApi, 'listLeadActivities' | 'createLeadActivity'>;
   refreshLead: () => Promise<void>;
+  refreshVersion?: number;
 }>;
 
-export function LeadActivityPanel({ leadId, activities, refreshLead }: Props) {
+export function LeadActivityPanel({ leadId, activities, refreshLead, refreshVersion }: Props) {
   const { listLeadActivities, createLeadActivity } = activities;
   const [rows, setRows] = useState<readonly ActivityDisplayRow[]>();
   const [loadError, setLoadError] = useState('');
@@ -39,7 +40,7 @@ export function LeadActivityPanel({ leadId, activities, refreshLead }: Props) {
     return () => {
       current = false;
     };
-  }, [leadId, listLeadActivities, revision]);
+  }, [leadId, listLeadActivities, revision, refreshVersion]);
 
   if (!listLeadActivities && !createLeadActivity) return null;
   const submit = async (values: Readonly<Record<string, string>>) => {

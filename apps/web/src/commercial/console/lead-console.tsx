@@ -2,6 +2,7 @@ import { signal } from '@preact/signals';
 import type { TargetedKeyboardEvent } from 'preact';
 import { DataTable, PageHeader, StatusBadge, type DataTableColumn } from '@kingturf/ui';
 import type { LeadConsolePorts, LeadRow, LeadWebsiteInquiry } from './lead-ports';
+import { FollowUpQueue } from './crm-follow-up-panel';
 import { LeadDrawer, CreateDrawer } from './lead-console-drawers';
 import type { LeadFormKind, LeadPageState, LeadStatusFilter } from './lead-console-state';
 import { createLeadConsoleActions, type LeadConsoleBundle } from './lead-console-actions';
@@ -238,6 +239,9 @@ const LeadView = (state: LeadPageState) => {
         }
       />
       {/* TD-WF-014①：详情抽屉没开着时，写成功的提示显示在页头下方。 */}
+      {state.ports.followUps && !pool ? (
+        <FollowUpQueue ports={state.ports.followUps} revision={state.followUpRevision} />
+      ) : null}
       {state.selected ? null : <ConsoleNotice message={state.notice} />}
       <div class="crm-toolbar commercial-console-filters">
         <LeadTabs state={state} />
@@ -323,6 +327,7 @@ export function LeadConsolePage(ports: LeadConsolePorts) {
     conversionKey: signal(''),
     conversionSearchSequence: signal(0),
     shownCount: signal(20),
+    followUpRevision: signal(0),
     directoryRevision: signal(0),
     assignmentManualMode: signal(false),
     directoryState: signal(ports.employeeDirectoryState ?? 'unavailable'),
@@ -333,6 +338,10 @@ export function LeadConsolePage(ports: LeadConsolePorts) {
     return {
       leads: bundle.leads.value,
       shownCount: bundle.shownCount.value,
+      followUpRevision: bundle.followUpRevision.value,
+      refreshFollowUps: () => {
+        bundle.followUpRevision.value += 1;
+      },
       directoryRevision: bundle.directoryRevision.value,
       assignmentManualMode: bundle.assignmentManualMode.value,
       directoryState: bundle.directoryState,

@@ -10,6 +10,7 @@ import {
   type Actor,
   type ScopeAnchor,
 } from '@kingturf/domain';
+import { PostgresCrmFollowUps, transferCrmFollowUp } from './crm-follow-ups.ts';
 import { isUniqueViolation } from './pg-rejections.ts';
 import type { Database, SqlClient } from '@kingturf/database';
 import { recordScopeSql, type RecordScopeOptions } from './scope-sql.ts';
@@ -276,7 +277,10 @@ const leadPageItem = (r: LeadActivityRow): LeadPageItem => ({
 });
 
 export class PostgresCrmRepository {
-  public constructor(private readonly db: Db) {}
+  public readonly followUps: PostgresCrmFollowUps;
+  public constructor(private readonly db: Db) {
+    this.followUps = new PostgresCrmFollowUps(db);
+  }
   private async requireScopedSubject(
     tx: SqlClient,
     table: 'customers' | 'leads',
@@ -859,10 +863,19 @@ export class PostgresCrmRepository {
         "INSERT INTO lead_transitions(tenant_id,lead_id,from_status,to_status,actor_id,reason) VALUES($1,$2,$3,'CLAIMED',$4,'Pool claim')",
         [actor.companyId, id, locked.status, actor.employeeId],
       );
+      const handoff = await transferCrmFollowUp(
+        tx,
+        'LEAD',
+        actor.companyId,
+        id,
+        locked.owner_id,
+        actor.employeeId,
+      );
       const receiptId = required(
         await auditEvent(tx, 'lead.claimed', actor, 'lead', id, correlationId, r.version, {
           from: locked.status,
           to: 'CLAIMED',
+          ...handoff,
         }),
         'Lead claim audit receipt missing',
       );
@@ -1170,6 +1183,9 @@ export class PostgresCrmRepository {
         'INSERT INTO lead_transitions(tenant_id,lead_id,from_status,to_status,actor_id,reason) VALUES($1,$2,$3,$4,$5,$6)',
         [actor.companyId, id, locked.status, to, actor.employeeId, reason],
       );
+      const handoff = clearOwner
+        ? await transferCrmFollowUp(tx, 'LEAD', actor.companyId, id, locked.owner_id, null)
+        : {};
       await auditEvent(
         tx,
         'lead.lifecycle-changed',
@@ -1178,11 +1194,7 @@ export class PostgresCrmRepository {
         id,
         correlationId,
         row.version,
-        {
-          from: locked.status,
-          to,
-          reason,
-        },
+        { from: locked.status, to, reason, ...handoff },
       );
       return lead(row);
     });
@@ -1274,6 +1286,14 @@ export class PostgresCrmRepository {
         ).rows[0],
         'Assignment update failed',
       );
+      const handoff = await transferCrmFollowUp(
+        tx,
+        subjectType,
+        actor.companyId,
+        subjectId,
+        locked.owner_id,
+        assigneeId,
+      );
       await auditEvent(
         tx,
         reassignment ? 'crm.reassigned' : 'crm.assigned',
@@ -1285,6 +1305,7 @@ export class PostgresCrmRepository {
         {
           assigneeId,
           reason,
+          ...handoff,
           ...(poolAssignment ? { from: 'POOL', to: 'CLAIMED' } : {}),
         },
       );

@@ -30,6 +30,7 @@ import { registerLeadRoutes } from './leads.ts';
 import { registerCustomerRoutes } from './customers.ts';
 import { registerContactRoutes } from './contacts.ts';
 import { registerActivityRoutes } from './activities.ts';
+import { registerCrmFollowUpRoutes } from './crm-follow-ups.ts';
 import { registerSupplierRoutes } from './suppliers.ts';
 import { registerRfqRoutes } from './rfqs.ts';
 import { registerPurchaseOrderRoutes } from './purchase-orders.ts';
@@ -117,6 +118,9 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['GET', /^\/api\/v1\/customers\/[0-9a-f-]+\/activities$/u],
   ['GET', /^\/api\/v1\/customers\/[0-9a-f-]+\/activities\/[0-9a-f-]+$/u],
   ['POST', /^\/api\/v1\/customers\/[0-9a-f-]+\/activities$/u],
+  ['GET', /^\/api\/v1\/(?:leads|customers)\/follow-ups$/u],
+  ['GET', /^\/api\/v1\/(?:leads|customers)\/[0-9a-f-]+\/follow-up$/u],
+  ['PUT', /^\/api\/v1\/(?:leads|customers)\/[0-9a-f-]+\/follow-up$/u],
   ['GET', /^\/api\/v1\/suppliers$/u],
   ['GET', /^\/api\/v1\/suppliers\/[0-9a-f-]+$/u],
   ['POST', /^\/api\/v1\/suppliers$/u],
@@ -319,6 +323,7 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
       registerCustomerRoutes(app, scope);
       registerContactRoutes(app, scope);
       registerActivityRoutes(app, scope);
+      registerCrmFollowUpRoutes(app, scope);
       registerSupplierRoutes(app, scope);
       registerRfqRoutes(app, scope);
       registerPurchaseOrderRoutes(app, scope);

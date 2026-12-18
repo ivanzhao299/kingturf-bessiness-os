@@ -110,7 +110,38 @@ export type ActivityDisplayRow = Readonly<{
   occurredAt?: string;
 }>;
 
+export type FollowUpRow = Readonly<{
+  id: string;
+  subjectId: string;
+  subjectName?: string;
+  ownerId: string | null;
+  summary: string;
+  dueOn: string;
+  dueBucket: 'OVERDUE' | 'TODAY' | 'UPCOMING';
+  version: number;
+}>;
+
+export type FollowUpCommand =
+  | Readonly<{
+      action: 'schedule';
+      id: string | null;
+      summary: string;
+      dueOn: string;
+      expectedVersion: number;
+    }>
+  | Readonly<{ action: 'complete'; id: string; expectedVersion: number }>;
+
+export type FollowUpRoot = 'leads' | 'customers';
+export type FollowUpPorts = Readonly<{
+  list: (all: boolean) => Promise<{ items: readonly FollowUpRow[]; hasMore: boolean }>;
+  get: (id: string) => Promise<FollowUpRow | null>;
+  write?: (id: string, command: FollowUpCommand) => Promise<unknown>;
+  canSeeAll: boolean;
+  ownerLabel?: (id: string) => string | undefined;
+}>;
+
 export type CrmApi = {
+  followUps?: (root: FollowUpRoot) => Omit<FollowUpPorts, 'canSeeAll'>;
   listLeadActivities?: (leadId: string) => Promise<readonly ActivityDisplayRow[]>;
   createLeadActivity?: (leadId: string, input: LeadActivityInput, key: string) => Promise<unknown>;
   // TD-CRM-006：客户 360 信用概要的数据通道——既有信用端点（credit:read，由宿主在注入端口前判定）。

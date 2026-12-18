@@ -26,6 +26,7 @@ export type LeadConsoleBundle = Readonly<{
   conversionKey: Signal<string>;
   conversionSearchSequence: Signal<number>;
   shownCount: Signal<number>;
+  followUpRevision: Signal<number>;
   directoryRevision: Signal<number>;
   assignmentManualMode: Signal<boolean>;
   directoryState: Signal<'unavailable' | 'idle' | 'loading' | 'ready' | 'error'>;
@@ -123,6 +124,7 @@ const createReadActions = (
     bundle.loading.value = true;
     try {
       bundle.leads.value = await ports.refresh();
+      bundle.followUpRevision.value += 1;
       bundle.loadError.value = '';
       syncSelected(ports, bundle);
     } catch (error: unknown) {
@@ -155,6 +157,7 @@ const createWriteActions = (
         await loadWebsiteInquiry(ports, bundle, bundle.selected.value, fail);
       closeLeadForm(bundle);
       bundle.notice.value = stateNoticeOf(body);
+      bundle.followUpRevision.value += 1;
     } catch (error: unknown) {
       fail(error, '线索状态流转失败');
     } finally {

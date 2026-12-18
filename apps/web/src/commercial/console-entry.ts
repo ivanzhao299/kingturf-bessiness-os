@@ -454,7 +454,9 @@ export function appendLeadConsole(workspace: HTMLElement, controller: CrmControl
     () => controller.employeeDirectoryRows,
     (employee) => employee.active === true,
   );
+  const followUps = controller.followUpPorts('leads');
   const ports: LeadConsolePorts = {
+    ...(followUps ? { followUps } : {}),
     permissions: controller.permissions,
     initialLeads: controller.leads,
     activities: controller.leadActivityPorts(),
@@ -526,7 +528,16 @@ function reasonArg(state: Record<string, unknown>): string {
 }
 
 export function appendCustomerConsole(content: HTMLElement, controller: CrmController): void {
+  const followUps = controller.followUpPorts('customers');
   const ports: CustomerConsolePorts = {
+    ...(followUps ? { followUps } : {}),
+    ownership: {
+      choices: () =>
+        controller.employees
+          .filter((item) => item.active !== false)
+          .map((item) => ({ value: item.id, label: item.displayName ?? item.id })),
+      assign: (customer, assignee, reason) => controller.assignCustomer(customer, assignee, reason),
+    },
     ...(controller.quoteLauncher ? { startQuote: controller.quoteLauncher.open } : {}),
     permissions: controller.permissions,
     initialCustomers: controller.customers,

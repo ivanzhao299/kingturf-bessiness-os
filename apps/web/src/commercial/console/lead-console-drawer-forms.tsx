@@ -247,7 +247,7 @@ export const LeadAssignmentForm = ({
     >
       <FormSection
         title={owner === null ? '分配线索' : '改派线索'}
-        description="指定负责人并保留分配原因。"
+        description={owner === null ? '指定负责人并保留分配原因。' : '改派时一并移交未完成待办。'}
         fields={[
           !manual
             ? ({

@@ -41,6 +41,8 @@ export type LeadPageState = Readonly<{
   setStatusFilter: (next: LeadStatusFilter) => void;
   setSearch: (next: string) => void;
   runRefresh: () => Promise<void>;
+  followUpRevision: number;
+  refreshFollowUps: () => void;
   runCreate: (values: Readonly<Record<string, string>>) => Promise<void>;
   confirmRelease: (row: LeadRow, version: number) => void;
   runState: (row: LeadRow, body: Record<string, unknown>) => Promise<void>;

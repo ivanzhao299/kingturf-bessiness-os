@@ -10,6 +10,8 @@ import {
 } from '@kingturf/ui';
 import type { CustomerConsolePorts, CustomerRow } from './customer-ports';
 import { Customer360Detail, type Customer360State } from './customer-console-360';
+import { FollowUpEditor, FollowUpQueue } from './crm-follow-up-panel';
+import { CustomerOwnershipPanel } from './customer-ownership-panel';
 import { CustomerQuoteAction } from './quick-quote-actions';
 import {
   customerStatsOf,
@@ -55,6 +57,7 @@ type CustomerBundle = Readonly<{
   shownCount: Signal<number>;
   nextCursor: Signal<string | null>;
   serverSummary: Signal<Readonly<{ total: number; active: number; newThisMonth: number }> | null>;
+  followUpRevision: Signal<number>;
 }>;
 
 export type CustomerPageState = Customer360State &
@@ -92,6 +95,8 @@ export type CustomerPageState = Customer360State &
     setStatusFilter: (next: CustomerStatusFilter) => void;
     setSearch: (next: string) => void;
     runRefresh: () => Promise<void>;
+    followUpRevision: number;
+    refreshFollowUps: () => void;
     runCreate: (values: Readonly<Record<string, string>>) => Promise<void>;
     showMore: () => Promise<void>;
   }>;
@@ -160,6 +165,12 @@ const CustomerDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => {
   if (!customer) return null;
   const { ports, permissions } = state;
   const status = ports.textValue(customer.status, 'PROSPECT');
+  const shownCustomer = recordOf(state.view360?.customer);
+  const ownerId = shownCustomer.ownerId;
+  const subjectId = customer.id;
+  const canAssign = permissions.has(
+    ownerId === null ? 'customer-ownership:assign' : 'customer-ownership:reassign',
+  );
   return (
     <DetailDrawer
       title={`客户详情 · ${ports.textValue(customer.name, '客户')}`}
@@ -199,6 +210,33 @@ const CustomerDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => {
           </button>
         ) : null}
       </div>
+      {typeof subjectId === 'string' &&
+      state.view360 &&
+      !state.contactForm &&
+      !state.activityForm ? (
+        <>
+          {ports.ownership &&
+          canAssign &&
+          (typeof ownerId === 'string' || ownerId === null) &&
+          typeof shownCustomer.version === 'number' ? (
+            <CustomerOwnershipPanel
+              key={subjectId}
+              customer={{ id: subjectId, ownerId, version: shownCustomer.version }}
+              ownership={ports.ownership}
+              onChanged={state.refreshFollowUps}
+            />
+          ) : null}
+          {ports.followUps ? (
+            <FollowUpEditor
+              key={`${subjectId}:${String(ownerId)}`}
+              subjectId={subjectId}
+              hasOwner={typeof ownerId === 'string'}
+              ports={ports.followUps}
+              onChanged={state.refreshFollowUps}
+            />
+          ) : null}
+        </>
+      ) : null}
       {ports.startQuote && state.view360 && !state.contactForm && !state.activityForm ? (
         <CustomerQuoteAction
           key={ports.textValue(customer.id)}
@@ -341,6 +379,9 @@ const CustomerView = (state: CustomerPageState) => {
       {/* TD-WF-014①：详情抽屉没开着时，写成功的提示显示在页头下方。 */}
       {state.selected ? null : <ConsoleNotice message={state.notice} />}
       <CustomerStatsBar state={state} />
+      {state.ports.followUps ? (
+        <FollowUpQueue ports={state.ports.followUps} revision={state.followUpRevision} />
+      ) : null}
       <div class="crm-toolbar commercial-console-filters">
         {STATUS_FILTERS.map((option) => (
           <button
@@ -622,6 +663,7 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
     shownCount: signal(20),
     nextCursor: signal(ports.initialNextCursor ?? null),
     serverSummary: signal(ports.initialSummary ?? null),
+    followUpRevision: signal(0),
   };
   const closeForm = (): void => {
     bundle.activeForm.value = null;
@@ -632,7 +674,10 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
   };
 
   const pageSequence = { current: 0 };
-  const runRefresh = (): Promise<void> => refreshCustomers(bundle, ports, pageSequence);
+  const runRefresh = async (): Promise<void> => {
+    await refreshCustomers(bundle, ports, pageSequence);
+    bundle.followUpRevision.value += 1;
+  };
 
   const runCreate = (values: Readonly<Record<string, string>>): Promise<void> =>
     createCustomer(bundle, ports, runRefresh, closeForm, values);
@@ -764,6 +809,12 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
       },
       showMore: () => loadMoreCustomers(bundle, ports, pageSequence),
       runRefresh,
+      followUpRevision: bundle.followUpRevision.value,
+      refreshFollowUps: () => {
+        bundle.followUpRevision.value += 1;
+        const current = bundle.selected.value;
+        if (current !== null) loadDetail(bundle, ports, current);
+      },
       runCreate,
     };
   };

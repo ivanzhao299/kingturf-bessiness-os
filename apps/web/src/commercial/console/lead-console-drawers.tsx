@@ -1,3 +1,4 @@
+import { FollowUpEditor } from './crm-follow-up-panel';
 import { LeadActivityPanel } from './lead-activity-panel';
 import { DetailDrawer, FormSection, StatusBadge } from '@kingturf/ui';
 import type { LeadPageState } from './lead-console-state';
@@ -125,8 +126,18 @@ export const LeadDrawer = ({ state }: Readonly<{ state: LeadPageState }>) => {
         <LeadActivityPanel
           key={lead.id}
           leadId={lead.id}
+          refreshVersion={state.followUpRevision}
           activities={ports.activities}
           refreshLead={state.runRefresh}
+        />
+      ) : null}
+      {typeof lead.id === 'string' && ports.followUps && state.activeForm === null ? (
+        <FollowUpEditor
+          key={`${lead.id}:${ports.textValue(owner)}`}
+          subjectId={lead.id}
+          ports={ports.followUps}
+          hasOwner={typeof owner === 'string'}
+          onChanged={state.refreshFollowUps}
         />
       ) : null}
       {state.activeForm === null && state.submitError !== '' ? (

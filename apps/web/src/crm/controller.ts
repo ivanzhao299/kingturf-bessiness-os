@@ -9,6 +9,8 @@ import type {
   CustomerInput,
   LeadInput,
   LeadWebsiteInquiry,
+  FollowUpPorts,
+  FollowUpRoot,
 } from './types';
 import { creditSummaryFromLedgers, type CustomerCreditSummary } from './crm-ux';
 import { RequestError } from '../http';
@@ -239,6 +241,30 @@ export class CrmController {
     const limits = await this.api.listCreditLimits?.();
     const decisions = await this.api.listCreditDecisions?.();
     return creditSummaryFromLedgers(customerId, limits ?? [], decisions ?? [], Date.now());
+  }
+  public followUpPorts(root: FollowUpRoot): FollowUpPorts | undefined {
+    const lead = root === 'leads';
+    if (!this.permissions.has(lead ? 'lead:read' : 'customer:read')) return undefined;
+    const canSeeAll = this.permissions.has(lead ? 'lead:reassign' : 'customer-ownership:reassign');
+    if (!canSeeAll && !this.permissions.has('customer-activity:read')) return undefined;
+    const ports = this.api.followUps?.(root);
+    if (!ports) return undefined;
+    return {
+      list: ports.list,
+      get: ports.get,
+      ...(ports.write && this.permissions.has('customer-activity:create')
+        ? { write: ports.write }
+        : {}),
+      canSeeAll,
+      ownerLabel: (id) => this.employees.find((employee) => employee.id === id)?.displayName,
+    };
+  }
+  public async assignCustomer(
+    customer: Customer,
+    assigneeId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.api.assignCustomer(customer, assigneeId, reason);
   }
   public leadActivityPorts(): Pick<CrmApi, 'listLeadActivities' | 'createLeadActivity'> {
     const { listLeadActivities, createLeadActivity } = this.api;
