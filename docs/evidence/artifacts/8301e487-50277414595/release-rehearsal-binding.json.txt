@@ -1,0 +1,56 @@
+{
+  "apiDigest": "sha256:43238b5709c6f6b834f083aad9498ff282250852f8fe1128a813f6e23df1ae62",
+  "apiImageId": "sha256:43238b5709c6f6b834f083aad9498ff282250852f8fe1128a813f6e23df1ae62",
+  "candidateSha": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc",
+  "controlSha": "1099cd4490ab604d7637448fd4966b35af3de6b5",
+  "evidenceSha256": {
+    "api-image.json": "sha256:9c1d743aa09431834f5e3d9a0b64a99734c8a7286a73de0f439cc2216ae4fd79",
+    "migration/candidate-result.json": "sha256:fdd983349b433d945c4a27e77280103e88692a2d9386f5a09b9e69438ae4ee88",
+    "migration/candidate-status.json": "sha256:2daf2f6c93db3fe0d55b6c298a3f1e7a69c38f7ac3ac02320aaa13e1029fccfb",
+    "migration/image-manifest.json": "sha256:ab0aaa1fc8036162eb2ce2caf1681d58b9e84e5c0bf829a386ecc097a7d89472",
+    "migration/prefix-result.json": "sha256:f3cf10e8b650e3305552e07f7fc7660b3d0c805f6c87f54b4f4a02a824e51fc0",
+    "migration/prefix-status.json": "sha256:3e301e340d95f0313b7e18479ff3504f5e2e5c335b102715801ca7a366cbc91a",
+    "migration/receipt.json": "sha256:817a483b49373415a7d5874e9ae03a6bc982f9f86ad1713818cb7d46f3659e01",
+    "migration/source-binding.json": "sha256:f556050e3bad587a4d44faba8fbc91101eb419eb5832a820840ffdb8943cc3d2",
+    "migration/source-manifest.json": "sha256:89d73c984a5eb8fc674c89c834de7d8c6b94f68b1c45133eb20ec0936159c42a",
+    "recovery/compatible_recovery.json": "sha256:0fbce9839de8e00d50b9b497ddfb5a278cb17263f05acdbcf396747aea718576",
+    "recovery/migration-recovery-approval.json": "sha256:9a671dc7a59fd5ae5b9ba833233d18c6eda9d7eb51abc25e8dc8cc702ed47fb1",
+    "recovery/report.json": "sha256:8832e4634c34a9118528b9258770094bd23ae1f270d915501bfdd428bb2c0698",
+    "recovery/transport-source.json": "sha256:2bbe38a29135e86b067c3e33dbd5f7b18bf0458d06126519cf142693b0ad7c2d",
+    "runtime/baseline.json": "sha256:fcbd02dd5e7f5fa81a19eb9cba7e2dc2b92115c6e4a7a3ce0e06ab48e0df8367",
+    "runtime/database-pool-failure.json": "sha256:0e0a9e4871918e4622284efc567e26a04fb2a11e48e89d41f9868f1306f14457",
+    "runtime/image-source-binding.json": "sha256:f556050e3bad587a4d44faba8fbc91101eb419eb5832a820840ffdb8943cc3d2",
+    "runtime/outage.json": "sha256:1d1bbbd1be972c87fdc8412071d2989dc3684747afd00887ad87519c9ecea4b8",
+    "runtime/queue-and-latency-recovered.json": "sha256:94e1f9b844aa5db3fe01aabae946d08991511f3ceeafe5d3c37dd33d4b75de52",
+    "runtime/queue-and-latency-triggered.json": "sha256:2db3dc3916dd87693165d213a0cc9b9ee34a2d10ca78674076d2a6e655daa7f7",
+    "runtime/runtime-binding.json": "sha256:ae38e854d387942113e9cfd42c096d9941e0a70336cc98575a887eeafdb0cae2",
+    "runtime/service-recovered.json": "sha256:9a82a446bfc1953625e96c02cdecf811c03944bc6c77661dfc73dd2aae0c80f9"
+  },
+  "kind": "isolated_release_candidate_rehearsals_v1",
+  "migrationPrefix": {
+    "candidateLastMigration": "0108_crm_follow_ups.sql",
+    "candidateMigrationCount": 108,
+    "sourceSha": "8274019c94e4b36eec62ef3ab99d7dd7afd7e193",
+    "startMigrationCount": 106
+  },
+  "recovery": {
+    "apiDigest": "sha256:f79f53e3a79c903e849c83530e9fa36ac93d98a78d456c13f30e9cfe04fb138a",
+    "artifactName": "compatible-recovery-material-9949755a53b5467c82b2b2fcb6696ef83c774b3c",
+    "controlSha": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc",
+    "legacyBusinessSha": "8274019c94e4b36eec62ef3ab99d7dd7afd7e193",
+    "mainSha": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc",
+    "releaseSha": "9949755a53b5467c82b2b2fcb6696ef83c774b3c",
+    "reportSha256": "8832e4634c34a9118528b9258770094bd23ae1f270d915501bfdd428bb2c0698",
+    "webDigest": "sha256:a1a9932cbadd329f613a8c0752e8644626050ffd49399efce69ebd05cdacaf02",
+    "workflowRunId": 50267594253
+  },
+  "runtime": {
+    "databaseDownAlertedAndRecovered": true,
+    "productionAccessed": false,
+    "queueAndLatencyAlertedAndRecovered": true
+  },
+  "schemaVersion": 1,
+  "verdict": "PASS",
+  "webDigest": "sha256:96396101c6cf5273820cda94ad954351dcff3f052ce5013962aed863e3f09c73",
+  "workflowRunId": "50277414595"
+}
