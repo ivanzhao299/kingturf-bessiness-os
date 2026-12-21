@@ -1,0 +1,66 @@
+{
+  "quoteNumber": "Q01-PROD-001",
+  "revision": 1,
+  "release": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc",
+  "pricing": {
+    "currency": "CNY",
+    "taxBasis": "NET",
+    "lineCount": 9,
+    "subtotal": "16099",
+    "discount": "804.95",
+    "netTotal": "15294.05"
+  },
+  "policy": {
+    "passed": true,
+    "approvalRequired": true
+  },
+  "productionRequestExcerpt": [
+    {
+      "role": "issuer",
+      "command": "issue",
+      "httpStatus": 409,
+      "timeBeijing": "2026-12-21T14:13:26+08:00",
+      "correlationSuffix": "…96f76e74",
+      "errorCode": "conflict",
+      "errorMessage": "Quote revision cannot be issued"
+    },
+    {
+      "role": "approver",
+      "command": "approve",
+      "httpStatus": 200,
+      "timeBeijing": "2026-12-21T14:13:27+08:00",
+      "correlationSuffix": "…d0e928a1"
+    },
+    {
+      "role": "issuer",
+      "command": "issue",
+      "httpStatus": 200,
+      "timeBeijing": "2026-12-21T14:13:27+08:00",
+      "correlationSuffix": "…5623205f"
+    }
+  ],
+  "signed": {
+    "status": "ISSUED",
+    "issuedAtBeijing": "2026-12-21T14:13:28+08:00",
+    "snapshotSha256": "b6417171c17a4c3d99d5450aed554a1f654e91ccabda3c87922cdc74cff36a87",
+    "snapshotHashRecomputedAndMatched": true,
+    "lineAmountsMatched": true,
+    "sourceVersionsMatched": true,
+    "counts": {
+      "quotes": 1,
+      "revisions": 1,
+      "snapshots": 1
+    },
+    "linkedDownstreamRecords": {
+      "order": 0,
+      "credit": 0,
+      "contract": 0,
+      "documents": 0
+    }
+  },
+  "independentReadOnlyVerifiedAtBeijing": "2026-12-21T14:15:18+08:00",
+  "sourceSha256": {
+    "productionRequestLog": "c77c2730432b321cf3e2e7240eb99e2c96bf86c98fc93e5ee5c47302bdcbfe3a",
+    "productionReadOnlyVerification": "65984c87f293832f6d975c713a368ce81d172467a6194ebfb3a4aab7bc2ac4dd"
+  }
+}

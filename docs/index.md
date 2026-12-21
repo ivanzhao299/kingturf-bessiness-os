@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[Q01-PROD-001 生产场地报价核验回执](evidence/q01-prod-001-production-quote-2026-12-21.md) 收录脱敏样单、签发快照核验、审批前拒签和临时权限撤销证据。
+
 [CRM 与报价生产发布回执](evidence/crm-quote-production-release-2026-12-18.md) 收录 `8301e487` 的发布原始回执、0107／0108 与 108 条迁移登记的只读核验、兼容恢复演练及场地试点关闭状态。
 
 [草坪成本与场地报价设计](tasks/kingturf-turf-cost-field-quote-design-2026-12-17.md) 记录公式复核、ERP 改造边界和脱敏验收用例。
