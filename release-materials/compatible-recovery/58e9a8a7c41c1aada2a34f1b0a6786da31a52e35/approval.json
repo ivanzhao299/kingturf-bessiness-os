@@ -1,0 +1,19 @@
+{
+  "approved_at_utc": "2026-12-21T10:00:00+00:00",
+  "approved_suffix": [],
+  "approver": "\u672c\u4f1a\u8bdd\u7528\u6237\u6cbf\u7528\u53d1\u5e03\u5ba1\u6279\u4eba\u8eab\u4efd\uff0c\u6279\u51c6\u5317\u4eac\u65f6\u95f4 2026-12-21 18:00\u201323:00\uff0c\u4ec5\u5207\u6362\u5e94\u7528\u5230 58e9a8a7\uff0c\u96f6\u8fc1\u79fb\uff0c\u573a\u5730\u62a5\u4ef7\u6cbf\u7528\u4e09\u5c97\u8bd5\u70b9\u5e76\u6b62\u4e8e\u7b7e\u53d1\u3002",
+  "compatible_recovery": {
+    "api_digest": "sha256:f79f53e3a79c903e849c83530e9fa36ac93d98a78d456c13f30e9cfe04fb138a",
+    "legacy_business_sha": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc",
+    "recovery_bundle_sha256": "3b330255c29eecf9f628e1582f31e4c4da883781522deb0e8fab1baca62093db",
+    "recovery_main_sha": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc",
+    "recovery_release_sha": "9949755a53b5467c82b2b2fcb6696ef83c774b3c",
+    "report_sha256": "a3573e534f8391a38ff49cca85b1fa6cffe24c106f840f2f034adc12bbe5c767",
+    "target_manifest_sha256": "c5b4139412fec21a214942aad3938420dcaf745d8754679065ddb4a1d0a371a2",
+    "web_digest": "sha256:a1a9932cbadd329f613a8c0752e8644626050ffd49399efce69ebd05cdacaf02"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "58e9a8a7c41c1aada2a34f1b0a6786da31a52e35",
+  "transport_source_sha256": "2bbe38a29135e86b067c3e33dbd5f7b18bf0458d06126519cf142693b0ad7c2d",
+  "window_end_utc": "2026-12-21T15:00:00+00:00"
+}
