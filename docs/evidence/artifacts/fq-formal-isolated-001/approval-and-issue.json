@@ -1,0 +1,74 @@
+{
+  "quoteNumber": "FQ-FORMAL-ISOLATED-001",
+  "revision": 1,
+  "classification": "synthetic-production-rehearsal",
+  "release": "8301e487429ac9a17a1fedaaf9564b8e2fa1f1fc",
+  "opportunity": {
+    "markedRehearsal": true,
+    "forecastValue": "0",
+    "probabilityBasisPoints": 0
+  },
+  "pricing": {
+    "currency": "CNY",
+    "taxBasis": "NET",
+    "lineCount": 9,
+    "subtotal": "19150.000000",
+    "discount": "957.500000",
+    "netTotal": "18192.500000"
+  },
+  "policy": {
+    "version": 1,
+    "passed": true,
+    "approvalRequired": true
+  },
+  "productionRequestExcerpt": [
+    {
+      "role": "editor",
+      "action": "create-opportunity",
+      "httpStatus": 201,
+      "timeBeijing": "2026-12-21T15:38:56+08:00",
+      "correlationSuffix": "…57e48239"
+    },
+    {
+      "role": "issuer",
+      "action": "issue-before-approval",
+      "httpStatus": 409,
+      "timeBeijing": "2026-12-21T15:40:29+08:00",
+      "correlationSuffix": "…2a076e45",
+      "errorCode": "conflict",
+      "errorMessage": "Quote revision cannot be issued"
+    },
+    {
+      "role": "approver",
+      "action": "approve-quote",
+      "httpStatus": 200,
+      "timeBeijing": "2026-12-21T15:40:30+08:00",
+      "correlationSuffix": "…770e7fc0"
+    },
+    {
+      "role": "issuer",
+      "action": "issue-after-approval",
+      "httpStatus": 200,
+      "timeBeijing": "2026-12-21T15:40:30+08:00",
+      "correlationSuffix": "…eec5dbd3"
+    }
+  ],
+  "signed": {
+    "status": "ISSUED",
+    "issuedAtBeijing": "2026-12-21T15:40:31+08:00",
+    "snapshotSha256": "eb33a2de8992961874a0b1810bf665be6b574cf8a67774cbf03e6d7098b4a4a8",
+    "snapshotHashRecomputedAndMatched": true,
+    "signedLineAmountsMatched": true,
+    "counts": {
+      "quotes": 1,
+      "revisions": 1,
+      "snapshots": 1,
+      "opportunities": 1
+    }
+  },
+  "independentReadOnlyVerifiedAtBeijing": "2026-12-21T15:40:58+08:00",
+  "sourceSha256": {
+    "requestTimeline": "7a773e692841b41f0d6a22f730130099bfbf441b745386786e11c734c43fe970",
+    "productionReadOnlyVerification": "d2f7aac88d4c73c58c6c7c89da43f0926d34eebb19104348810a56475834ac02"
+  }
+}

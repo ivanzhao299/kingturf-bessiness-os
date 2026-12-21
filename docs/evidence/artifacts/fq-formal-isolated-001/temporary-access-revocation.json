@@ -1,0 +1,57 @@
+{
+  "quoteNumber": "FQ-FORMAL-ISOLATED-001",
+  "temporaryRoleRecipient": "editor",
+  "temporaryRoleDataScope": "SELF",
+  "productionRevocationExcerpt": [
+    {
+      "phase": "after-opportunity-readback-stop",
+      "roleAssignment": {
+        "role": "admin",
+        "action": "revoke-temporary-role-assignment",
+        "httpStatus": 204,
+        "timeBeijing": "2026-12-21T15:38:57+08:00",
+        "correlationSuffix": "…6e013780"
+      },
+      "roleCapabilityRevocations": {
+        "count": 6,
+        "httpStatus": 204,
+        "correlationSuffixes": [
+          "…f489f623",
+          "…c28e1ef8",
+          "…f366018d",
+          "…b237512d",
+          "…7787091e",
+          "…d8fca207"
+        ]
+      }
+    },
+    {
+      "phase": "after-issue",
+      "roleAssignment": {
+        "role": "admin",
+        "action": "revoke-temporary-role-assignment",
+        "httpStatus": 204,
+        "timeBeijing": "2026-12-21T15:40:32+08:00",
+        "correlationSuffix": "…53069941"
+      },
+      "roleCapabilityRevocations": {
+        "count": 5,
+        "httpStatus": 204,
+        "correlationSuffixes": ["…8c1cf1e8", "…41e89968", "…75deda34", "…569bc1a9", "…e0e8fff5"]
+      }
+    }
+  ],
+  "editorEffectiveCapabilitiesRestored": true,
+  "independentReadOnlyVerification": {
+    "verifiedAtBeijing": "2026-12-21T15:40:58+08:00",
+    "readOnly": true,
+    "remainingTemporaryAssignments": 0,
+    "remainingTemporaryRoleCapabilities": 0,
+    "remainingTemporaryDirectScopes": 0,
+    "remainingEffectivePreparationCapabilities": 0
+  },
+  "sourceSha256": {
+    "requestTimeline": "7a773e692841b41f0d6a22f730130099bfbf441b745386786e11c734c43fe970",
+    "productionReadOnlyVerification": "d2f7aac88d4c73c58c6c7c89da43f0926d34eebb19104348810a56475834ac02"
+  }
+}
