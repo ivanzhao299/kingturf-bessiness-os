@@ -1,0 +1,36 @@
+{
+  "quoteNumber": "FQ-FORMAL-ISOLATED-001",
+  "revision": 1,
+  "snapshotSha256": "eb33a2de8992961874a0b1810bf665be6b574cf8a67774cbf03e6d7098b4a4a8",
+  "readOnlyVerification": {
+    "verifiedAtBeijing": "2026-12-21T15:40:58+08:00",
+    "readOnly": true,
+    "scope": [
+      "owning-opportunity",
+      "quote",
+      "quote-revision",
+      "issued-snapshot",
+      "linked-downstream-subjects"
+    ],
+    "counts": {
+      "creditDecisions": 0,
+      "contracts": 0,
+      "contractRevisions": 0,
+      "salesOrders": 0,
+      "businessDocuments": 0,
+      "documentDispatches": 0,
+      "documentDispatchAttempts": 0
+    }
+  },
+  "productionDownstreamActionsInitiatedDuringRehearsal": false,
+  "pilot": {
+    "allowlistVersion": 1,
+    "unchangedFromPreflight": true,
+    "memberCount": 3,
+    "openTenantCount": 1,
+    "endsAt": "ISSUED"
+  },
+  "sourceSha256": {
+    "productionReadOnlyVerification": "d2f7aac88d4c73c58c6c7c89da43f0926d34eebb19104348810a56475834ac02"
+  }
+}
