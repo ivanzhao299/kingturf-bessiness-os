@@ -1,0 +1,50 @@
+{
+  "quoteNumber": "Q01-PROD-001",
+  "productionRevocationExcerpt": {
+    "editorRoleAssignment": {
+      "count": 1,
+      "httpStatus": 204,
+      "firstAtBeijing": "2026-12-21T14:13:29+08:00",
+      "lastAtBeijing": "2026-12-21T14:13:29+08:00",
+      "correlationSuffixes": ["…bf77b8b8"]
+    },
+    "directDepartmentScopes": {
+      "count": 5,
+      "httpStatus": 204,
+      "firstAtBeijing": "2026-12-21T14:13:30+08:00",
+      "lastAtBeijing": "2026-12-21T14:13:33+08:00",
+      "correlationSuffixes": ["…b6fe0cb6", "…6099a919", "…1f9663dd", "…f747be81", "…957a6900"]
+    },
+    "roleCapabilities": {
+      "count": 6,
+      "httpStatus": 204,
+      "firstAtBeijing": "2026-12-21T14:13:34+08:00",
+      "lastAtBeijing": "2026-12-21T14:13:37+08:00",
+      "correlationSuffixes": [
+        "…9a08ea0c",
+        "…2fe8ad54",
+        "…8ae0b968",
+        "…29d0539b",
+        "…6e049a46",
+        "…7c967074"
+      ]
+    }
+  },
+  "editorEffectiveCapabilitiesRestored": true,
+  "independentReadOnlyVerification": {
+    "readOnly": true,
+    "verifiedAtBeijing": "2026-12-21T14:15:18+08:00",
+    "remainingTemporaryAssignments": 0,
+    "remainingTemporaryRoleCapabilities": 0,
+    "remainingTemporaryDirectScopes": 0,
+    "remainingEffectivePreparationCapabilities": 0,
+    "fieldPilotAllowlistVersion": 1,
+    "fieldPilotAllowlistMemberCount": 3,
+    "openFieldPilotTenantCount": 1,
+    "migrationCount": 108
+  },
+  "sourceSha256": {
+    "productionRequestLog": "c77c2730432b321cf3e2e7240eb99e2c96bf86c98fc93e5ee5c47302bdcbfe3a",
+    "productionReadOnlyVerification": "65984c87f293832f6d975c713a368ce81d172467a6194ebfb3a4aab7bc2ac4dd"
+  }
+}
