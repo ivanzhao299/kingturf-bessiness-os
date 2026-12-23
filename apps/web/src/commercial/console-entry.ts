@@ -140,7 +140,6 @@ export function appendQuoteConsole(
   pricingViewPorts: PricingViewPorts,
 ): void {
   const getQuoteApprovalTasks = controller.api.get;
-  let preferredCostDecisionId = controller.preferredQuoteCostDecisionId;
   const initialSnapshot = (): QuoteSnapshot => ({
     quotes: controller.views.get('/api/v1/quotes') ?? [],
     costs: controller.views.get('/api/v1/cost-evaluations') ?? [],
@@ -149,10 +148,8 @@ export function appendQuoteConsole(
     ),
     solutions: controller.views.get('/api/v1/technical-solutions') ?? [],
     ctrs: controller.views.get('/api/v1/ctrs') ?? [],
-    preferredCostDecisionId:
-      controller.preferredQuoteCostDecisionId === ''
-        ? preferredCostDecisionId
-        : controller.preferredQuoteCostDecisionId,
+    // 路由加载可能多次挂载控制台，成功创建报价后才消费这次预选。
+    preferredCostDecisionId: controller.preferredQuoteCostDecisionId,
   });
   const ports: QuoteConsolePorts = {
     fieldQuotePilot: controller.fieldQuotePilot === true,
@@ -165,8 +162,15 @@ export function appendQuoteConsole(
     textValue: (value, fallback = '') => pricingViewPorts.textValue(value, fallback),
     recordValue: (value) => pricingViewPorts.recordValue(value),
     decimalValue: (value) => pricingViewPorts.decimalValue(value),
-    printIssuedQuote: (quote) => {
-      pricingViewPorts.printIssuedQuote(quote);
+    printIssuedQuote: async (quote, target) => {
+      const revisionId = pricingViewPorts.textValue(quote.id, '');
+      if (!revisionId) throw new Error('报价版本信息不可用，无法打印');
+      const print = controller.api.get;
+      if (!print) throw new Error('当前接口不支持安全报价打印');
+      const customerPrint = await print(
+        `/api/v1/quotes/${encodeURIComponent(revisionId)}/customer-print`,
+      );
+      pricingViewPorts.printIssuedQuote(customerPrint, target);
     },
     submit: async (path, payload, method) => {
       await controller.submit(path, payload, method);
@@ -176,7 +180,6 @@ export function appendQuoteConsole(
       await controller.quoteCommand(revisionId, action, payload);
     },
     clearPreferredCostDecisionId: () => {
-      preferredCostDecisionId = '';
       controller.preferredQuoteCostDecisionId = '';
     },
     refresh: async () => {
@@ -222,7 +225,6 @@ export function appendQuoteConsole(
         }
       : {}),
   };
-  controller.preferredQuoteCostDecisionId = '';
   const host = createConsoleHost('quotes', 'kt-commercial-quotes', { kind: 'quotes', ports });
   workspace.append(host);
 }
@@ -290,8 +292,8 @@ export function appendCostMatrixConsole(
       await controller.submit(path, payload, method);
       return controller.revisionState;
     },
-    navigateToQuotes: async (costDecisionId, project = false) => {
-      if (project) await controller.refreshViews(['/api/v1/cost-evaluations']);
+    navigateToQuotes: async (costDecisionId) => {
+      if (permissions.has('cost:read')) await controller.refreshViews(['/api/v1/cost-evaluations']);
       controller.preferredQuoteCostDecisionId = costDecisionId;
       setAppRoute('quotes');
     },

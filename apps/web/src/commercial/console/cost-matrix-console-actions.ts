@@ -25,6 +25,12 @@ export type MatrixSignalBundle = Readonly<{
   selected: Signal<CostMatrixRow | null>;
   selectedCostModelVersionId: Signal<string>;
   selectedTechnicalSolutionRevisionId: Signal<string>;
+  standardQuoteBasisConfirmed: Signal<boolean>;
+  standardQuoteTurfArea: Signal<string>;
+  standardQuoteInstallationQuantity: Signal<string>;
+  standardQuoteInstallationUnitCost: Signal<string>;
+  standardQuoteServiceQuantity: Signal<string>;
+  standardQuoteServiceUnitCost: Signal<string>;
   activeForm: Signal<MatrixFormKind>;
   editingFactor: Signal<CostMatrixRow | null>;
   selectedIds: Signal<ReadonlySet<string>>;
@@ -153,7 +159,7 @@ export const costMatrixActions = (
   };
   const runCalculate = async (mode: 'TAX_INCLUSIVE' | 'TAX_EXCLUSIVE'): Promise<void> => {
     const matrix = bundle.selected.value;
-    if (!matrix) return;
+    if (!matrix || bundle.loading.value) return;
     bundle.loading.value = true;
     bundle.notice.value = '';
     bundle.submitError.value = '';
@@ -173,7 +179,7 @@ export const costMatrixActions = (
   };
   const runQuoteCostDecision = async () => {
     const matrix = bundle.selected.value;
-    if (!matrix) return;
+    if (!matrix || bundle.loading.value) return;
     if (
       bundle.selectedCostModelVersionId.value === '' ||
       bundle.selectedTechnicalSolutionRevisionId.value === ''
@@ -188,6 +194,36 @@ export const costMatrixActions = (
     const calculations = Array.isArray(matrix.calculations) ? matrix.calculations : [];
     const latest = calculations.length > 0 ? ports.recordValue(calculations[0]) : null;
     if (!latest || typeof latest.id !== 'string') return;
+    if (!bundle.standardQuoteBasisConfirmed.value) {
+      fail(new Error('请确认矩阵成本口径为每平方米成品'), bundle, '报价成本决策创建失败');
+      return;
+    }
+    const turfArea = bundle.standardQuoteTurfArea.value.trim();
+    if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/u.test(turfArea) || Number(turfArea) <= 0) {
+      fail(new Error('草坪计价面积必须是正数'), bundle, '报价成本决策创建失败');
+      return;
+    }
+    const installationQuantity = bundle.standardQuoteInstallationQuantity.value.trim();
+    const installationUnitCost = bundle.standardQuoteInstallationUnitCost.value.trim();
+    const serviceQuantity = bundle.standardQuoteServiceQuantity.value.trim();
+    const serviceUnitCost = bundle.standardQuoteServiceUnitCost.value.trim();
+    if (Boolean(installationQuantity) !== Boolean(installationUnitCost)) {
+      fail(new Error('铺装数量和单位成本须同时填写'), bundle, '报价成本决策创建失败');
+      return;
+    }
+    if (Boolean(serviceQuantity) !== Boolean(serviceUnitCost)) {
+      fail(new Error('技术服务数量和单位成本须同时填写'), bundle, '报价成本决策创建失败');
+      return;
+    }
+    if (
+      [installationQuantity, installationUnitCost, serviceQuantity, serviceUnitCost].some(
+        (value) =>
+          value !== '' && (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/u.test(value) || Number(value) <= 0),
+      )
+    ) {
+      fail(new Error('铺装和技术服务数量及单位成本必须为正数'), bundle, '报价成本决策创建失败');
+      return;
+    }
     bundle.loading.value = true;
     bundle.notice.value = '';
     bundle.submitError.value = '';
@@ -198,10 +234,17 @@ export const costMatrixActions = (
           {
             technicalSolutionRevisionId: bundle.selectedTechnicalSolutionRevisionId.value,
             modelVersionId: bundle.selectedCostModelVersionId.value,
+            costBasis: 'PER_M2',
+            turfArea,
+            ...(installationQuantity ? { installationQuantity, installationUnitCost } : {}),
+            ...(serviceQuantity ? { serviceQuantity, serviceUnitCost } : {}),
           },
         ),
       );
-      // 成功后的去向是报价页（那里会预选这个成本决策）；状态行留在本页，回到本页时看得到。
+      if (!ports.permissions.has('quote:read')) {
+        bundle.notice.value = '已生成报价成本决策，请交由报价岗选用';
+        return;
+      }
       bundle.notice.value = '已生成报价成本决策，请到「销售报价」选用';
       if (typeof result.costDecisionId === 'string')
         await ports.navigateToQuotes(result.costDecisionId);

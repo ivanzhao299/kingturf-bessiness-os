@@ -8,6 +8,7 @@
   "include": [
     "cost-matrix-product-quality.spec.ts",
     "cost-matrix-current-handoff.spec.ts",
+    "standard-quote-matrix.spec.ts",
     "document-send-product-quality.spec.ts",
     "login-product-quality.spec.ts",
     "order-evidence-product-quality.spec.ts",
@@ -22,6 +23,7 @@
     "mvp-d1-workflow.spec.ts",
     "mvp-journeys/**/*.ts",
     "quick-quote.spec.ts",
+    "quote-customer-print.spec.ts",
     "field-quote.spec.ts",
     "crm-follow-up.spec.ts",
     "production-role-uat.spec.ts",

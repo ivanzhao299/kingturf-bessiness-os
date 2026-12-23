@@ -19,6 +19,9 @@ describe('Fastify write rate-limit grouping', () => {
     expect(writeRateLimitForRoute(quoteEvaluation)).toBeLessThan(writeRateLimitForRoute(quote));
 
     const actor = { companyId: 'tenant-1', employeeId: 'employee-1' };
+    expect(writeRateLimitKey(actor, '/api/v1/quotes/:revisionId/customer-print', 'GET')).not.toBe(
+      writeRateLimitKey(actor, quote, 'POST'),
+    );
     expect(writeRateLimitKey(actor, quote)).not.toBe(writeRateLimitKey(actor, bankPayment));
     expect(writeRateLimitKey(actor, quote)).not.toBe(
       writeRateLimitKey({ ...actor, employeeId: 'employee-2' }, quote),

@@ -1,17 +1,50 @@
-import { formValue } from '../../shared/business-format';
+import { formValue, recordValue } from '../../shared/business-format';
 import { formatBusinessDateTime } from '../../shared/business-date';
 import type { QuoteDraft } from '../quote-draft';
 import type { QuoteRow, QuoteSnapshot } from './quote-ports';
 import { scopeOf } from './field-quote-data';
+
+const hasFrozenStandardQuote = (cost: QuoteRow) => {
+  const canonical = recordValue(cost.canonicalInput);
+  const context = recordValue(canonical.context);
+  const standardQuote = recordValue(cost.standardQuote ?? context.standardQuote);
+  return standardQuote.basis === 'ORDER_TOTAL' && Array.isArray(standardQuote.lines);
+};
+
+const isUnpinnedMatrixCost = (cost: QuoteRow) => {
+  const context = recordValue(recordValue(cost.canonicalInput).context);
+  return context.sourceType === 'SPECIFICATION_MATRIX' && !hasFrozenStandardQuote(cost);
+};
 
 const visibleCosts = (snapshot: QuoteSnapshot, draft: QuoteDraft | null, field: boolean) =>
   snapshot.costs.filter(
     (cost) =>
       typeof cost.id === 'string' &&
       cost.id.trim() !== '' &&
+      cost.costBasis !== 'PER_M2' &&
+      cost.costBasis !== 'UNKNOWN' &&
+      !isUnpinnedMatrixCost(cost) &&
       (scopeOf(cost).basis === 'PROJECT_TOTAL') === field &&
       (!draft || cost.opportunityId === draft.opportunityId),
   );
+
+export function standardQuoteLinesOf(cost: QuoteRow | undefined) {
+  const canonical = recordValue(cost?.canonicalInput);
+  const context = recordValue(canonical.context);
+  const standardQuote = recordValue(cost?.standardQuote ?? context.standardQuote);
+  if (standardQuote.basis !== 'ORDER_TOTAL' || !Array.isArray(standardQuote.lines)) return [];
+  return standardQuote.lines
+    .filter(
+      (line): line is Record<string, unknown> =>
+        typeof line === 'object' && line !== null && !Array.isArray(line),
+    )
+    .map((line) => ({
+      description: formValue(line.description),
+      quantity: formValue(line.quantity),
+      unitCode: formValue(line.unitCode),
+    }))
+    .filter((line) => line.description !== '' && line.quantity !== '' && line.unitCode !== '');
+}
 
 function costLabel(cost: QuoteRow, solution: QuoteRow | undefined) {
   const code = formValue(solution?.code).trim();

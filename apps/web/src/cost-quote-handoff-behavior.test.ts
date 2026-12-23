@@ -88,21 +88,44 @@ afterEach(() => {
 });
 
 describe('U3-COM-4 报价成本决策 handoff（控制台迁移后）', () => {
-  it('计算→决策提交→preferred 决策→切换报价路由（原 detail 按钮语义保持）', async () => {
-    const ports = portsFor();
-    const host = mount(ports);
-    await flush();
-    await flush();
-    element(host.querySelector('[data-testid="kt-matrix-open"]')).click();
-    await flush();
-    element(host.querySelector('[data-testid="kt-matrix-quote-decision"]')).click();
-    await flush();
-    expect(ports.submit).toHaveBeenCalledExactlyOnceWith(
-      '/api/v1/cost-matrix-calculations/calc-1/quote-cost-decision',
-      { technicalSolutionRevisionId: 'solution-1', modelVersionId: 'model-v1' },
-    );
-    expect(ports.navigateToQuotes).toHaveBeenCalledWith('decision-1');
-  });
+  it.each([true, false])(
+    '生成成本后按报价读取权限决定是否跳转（quote:read = %s）',
+    async (mayReadQuote) => {
+      const base = portsFor();
+      const ports = mayReadQuote
+        ? { ...base, permissions: new Set([...base.permissions, 'quote:read']) }
+        : base;
+      const host = mount(ports);
+      await flush();
+      await flush();
+      element(host.querySelector('[data-testid="kt-matrix-open"]')).click();
+      await flush();
+      const basis = element(host.querySelector('[data-testid="kt-matrix-cost-basis"]'));
+      basis.checked = true;
+      basis.dispatchEvent(new Event('input', { bubbles: true }));
+      const area = element(host.querySelector('[data-testid="kt-matrix-turf-area"]'));
+      area.value = '100';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      element(host.querySelector('[data-testid="kt-matrix-quote-decision"]')).click();
+      await flush();
+      expect(ports.submit).toHaveBeenCalledExactlyOnceWith(
+        '/api/v1/cost-matrix-calculations/calc-1/quote-cost-decision',
+        {
+          technicalSolutionRevisionId: 'solution-1',
+          modelVersionId: 'model-v1',
+          costBasis: 'PER_M2',
+          turfArea: '100',
+        },
+      );
+      if (mayReadQuote) {
+        expect(ports.navigateToQuotes).toHaveBeenCalledWith('decision-1');
+      } else {
+        expect(ports.navigateToQuotes).not.toHaveBeenCalled();
+        expect(host.textContent).toContain('已生成报价成本决策，请交由报价岗选用');
+      }
+    },
+  );
 
   it('重算动作沿 legacy calculate 端点（pricingMode 载荷）', async () => {
     const ports = portsFor();

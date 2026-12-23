@@ -383,6 +383,30 @@ describe('U3-COM-4 成本矩阵控制台', () => {
       expect(host.querySelector('[data-testid="kt-matrix-add-factor"]')).toBeNull();
     });
 
+    it('重算过程中不能重复重算、切换计税方式或提交旧核算的报价决策', async () => {
+      let finish!: () => void;
+      const pending = new Promise<null>((resolve) => {
+        finish = () => {
+          resolve(null);
+        };
+      });
+      const ports = portsFor(['cost-matrix:calculate', 'cost:evaluate'], {
+        submit: vi.fn(() => pending),
+      });
+      const host = await openDetail(ports);
+      const action = (id: string) => element(host.querySelector(`[data-testid="kt-matrix-${id}"]`));
+      const buttons = ['calculate', 'calculate-exclusive', 'quote-decision'];
+      action('calculate').click();
+      action('calculate-exclusive').click();
+      await flush();
+      expect(ports.submit).toHaveBeenCalledTimes(1);
+      for (const name of buttons) expect(action(name).getAttribute('disabled')).not.toBeNull();
+      finish();
+      await flush();
+      await flush();
+      for (const name of buttons) expect(action(name).getAttribute('disabled')).toBeNull();
+    });
+
     it('重算失败：不留下状态行，原因在抽屉的动作区', async () => {
       const ports = portsFor(['cost-matrix:calculate'], {
         submit: vi.fn().mockRejectedValue(new Error('Internal server error')),
@@ -441,22 +465,78 @@ describe('U3-COM-4 成本矩阵控制台', () => {
     });
 
     it('生成报价成本决策：留下状态行并转到报价页', async () => {
-      const ports = portsFor(['cost:evaluate'], {
+      const ports = portsFor(['cost:evaluate', 'quote:read'], {
         submit: vi.fn().mockResolvedValue({ costDecisionId: 'decision-1' }),
       });
       const host = await openDetail(ports);
+      const basis = element(host.querySelector('[data-testid="kt-matrix-cost-basis"]'));
+      basis.checked = true;
+      basis.dispatchEvent(new Event('input', { bubbles: true }));
+      const area = element(host.querySelector('[data-testid="kt-matrix-turf-area"]'));
+      area.value = '100';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      const installationQuantity = element(host.querySelector('[aria-label="铺装数量（㎡）"]'));
+      installationQuantity.value = '100';
+      installationQuantity.dispatchEvent(new Event('input', { bubbles: true }));
+      const installationCost = element(host.querySelector('[aria-label="铺装单位成本"]'));
+      installationCost.value = '2';
+      installationCost.dispatchEvent(new Event('input', { bubbles: true }));
+      const serviceQuantity = element(host.querySelector('[aria-label="项目技术服务数量"]'));
+      serviceQuantity.value = '1';
+      serviceQuantity.dispatchEvent(new Event('input', { bubbles: true }));
+      const serviceCost = element(host.querySelector('[aria-label="项目技术服务单位成本"]'));
+      serviceCost.value = '100';
+      serviceCost.dispatchEvent(new Event('input', { bubbles: true }));
       element(host.querySelector('[data-testid="kt-matrix-quote-decision"]')).click();
       await flush();
       await flush();
       expect(ports.submit).toHaveBeenCalledWith(
         '/api/v1/cost-matrix-calculations/calc-1/quote-cost-decision',
-        { technicalSolutionRevisionId: 'solution-1', modelVersionId: 'model-v1' },
+        {
+          technicalSolutionRevisionId: 'solution-1',
+          modelVersionId: 'model-v1',
+          costBasis: 'PER_M2',
+          turfArea: '100',
+          installationQuantity: '100',
+          installationUnitCost: '2',
+          serviceQuantity: '1',
+          serviceUnitCost: '100',
+        },
       );
       expect(ports.navigateToQuotes).toHaveBeenCalledWith('decision-1');
       expect(noticeOf(host)).toEqual({
         text: '已生成报价成本决策，请到「销售报价」选用',
         inDrawer: true,
       });
+    });
+
+    it('矩阵报价必须明确确认每平方米口径并提供有效面积', async () => {
+      const ports = portsFor(['cost:evaluate'], {
+        submit: vi.fn().mockResolvedValue({ costDecisionId: 'decision-1' }),
+      });
+      const host = await openDetail(ports);
+      element(host.querySelector('[data-testid="kt-matrix-quote-decision"]')).click();
+      await flush();
+      expect(ports.submit).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('请确认矩阵成本口径为每平方米成品');
+    });
+
+    it('配套成本数量和单位成本必须成对填写', async () => {
+      const ports = portsFor(['cost:evaluate']);
+      const host = await openDetail(ports);
+      const basis = element(host.querySelector('[data-testid="kt-matrix-cost-basis"]'));
+      basis.checked = true;
+      basis.dispatchEvent(new Event('input', { bubbles: true }));
+      const area = element(host.querySelector('[data-testid="kt-matrix-turf-area"]'));
+      area.value = '100';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      const serviceQuantity = element(host.querySelector('[aria-label="项目技术服务数量"]'));
+      serviceQuantity.value = '1';
+      serviceQuantity.dispatchEvent(new Event('input', { bubbles: true }));
+      element(host.querySelector('[data-testid="kt-matrix-quote-decision"]')).click();
+      await flush();
+      expect(ports.submit).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('技术服务数量和单位成本须同时填写');
     });
 
     it('没有已发布成本模型版本时阻止生成报价成本决策并给出修复指引', async () => {

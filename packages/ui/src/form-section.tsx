@@ -46,6 +46,8 @@ export type FormSectionProps = Readonly<{
    */
   error?: string;
   onSubmit: (values: Readonly<Record<string, string>>) => Promise<void> | void;
+  /** 选择引用后，可让依赖它的字段在同一次渲染中重新采用配置默认值。 */
+  onFieldChange?: (name: string, value: string) => readonly string[] | undefined;
 }>;
 
 // 与 apps/web/src/shared/forms.ts 相同的敏感词集合（B3 语义兼容，不另立口径）。
@@ -127,13 +129,56 @@ const selectedOptionLabel = (field: FormSectionField, value: string | undefined)
     ? field.options?.find((option) => option.value === value)?.label
     : undefined;
 
+function useFieldValues(props: FormSectionProps, defaults: Record<string, string>) {
+  const [entered, setValues] = useState<Readonly<Record<string, string>>>(defaults);
+  const updateField = (name: string, value: string) => {
+    const reset = props.onFieldChange?.(name, value);
+    setValues((current) => {
+      const next = { ...current, [name]: value };
+      return reset?.length
+        ? Object.fromEntries(Object.entries(next).filter(([key]) => !reset.includes(key)))
+        : next;
+    });
+    return reset;
+  };
+  return { entered, updateField };
+}
+
+function fieldInputHandler(
+  updateField: ReturnType<typeof useFieldValues>['updateField'],
+  setError: (message: string) => void,
+  setMissing: (name: string | null) => void,
+  setInvalid: (
+    next: ReadonlySet<string> | ((current: ReadonlySet<string>) => ReadonlySet<string>),
+  ) => void,
+) {
+  const onInput = (field: FormSectionField, value: string): void => {
+    const reset = updateField(field.name, value);
+    if (reset?.length) {
+      setError('');
+      setMissing(null);
+      setInvalid(new Set());
+      return;
+    }
+    setInvalid((current) => {
+      if (!current.has(field.name)) return current;
+      const next = new Set(current);
+      if (validateField(field, value) === null) next.delete(field.name);
+      else next.add(field.name);
+      return next;
+    });
+  };
+
+  return onInput;
+}
+
 // 配置页/抽屉内结构化表单区（解剖模板「结构化表单」）：兼容既有表单校验/敏感词语义。
 export const FormSection = (props: FormSectionProps) => {
   // 字段配置的默认值，按当前字段在每次渲染时重新计算。
   const defaults: Record<string, string> = {};
   for (const field of props.fields) defaults[field.name] = field.value ?? '';
   // 用户输入过的值。状态只在挂载那一刻按当时的字段初始化一次，之后只在输入时追加条目。
-  const [entered, setValues] = useState<Readonly<Record<string, string>>>(defaults);
+  const { entered, updateField } = useFieldValues(props, defaults);
   // 渲染、校验与提交用的值：输入过的字段取状态，其余取字段配置的默认值。
   // TD-WF-014⑥：挂载之后才出现的字段（新建 BOM / 工艺路线里追加的组件行、工序行）在状态里没有条目，
   // 此前因此渲染成空、提交也是空——这些行从第 2 行起就没有默认值。合并是纯计算，不触发重渲染，
@@ -150,10 +195,7 @@ export const FormSection = (props: FormSectionProps) => {
   const sensitive = props.externalConfirmation !== true && SENSITIVE_SUBMIT.test(props.submitLabel);
   // 提示区显示的内容：表单自己的校验提示优先，其次是调用方传入的外部提交错误。
   const shownError = error !== '' ? error : (props.error ?? '');
-  // TD-WF-012：提示出现时既不滚动也不聚焦，长表单提交失败后它在视口外（抽屉顶部的错误位在
-  // 抽屉体已滚到提交按钮时位于视口上方），用户看到的是「点了没反应」。每次处理 submit 记一笔，
-  // 只要这次提交留下了提示，就把提示滚进可视区并把键盘焦点移过去。按「这次提交」而不是按
-  // 「文案变了」触发：用户可能把焦点移回表单顶部再次按回车，提示一字不差但仍在视口外。
+  // TD-WF-012：每次提交后均聚焦并滚动到本次提示，即使错误文案未变。
   const alertRef = useRef<HTMLParagraphElement | null>(null);
   const [attempt, setAttempt] = useState(0);
   // TD-UI-013：这次提交因为必填字段为空被拦下时，要聚焦的第一个缺填字段；null 表示提示区自己拿焦点。
@@ -176,16 +218,7 @@ export const FormSection = (props: FormSectionProps) => {
     } else node.focus({ preventScroll: true });
   }, [attempt, shownError, missing]);
 
-  const onInput = (field: FormSectionField, value: string): void => {
-    setValues((current) => ({ ...current, [field.name]: value }));
-    setInvalid((current) => {
-      if (!current.has(field.name)) return current;
-      const next = new Set(current);
-      if (validateField(field, value) === null) next.delete(field.name);
-      else next.add(field.name);
-      return next;
-    });
-  };
+  const onInput = fieldInputHandler(updateField, setError, setMissing, setInvalid);
 
   const onSubmit = (event: Event): void => {
     event.preventDefault();

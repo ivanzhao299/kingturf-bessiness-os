@@ -22,6 +22,20 @@ import { ConsoleNotice } from './console-notice';
 import { QuoteApprovalQueue } from './quote-approval-queue';
 import type { QuotePageState } from './quote-console';
 
+function openCustomerPrint(ports: QuoteConsolePorts, quote: QuoteRow): void {
+  const popup = globalThis.open('', '_blank');
+  if (!popup) {
+    window.alert('浏览器阻止了报价打印窗口，请允许本站弹出窗口');
+    return;
+  }
+  popup.opener = null;
+  popup.document.body.textContent = '正在加载签发版本…';
+  void ports.printIssuedQuote(quote, popup).catch(() => {
+    if (!popup.closed)
+      popup.document.body.textContent = '无法获取完整的签发报价，请检查读取权限或联系管理员。';
+  });
+}
+
 // 毛利金额 + 毛利率文案（列表与详情同一口径）；毛利率不可见时显示「—」。
 const marginText = (ports: QuoteConsolePorts, row: QuoteRow): string => {
   const rate = quoteMarginRate(row);
@@ -171,10 +185,12 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
   if (!quote) return null;
   const { ports, permissions } = state;
   const status = ports.textValue(quote.status, 'DRAFT');
-  const mayWrite = quote.fieldProject !== true || ports.fieldQuotePilot === true;
+  const needsRecalculation = quote.costBasis === 'UNKNOWN' || quote.costBasis === 'PER_M2';
+  const mayWrite =
+    !needsRecalculation && (quote.fieldProject !== true || ports.fieldQuotePilot === true);
   const mayRevise =
     mayWrite && permissions.has('quote:update') && ['ISSUED', 'REJECTED'].includes(status);
-  const approvalRequired = quote.approvalRequired === true;
+  const approvalRequired = quote.fieldProject === true || quote.approvalRequired === true;
   const mayApprove =
     mayWrite &&
     ['DRAFT', 'PENDING_APPROVAL'].includes(status) &&
@@ -194,6 +210,9 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
       footer={state.notice === '' ? undefined : <ConsoleNotice message={state.notice} />}
     >
       <QuoteDetail state={state} />
+      {needsRecalculation ? (
+        <p class="console-hint">该版本缺少可核实的整单成本范围，请重新核算后新建报价。</p>
+      ) : null}
       {state.activeForm === null || state.activeForm === 'issue' ? (
         <div class="console-actions" data-testid="kt-quote-actions">
           {state.submitError !== '' ? (
@@ -250,7 +269,7 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
               class="secondary"
               data-testid="kt-quote-print"
               onClick={() => {
-                state.ports.printIssuedQuote(quote);
+                openCustomerPrint(ports, quote);
               }}
             >
               打印 / 保存 PDF

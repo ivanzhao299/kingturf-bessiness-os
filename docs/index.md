@@ -1,5 +1,9 @@
 # docs/index.md（全部文档索引）
 
+[报价四项 P1 隔离验收](evidence/quote-p1-2026-12-23.md) 记录整单成本、客户打印、场地逐版审批和撤权演练的结果，以及尚未执行的门禁。
+
+[报价试点签发岗撤权操作与验收](tasks/quote-p1-pilot-access.md) 涵盖单一角色解绑、会话重新取权、审计核验和试点暂停的区别。生产操作待确认。
+
 [FQ-FORMAL-ISOLATED-001 生产演练签发回执](evidence/fq-formal-isolated-001-production-rehearsal-2026-12-21.md) 收录脱敏样单、审批前拒签、临时权限撤销和下游零记录的核验凭据。
 
 [Q01-PROD-001 生产场地报价核验回执](evidence/q01-prod-001-production-quote-2026-12-21.md) 收录脱敏样单、签发快照核验、审批前拒签和临时权限撤销证据。
@@ -435,7 +439,7 @@ S2门禁适配：新增登录限流固定源唯一真实类声明身份分类及
 | [AGENTS.md](../AGENTS.md)                                                           | 智能体入口地图（≤100 行）                                        | 常驻                       |
 | [ARCHITECTURE.md](../ARCHITECTURE.md)                                               | 领域与包分层、依赖方向规则与验证点                               | 常驻                       |
 | [README.md](../README.md)                                                           | 项目简介与本地起步                                               | 常驻                       |
-| [CI.md](CI.md)                                                                      | 框架判定（非 Tauri）、CI 决策与工作流依赖升级规则                | 常驻                       |
+| [CI.md](CI.md)                                                                      | 框架判定（非 Tauri）、CI 决策、工作流依赖升级规则与接口限流额度  | 常驻                       |
 | [GATES.md](GATES.md)                                                                | CI 和本地门禁、覆盖率基线与豁免机制                              | 常驻                       |
 | [RELIABILITY.md](RELIABILITY.md)                                                    | 可靠性机制与发布链路 runbook（逐步对应 deploy-production.yml）   | 常驻                       |
 | [QUALITY_SCORE.md](QUALITY_SCORE.md)                                                | 按域质量评分（可复算依据）                                       | 常驻                       |

@@ -140,7 +140,33 @@ for (const width of [1440, 390]) {
     await page.getByTestId('kt-quote-issue').click();
     await page.getByRole('alertdialog').getByRole('button', { name: '确认签发' }).click();
     await expect(row).toContainText('已签发');
-    await expect(page.getByTestId('kt-quote-print')).toBeVisible();
+    const printed = page.context().waitForEvent('page');
+    const customerRead = page.waitForResponse((res) => res.url().endsWith('/customer-print'));
+    await page.getByTestId('kt-quote-print').click();
+    const popup = await printed;
+    const read = await customerRead;
+    expect(read.status()).toBe(200);
+    const projection = (await read.json()) as Record<string, unknown>;
+    expect(projection).toMatchObject({ quoteNumber: number, revision: 1, fieldProject: false });
+    expect(Object.keys(projection).sort()).toEqual(
+      [
+        'quoteNumber',
+        'revision',
+        'status',
+        'issuedAt',
+        'validUntil',
+        'currency',
+        'subtotal',
+        'discount',
+        'total',
+        'lines',
+        'fieldProject',
+      ].sort(),
+    );
+    await expect(popup.getByRole('heading', { name: '正式报价单', exact: true })).toBeVisible();
+    await expect(popup.locator('body')).toContainText('1000000');
+    await expect(popup.locator('body')).not.toContainText(/毛利|成本|版本证据|721000|279000/u);
+    await popup.close();
     await page.getByRole('dialog').getByLabel('关闭详情').click();
     if (width === 1440) {
       await fromOpportunity(page);

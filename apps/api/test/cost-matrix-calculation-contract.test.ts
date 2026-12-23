@@ -15,7 +15,12 @@ const key = ' raw key!? ';
 const result = { id, version: 2, totalCost: '10', private: 'raw' };
 const calculatePath = `/api/v1/cost-matrices/${id}/calculate`;
 const quotePath = `/api/v1/cost-matrix-calculations/${id}/quote-cost-decision`;
-const quoteBody = { technicalSolutionRevisionId: id, modelVersionId };
+const quoteBody = {
+  technicalSolutionRevisionId: id,
+  modelVersionId,
+  costBasis: 'PER_M2',
+  turfArea: '1',
+};
 const methods = ['calculateCostMatrix', 'createQuoteCostDecisionFromMatrix'] as const;
 type Operation = {
   path: string;
@@ -108,6 +113,19 @@ const noCalls = (f: ReturnType<typeof fixture>) => {
 };
 
 describe('inline matrix calculation and quote cost contracts', () => {
+  it('allows the original request shape to reach repository replay handling', async () => {
+    const f = fixture();
+    const replayBody = { technicalSolutionRevisionId: id, modelVersionId };
+    expect(await f.dispatch(quotePath, replayBody)).toEqual(response(201, result));
+    expect(f.repository.createQuoteCostDecisionFromMatrix).toHaveBeenCalledExactlyOnceWith(
+      id,
+      { ...replayBody, idempotencyKey: key },
+      actor,
+      ['TEAM'],
+      anchors,
+      correlationId,
+    );
+  });
   it.each(operations)(
     '$path preserves args/anchors distinction/receiver/status/correlation and ignores query',
     async (op) => {
@@ -189,19 +207,26 @@ describe('inline matrix calculation and quote cost contracts', () => {
     [calculatePath.replace(id, 'bad'), { pricingMode: 'TAX_INCLUSIVE' }, 'modelId must be a UUID'],
     [
       quotePath.replace(id, 'bad'),
-      { technicalSolutionRevisionId: 'bad', modelVersionId: 'bad' },
+      { ...quoteBody, technicalSolutionRevisionId: 'bad', modelVersionId: 'bad' },
       'calculationId must be a UUID',
     ],
     [
       quotePath,
-      { technicalSolutionRevisionId: 'bad', modelVersionId: 'bad' },
+      { ...quoteBody, technicalSolutionRevisionId: 'bad', modelVersionId: 'bad' },
       'technicalSolutionRevisionId must be a UUID',
     ],
     [
       quotePath,
-      { technicalSolutionRevisionId: id, modelVersionId: 'bad' },
+      { ...quoteBody, technicalSolutionRevisionId: id, modelVersionId: 'bad' },
       'modelVersionId must be a UUID',
     ],
+    [
+      quotePath,
+      { technicalSolutionRevisionId: id, modelVersionId, turfArea: '10' },
+      'costBasis 和 turfArea 必须同时填写',
+    ],
+    [quotePath, { ...quoteBody, turfArea: '0' }, 'turfArea must be greater than zero'],
+    [quotePath, { ...quoteBody, installationQuantity: '2' }, '安装施工数量和单位成本必须同时填写'],
   ])(
     '%s preserves first input failure before absent header for %j',
     async (path, body, message) => {

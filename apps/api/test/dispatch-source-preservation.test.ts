@@ -126,7 +126,11 @@ function normalizeApprovedDispatchSource(file: string, source: string): string {
       /mutationDto: \(value, capability = 'quote:read'\) =>\s*mutationDto\(value, context, capability\)/u,
       "mutationDto: (value) => mutationDto(value, context, 'quote:read')",
     );
-    const removeNamedParser = (factory: string, proof: string) => {
+    const removeNamedParser = (
+      factory: string,
+      proof: string,
+      parser: 'idempotency' | 'decimal' = 'idempotency',
+    ) => {
       const current = ts.createSourceFile(
         'commercial.ts',
         normalized,
@@ -148,18 +152,25 @@ function normalizeApprovedDispatchSource(file: string, source: string): string {
           ts.isObjectLiteralExpression(node.initializer),
       );
       expect(parserProperties).toHaveLength(1);
+      const parsers = (parserProperties[0] as ts.PropertyAssignment).initializer;
+      if (parser === 'decimal') {
+        expect(factory).toBe('costMatrixCalculationRoutes');
+        expect(tokens(`const parsers = ${parsers.getText(current)};`)).toEqual(
+          tokens('const parsers = { objectBody, allow, uuid, string, decimal, idempotency };'),
+        );
+      }
       const properties = findAll(
-        (parserProperties[0] as ts.PropertyAssignment).initializer,
-        (node) => ts.isShorthandPropertyAssignment(node) && node.name.text === 'idempotency',
+        parsers,
+        (node) => ts.isShorthandPropertyAssignment(node) && node.name.text === parser,
       );
       expect(properties).toHaveLength(1);
       expect(readFileSync(new URL(proof, import.meta.url), 'utf8').length).toBeGreaterThan(0);
       const property = properties[0];
-      if (!property) throw new Error(`Missing idempotency parser in ${factory}`);
+      if (!property) throw new Error(`Missing ${parser} parser in ${factory}`);
       const previousComma = normalized.lastIndexOf(',', property.pos);
       const nextComma = normalized.indexOf(',', property.end);
       if (previousComma < 0 || nextComma < 0)
-        throw new Error(`Expected comma-delimited idempotency parser in ${factory}`);
+        throw new Error(`Expected comma-delimited ${parser} parser in ${factory}`);
       normalized = normalized.slice(0, previousComma + 1) + normalized.slice(nextComma + 1);
     };
     // J10 makes opportunity and quote writes require the canonical idempotency parser.
@@ -167,6 +178,13 @@ function normalizeApprovedDispatchSource(file: string, source: string): string {
     // identical to the frozen baseline and is deliberately not normalized.
     removeNamedParser('dispatchOpportunityRoutes', './opportunity-route-contract.test.ts');
     removeNamedParser('quoteWriteRoutes', './quote-write-contract.test.ts');
+    // The matrix decision now parses area and add-on quantities and unit costs.
+    // Verify its exact parser list, then compare the entire original call against f3.
+    removeNamedParser(
+      'costMatrixCalculationRoutes',
+      './cost-matrix-calculation-contract.test.ts',
+      'decimal',
+    );
     return normalized;
   }
   if (file === 'documents.ts')

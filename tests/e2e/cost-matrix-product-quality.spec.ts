@@ -4,10 +4,10 @@ import { installSyntheticLogin } from './fixtures/browser-session';
 const matrices = Array.from({ length: 36 }, (_, index) => ({
   id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
   code: `PRESET-${String(index + 1).padStart(2, '0')}`,
-  name: `系统预置成本模型 ${String(index + 1)}`,
+  name: index === 0 ? '企业成本模型 1' : `系统预置成本模型 ${String(index + 1)}`,
   currency: 'CNY',
   defaultTaxRate: '0.13',
-  isSystemPreset: true,
+  isSystemPreset: index !== 0,
   productFamily: index < 18 ? '运动草' : '景观草',
   factors: Array.from({ length: 13 }, (_, factorIndex) => ({
     id: `10000000-0000-4000-8000-${String(index * 20 + factorIndex + 1).padStart(12, '0')}`,
@@ -24,13 +24,20 @@ const matrices = Array.from({ length: 36 }, (_, index) => ({
   })),
 }));
 
-test('presents a paginated matrix ledger and a full-width on-demand model workspace', async ({
+test('presents a paginated matrix ledger and an on-demand model workspace', async ({
   page,
 }, testInfo) => {
   let calculated = false;
   let addedFactor = false;
   let updatedFactor = false;
   let calculationRequests = 0;
+  let calculationPayload: Record<string, unknown> | null = null;
+  let releaseCalculation: (() => void) | undefined;
+  const calculationGate = new Promise<void>((resolve) => {
+    releaseCalculation = resolve;
+  });
+  let addedFactorPayload: Record<string, unknown> | null = null;
+  let updatedFactorPayload: Record<string, unknown> | null = null;
   const currentMatrix = (index: number) => ({
     ...matrices[index],
     factors:
@@ -60,6 +67,7 @@ test('presents a paginated matrix ledger and a full-width on-demand model worksp
               pricingMode: 'TAX_INCLUSIVE',
               directProductionCost: '18.5',
               reservedExpenseCost: '1.5',
+              total: '20',
               totalCost: '20',
               calculatedAt: '2026-08-29T09:00:00.000Z',
             },
@@ -72,6 +80,7 @@ test('presents a paginated matrix ledger and a full-width on-demand model worksp
             pricingMode: 'TAX_INCLUSIVE',
             directProductionCost: '18.5',
             reservedExpenseCost: '1.5',
+            total: '20',
             totalCost: '20',
             calculatedAt: '2026-08-29T09:00:00.000Z',
           },
@@ -123,7 +132,8 @@ test('presents a paginated matrix ledger and a full-width on-demand model worksp
     const url = new URL(request.url());
     if (request.method() === 'POST' && request.url().endsWith('/calculate')) {
       calculationRequests += 1;
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      calculationPayload = request.postDataJSON() as Record<string, unknown>;
+      await calculationGate;
       calculated = true;
       await route.fulfill({
         status: 201,
@@ -139,14 +149,16 @@ test('presents a paginated matrix ledger and a full-width on-demand model worksp
     }
     if (request.method() === 'POST' && request.url().endsWith('/factors')) {
       addedFactor = true;
+      addedFactorPayload = request.postDataJSON() as Record<string, unknown>;
       await route.fulfill({
         status: 201,
         json: { id: '20000000-0000-4000-8000-000000000001', factorCode: 'TEST-FACTOR' },
       });
       return;
     }
-    if (request.method() === 'PATCH' && request.url().includes('/factors/')) {
+    if (request.method() === 'PUT' && request.url().includes('/factors/')) {
       updatedFactor = true;
+      updatedFactorPayload = request.postDataJSON() as Record<string, unknown>;
       await route.fulfill({
         status: 200,
         json: {
@@ -184,52 +196,47 @@ test('presents a paginated matrix ledger and a full-width on-demand model worksp
   )
     await domainToggle.click();
   await routeLink.click();
+  await page.getByTestId('kt-matrix-refresh').click();
 
-  await expect(page.locator('.cost-matrix-ledger-row:not(.header)')).toHaveCount(20);
-  await expect(page.locator('.cost-matrix-search')).toBeVisible();
-  await expect(page.locator('.cost-factor-ledger-row:visible')).toHaveCount(0);
-  await expect(page.getByText('第 1 / 2 页 · 共 36 个模型')).toBeVisible();
-  await page.getByRole('button', { name: '下一页' }).click();
-  await expect(page.locator('.cost-matrix-ledger-row:not(.header)')).toHaveCount(16);
-  await expect(page.getByText('第 2 / 2 页 · 共 36 个模型')).toBeVisible();
-  await page.getByRole('button', { name: '上一页' }).click();
-  await expect(page.locator('.cost-matrix-ledger-row:not(.header)')).toHaveCount(20);
+  const matrixRows = page.getByRole('row');
+  await expect(matrixRows).toHaveCount(21);
+  await expect(page.getByTestId('kt-matrix-search')).toBeVisible();
+  await expect(page.locator('.data-table-footer').last()).toContainText('第 1 / 2 页');
+  await page.getByTestId('kt-matrix-next').click();
+  await expect(matrixRows).toHaveCount(17);
+  await expect(page.locator('.data-table-footer').last()).toContainText('第 2 / 2 页');
+  await page.getByTestId('kt-matrix-prev').click();
+  await expect(matrixRows).toHaveCount(21);
 
-  await page.locator('.cost-matrix-search').fill('PRESET-32');
-  await expect(page.locator('.cost-matrix-ledger-row:not(.header)')).toHaveCount(1);
-  await expect(page.locator('.cost-matrix-search')).toBeFocused();
-  await page.locator('.cost-matrix-search').clear();
-  await expect(page.locator('.cost-matrix-ledger-row:not(.header)')).toHaveCount(20);
-  await page.getByLabel('筛选成本模型产品族').fill('景观草');
-  await expect(page.getByText('第 1 / 1 页 · 共 18 个模型')).toBeVisible();
-  await page.getByLabel('筛选成本模型产品族').clear();
-  await expect(page.getByText('第 1 / 2 页 · 共 36 个模型')).toBeVisible();
+  await page.getByTestId('kt-matrix-search').fill('PRESET-32');
+  await expect(matrixRows).toHaveCount(2);
+  await expect(page.getByTestId('kt-matrix-search')).toBeFocused();
+  await page.getByTestId('kt-matrix-search').clear();
+  await expect(matrixRows).toHaveCount(21);
+  await page.getByTestId('kt-matrix-family').fill('景观草');
+  await expect(page.locator('.data-table-footer').last()).toContainText('第 1 / 1 页');
+  await expect(matrixRows).toHaveCount(19);
+  await page.getByTestId('kt-matrix-family').clear();
+  await expect(page.locator('.data-table-footer').last()).toContainText('第 1 / 2 页');
 
-  await page.getByRole('button', { name: '查看模型' }).first().click();
-  await expect(page.getByRole('heading', { name: '系统预置成本模型 1' })).toBeVisible();
-  await expect(page.locator('.cost-factor-ledger-row:not(.header)')).toHaveCount(13);
-  await expect(page.locator('.cost-factor-ledger-row:not(.header)').nth(1)).toContainText(
-    '核算时取有效采购价',
+  await page.getByTestId('kt-matrix-open').nth(1).click();
+  await expect(page.getByRole('heading', { name: '规格成本模型 · PRESET-02' })).toBeVisible();
+  await expect(page.getByTestId('kt-matrix-factors').locator('p')).toHaveCount(13);
+  await expect(page.getByTestId('kt-matrix-factors').locator('p').nth(1)).toContainText(
+    '成本因子 2',
   );
-  await expect(page.locator('.cost-factor-ledger-row:not(.header)').nth(1)).not.toContainText(
-    '¥ 0.0000',
-  );
-  await expect(page.locator('.cost-matrix-detail-summary')).toBeVisible();
+  await expect(page.getByTestId('kt-matrix-factors').locator('p').nth(1)).toContainText('KG');
+  await expect(page.getByTestId('kt-matrix-detail')).toBeVisible();
+  await expect(page.getByTestId('kt-matrix-calculations')).toContainText('尚未核算');
+  await expect(page.getByTestId('kt-matrix-add-factor')).toHaveCount(0);
+  await expect(page.getByTestId('kt-matrix-edit-factor')).toHaveCount(0);
 
-  const factorTab = page.getByRole('tab', { name: '成本因子（13）' });
-  await factorTab.focus();
-  await factorTab.press('ArrowRight');
-  await expect(page.getByRole('tab', { name: '核算记录（0）' })).toBeFocused();
-  await expect(page.getByRole('tabpanel', { name: '核算记录（0）' })).toBeVisible();
-  await page.keyboard.press('End');
-  await expect(page.getByRole('tab', { name: '报价引用' })).toBeFocused();
-  await expect(page.getByRole('tab', { name: /变更日志/ })).toHaveCount(0);
-  await page.keyboard.press('Home');
-  await expect(factorTab).toBeFocused();
-
-  await page.getByRole('button', { name: '添加成本因子' }).click();
-  const factorDialog = page.locator('.cost-factor-dialog');
-  await expect(factorDialog).toHaveCSS('width', '840px');
+  await page.getByRole('dialog').getByRole('button', { name: '关闭详情' }).click();
+  await page.getByTestId('kt-matrix-open').first().click();
+  await expect(page.getByRole('heading', { name: '规格成本模型 · PRESET-01' })).toBeVisible();
+  await page.getByTestId('kt-matrix-add-factor').click();
+  const factorDialog = page.getByRole('dialog', { name: '规格成本模型 · PRESET-01' });
+  await expect(factorDialog).toBeVisible();
   await factorDialog.locator('[name="factorCode"]').fill('TEST-FACTOR');
   await factorDialog.locator('[name="factorName"]').fill('新增测试因子');
   await factorDialog.locator('[name="category"]').selectOption('OTHER');
@@ -239,53 +246,81 @@ test('presents a paginated matrix ledger and a full-width on-demand model worksp
   await factorDialog.locator('[name="manualUnitPriceTaxInclusive"]').fill('2.50');
   await factorDialog.locator('[name="priceSourceName"]').fill('测试企业基准');
   await factorDialog.locator('[name="priceEffectiveAt"]').fill('2026-08-29');
-  await factorDialog.getByRole('button', { name: '保存因子' }).click();
-  await expect(page.getByText('新增测试因子已添加并显示')).toBeVisible();
-  await expect(page.getByText('新增测试因子', { exact: true })).toBeVisible();
-  await expect(page.getByText('企业计划成本基准', { exact: true }).last()).toBeVisible();
+  await factorDialog.getByRole('button', { name: '添加因子' }).click();
+  await expect(page.getByText('已添加因子 新增测试因子')).toBeVisible();
+  expect(addedFactorPayload).toMatchObject({
+    factorCode: 'TEST-FACTOR',
+    factorName: '新增测试因子',
+    manualUnitPriceTaxInclusive: '2.50',
+    priceSourceName: '测试企业基准',
+  });
+  await expect(page.getByTestId('kt-matrix-edit-factor')).toHaveCount(14);
 
-  await page.getByRole('button', { name: '编辑新增测试因子' }).click();
-  const editDialog = page.locator('.cost-factor-dialog');
+  await factorDialog
+    .getByTestId('kt-matrix-edit-factor')
+    .filter({ hasText: '新增测试因子' })
+    .click();
+  const editDialog = page.getByRole('dialog', { name: '规格成本模型 · PRESET-01' });
   await editDialog.locator('[name="manualUnitPriceTaxInclusive"]').fill('3.50');
   await editDialog.locator('[name="priceSourceName"]').fill('更新后企业基准');
   await editDialog.getByRole('button', { name: '保存因子' }).click();
-  await expect(page.getByText('新增测试因子已更新')).toBeVisible();
-  await expect(page.getByText('¥ 3.5000', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('已更新因子 新增测试因子')).toBeVisible();
+  expect(updatedFactorPayload).toMatchObject({
+    factorName: '新增测试因子',
+    manualUnitPriceTaxInclusive: '3.50',
+    priceSourceName: '更新后企业基准',
+  });
+  await page.getByTestId('kt-matrix-edit-factor').filter({ hasText: '新增测试因子' }).click();
+  await expect(editDialog.locator('[name="manualUnitPriceTaxInclusive"]')).toHaveValue('3.50');
+  await expect(editDialog.locator('[name="priceSourceName"]')).toHaveValue('更新后企业基准');
+  await editDialog.getByRole('button', { name: '关闭详情' }).click();
+  await page.getByTestId('kt-matrix-open').first().click();
 
-  const calculate = page.getByRole('button', { name: '重新核算含税成本' });
+  const calculate = page.getByTestId('kt-matrix-calculate');
+  const calculateExclusive = page.getByTestId('kt-matrix-calculate-exclusive');
   await calculate.click();
-  await expect(page.getByRole('button', { name: '核算中…' }).first()).toBeDisabled();
-  await expect(page.getByText('正在核算含税成本，请稍候…').first()).toBeVisible();
-  await expect(page.getByText('系统预置成本模型 1核算完成：综合成本 ¥ 20.00')).toBeVisible();
-  await expect(page.locator('.cost-matrix-detail-summary').getByText('¥ 20.00')).toBeVisible();
+  await expect(calculate).toBeDisabled();
+  await expect(calculateExclusive).toBeDisabled();
+  releaseCalculation?.();
+  await expect(page.getByText('已重新核算（含税成本）')).toBeVisible();
+  await expect(page.getByTestId('kt-matrix-calculations')).toContainText('含税成本 · 20 ·');
   expect(calculationRequests).toBe(1);
+  expect(calculationPayload).toMatchObject({ pricingMode: 'TAX_INCLUSIVE' });
+  await expect(calculate).toBeEnabled();
+  await expect(calculateExclusive).toBeEnabled();
 
   await page.setViewportSize({ width: 800, height: 900 });
   await expect(page.locator('.app-shell')).toHaveClass(/tablet/);
   await expect(page.locator('.commercial-workspace')).toHaveClass(/tablet/);
-  await expect(page.locator('.cost-matrix-detail-summary')).toBeVisible();
+  await expect(page.getByTestId('kt-matrix-detail')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.app-shell')).toHaveClass(/mobile/);
   await expect(page.locator('.commercial-workspace')).toHaveClass(/mobile/);
-  await page.getByRole('button', { name: '添加成本因子' }).click();
-  const mobileDialog = page.locator('.cost-factor-dialog');
+  await page.getByTestId('kt-matrix-add-factor').click();
+  const mobileDialog = page.getByRole('dialog', { name: '规格成本模型 · PRESET-01' });
   await expect(mobileDialog).toBeVisible();
   const mobileDialogBox = await mobileDialog.boundingBox();
   expect(mobileDialogBox?.width).toBeGreaterThanOrEqual(340);
   expect(mobileDialogBox?.width).toBeLessThanOrEqual(390);
-  await mobileDialog.getByRole('button', { name: '取消' }).click();
+  await mobileDialog.getByRole('button', { name: '关闭详情' }).click();
+  await page.getByTestId('kt-matrix-open').first().click();
 
-  const firstFactor = page.locator('.cost-factor-ledger-row:not(.header)').first();
-  await firstFactor.scrollIntoViewIfNeeded();
-  const edit = firstFactor.getByRole('button', { name: '编辑成本因子 1' });
+  const edit = page.getByTestId('kt-matrix-edit-factor').filter({ hasText: '成本因子 1' }).first();
   await expect(edit).toBeVisible();
   const editBox = await edit.boundingBox();
   expect(editBox?.x).toBeGreaterThanOrEqual(0);
-  expect((editBox?.x ?? 0) + (editBox?.width ?? 0)).toBeLessThanOrEqual(390);
-  await expect(firstFactor).toContainText('¥ 8.6000');
+  await expect
+    .poll(async () => {
+      const box = await edit.boundingBox();
+      return (box?.x ?? Number.POSITIVE_INFINITY) + (box?.width ?? 0);
+    })
+    .toBeLessThanOrEqual(390);
   await edit.click();
-  await expect(page.locator('.cost-factor-dialog')).toBeVisible();
-  await page.locator('.cost-factor-dialog').getByRole('button', { name: '取消' }).click();
+  await expect(page.getByRole('dialog', { name: '规格成本模型 · PRESET-01' })).toBeVisible();
+  await page
+    .getByRole('dialog', { name: '规格成本模型 · PRESET-01' })
+    .getByRole('button', { name: '关闭详情' })
+    .click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 
   await testInfo.attach('cost-matrix-ledger-detail', {
@@ -294,7 +329,9 @@ test('presents a paginated matrix ledger and a full-width on-demand model worksp
   });
 });
 
-test('hands an approved matrix cost directly into a preselected sales quote', async ({ page }) => {
+test('preserves opportunity and solution scope from matrix decision into quote draft', async ({
+  page,
+}) => {
   const matrixId = '00000000-0000-4000-8000-000000000001';
   const calculationId = '00000000-0000-4000-8000-000000000002';
   const decisionId = '00000000-0000-4000-8000-000000000003';
@@ -302,6 +339,16 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   const modelVersionId = '00000000-0000-4000-8000-000000000005';
   const policyVersionId = '00000000-0000-4000-8000-000000000006';
   let linkedToQuote = false;
+  let costDecisionPayload: Record<string, unknown> | null = null;
+  let createdQuote: Record<string, unknown> | null = null;
+  const standardQuote = {
+    basis: 'ORDER_TOTAL',
+    lines: [
+      { description: '人造草坪系统', quantity: '100', unitCode: 'M2' },
+      { description: '铺装施工服务', quantity: '100', unitCode: 'M2' },
+      { description: '项目技术服务', quantity: '1', unitCode: 'EA' },
+    ],
+  };
 
   await installSyntheticLogin(page, {
     employeeId: 'employee-commercial-admin',
@@ -323,6 +370,7 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   });
   await page.route('**/api/v1/cost-matrix-calculations/*/quote-cost-decision', async (route) => {
     linkedToQuote = true;
+    costDecisionPayload = route.request().postDataJSON() as Record<string, unknown>;
     await route.fulfill({
       status: 201,
       json: {
@@ -331,12 +379,45 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
         technicalSolutionRevisionId: solutionId,
         opportunityId: 'opportunity-1',
         currency: 'CNY',
-        total: '20',
+        total: '2300',
+        costBasis: 'ORDER_TOTAL',
+        standardQuote,
       },
     });
   });
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/quote-preparation-ctrs')) {
+      await route.fulfill({
+        status: 200,
+        json: {
+          items: [{ id: 'ctr-version-1', status: 'APPROVED', opportunityId: 'opportunity-1' }],
+        },
+      });
+      return;
+    }
+    if (
+      route.request().method() === 'POST' &&
+      url.pathname === '/api/v1/quotes/policy-evaluation'
+    ) {
+      await route.fulfill({ status: 201, json: { id: 'policy-evaluation-1', passed: true } });
+      return;
+    }
+    if (route.request().method() === 'POST' && url.pathname === '/api/v1/quotes') {
+      createdQuote = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({
+        status: 201,
+        json: {
+          ...createdQuote,
+          id: 'quote-1',
+          quoteId: 'quote-1',
+          status: 'DRAFT',
+          revision: 1,
+          approvalRequired: false,
+        },
+      });
+      return;
+    }
     if (url.pathname.startsWith('/api/v1/auth/') || url.pathname.includes('/quote-cost-decision')) {
       await route.fallback();
       return;
@@ -431,8 +512,10 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
               technicalSolutionRevisionId: solutionId,
               opportunityId: 'opportunity-1',
               currency: 'CNY',
-              subtotal: '20',
-              total: '20',
+              subtotal: '2300',
+              total: '2300',
+              costBasis: 'ORDER_TOTAL',
+              standardQuote,
             },
           ]
         : [],
@@ -465,23 +548,51 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   await page.getByPlaceholder('账号').fill('KT-COMMERCIAL-01');
   await page.getByPlaceholder('密码').fill('not-a-real-secret');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await page.evaluate(() => {
-    globalThis.location.hash = '#/costing';
-  });
+  await page.evaluate(() => (globalThis.location.hash = '#/costing'));
   await expect(page).toHaveURL(/#\/costing$/u);
 
-  await page.getByRole('button', { name: '查看模型' }).click();
-  await expect(page.getByRole('heading', { name: '景观草报价模型' })).toBeVisible();
-  await page.getByRole('button', { name: '冻结并用于报价' }).click();
-  const handoff = page.locator('.form-dialog');
-  await expect(
-    handoff.getByRole('heading', { name: '生成报价成本 · 景观草报价模型' }),
-  ).toBeVisible();
-  await handoff.getByRole('button', { name: '冻结并进入报价' }).click();
+  await page.getByTestId('kt-matrix-open').click();
+  await expect(page.getByRole('heading', { name: '规格成本模型 · PRESET-01' })).toBeVisible();
+  await page.getByTestId('kt-matrix-cost-model-version').selectOption(modelVersionId);
+  await page.getByTestId('kt-matrix-technical-solution').selectOption(solutionId);
+  await page.getByTestId('kt-matrix-cost-basis').check();
+  await page.getByTestId('kt-matrix-turf-area').fill('100');
+  await page.getByLabel('铺装数量（㎡）').fill('100');
+  await page.getByLabel('铺装单位成本').fill('2');
+  await page.getByLabel('项目技术服务数量').fill('1');
+  await page.getByLabel('项目技术服务单位成本').fill('100');
+  await page.getByTestId('kt-matrix-quote-decision').click();
 
   await expect(page).toHaveURL(/#\/quotes$/u);
-  const quoteDialog = page.locator('.form-dialog');
-  await expect(quoteDialog.getByRole('heading', { name: '新建销售报价' })).toBeVisible();
+  await page.getByTestId('kt-quote-create').click();
+  const quoteDialog = page.getByRole('dialog', { name: '新建销售报价' });
+  await expect(quoteDialog.getByRole('heading', { name: '新建销售报价', level: 3 })).toBeVisible();
   await expect(quoteDialog.locator('[name="costDecisionId"]')).toHaveValue(decisionId);
-  await expect(page.getByText('景观草报价模型已形成报价成本快照，正在进入销售报价')).toBeVisible();
+  await expect(quoteDialog.locator('[name="turfQuantity"]')).toHaveValue('100');
+  await expect(quoteDialog.locator('[name="installationQuantity"]')).toHaveValue('100');
+  await expect(quoteDialog.locator('[name="serviceQuantity"]')).toHaveValue('1');
+  expect(costDecisionPayload).toMatchObject({
+    costBasis: 'PER_M2',
+    turfArea: '100',
+    installationQuantity: '100',
+    installationUnitCost: '2',
+    serviceQuantity: '1',
+    serviceUnitCost: '100',
+  });
+  await quoteDialog.locator('[name="turfPrice"]').fill('70');
+  await quoteDialog.locator('[name="installationPrice"]').fill('4');
+  await quoteDialog.locator('[name="servicePrice"]').fill('100');
+  await quoteDialog.locator('[name="policyVersionId"]').selectOption(policyVersionId);
+  await quoteDialog.locator('[name="quoteNumber"]').fill('Q-SCOPE-001');
+  await quoteDialog.locator('[name="validUntil"]').fill('2027-12-31');
+  await quoteDialog.getByRole('button', { name: '校验并创建报价' }).click();
+  await expect(page.getByText('已创建报价 Q-SCOPE-001')).toBeVisible();
+  expect(createdQuote).toMatchObject({
+    quoteNumber: 'Q-SCOPE-001',
+    opportunityId: 'opportunity-1',
+    ctrVersionId: 'ctr-version-1',
+    technicalSolutionRevisionId: solutionId,
+    costDecisionId: decisionId,
+    costTotal: '2300',
+  });
 });

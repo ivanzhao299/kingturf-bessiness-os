@@ -2,7 +2,7 @@ import { FormSection, type FormSectionField } from '@kingturf/ui';
 import { useState } from 'preact/hooks';
 import type { QuotePageState } from './quote-console';
 import type { QuoteDraft } from '../quote-draft';
-import { quoteCostOptions } from './quote-cost';
+import { quoteCostOptions, standardQuoteLinesOf } from './quote-cost';
 import { FieldQuoteForm } from './field-quote-form';
 
 // U3-COM-3（G1 拆分）：报价表单子组件（新建/修订/批准/签发），与主列表页共享状态面。
@@ -89,8 +89,13 @@ const StandardQuoteForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
   const { ports, draft, snapshot } = state;
   const costs = quoteCostOptions(snapshot, draft);
   const preferred = costs.find((item) => item.value === snapshot.preferredCostDecisionId);
+  const [selectedCostId, setSelectedCostId] = useState(preferred?.value ?? '');
+  const selectedCost = snapshot.costs.find((item) => item.id === selectedCostId);
+  const pinnedLines = standardQuoteLinesOf(selectedCost);
+  const pinnedLine = (description: string) =>
+    pinnedLines.find((line) => line.description === description);
   const costDecisionHint =
-    snapshot.preferredCostDecisionId && !preferred
+    snapshot.preferredCostDecisionId && !preferred && !selectedCostId
       ? '原先选中的成本决策已不在当前列表，请重新选择。'
       : '';
   const missing = !costs.length
@@ -108,7 +113,7 @@ const StandardQuoteForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
       required: true,
       fullWidth: true,
       showSelectedLabel: true,
-      value: preferred?.value ?? '',
+      value: selectedCostId,
       ...(costDecisionHint ? { hint: costDecisionHint } : {}),
       options: [{ value: '', label: '请选择成本决策' }, ...costs],
     },
@@ -125,48 +130,72 @@ const StandardQuoteForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
         })),
       ],
     },
-    {
-      name: 'turfQuantity',
-      label: '草坪数量（㎡）',
-      type: 'number',
-      required: true,
-      value: draft ? '' : '8050',
-    },
-    {
-      name: 'turfPrice',
-      label: '草坪销售单价（元/㎡）',
-      type: 'number',
-      required: true,
-      value: draft ? '' : '108',
-    },
-    {
-      name: 'installationQuantity',
-      label: '铺装数量（㎡）',
-      type: 'number',
-      required: !draft,
-      value: draft ? '' : '8050',
-    },
-    {
-      name: 'installationPrice',
-      label: '铺装销售单价（元/㎡）',
-      type: 'number',
-      required: !draft,
-      value: draft ? '' : '28',
-    },
-    {
-      name: 'serviceQuantity',
-      label: '项目服务项数量',
-      type: 'number',
-      required: !draft,
-      value: draft ? '' : '1',
-    },
-    {
-      name: 'servicePrice',
-      label: '项目服务费（元）',
-      type: 'number',
-      required: !draft,
-      value: draft ? '' : '60000',
-    },
+    ...(!pinnedLines.length || pinnedLine('人造草坪系统')
+      ? ([
+          {
+            name: 'turfQuantity',
+            label: '草坪数量（㎡）',
+            type: 'number',
+            required: true,
+            value: pinnedLine('人造草坪系统')?.quantity ?? (draft ? '' : '8050'),
+          },
+        ] satisfies FormSectionField[])
+      : []),
+    ...(!pinnedLines.length || pinnedLine('人造草坪系统')
+      ? ([
+          {
+            name: 'turfPrice',
+            label: '草坪销售单价（元/㎡）',
+            type: 'number',
+            required: true,
+            value: pinnedLines.length || draft ? '' : '108',
+          },
+        ] satisfies FormSectionField[])
+      : []),
+    ...(!pinnedLines.length || pinnedLine('铺装施工服务')
+      ? ([
+          {
+            name: 'installationQuantity',
+            label: '铺装数量（㎡）',
+            type: 'number',
+            required: pinnedLines.length > 0 || !draft,
+            value: pinnedLine('铺装施工服务')?.quantity ?? (draft ? '' : '8050'),
+          },
+        ] satisfies FormSectionField[])
+      : []),
+    ...(!pinnedLines.length || pinnedLine('铺装施工服务')
+      ? ([
+          {
+            name: 'installationPrice',
+            label: '铺装销售单价（元/㎡）',
+            type: 'number',
+            required: pinnedLines.length > 0 || !draft,
+            value: pinnedLines.length || draft ? '' : '28',
+          },
+        ] satisfies FormSectionField[])
+      : []),
+    ...(!pinnedLines.length || pinnedLine('项目技术服务')
+      ? ([
+          {
+            name: 'serviceQuantity',
+            label: '项目服务项数量',
+            type: 'number',
+            required: pinnedLines.length > 0 || !draft,
+            value: pinnedLine('项目技术服务')?.quantity ?? (draft ? '' : '1'),
+          },
+        ] satisfies FormSectionField[])
+      : []),
+    ...(!pinnedLines.length || pinnedLine('项目技术服务')
+      ? ([
+          {
+            name: 'servicePrice',
+            label: '项目服务费（元）',
+            type: 'number',
+            required: pinnedLines.length > 0 || !draft,
+            value: pinnedLines.length || draft ? '' : '60000',
+          },
+        ] satisfies FormSectionField[])
+      : []),
     { name: 'discountPercent', label: '整单折扣（%）', type: 'number', required: true, value: '0' },
     { name: 'validUntil', label: '报价有效期至', type: 'date', required: true },
   ];
@@ -197,6 +226,21 @@ const StandardQuoteForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
         fields={fields}
         submitLabel="校验并创建报价"
         error={state.submitError}
+        onFieldChange={(name, value) => {
+          if (name !== 'costDecisionId' || value === selectedCostId) return undefined;
+          state.clearSubmitError();
+          setSelectedCostId(value);
+          const next = snapshot.costs.find((item) => item.id === value);
+          if (!pinnedLines.length && !standardQuoteLinesOf(next).length) return undefined;
+          return [
+            'turfQuantity',
+            'turfPrice',
+            'installationQuantity',
+            'installationPrice',
+            'serviceQuantity',
+            'servicePrice',
+          ];
+        }}
         onSubmit={(values) => state.runCreate(values)}
       />
     </>

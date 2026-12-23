@@ -151,9 +151,11 @@ class DisposalRehearsal(unittest.TestCase):
             'COMMIT;\n')
         result = subprocess.run(
             ['docker', 'exec', '-i', drill.CONTAINER, 'psql', '-X', '-qAt',
-             '-v', 'ON_ERROR_STOP=1', '-U', 'kingturf', '-d', dbname],
+             '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose',
+             '-U', drill.PG_USER, '-d', dbname],
             input=sql.encode(), capture_output=True, timeout=120)
         self.assertNotEqual(result.returncode, 0)  # transaction aborted
+        self.assertIn(b'22012', result.stderr)  # PostgreSQL division-by-zero SQLSTATE, not a connection failure
         self.assertEqual(self.disposed_count(url), 0)  # sentinel insert rolled back too
         self.assertEqual(self.legacy_undelivered(url), 1)  # event untouched
 

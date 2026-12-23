@@ -268,12 +268,36 @@
             {
               "id": "cost.calculate",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": ["calculation_uses_tax_inclusive_mode"]
             },
             {
               "id": "cost.decision.create",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "decision_pins_selected_published_model",
+                "large_quote_cost_matches_independent_component_calculation"
+              ]
+            },
+            {
+              "id": "cost.calculate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_calculation_is_new",
+                "approval_calculation_uses_tax_inclusive_mode"
+              ]
+            },
+            {
+              "id": "cost.decision.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_decision_pins_selected_published_model",
+                "approval_quote_cost_matches_independent_component_calculation",
+                "quote_cost_decisions_are_area_specific"
+              ]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -1578,12 +1602,36 @@
             {
               "id": "cost.calculate",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": ["calculation_uses_tax_inclusive_mode"]
             },
             {
               "id": "cost.decision.create",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "decision_pins_selected_published_model",
+                "large_quote_cost_matches_independent_component_calculation"
+              ]
+            },
+            {
+              "id": "cost.calculate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_calculation_is_new",
+                "approval_calculation_uses_tax_inclusive_mode"
+              ]
+            },
+            {
+              "id": "cost.decision.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_decision_pins_selected_published_model",
+                "approval_quote_cost_matches_independent_component_calculation",
+                "quote_cost_decisions_are_area_specific"
+              ]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -1761,12 +1809,36 @@
             {
               "id": "cost.calculate",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": ["calculation_uses_tax_inclusive_mode"]
             },
             {
               "id": "cost.decision.create",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "decision_pins_selected_published_model",
+                "large_quote_cost_matches_independent_component_calculation"
+              ]
+            },
+            {
+              "id": "cost.calculate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_calculation_is_new",
+                "approval_calculation_uses_tax_inclusive_mode"
+              ]
+            },
+            {
+              "id": "cost.decision.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_decision_pins_selected_published_model",
+                "approval_quote_cost_matches_independent_component_calculation",
+                "quote_cost_decisions_are_area_specific"
+              ]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -1956,12 +2028,36 @@
             {
               "id": "cost.calculate",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": ["calculation_uses_tax_inclusive_mode"]
             },
             {
               "id": "cost.decision.create",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "decision_pins_selected_published_model",
+                "large_quote_cost_matches_independent_component_calculation"
+              ]
+            },
+            {
+              "id": "cost.calculate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_calculation_is_new",
+                "approval_calculation_uses_tax_inclusive_mode"
+              ]
+            },
+            {
+              "id": "cost.decision.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_decision_pins_selected_published_model",
+                "approval_quote_cost_matches_independent_component_calculation",
+                "quote_cost_decisions_are_area_specific"
+              ]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -2281,12 +2377,36 @@
             {
               "id": "cost.calculate",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": ["calculation_uses_tax_inclusive_mode"]
             },
             {
               "id": "cost.decision.create",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "decision_pins_selected_published_model",
+                "large_quote_cost_matches_independent_component_calculation"
+              ]
+            },
+            {
+              "id": "cost.calculate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_calculation_is_new",
+                "approval_calculation_uses_tax_inclusive_mode"
+              ]
+            },
+            {
+              "id": "cost.decision.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_decision_pins_selected_published_model",
+                "approval_quote_cost_matches_independent_component_calculation",
+                "quote_cost_decisions_are_area_specific"
+              ]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -2706,12 +2826,36 @@
             {
               "id": "cost.calculate",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": ["calculation_uses_tax_inclusive_mode"]
             },
             {
               "id": "cost.decision.create",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "decision_pins_selected_published_model",
+                "large_quote_cost_matches_independent_component_calculation"
+              ]
+            },
+            {
+              "id": "cost.calculate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_calculation_is_new",
+                "approval_calculation_uses_tax_inclusive_mode"
+              ]
+            },
+            {
+              "id": "cost.decision.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_decision_pins_selected_published_model",
+                "approval_quote_cost_matches_independent_component_calculation",
+                "quote_cost_decisions_are_area_specific"
+              ]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -3201,12 +3345,36 @@
             {
               "id": "cost.calculate",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": ["calculation_uses_tax_inclusive_mode"]
             },
             {
               "id": "cost.decision.create",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "decision_pins_selected_published_model",
+                "large_quote_cost_matches_independent_component_calculation"
+              ]
+            },
+            {
+              "id": "cost.calculate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_calculation_is_new",
+                "approval_calculation_uses_tax_inclusive_mode"
+              ]
+            },
+            {
+              "id": "cost.decision.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_decision_pins_selected_published_model",
+                "approval_quote_cost_matches_independent_component_calculation",
+                "quote_cost_decisions_are_area_specific"
+              ]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -3894,12 +4062,36 @@
             {
               "id": "cost.calculate",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": ["calculation_uses_tax_inclusive_mode"]
             },
             {
               "id": "cost.decision.create",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "decision_pins_selected_published_model",
+                "large_quote_cost_matches_independent_component_calculation"
+              ]
+            },
+            {
+              "id": "cost.calculate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_calculation_is_new",
+                "approval_calculation_uses_tax_inclusive_mode"
+              ]
+            },
+            {
+              "id": "cost.decision.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_decision_pins_selected_published_model",
+                "approval_quote_cost_matches_independent_component_calculation",
+                "quote_cost_decisions_are_area_specific"
+              ]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -4769,12 +4961,36 @@
             {
               "id": "cost.calculate",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": ["calculation_uses_tax_inclusive_mode"]
             },
             {
               "id": "cost.decision.create",
               "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "decision_pins_selected_published_model",
+                "large_quote_cost_matches_independent_component_calculation"
+              ]
+            },
+            {
+              "id": "cost.calculate-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_calculation_is_new",
+                "approval_calculation_uses_tax_inclusive_mode"
+              ]
+            },
+            {
+              "id": "cost.decision.create-approval",
+              "outcomes": ["committed"],
+              "actorRoles": ["KT_COST_ANALYST"],
+              "requiredAssertionNames": [
+                "approval_decision_pins_selected_published_model",
+                "approval_quote_cost_matches_independent_component_calculation",
+                "quote_cost_decisions_are_area_specific"
+              ]
             },
             {
               "id": "sales-policy.evaluate-direct",
