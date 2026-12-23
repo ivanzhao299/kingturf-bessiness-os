@@ -644,6 +644,22 @@ export async function runT1CommercialMiddle(
 
     const directCost = await createQuoteCostDecision(calculationId, '8050', '8050');
     costDecisionId = directCost.decisionId;
+    recordStep(
+      'cost.decision.create',
+      [directCost.observation],
+      [
+        assertion(
+          'decision_pins_selected_published_model',
+          modelVersionId,
+          directCost.modelVersionId,
+        ),
+        assertion(
+          'large_quote_cost_matches_independent_component_calculation',
+          Number(directCost.expectedTotal),
+          directCost.actualTotal,
+        ),
+      ],
+    );
     await rowFor(page, 'kt-matrix-open', matrixCode);
     const secondCalculation = await write(
       page,
@@ -656,7 +672,6 @@ export async function runT1CommercialMiddle(
       secondCalculationBody.id ?? secondCalculationBody.calculationId,
       'T1 approval-specific matrix calculation ID',
     );
-    const approvalCost = await createQuoteCostDecision(secondCalculationId, '4', '6');
     const secondCalculationReceipt = await receipt(
       db,
       'KT_COST_ANALYST',
@@ -664,20 +679,28 @@ export async function runT1CommercialMiddle(
       'cost-matrix.calculated',
       secondCalculation,
     );
+    recordStep(
+      'cost.calculate-approval',
+      [secondCalculationReceipt],
+      [
+        assertion('approval_calculation_is_new', true, secondCalculationId !== calculationId),
+        assertion(
+          'approval_calculation_uses_tax_inclusive_mode',
+          'TAX_INCLUSIVE',
+          text(secondCalculationBody.pricingMode),
+        ),
+      ],
+    );
+    const approvalCost = await createQuoteCostDecision(secondCalculationId, '4', '6');
     const approvalCostDecisionId = approvalCost.decisionId;
     recordStep(
-      'cost.decision.create',
-      [directCost.observation, secondCalculationReceipt, approvalCost.observation],
+      'cost.decision.create-approval',
+      [approvalCost.observation],
       [
         assertion(
-          'decision_pins_selected_published_model',
+          'approval_decision_pins_selected_published_model',
           modelVersionId,
-          directCost.modelVersionId,
-        ),
-        assertion(
-          'large_quote_cost_matches_independent_component_calculation',
-          Number(directCost.expectedTotal),
-          directCost.actualTotal,
+          approvalCost.modelVersionId,
         ),
         assertion(
           'approval_quote_cost_matches_independent_component_calculation',

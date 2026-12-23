@@ -224,9 +224,23 @@ test('every T1 suite requires two area-specific cost decisions and the interveni
   for (const [suiteId, suite] of Object.entries(manifest.suites)) {
     const commercial = suite.journeys.find(({ id }) => id === 'T1');
     if (!commercial) continue;
-    const step = commercial.steps.find(({ id }) => id === 'cost.decision.create');
-    assert.deepEqual(step?.outcomes, ['committed', 'committed', 'committed'], suiteId);
-    assert.deepEqual(step.actorRoles, Array(3).fill('KT_COST_ANALYST'), suiteId);
-    assert.notEqual(step.requireReceipt, false, suiteId);
+    const start = commercial.steps.findIndex(({ id }) => id === 'cost.calculate');
+    assert.notEqual(start, -1, suiteId);
+    const steps = commercial.steps.slice(start, start + 4);
+    assert.deepEqual(
+      steps.map(({ id }) => id),
+      [
+        'cost.calculate',
+        'cost.decision.create',
+        'cost.calculate-approval',
+        'cost.decision.create-approval',
+      ],
+      suiteId,
+    );
+    for (const step of steps) {
+      assert.deepEqual(step.outcomes, ['committed'], suiteId);
+      assert.deepEqual(step.actorRoles, ['KT_COST_ANALYST'], suiteId);
+      assert.notEqual(step.requireReceipt, false, suiteId);
+    }
   }
 });
