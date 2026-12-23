@@ -345,6 +345,9 @@ describe('U3-COM-3 报价控制台', () => {
     ]);
     expect(select.value).toBe('');
     expect(host.textContent).toContain('原先选中的成本决策已不在当前列表，请重新选择。');
+    fillField(host, 'costDecisionId', 'cost-1');
+    await flush();
+    expect(host.textContent).not.toContain('原先选中的成本决策已不在当前列表，请重新选择。');
   });
 
   it('旧矩阵成本仅供回看，阻止批准和签发并提示重新核算', async () => {
@@ -804,7 +807,9 @@ describe('U3-COM-3 报价控制台', () => {
   });
 
   it('政策未通过时错误就地呈现且不创建报价', async () => {
+    const base = snapshot();
     const ports = portsFor(['quote:create'], {
+      initialSnapshot: { ...base, costs: [...base.costs, { ...base.costs[0], id: 'cost-2' }] },
       submit: vi.fn().mockResolvedValueOnce({
         id: 'evaluation-1',
         passed: false,
@@ -821,6 +826,10 @@ describe('U3-COM-3 报价控制台', () => {
     ).click();
     await flush();
     expect(host.textContent).toContain('销售政策未通过：毛利率低于 20% 红线');
+    expect(ports.submit).toHaveBeenCalledTimes(1);
+    fillField(host, 'costDecisionId', 'cost-2');
+    await flush();
+    expect(host.textContent).not.toContain('销售政策未通过：毛利率低于 20% 红线');
     expect(ports.submit).toHaveBeenCalledTimes(1);
   });
 

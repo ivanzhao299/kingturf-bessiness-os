@@ -42,6 +42,7 @@ export type QuotePageState = Readonly<{
   open: (quote: QuoteRow | null) => void;
   openForm: (kind: QuoteFormKind) => void;
   closeCreate: () => void;
+  clearSubmitError: () => void;
   setStatusFilter: (next: QuoteStatusFilter) => void;
   setSearch: (next: string) => void;
   showMore: () => void;
@@ -475,6 +476,9 @@ export function QuoteConsolePage(ports: QuoteConsolePorts) {
       bundle.activeForm.value = kind;
       bundle.submitError.value = '';
       bundle.notice.value = '';
+    },
+    clearSubmitError: () => {
+      bundle.submitError.value = '';
     },
     closeCreate: () => {
       closeForm(bundle);

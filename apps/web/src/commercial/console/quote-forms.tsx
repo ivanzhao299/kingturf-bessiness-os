@@ -228,6 +228,7 @@ const StandardQuoteForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
         error={state.submitError}
         onFieldChange={(name, value) => {
           if (name !== 'costDecisionId' || value === selectedCostId) return undefined;
+          state.clearSubmitError();
           setSelectedCostId(value);
           const next = snapshot.costs.find((item) => item.id === value);
           if (!pinnedLines.length && !standardQuoteLinesOf(next).length) return undefined;
