@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "typescript": "catalog:",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "catalog:"
   }
 }
