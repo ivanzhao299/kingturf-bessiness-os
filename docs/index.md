@@ -1,5 +1,9 @@
 # docs/index.md（全部文档索引）
 
+[报价四项 P1 隔离验收](evidence/quote-p1-2026-12-23.md) 记录整单成本、客户打印、场地逐版审批和撤权演练的结果，以及尚未执行的门禁。
+
+[报价试点签发岗撤权操作与验收](tasks/quote-p1-pilot-access.md) 涵盖单一角色解绑、会话重新取权、审计核验和试点暂停的区别。生产操作待确认。
+
 [FQ-FORMAL-ISOLATED-001 生产演练签发回执](evidence/fq-formal-isolated-001-production-rehearsal-2026-12-21.md) 收录脱敏样单、审批前拒签、临时权限撤销和下游零记录的核验凭据。
 
 [Q01-PROD-001 生产场地报价核验回执](evidence/q01-prod-001-production-quote-2026-12-21.md) 收录脱敏样单、签发快照核验、审批前拒签和临时权限撤销证据。
