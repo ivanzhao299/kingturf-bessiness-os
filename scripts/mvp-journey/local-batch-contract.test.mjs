@@ -218,3 +218,15 @@ test('failed or incomplete browser batches never enter the evidence aggregation 
     false,
   );
 });
+
+test('every T1 suite requires two area-specific cost decisions and the intervening recalculation', () => {
+  const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
+  for (const [suiteId, suite] of Object.entries(manifest.suites)) {
+    const commercial = suite.journeys.find(({ id }) => id === 'T1');
+    if (!commercial) continue;
+    const step = commercial.steps.find(({ id }) => id === 'cost.decision.create');
+    assert.deepEqual(step?.outcomes, ['committed', 'committed', 'committed'], suiteId);
+    assert.deepEqual(step.actorRoles, Array(3).fill('KT_COST_ANALYST'), suiteId);
+    assert.notEqual(step.requireReceipt, false, suiteId);
+  }
+});

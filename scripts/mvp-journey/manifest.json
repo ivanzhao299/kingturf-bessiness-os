@@ -272,8 +272,8 @@
             },
             {
               "id": "cost.decision.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_COST_ANALYST", "KT_COST_ANALYST", "KT_COST_ANALYST"]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -1582,8 +1582,8 @@
             },
             {
               "id": "cost.decision.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_COST_ANALYST", "KT_COST_ANALYST", "KT_COST_ANALYST"]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -1765,8 +1765,8 @@
             },
             {
               "id": "cost.decision.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_COST_ANALYST", "KT_COST_ANALYST", "KT_COST_ANALYST"]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -1960,8 +1960,8 @@
             },
             {
               "id": "cost.decision.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_COST_ANALYST", "KT_COST_ANALYST", "KT_COST_ANALYST"]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -2285,8 +2285,8 @@
             },
             {
               "id": "cost.decision.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_COST_ANALYST", "KT_COST_ANALYST", "KT_COST_ANALYST"]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -2710,8 +2710,8 @@
             },
             {
               "id": "cost.decision.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_COST_ANALYST", "KT_COST_ANALYST", "KT_COST_ANALYST"]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -3205,8 +3205,8 @@
             },
             {
               "id": "cost.decision.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_COST_ANALYST", "KT_COST_ANALYST", "KT_COST_ANALYST"]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -3898,8 +3898,8 @@
             },
             {
               "id": "cost.decision.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_COST_ANALYST", "KT_COST_ANALYST", "KT_COST_ANALYST"]
             },
             {
               "id": "sales-policy.evaluate-direct",
@@ -4773,8 +4773,8 @@
             },
             {
               "id": "cost.decision.create",
-              "outcomes": ["committed"],
-              "actorRoles": ["KT_COST_ANALYST"]
+              "outcomes": ["committed", "committed", "committed"],
+              "actorRoles": ["KT_COST_ANALYST", "KT_COST_ANALYST", "KT_COST_ANALYST"]
             },
             {
               "id": "sales-policy.evaluate-direct",
