@@ -628,6 +628,10 @@ export async function runT1CommercialMiddle(
         'cost-matrix.quote-cost-created',
         decisionResponse,
       );
+      await expect(
+        page.getByText('已生成报价成本决策，请交由报价岗选用', { exact: true }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(/#\/costing$/u);
       await page.getByRole('button', { name: '关闭详情', exact: true }).click();
       return {
         decisionId,
@@ -640,7 +644,6 @@ export async function runT1CommercialMiddle(
 
     const directCost = await createQuoteCostDecision(calculationId, '8050', '8050');
     costDecisionId = directCost.decisionId;
-    await route(page, 'costing');
     await rowFor(page, 'kt-matrix-open', matrixCode);
     const secondCalculation = await write(
       page,

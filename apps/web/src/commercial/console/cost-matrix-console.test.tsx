@@ -441,7 +441,7 @@ describe('U3-COM-4 成本矩阵控制台', () => {
     });
 
     it('生成报价成本决策：留下状态行并转到报价页', async () => {
-      const ports = portsFor(['cost:evaluate'], {
+      const ports = portsFor(['cost:evaluate', 'quote:read'], {
         submit: vi.fn().mockResolvedValue({ costDecisionId: 'decision-1' }),
       });
       const host = await openDetail(ports);

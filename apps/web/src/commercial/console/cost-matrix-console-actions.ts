@@ -241,7 +241,10 @@ export const costMatrixActions = (
           },
         ),
       );
-      // 成功后的去向是报价页（那里会预选这个成本决策）；状态行留在本页，回到本页时看得到。
+      if (!ports.permissions.has('quote:read')) {
+        bundle.notice.value = '已生成报价成本决策，请交由报价岗选用';
+        return;
+      }
       bundle.notice.value = '已生成报价成本决策，请到「销售报价」选用';
       if (typeof result.costDecisionId === 'string')
         await ports.navigateToQuotes(result.costDecisionId);
