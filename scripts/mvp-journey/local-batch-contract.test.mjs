@@ -241,6 +241,7 @@ test('every T1 suite requires two area-specific cost decisions and the interveni
       assert.deepEqual(step.outcomes, ['committed'], suiteId);
       assert.deepEqual(step.actorRoles, ['KT_COST_ANALYST'], suiteId);
       assert.notEqual(step.requireReceipt, false, suiteId);
+      assert.ok(step.requiredAssertionNames?.length, suiteId);
     }
   }
 });
