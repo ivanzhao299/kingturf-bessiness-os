@@ -48,8 +48,8 @@ export const localCases = Object.freeze({
     'a transient session failure is retryable, while only an explicit 401 returns to login',
   ],
   cost: [
-    'presents a paginated matrix ledger and a full-width on-demand model workspace',
-    'hands an approved matrix cost directly into a preselected sales quote',
+    'presents a paginated matrix ledger and an on-demand model workspace',
+    'preserves opportunity and solution scope from matrix decision into quote draft',
   ],
   p1: [
     'shows approved, rejected, and expired credit evidence',

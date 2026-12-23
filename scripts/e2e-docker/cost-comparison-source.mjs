@@ -13,38 +13,41 @@ export function validateCostComparison(condition, label) {
 }
 
 // Exact previously authorized authentication patch; never a fuzzy patch or changed oracle.
-export function costComparisonSource(source, patch, condition) {
-  validateCostComparison(condition, 'source');
+export function adaptCostAuthSource(source, patch) {
   assert.equal(digest(source), costSourceHash, 'frozen cost source changed');
   assert.equal(digest(patch), patchHash, 'authorized authentication patch changed');
-  let adapted = source;
-  if (condition !== 'old-cold') {
-    const original = source.split('\n'),
-      lines = patch.split('\n'),
-      output = [];
-    let cursor = 0;
-    for (let index = 0; index < lines.length; index++) {
-      const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u.exec(lines[index]);
-      if (!match) continue;
-      const start = Number(match[1]) - 1;
-      assert(start >= cursor, 'overlapping authentication patch');
-      output.push(...original.slice(cursor, start));
-      const oldLines = [],
-        newLines = [];
-      while (index + 1 < lines.length && /^[ +-]/u.test(lines[index + 1])) {
-        const line = lines[++index];
-        if (line[0] !== '+') oldLines.push(line.slice(1));
-        if (line[0] !== '-') newLines.push(line.slice(1));
-      }
-      assert.equal(oldLines.length, Number(match[2] ?? 1));
-      assert.equal(newLines.length, Number(match[4] ?? 1));
-      assert.deepEqual(original.slice(start, start + oldLines.length), oldLines);
-      output.push(...newLines);
-      cursor = start + oldLines.length;
+  const original = source.split('\n'),
+    lines = patch.split('\n'),
+    output = [];
+  let cursor = 0;
+  for (let index = 0; index < lines.length; index++) {
+    const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u.exec(lines[index]);
+    if (!match) continue;
+    const start = Number(match[1]) - 1;
+    assert(start >= cursor, 'overlapping authentication patch');
+    output.push(...original.slice(cursor, start));
+    const oldLines = [],
+      newLines = [];
+    while (index + 1 < lines.length && /^[ +-]/u.test(lines[index + 1])) {
+      const line = lines[++index];
+      if (line[0] !== '+') oldLines.push(line.slice(1));
+      if (line[0] !== '-') newLines.push(line.slice(1));
     }
-    adapted = [...output, ...original.slice(cursor)].join('\n');
-    assert.equal(digest(adapted), adaptedHash, 'authentication-only result changed');
+    assert.equal(oldLines.length, Number(match[2] ?? 1));
+    assert.equal(newLines.length, Number(match[4] ?? 1));
+    assert.deepEqual(original.slice(start, start + oldLines.length), oldLines);
+    output.push(...newLines);
+    cursor = start + oldLines.length;
   }
+  const adapted = [...output, ...original.slice(cursor)].join('\n');
+  assert.equal(digest(adapted), adaptedHash, 'authentication-only result changed');
+  return adapted;
+}
+
+export function costComparisonSource(source, patch, condition) {
+  validateCostComparison(condition, 'source');
+  const authenticated = adaptCostAuthSource(source, patch);
+  const adapted = condition === 'old-cold' ? source : authenticated;
   const title = "test('hands an approved matrix cost directly into a preselected sales quote'";
   const start = adapted.indexOf(title);
   assert(start > 0 && adapted.indexOf(title, start + 1) === -1);

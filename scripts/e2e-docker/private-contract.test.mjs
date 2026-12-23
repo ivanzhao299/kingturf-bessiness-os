@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
@@ -19,7 +20,17 @@ test('local inventory rejects discovery, production, unsafe labels and unknown f
   assert.throws(() => validateLocalCommand('p1', 'fixed-label', 'raw-export'));
 });
 
-test('fixed private inventory matches original literal local spec declarations', () => {
+test('current cost quality spec is pinned independently of the frozen comparison', () => {
+  const source = readFileSync(
+    new URL('../../tests/e2e/cost-matrix-product-quality.spec.ts', import.meta.url),
+  );
+  assert.equal(
+    createHash('sha256').update(source).digest('hex'),
+    'fc92fa9b44dcfb3585f0b6f7e2ed8e146ed3e53474de62a03c413ba718bd0225',
+  );
+});
+
+test('fixed private inventory matches literal local spec declarations', () => {
   for (const [kind, file] of [
     ['p1', 'p1-demo.spec.ts'],
     ['runtime', 'runtime-local.spec.mjs'],
