@@ -159,7 +159,7 @@ export const costMatrixActions = (
   };
   const runCalculate = async (mode: 'TAX_INCLUSIVE' | 'TAX_EXCLUSIVE'): Promise<void> => {
     const matrix = bundle.selected.value;
-    if (!matrix) return;
+    if (!matrix || bundle.loading.value) return;
     bundle.loading.value = true;
     bundle.notice.value = '';
     bundle.submitError.value = '';
@@ -179,7 +179,7 @@ export const costMatrixActions = (
   };
   const runQuoteCostDecision = async () => {
     const matrix = bundle.selected.value;
-    if (!matrix) return;
+    if (!matrix || bundle.loading.value) return;
     if (
       bundle.selectedCostModelVersionId.value === '' ||
       bundle.selectedTechnicalSolutionRevisionId.value === ''

@@ -383,6 +383,28 @@ describe('U3-COM-4 成本矩阵控制台', () => {
       expect(host.querySelector('[data-testid="kt-matrix-add-factor"]')).toBeNull();
     });
 
+    it('重算过程中不能重复重算、切换计税方式或提交旧核算的报价决策', async () => {
+      let finish!: () => void;
+      const pending = new Promise<null>((resolve) => {
+        finish = () => resolve(null);
+      });
+      const ports = portsFor(['cost-matrix:calculate', 'cost:evaluate'], {
+        submit: vi.fn(() => pending),
+      });
+      const host = await openDetail(ports);
+      const action = (id: string) => element(host.querySelector(`[data-testid="kt-matrix-${id}"]`));
+      const buttons = ['calculate', 'calculate-exclusive', 'quote-decision'];
+      action('calculate').click();
+      action('calculate-exclusive').click();
+      await flush();
+      expect(ports.submit).toHaveBeenCalledTimes(1);
+      for (const name of buttons) expect(action(name).getAttribute('disabled')).not.toBeNull();
+      finish();
+      await flush();
+      await flush();
+      for (const name of buttons) expect(action(name).getAttribute('disabled')).toBeNull();
+    });
+
     it('重算失败：不留下状态行，原因在抽屉的动作区', async () => {
       const ports = portsFor(['cost-matrix:calculate'], {
         submit: vi.fn().mockRejectedValue(new Error('Internal server error')),

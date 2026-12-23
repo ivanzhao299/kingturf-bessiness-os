@@ -363,6 +363,7 @@ const MatrixQuoteDecisionPanel = ({
             class="primary"
             data-testid="kt-matrix-quote-decision"
             disabled={
+              state.loading ||
               state.selectedCostModelVersionId === '' ||
               state.selectedTechnicalSolutionRevisionId === ''
             }
@@ -420,6 +421,7 @@ const MatrixDrawer = ({ state }: Readonly<{ state: MatrixPageState }>) => {
               type="button"
               class="primary"
               data-testid="kt-matrix-calculate"
+              disabled={state.loading}
               onClick={() => {
                 void state.runCalculate('TAX_INCLUSIVE');
               }}
@@ -432,6 +434,7 @@ const MatrixDrawer = ({ state }: Readonly<{ state: MatrixPageState }>) => {
               type="button"
               class="secondary"
               data-testid="kt-matrix-calculate-exclusive"
+              disabled={state.loading}
               onClick={() => {
                 void state.runCalculate('TAX_EXCLUSIVE');
               }}
