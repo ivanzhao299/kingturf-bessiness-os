@@ -97,6 +97,9 @@ describe('quote:create policy flow on PostgreSQL', () => {
     if (typeof quote.id !== 'string') throw new Error('Quote revision receipt missing');
     const quoteId = quote.id;
     expect(quote).toMatchObject({ status: 'DRAFT', policyEvaluationId: evaluationId });
+    expect(
+      await repository.findIssuedQuoteCustomerPrint(quoteId, context.actor, ['COMPANY'], []),
+    ).toBeNull();
     const issued = await repository.issueQuote(
       quoteId,
       `quote-issue-${randomUUID()}`,
@@ -106,5 +109,47 @@ describe('quote:create policy flow on PostgreSQL', () => {
       randomUUID(),
     );
     expect(issued).toMatchObject({ id: quoteId, status: 'ISSUED' });
+    const print = await repository.findIssuedQuoteCustomerPrint(
+      quoteId,
+      context.actor,
+      ['COMPANY'],
+      [],
+    );
+    expect(print).toMatchObject({
+      revision: 1,
+      status: 'ISSUED',
+      currency: 'CNY',
+      fieldProject: false,
+      total: '1000000',
+      validUntil: '2099-06-30T23:59:59.000Z',
+      lines: [
+        {
+          description: 'Synthetic quote line',
+          unitCode: 'EA',
+          quantity: '1',
+          unitPrice: '1000000',
+          total: '1000000',
+        },
+      ],
+    });
+    expect(JSON.stringify(print)).not.toMatch(
+      /margin|cost|approval|snapshot|created_by|policy|700000/iu,
+    );
+    expect(
+      await repository.findIssuedQuoteCustomerPrint(
+        quoteId,
+        fixture.otherContext.actor,
+        ['COMPANY'],
+        [],
+      ),
+    ).toBeNull();
+    expect(
+      await repository.findIssuedQuoteCustomerPrint(
+        quoteId,
+        { ...context.actor, employeeId: fixture.reviewerEmployee },
+        ['SELF'],
+        [],
+      ),
+    ).toBeNull();
   });
 });

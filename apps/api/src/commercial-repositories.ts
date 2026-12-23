@@ -1,3 +1,4 @@
+import { findIssuedQuoteCustomerPrint } from './quote-print-read.ts';
 import { requireFieldQuotePilot } from './field-quote-pilot.ts';
 import { assertQuotePolicyEvaluation } from './quote-policy-validation.ts';
 import {
@@ -1618,6 +1619,15 @@ export class PostgresCommercialRepository {
       nextCursor: rows.length > limit ? ((rows[limit - 1] as { id?: string }).id ?? null) : null,
     };
   }
+  public findIssuedQuoteCustomerPrint(
+    revisionId: string,
+    actor: Actor,
+    scopes: readonly DataScope[],
+    anchors: readonly ScopeAnchor[],
+  ) {
+    return findIssuedQuoteCustomerPrint(this.db, revisionId, actor, scopes, anchors);
+  }
+
   // U3-COM-3（ADR-0015）：报价修订详情只读（additive；谓词与视图轨同口径）。
   public async findQuoteRevision(
     id: string,

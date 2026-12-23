@@ -165,8 +165,15 @@ export function appendQuoteConsole(
     textValue: (value, fallback = '') => pricingViewPorts.textValue(value, fallback),
     recordValue: (value) => pricingViewPorts.recordValue(value),
     decimalValue: (value) => pricingViewPorts.decimalValue(value),
-    printIssuedQuote: (quote) => {
-      pricingViewPorts.printIssuedQuote(quote);
+    printIssuedQuote: async (quote, target) => {
+      const revisionId = pricingViewPorts.textValue(quote.id, '');
+      if (!revisionId) throw new Error('报价版本信息不可用，无法打印');
+      const print = controller.api.get;
+      if (!print) throw new Error('当前接口不支持安全报价打印');
+      const customerPrint = await print(
+        `/api/v1/quotes/${encodeURIComponent(revisionId)}/customer-print`,
+      );
+      pricingViewPorts.printIssuedQuote(customerPrint, target);
     },
     submit: async (path, payload, method) => {
       await controller.submit(path, payload, method);

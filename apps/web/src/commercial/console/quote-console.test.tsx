@@ -712,9 +712,16 @@ describe('U3-COM-3 报价控制台', () => {
     expect(ports.command).toHaveBeenCalledExactlyOnceWith('quote-r2', 'issue', undefined);
   });
 
-  it('签发后提供打印动作（vanilla printIssuedQuote 直通）', async () => {
+  it('签发后加载选中版本的客户安全打印投影', async () => {
+    const popup = {
+      opener: null as Window | null,
+      document: { body: { textContent: '' } },
+    } as unknown as Window;
+    const open = vi.fn().mockReturnValue(popup);
+    vi.stubGlobal('open', open);
     const ports = portsFor([], {
       initialSnapshot: { ...snapshot(), quotes: [quote({ status: 'ISSUED' })] },
+      printIssuedQuote: vi.fn().mockResolvedValue(undefined),
     });
     const host = mount(ports);
     element(host.querySelector('[data-testid="kt-quote-open"]')).click();
@@ -722,6 +729,12 @@ describe('U3-COM-3 报价控制台', () => {
     element(host.querySelector('[data-testid="kt-quote-print"]')).click();
     await flush();
     expect(ports.printIssuedQuote).toHaveBeenCalledTimes(1);
+    expect(ports.printIssuedQuote).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'quote-r2' }),
+      popup,
+    );
+    expect(popup.document.body.textContent).toBe('正在加载签发版本…');
+    vi.unstubAllGlobals();
   });
 
   it('修订流：ISSUED + quote:update → PUT /api/v1/quotes/:quoteId', async () => {

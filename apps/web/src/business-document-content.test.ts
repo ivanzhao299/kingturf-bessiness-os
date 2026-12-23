@@ -40,6 +40,18 @@ describe('business document content blueprints', () => {
     expect(html).not.toContain('<测试&客户>');
   });
 
+  it('keeps the customer quote template free of internal margin thresholds', () => {
+    const html = buildBusinessDocumentTemplateHtml(
+      '13-报价.docx',
+      '项目正式报价单',
+      '说明',
+      '',
+      '2026/8/28',
+    );
+    expect(html).not.toContain('毛利底线');
+    expect(html).toContain('价格偏离已发布政策');
+  });
+
   it('fails closed when a template has no reviewed blueprint', () => {
     expect(() =>
       buildBusinessDocumentTemplateHtml('99-未知.docx', '未知模板', '说明', '', '2026/8/28'),

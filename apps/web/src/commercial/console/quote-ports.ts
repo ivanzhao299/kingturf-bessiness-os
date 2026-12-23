@@ -27,7 +27,7 @@ export type QuoteConsolePorts = Readonly<{
   textValue: (value: unknown, fallback?: string) => string;
   recordValue: (value: unknown) => Readonly<Record<string, unknown>>;
   decimalValue: (value: number) => string;
-  printIssuedQuote: (quote: QuoteRow) => void;
+  printIssuedQuote: (quote: QuoteRow, target: Window) => Promise<void>;
   /** controller.submit 语义：完成后返回 revisionState（政策校验结果消费面）。 */
   submit: (
     path: string,

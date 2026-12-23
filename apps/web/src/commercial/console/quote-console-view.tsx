@@ -22,6 +22,20 @@ import { ConsoleNotice } from './console-notice';
 import { QuoteApprovalQueue } from './quote-approval-queue';
 import type { QuotePageState } from './quote-console';
 
+function openCustomerPrint(ports: QuoteConsolePorts, quote: QuoteRow): void {
+  const popup = globalThis.open('', '_blank');
+  if (!popup) {
+    window.alert('浏览器阻止了报价打印窗口，请允许本站弹出窗口');
+    return;
+  }
+  popup.opener = null;
+  popup.document.body.textContent = '正在加载签发版本…';
+  void ports.printIssuedQuote(quote, popup).catch(() => {
+    if (!popup.closed)
+      popup.document.body.textContent = '无法获取完整的签发报价，请检查读取权限或联系管理员。';
+  });
+}
+
 // 毛利金额 + 毛利率文案（列表与详情同一口径）；毛利率不可见时显示「—」。
 const marginText = (ports: QuoteConsolePorts, row: QuoteRow): string => {
   const rate = quoteMarginRate(row);
@@ -250,7 +264,7 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
               class="secondary"
               data-testid="kt-quote-print"
               onClick={() => {
-                state.ports.printIssuedQuote(quote);
+                openCustomerPrint(ports, quote);
               }}
             >
               打印 / 保存 PDF

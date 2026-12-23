@@ -22,6 +22,7 @@ import { recordRequestFailure } from '../../request-failure.ts';
 import { registerCommercialOpportunitiesRoutes } from './commercial-opportunities.ts';
 import { registerTechnicalSolutionRoutes } from './technical-solutions.ts';
 import { registerQuoteRoutes } from './quotes.ts';
+import { registerQuotePrintRoutes } from './quote-print.ts';
 import { registerCostMatrixRoutes } from './cost-matrices.ts';
 import { registerCtrRoutes } from './ctr.ts';
 import { registerSalesPolicyRoutes } from './sales-policies.ts';
@@ -79,6 +80,7 @@ const CLAIMED_FASTIFY_ROUTES: readonly (readonly [method: string, pattern: RegEx
   ['PUT', /^\/api\/v1\/technical-solutions\/[0-9a-f-]+$/u],
   ['GET', /^\/api\/v1\/quotes$/u],
   ['GET', /^\/api\/v1\/quotes\/[0-9a-f-]+$/u],
+  ['GET', /^\/api\/v1\/quotes\/[0-9a-f-]+\/customer-print$/u],
   ['POST', /^\/api\/v1\/quotes$/u],
   ['POST', /^\/api\/v1\/quotes\/policy-evaluation$/u],
   ['PUT', /^\/api\/v1\/quotes\/[0-9a-f-]+$/u],
@@ -315,6 +317,7 @@ const buildRouteGroupApp = (scope: FastifyRouteScope) => {
       registerCommercialOpportunitiesRoutes(app, scope);
       registerTechnicalSolutionRoutes(app, scope);
       registerQuoteRoutes(app, scope);
+      registerQuotePrintRoutes(app, scope);
       registerCostMatrixRoutes(app, scope);
       registerCtrRoutes(app, scope);
       registerSalesPolicyRoutes(app, scope);
