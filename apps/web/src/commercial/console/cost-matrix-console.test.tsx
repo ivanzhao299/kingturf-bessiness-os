@@ -386,7 +386,9 @@ describe('U3-COM-4 成本矩阵控制台', () => {
     it('重算过程中不能重复重算、切换计税方式或提交旧核算的报价决策', async () => {
       let finish!: () => void;
       const pending = new Promise<null>((resolve) => {
-        finish = () => resolve(null);
+        finish = () => {
+          resolve(null);
+        };
       });
       const ports = portsFor(['cost-matrix:calculate', 'cost:evaluate'], {
         submit: vi.fn(() => pending),
