@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthorizationContext } from '@kingturf/domain';
 import type { ApiDependencies } from '../../src/app.ts';
@@ -48,6 +49,28 @@ const request = (path = `/api/v1/quotes/${revisionId}/customer-print`): ApiReque
 });
 
 describe('quote customer print route', () => {
+  it('limits print reads per actor across revisions before querying the repository', async () => {
+    const find = vi.fn().mockResolvedValue(printPayload);
+    const current = scope(null, find);
+    const actor = { ...current.authorization.actor, employeeId: randomUUID() };
+    const print = (who = actor, id = revisionId) =>
+      dispatchFastifyRouteGroup(request(`/api/v1/quotes/${id}/customer-print`), {
+        ...current,
+        authorization: { ...current.authorization, actor: who },
+      });
+
+    for (let attempt = 0; attempt < 120; attempt++) {
+      expect((await print())?.statusCode).toBe(200);
+    }
+    const limited = await print(actor, randomUUID());
+    expect(limited?.statusCode).toBe(429);
+    expect(limited?.body).toMatchObject({ error: { code: 'rate_limited' } });
+    expect(Number(limited?.headers?.['retry-after'])).toBeGreaterThan(0);
+    expect(find).toHaveBeenCalledTimes(120);
+    expect((await print({ ...actor, employeeId: randomUUID() }))?.statusCode).toBe(200);
+    expect((await print({ ...actor, companyId: randomUUID() }))?.statusCode).toBe(200);
+  }, 30_000);
+
   it('returns the narrow customer projection from the selected revision', async () => {
     const find = vi.fn().mockResolvedValue(printPayload);
     const current = scope(null, find);

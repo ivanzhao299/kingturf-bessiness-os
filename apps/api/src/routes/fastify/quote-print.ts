@@ -55,6 +55,7 @@ export function registerQuotePrintRoutes(
   app.get(
     '/api/v1/quotes/:revisionId/customer-print',
     {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
       schema: {
         params: z.object({ revisionId: z.uuid() }),
         response: {
