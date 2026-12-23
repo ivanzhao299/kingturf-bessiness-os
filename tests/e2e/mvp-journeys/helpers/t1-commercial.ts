@@ -621,18 +621,20 @@ export async function runT1CommercialMiddle(
           { description: '项目技术服务', quantity: '1', unitCode: 'EA' },
         ],
       });
+      const observation = await receipt(
+        db,
+        'KT_COST_ANALYST',
+        decisionId,
+        'cost-matrix.quote-cost-created',
+        decisionResponse,
+      );
+      await page.getByRole('button', { name: '关闭详情', exact: true }).click();
       return {
         decisionId,
         modelVersionId: decision.model_version_id,
         expectedTotal,
         actualTotal: Number(decision.total),
-        observation: await receipt(
-          db,
-          'KT_COST_ANALYST',
-          decisionId,
-          'cost-matrix.quote-cost-created',
-          decisionResponse,
-        ),
+        observation,
       };
     };
 
