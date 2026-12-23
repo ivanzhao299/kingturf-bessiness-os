@@ -62,8 +62,32 @@ describe('G5 Q/F behavior-preserving extraction against 0751594', () => {
       source('../src/commercial-repositories.ts'),
       (n) => ts.isMethodDeclaration(n) && n.name.getText() === 'createQuote',
     )[0];
-    expect(method).toBeDefined();
-    expect(digest(method?.getText() ?? '')).toBe(baseline.quoteMethod);
+    if (!method) throw new Error('Quote creation missing');
+    // The only addition to the frozen method is the matrix sales-terms guard.
+    // Pin the guard and its position before comparing the rest with the original digest.
+    const guards = nodes(
+      method,
+      (n) => ts.isIfStatement(n) && n.expression.getText().includes('matrixSalesTerms'),
+    );
+    expect(guards).toHaveLength(1);
+    const guard = guards[0];
+    if (!guard || !ts.isIfStatement(guard) || !ts.isBlock(guard.parent))
+      throw new Error('Matrix sales-terms guard missing');
+    const statements = guard.parent.statements;
+    const previous = statements[statements.indexOf(guard) - 1];
+    expect(previous?.getText()).toMatch(/^assertQuotePolicyEvaluation\(/u);
+    expect(digest(guard.getText())).toBe(
+      digest(`
+      if (costPin.matrix_calculation_id &&
+          policyEvaluation?.canonical_input.matrixSalesTerms !== matrixSalesTerms(input.lines, input.discount))
+        throw new DomainError('conflict', '矩阵报价售价或折扣已变化，请重新评估销售政策');
+    `),
+    );
+    const text = method.getText();
+    const offset = method.getStart();
+    expect(digest(text.slice(0, guard.getStart() - offset) + text.slice(guard.end - offset))).toBe(
+      baseline.quoteMethod,
+    );
     const helper = nodes(
       source('../src/quote-policy-validation.ts'),
       (n) => ts.isFunctionDeclaration(n) && n.name?.getText() === 'assertQuotePolicyEvaluation',
