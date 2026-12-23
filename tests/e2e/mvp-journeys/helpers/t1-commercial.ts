@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page, type Response } from '@playwright/test';
+import type {
+  CommercialRuleExpression,
+  CostRule,
+  JsonObject,
+} from '../../../../packages/types/src/index';
 import { openNavigation } from '../../mobile-navigation';
 import {
   signInAsRole,
@@ -53,6 +58,74 @@ const assertion = (
 ): EvidenceAssertion => ({ name, expected, actual });
 const text = (value: unknown, fallback = ''): string =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
+
+const MONEY_SCALE = 1_000_000n;
+const decimalUnits = (value: string): bigint => {
+  const match = /^(-?)(0|[1-9]\d*)(?:\.(\d{1,6}))?$/u.exec(value);
+  if (!match) throw new Error(`Invalid six-place T1 test decimal: ${value}`);
+  const sign = match[1] === '-' ? -1n : 1n;
+  const whole = BigInt(match[2] ?? '0');
+  const fraction = BigInt((match[3] ?? '').padEnd(6, '0') || '0');
+  return sign * (whole * MONEY_SCALE + fraction);
+};
+const decimalText = (value: bigint): string => {
+  const sign = value < 0n ? '-' : '';
+  const absolute = value < 0n ? -value : value;
+  const whole = absolute / MONEY_SCALE;
+  const fraction = String(absolute % MONEY_SCALE)
+    .padStart(6, '0')
+    .replace(/0+$/u, '');
+  return `${sign}${String(whole)}${fraction ? `.${fraction}` : ''}`;
+};
+const multiplyUnits = (left: bigint, right: bigint): bigint => (left * right) / MONEY_SCALE;
+
+function commercialRuleValue(
+  expression: CommercialRuleExpression,
+  input: unknown,
+  depth = 0,
+): string | number | boolean | null {
+  if (depth > 20) throw new Error('T1 cost model rule is too deeply nested');
+  if (expression.op === 'literal') return expression.value;
+  if (expression.op === 'input') {
+    const value = expression.path
+      .split('.')
+      .reduce<unknown>(
+        (current, key) =>
+          typeof current === 'object' && current !== null && !Array.isArray(current)
+            ? (current as Record<string, unknown>)[key]
+            : undefined,
+        input,
+      );
+    return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+      ? value
+      : null;
+  }
+  if (expression.op === 'not') return !commercialRuleValue(expression.value, input, depth + 1);
+  if (expression.op === 'and' || expression.op === 'or') {
+    const values = expression.values.map((item) =>
+      Boolean(commercialRuleValue(item, input, depth + 1)),
+    );
+    return expression.op === 'and' ? values.every(Boolean) : values.some(Boolean);
+  }
+  const comparisonExpression = expression as Extract<
+    CommercialRuleExpression,
+    { left: CommercialRuleExpression }
+  >;
+  const left = commercialRuleValue(comparisonExpression.left, input, depth + 1);
+  const right = commercialRuleValue(comparisonExpression.right, input, depth + 1);
+  if (expression.op === 'eq') return left === right;
+  if (expression.op === 'ne') return left !== right;
+  if (expression.op === 'in')
+    return typeof right === 'string' && right.split(',').includes(String(left));
+  const comparison =
+    typeof left === 'number' && typeof right === 'number'
+      ? left - right
+      : String(left).localeCompare(String(right));
+  if (expression.op === 'gt') return comparison > 0;
+  if (expression.op === 'gte') return comparison >= 0;
+  if (expression.op === 'lt') return comparison < 0;
+  return comparison <= 0;
+}
 
 async function route(page: Page, name: string): Promise<void> {
   const group = page.locator(`[data-nav-routes~="${name}"]`);
@@ -129,6 +202,97 @@ async function rowFor(page: Page, testId: string, text: string) {
   return row;
 }
 
+async function expectedMatrixDecisionTotal(
+  database: JourneyOracleDatabase,
+  input: Readonly<{
+    calculationId: string;
+    matrixId: string;
+    modelVersionId: string;
+    turfArea: string;
+    installationQuantity: string;
+    installationUnitCost: string;
+    serviceQuantity: string;
+    serviceUnitCost: string;
+  }>,
+): Promise<string> {
+  const calculation = await database.query<{
+    pricing_mode: string;
+    currency: string;
+    factor_trace: unknown;
+    specification_model_id: string;
+  }>(
+    'SELECT pricing_mode,currency,factor_trace,specification_model_id FROM cost_matrix_calculations WHERE id=$1',
+    [input.calculationId],
+  );
+  expect(calculation.rows).toHaveLength(1);
+  const source = calculation.rows[0];
+  if (!source) throw new Error('T1 cost matrix calculation must be readable');
+  expect(source.specification_model_id).toBe(input.matrixId);
+  const model = await database.query<{ rules: CostRule[] }>(
+    'SELECT rules FROM cost_model_versions WHERE id=$1',
+    [input.modelVersionId],
+  );
+  expect(model.rows).toHaveLength(1);
+  const rules = model.rows[0]?.rules;
+  if (!rules) throw new Error('T1 published cost model rules must be readable');
+  const factors = Array.isArray(source.factor_trace)
+    ? (source.factor_trace as Record<string, unknown>[])
+    : [];
+  expect(factors.length).toBeGreaterThan(0);
+  let expectedUnits = 0n;
+  for (const factor of factors) {
+    const quantityUnits = multiplyUnits(
+      decimalUnits(text(factor.quantity, '0')),
+      decimalUnits(input.turfArea),
+    );
+    expectedUnits += multiplyUnits(quantityUnits, decimalUnits(text(factor.unitPrice, '0')));
+  }
+  expectedUnits += multiplyUnits(
+    decimalUnits(input.installationQuantity),
+    decimalUnits(input.installationUnitCost),
+  );
+  expectedUnits += multiplyUnits(
+    decimalUnits(input.serviceQuantity),
+    decimalUnits(input.serviceUnitCost),
+  );
+  const standardQuote = {
+    basis: 'ORDER_TOTAL',
+    lines: [
+      { description: '人造草坪系统', quantity: input.turfArea, unitCode: 'M2' },
+      {
+        description: '铺装施工服务',
+        quantity: input.installationQuantity,
+        unitCode: 'M2',
+      },
+      { description: '项目技术服务', quantity: input.serviceQuantity, unitCode: 'EA' },
+    ],
+  } as const;
+  const ruleContext = {
+    sourceType: 'SPECIFICATION_MATRIX',
+    costMatrixCalculationId: input.calculationId,
+    specificationModelId: input.matrixId,
+    pricingMode: source.pricing_mode,
+    factorTrace: factors as JsonObject[],
+    standardQuote,
+  };
+  for (const rule of rules) {
+    if (
+      !commercialRuleValue(rule.when, {
+        modelVersionId: input.modelVersionId,
+        currency: source.currency,
+        context: ruleContext,
+      })
+    )
+      continue;
+    const adjustment = decimalUnits(rule.adjustment.value);
+    expectedUnits =
+      rule.adjustment.kind === 'ADD'
+        ? expectedUnits + adjustment
+        : multiplyUnits(expectedUnits, adjustment);
+  }
+  return decimalText(expectedUnits);
+}
+
 /** Executes the required CTR → final solution → cost → direct and approved quote paths through their normal consoles. */
 export async function runT1CommercialMiddle(
   context: JourneyRunContext,
@@ -140,26 +304,25 @@ export async function runT1CommercialMiddle(
   const db = await openJourneyOracleDatabase(connection, context);
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase();
   const expires = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
-  let ctrId = '',
+  let ctrId: string,
     ctrVersionId = '',
-    solutionId = '',
+    solutionId: string,
     solutionRevisionId = '',
     matrixId = '',
-    calculationId = '',
+    calculationId: string,
     modelVersionId = '',
     costDecisionId = '';
-  let directRevisionId = '',
-    directSnapshotId = '',
-    approvedQuoteId = '',
-    approvedRevisionId = '',
-    approvedSnapshotId = '';
-  let secondaryCustomerId = '',
-    secondaryCustomerNumber = '',
-    t7PendingQuoteId = '',
-    t7PendingQuoteRevisionId = '',
+  let directRevisionId: string,
+    directSnapshotId: string,
+    approvedQuoteId: string,
+    approvedRevisionId: string,
+    approvedSnapshotId: string;
+  let secondaryCustomerId: string,
+    secondaryCustomerNumber: string,
+    t7PendingQuoteId: string,
+    t7PendingQuoteRevisionId: string,
     t7PendingQuoteNumber = '';
-  let approvedTotal = '',
-    currency = 'CNY';
+  let approvedTotal: string, currency: string;
   try {
     // CTR create and submit as the opportunity owner.
     await signInAsRole(page, 'KT_OPPORTUNITY_OWNER');
@@ -399,29 +562,127 @@ export async function runT1CommercialMiddle(
     modelVersionId = id(model?.id ?? model?.versionId, 'published cost model version ID');
     await page.getByTestId('kt-matrix-cost-model-version').selectOption(modelVersionId);
     await page.getByTestId('kt-matrix-technical-solution').selectOption(solutionRevisionId);
-    const decisionResponse = await write(
+    const createQuoteCostDecision = async (
+      sourceCalculationId: string,
+      turfArea: string,
+      installationQuantity: string,
+    ) => {
+      await page.getByTestId('kt-matrix-cost-model-version').selectOption(modelVersionId);
+      await page.getByTestId('kt-matrix-technical-solution').selectOption(solutionRevisionId);
+      await page.getByLabel('我已确认矩阵成本口径为每平方米成品').check();
+      await page.getByLabel('草坪计价面积（㎡）').fill(turfArea);
+      await page.getByLabel('铺装数量（㎡）').fill(installationQuantity);
+      await page.getByLabel('铺装单位成本').fill('2');
+      await page.getByLabel('项目技术服务数量').fill('1');
+      await page.getByLabel('项目技术服务单位成本').fill('10000');
+      const expectedTotal = await expectedMatrixDecisionTotal(db, {
+        calculationId: sourceCalculationId,
+        matrixId,
+        modelVersionId,
+        turfArea,
+        installationQuantity,
+        installationUnitCost: '2',
+        serviceQuantity: '1',
+        serviceUnitCost: '10000',
+      });
+      const decisionResponse = await write(
+        page,
+        'POST',
+        `/api/v1/cost-matrix-calculations/${sourceCalculationId}/quote-cost-decision`,
+        () => page.getByTestId('kt-matrix-quote-decision').click(),
+      );
+      const decisionBody = record(await decisionResponse.json());
+      const decisionId = id(
+        decisionBody.costDecisionId ?? decisionBody.id,
+        `T1 ${turfArea}㎡ quote cost decision ID`,
+      );
+      const persisted = await db.query<{
+        total: string;
+        canonical_input: JsonObject;
+        model_version_id: string;
+      }>(
+        'SELECT total::text,canonical_input,cost_model_version_id AS model_version_id FROM cost_sheet_decisions WHERE id=$1',
+        [decisionId],
+      );
+      expect(persisted.rows).toHaveLength(1);
+      const decision = persisted.rows[0];
+      if (!decision) throw new Error('T1 standard quote cost decision must be persisted');
+      expect(decision.model_version_id).toBe(modelVersionId);
+      expect(
+        decimalUnits(decision.total),
+        'matrix cost must use explicit area and accessory costs',
+      ).toBe(decimalUnits(expectedTotal));
+      const standardQuote = record(record(decision.canonical_input.context).standardQuote);
+      expect(standardQuote).toMatchObject({
+        basis: 'ORDER_TOTAL',
+        lines: [
+          { description: '人造草坪系统', quantity: turfArea, unitCode: 'M2' },
+          { description: '铺装施工服务', quantity: installationQuantity, unitCode: 'M2' },
+          { description: '项目技术服务', quantity: '1', unitCode: 'EA' },
+        ],
+      });
+      return {
+        decisionId,
+        modelVersionId: decision.model_version_id,
+        expectedTotal,
+        actualTotal: Number(decision.total),
+        observation: await receipt(
+          db,
+          'KT_COST_ANALYST',
+          decisionId,
+          'cost-matrix.quote-cost-created',
+          decisionResponse,
+        ),
+      };
+    };
+
+    const directCost = await createQuoteCostDecision(calculationId, '8050', '8050');
+    costDecisionId = directCost.decisionId;
+    await route(page, 'costing');
+    await rowFor(page, 'kt-matrix-open', matrixCode);
+    const secondCalculation = await write(
       page,
       'POST',
-      `/api/v1/cost-matrix-calculations/${calculationId}/quote-cost-decision`,
-      () => page.getByTestId('kt-matrix-quote-decision').click(),
+      `/api/v1/cost-matrices/${matrixId}/calculate`,
+      () => page.getByTestId('kt-matrix-calculate').click(),
     );
-    const decisionBody = record(await decisionResponse.json());
-    costDecisionId = id(decisionBody.costDecisionId ?? decisionBody.id, 'quote cost decision ID');
-    const decisionReceipt = await receipt(
+    const secondCalculationBody = record(await secondCalculation.json());
+    const secondCalculationId = id(
+      secondCalculationBody.id ?? secondCalculationBody.calculationId,
+      'T1 approval-specific matrix calculation ID',
+    );
+    const approvalCost = await createQuoteCostDecision(secondCalculationId, '4', '6');
+    const secondCalculationReceipt = await receipt(
       db,
       'KT_COST_ANALYST',
-      costDecisionId,
-      'cost-matrix.quote-cost-created',
-      decisionResponse,
+      secondCalculationId,
+      'cost-matrix.calculated',
+      secondCalculation,
     );
+    const approvalCostDecisionId = approvalCost.decisionId;
     recordStep(
       'cost.decision.create',
-      [decisionReceipt],
+      [directCost.observation, secondCalculationReceipt, approvalCost.observation],
       [
         assertion(
           'decision_pins_selected_published_model',
           modelVersionId,
-          text(decisionBody.modelVersionId, modelVersionId),
+          directCost.modelVersionId,
+        ),
+        assertion(
+          'large_quote_cost_matches_independent_component_calculation',
+          Number(directCost.expectedTotal),
+          directCost.actualTotal,
+        ),
+        assertion(
+          'approval_quote_cost_matches_independent_component_calculation',
+          Number(approvalCost.expectedTotal),
+          approvalCost.actualTotal,
+        ),
+        assertion(
+          'quote_cost_decisions_are_area_specific',
+          true,
+          costDecisionId !== approvalCostDecisionId,
         ),
       ],
     );
@@ -435,7 +696,8 @@ export async function runT1CommercialMiddle(
       await page.getByTestId('kt-quote-create').click();
       const quoteNumber = `T1-${kind === 'direct' ? 'D' : kind === 'approval' ? 'A' : 'T7'}-${suffix}`;
       await page.locator('input[name="quoteNumber"]').fill(quoteNumber);
-      await page.getByLabel('成本决策').selectOption(costDecisionId);
+      const selectedCostDecisionId = kind === 'approval' ? approvalCostDecisionId : costDecisionId;
+      await page.getByLabel('成本决策').selectOption(selectedCostDecisionId);
       const policies = await page
         .locator('label')
         .filter({ hasText: '销售政策版本' })
@@ -452,9 +714,11 @@ export async function runT1CommercialMiddle(
       await page.getByLabel('销售政策版本').selectOption(policy.value);
       // The approval quote is the T1→T2 continuity handoff: its two physical M2 lines
       // become the same published finished-good demand of 4 + 6 in the signed order.
-      await page.getByLabel('草坪数量（㎡）').fill(kind === 'approval' ? '4' : '8050');
+      const turfQuantity = kind === 'approval' ? '4' : '8050';
+      const installationQuantity = kind === 'approval' ? '6' : '8050';
+      await page.getByLabel('草坪数量（㎡）').fill(turfQuantity);
       await page.getByLabel('草坪销售单价（元/㎡）').fill('108');
-      await page.getByLabel('铺装数量（㎡）').fill(kind === 'approval' ? '6' : '8050');
+      await page.getByLabel('铺装数量（㎡）').fill(installationQuantity);
       await page.getByLabel('铺装销售单价（元/㎡）').fill('28');
       await page.getByLabel('项目服务项数量').fill('1');
       await page.getByLabel('项目服务费（元）').fill('60000');
@@ -504,6 +768,19 @@ export async function runT1CommercialMiddle(
       expect(policyResponse.status()).toBe(201);
       const policyBody = record(await policyResponse.json());
       const policyId = id(policyBody.id, `${kind} policy evaluation ID`);
+      const expectedCostTotal =
+        kind === 'approval' ? approvalCost.expectedTotal : directCost.expectedTotal;
+      const expectedSubtotalUnits =
+        multiplyUnits(decimalUnits(turfQuantity), decimalUnits('108')) +
+        multiplyUnits(decimalUnits(installationQuantity), decimalUnits('28')) +
+        decimalUnits('60000');
+      const expectedDiscountUnits =
+        kind === 'direct' ? 0n : multiplyUnits(expectedSubtotalUnits, decimalUnits('0.1'));
+      const expectedQuoteUnits = expectedSubtotalUnits - expectedDiscountUnits;
+      const expectedQuoteTotal = decimalText(expectedQuoteUnits);
+      const expectedMarginBasisPoints = Number(
+        ((expectedQuoteUnits - decimalUnits(expectedCostTotal)) * 10000n) / expectedQuoteUnits,
+      );
       const policyEvidence = await receipt(
         db,
         'KT_QUOTE_EDITOR',
@@ -547,7 +824,7 @@ export async function runT1CommercialMiddle(
           assertion('policy_passed', true, Boolean(policyBody.passed)),
           assertion(
             'policy_version_and_cost_pin_match_quote_inputs',
-            `${policy.value}:${costDecisionId}`,
+            `${policy.value}:${selectedCostDecisionId}`,
             `${policyRow.sales_policy_version_id}:${policyRow.cost_decision_id}`,
           ),
           assertion(
@@ -557,7 +834,7 @@ export async function runT1CommercialMiddle(
           ),
           assertion(
             'policy_canonical_margin_basis_points',
-            kind === 'approval' ? 9996 : 9999,
+            expectedMarginBasisPoints,
             Number(policyRow.margin_basis_points),
           ),
           ...(kind === 'direct'
@@ -576,6 +853,15 @@ export async function runT1CommercialMiddle(
       const createResponse = await quoteResponsePromise;
       expect(createResponse.status()).toBe(201);
       const body = record(await createResponse.json());
+      expect(Number(body.costTotal), `${kind} quote must pin its area-specific cost`).toBe(
+        Number(expectedCostTotal),
+      );
+      expect(Number(body.marginBasisPoints), `${kind} margin must use the full order cost`).toBe(
+        expectedMarginBasisPoints,
+      );
+      expect(Number(body.total), `${kind} quote total must match its sales lines`).toBe(
+        Number(expectedQuoteTotal),
+      );
       const quoteId = id(body.quoteId, `${kind} quote ID`);
       const revisionId = id(body.id, `${kind} quote revision ID`);
       const createAction = await receipt(
@@ -605,6 +891,21 @@ export async function runT1CommercialMiddle(
               .join(','),
           ),
           assertion('quote_pins_policy_evaluation', policyId, text(body.policyEvaluationId)),
+          assertion(
+            'quote_total_matches_independent_line_sum',
+            Number(expectedQuoteTotal),
+            Number(body.total),
+          ),
+          assertion(
+            'quote_cost_matches_independent_component_sum',
+            Number(expectedCostTotal),
+            Number(body.costTotal),
+          ),
+          assertion(
+            'quote_margin_basis_points_matches_independent_sum',
+            expectedMarginBasisPoints,
+            Number(body.marginBasisPoints),
+          ),
           assertion(
             'quote_is_approval_required',
             kind !== 'direct',

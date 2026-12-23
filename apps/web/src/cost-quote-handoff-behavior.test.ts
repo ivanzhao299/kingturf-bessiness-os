@@ -95,11 +95,23 @@ describe('U3-COM-4 报价成本决策 handoff（控制台迁移后）', () => {
     await flush();
     element(host.querySelector('[data-testid="kt-matrix-open"]')).click();
     await flush();
+    const basis = element(host.querySelector('[data-testid="kt-matrix-cost-basis"]'));
+    basis.checked = true;
+    basis.dispatchEvent(new Event('input', { bubbles: true }));
+    const area = element(host.querySelector('[data-testid="kt-matrix-turf-area"]'));
+    area.value = '100';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
     element(host.querySelector('[data-testid="kt-matrix-quote-decision"]')).click();
     await flush();
     expect(ports.submit).toHaveBeenCalledExactlyOnceWith(
       '/api/v1/cost-matrix-calculations/calc-1/quote-cost-decision',
-      { technicalSolutionRevisionId: 'solution-1', modelVersionId: 'model-v1' },
+      {
+        technicalSolutionRevisionId: 'solution-1',
+        modelVersionId: 'model-v1',
+        costBasis: 'PER_M2',
+        turfArea: '100',
+      },
     );
     expect(ports.navigateToQuotes).toHaveBeenCalledWith('decision-1');
   });

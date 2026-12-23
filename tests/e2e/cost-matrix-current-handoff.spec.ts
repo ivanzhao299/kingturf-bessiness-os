@@ -11,6 +11,15 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   let linkedToQuote = false;
   let createdQuote: Record<string, unknown> | null = null;
   let policyEvaluationPayload: Record<string, unknown> | null = null;
+  let costDecisionPayload: Record<string, unknown> | null = null;
+  const standardQuote = {
+    basis: 'ORDER_TOTAL',
+    lines: [
+      { description: '人造草坪系统', quantity: '100', unitCode: 'M2' },
+      { description: '铺装施工服务', quantity: '100', unitCode: 'M2' },
+      { description: '项目技术服务', quantity: '1', unitCode: 'EA' },
+    ],
+  };
 
   await installSyntheticLogin(page, {
     employeeId: 'employee-commercial-admin',
@@ -32,6 +41,7 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   });
   await page.route('**/api/v1/cost-matrix-calculations/*/quote-cost-decision', async (route) => {
     linkedToQuote = true;
+    costDecisionPayload = route.request().postDataJSON() as Record<string, unknown>;
     await route.fulfill({
       status: 201,
       json: {
@@ -40,7 +50,9 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
         technicalSolutionRevisionId: solutionId,
         opportunityId: 'opportunity-1',
         currency: 'CNY',
-        total: '20',
+        total: '2300',
+        costBasis: 'ORDER_TOTAL',
+        standardQuote,
       },
     });
   });
@@ -165,7 +177,9 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
               opportunityId: 'opportunity-1',
               currency: 'CNY',
               subtotal: '20',
-              total: '20',
+              total: '2300',
+              costBasis: 'ORDER_TOTAL',
+              standardQuote,
             },
           ]
         : [],
@@ -208,6 +222,12 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
 
   await page.locator('[data-testid="kt-matrix-open"]').click();
   await expect(page.getByRole('heading', { name: '规格成本模型 · PRESET-01' })).toBeVisible();
+  await page.getByTestId('kt-matrix-cost-basis').check();
+  await page.getByTestId('kt-matrix-turf-area').fill('100');
+  await page.getByLabel('铺装数量（㎡）').fill('100');
+  await page.getByLabel('铺装单位成本').fill('2');
+  await page.getByLabel('项目技术服务数量').fill('1');
+  await page.getByLabel('项目技术服务单位成本').fill('100');
   await page.getByTestId('kt-matrix-quote-decision').click();
 
   await expect(page).toHaveURL(/#\/quotes$/u);
@@ -215,6 +235,12 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   const quoteDialog = page.getByRole('dialog', { name: '新建销售报价' });
   await expect(quoteDialog.getByRole('heading', { name: '新建销售报价', level: 3 })).toBeVisible();
   await expect(quoteDialog.locator('[name="costDecisionId"]')).toHaveValue(decisionId);
+  await expect(quoteDialog.locator('[name="turfQuantity"]')).toHaveValue('100');
+  await expect(quoteDialog.locator('[name="installationQuantity"]')).toHaveValue('100');
+  await expect(quoteDialog.locator('[name="serviceQuantity"]')).toHaveValue('1');
+  await quoteDialog.locator('[name="turfPrice"]').fill('70');
+  await quoteDialog.locator('[name="installationPrice"]').fill('4');
+  await quoteDialog.locator('[name="servicePrice"]').fill('100');
   await quoteDialog.locator('[name="policyVersionId"]').selectOption(policyVersionId);
   await quoteDialog.locator('[name="quoteNumber"]').fill('Q-MVP-001');
   await quoteDialog.locator('[name="validUntil"]').fill('2027-12-31');
@@ -223,6 +249,19 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
   expect(policyEvaluationPayload).toMatchObject({
     costDecisionId: decisionId,
     policyVersionId,
+    lines: [
+      { description: '人造草坪系统', quantity: '100', unitCode: 'M2' },
+      { description: '铺装施工服务', quantity: '100', unitCode: 'M2' },
+      { description: '项目技术服务', quantity: '1', unitCode: 'EA' },
+    ],
+  });
+  expect(costDecisionPayload).toMatchObject({
+    costBasis: 'PER_M2',
+    turfArea: '100',
+    installationQuantity: '100',
+    installationUnitCost: '2',
+    serviceQuantity: '1',
+    serviceUnitCost: '100',
   });
   expect(createdQuote).toMatchObject({
     quoteNumber: 'Q-MVP-001',
@@ -232,5 +271,11 @@ test('hands an approved matrix cost directly into a preselected sales quote', as
     costDecisionId: decisionId,
     policyVersionId,
     policyEvaluationId: 'policy-evaluation-1',
+    costTotal: '2300',
+    lines: [
+      { description: '人造草坪系统', quantity: '100', unitCode: 'M2' },
+      { description: '铺装施工服务', quantity: '100', unitCode: 'M2' },
+      { description: '项目技术服务', quantity: '1', unitCode: 'EA' },
+    ],
   });
 });

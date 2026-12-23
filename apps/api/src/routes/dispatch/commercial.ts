@@ -185,7 +185,7 @@ function* commercialPart1(scope: RouteDispatchContext): RouteAttempts {
           correlationId,
           authorize: (capability, fields) => authorizeQuery(context, capability, fields),
           mutationDto: (value) => mutationDto(value, context, 'cost:read'),
-          parsers: { objectBody, allow, uuid, string, idempotency },
+          parsers: { objectBody, allow, uuid, string, decimal, idempotency },
         }),
         request,
       ),

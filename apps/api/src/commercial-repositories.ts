@@ -7,6 +7,14 @@ import {
   frozenProjectScope,
 } from './field-project-cost.ts';
 import { FIELD_COST_CONTEXT } from './turf-field-measurement.ts';
+import {
+  assertStandardQuoteLines,
+  matrixCostEngineLines,
+  matrixQuoteCostLines,
+  standardQuotePinForDecision,
+  standardQuoteContext,
+  type MatrixQuoteCostInput,
+} from './standard-quote-cost.ts';
 import { createHash } from 'node:crypto';
 import {
   DomainError,
@@ -156,6 +164,14 @@ function validatedQuoteSubtotal(
   }, '0');
 }
 
+// The policy basis points are truncated. Bind exact matrix sales prices and discount too.
+function matrixSalesTerms(lines: readonly { unitPrice: string }[], discount: string): string {
+  return canonicalize({
+    unitPrices: lines.map((line) => normalizeDecimal(line.unitPrice)),
+    discount: normalizeDecimal(discount),
+  });
+}
+
 async function requireQuoteCostPin(
   tx: SqlClient,
   actor: Actor,
@@ -174,9 +190,12 @@ async function requireQuoteCostPin(
       total: string;
       currency: string;
       technical_solution_revision_id: string;
-      canonical_input?: JsonObject;
+      canonical_input: JsonObject;
+      matrix_calculation_id: string | null;
     }>(
-      'SELECT total,currency,technical_solution_revision_id,canonical_input FROM cost_sheet_decisions WHERE id=$1 AND tenant_id=$2',
+      `SELECT d.total,d.currency,d.technical_solution_revision_id,d.canonical_input,
+          (SELECT mc.id FROM cost_matrix_calculations mc WHERE mc.tenant_id=d.tenant_id AND mc.cost_decision_id=d.id) AS matrix_calculation_id
+         FROM cost_sheet_decisions d WHERE d.id=$1 AND d.tenant_id=$2`,
       [input.costDecisionId, actor.companyId],
     )
   ).rows[0];
@@ -186,12 +205,58 @@ async function requireQuoteCostPin(
   )
     throw new DomainError('invalid_request', 'Quote cost decision or currency is inconsistent');
   if (input.fieldProject) await requireFieldQuotePilot(tx, actor);
+  const standardQuote = standardQuotePinForDecision(
+    costPin.canonical_input,
+    costPin.matrix_calculation_id,
+  );
+  if (standardQuote) {
+    if (input.fieldProject)
+      throw new DomainError('conflict', '矩阵成本报价缺少冻结报价行，请重新核算');
+    assertStandardQuoteLines(standardQuote, input.lines);
+  }
   checkFieldQuoteScope(frozenProjectScope(costPin.canonical_input), input.fieldProject, {
     lines: input.lines,
     subtotal,
     discount: input.discount,
   });
   return costPin;
+}
+
+async function assertRevisionCostBasis(
+  tx: SqlClient,
+  tenantId: string,
+  revisionId: string,
+): Promise<void> {
+  const pin = (
+    await tx.query<{
+      canonical_input: JsonObject;
+      matrix_calculation_id: string | null;
+    }>(
+      `SELECT d.canonical_input,
+          (SELECT mc.id FROM cost_matrix_calculations mc WHERE mc.tenant_id=d.tenant_id AND mc.cost_decision_id=d.id) AS matrix_calculation_id
+         FROM quote_revisions r
+         JOIN cost_sheet_decisions d ON d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id
+        WHERE r.id=$1 AND r.tenant_id=$2`,
+      [revisionId, tenantId],
+    )
+  ).rows[0];
+  if (!pin) throw new DomainError('not_found', 'Quote cost decision not found');
+  const standardQuote = standardQuotePinForDecision(pin.canonical_input, pin.matrix_calculation_id);
+  if (!standardQuote) return;
+  const lines = (
+    await tx.query<{ description: string; quantity: string; unit_code: string }>(
+      'SELECT description,quantity::text,unit_code FROM quote_lines WHERE tenant_id=$1 AND quote_revision_id=$2 ORDER BY line_number',
+      [tenantId, revisionId],
+    )
+  ).rows;
+  assertStandardQuoteLines(
+    standardQuote,
+    lines.map((line) => ({
+      description: line.description,
+      quantity: line.quantity,
+      unitCode: line.unit_code,
+    })),
+  );
 }
 
 // U3-COM-3（ADR-0015）：报价视图 SELECT 提取为共享常量——listCommercialView('quotes')
@@ -205,6 +270,17 @@ const QUOTES_VIEW_SELECT = `SELECT r.id,q.id AS "quoteId",q.opportunity_id AS "o
         (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.decided_at),'[]'::jsonb) FROM quote_approvals a WHERE a.tenant_id=r.tenant_id AND a.quote_revision_id=r.id) approvals,
         (SELECT s.id FROM quote_issued_snapshots s WHERE s.tenant_id=r.tenant_id AND s.quote_revision_id=r.id) AS "issuedSnapshotId",
         (SELECT s.snapshot_hash FROM quote_issued_snapshots s WHERE s.tenant_id=r.tenant_id AND s.quote_revision_id=r.id) AS "issuedSnapshotHash",
+        f.canonical_input->'context'->'standardQuote' AS "standardQuote",
+        CASE WHEN f.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL THEN 'FIELD_PROJECT'
+             WHEN EXISTS(SELECT 1 FROM cost_matrix_calculations mc WHERE mc.tenant_id=r.tenant_id AND mc.cost_decision_id=r.cost_decision_id)
+               THEN CASE WHEN EXISTS(SELECT 1 FROM cost_matrix_calculations mc WHERE mc.tenant_id=r.tenant_id AND mc.cost_decision_id=r.cost_decision_id AND mc.id::text=f.canonical_input->'context'->>'costMatrixCalculationId')
+                          AND f.canonical_input->'context'->>'sourceType'='SPECIFICATION_MATRIX'
+                          AND f.canonical_input->'context'->'standardQuote'->>'basis'='ORDER_TOTAL'
+                        THEN 'ORDER_TOTAL' ELSE 'UNKNOWN' END
+             WHEN f.canonical_input->'context' ? 'standardQuote'
+               OR f.canonical_input->'context' ? 'costMatrixCalculationId'
+               OR f.canonical_input->'context'->>'sourceType'='SPECIFICATION_MATRIX' THEN 'UNKNOWN'
+             ELSE 'ORDER_TOTAL' END AS "costBasis",
         (SELECT d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL FROM cost_sheet_decisions d WHERE d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id) AS "fieldProject"
         FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN opportunities o ON o.id=q.opportunity_id AND o.tenant_id=q.tenant_id
         JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id
@@ -719,7 +795,7 @@ export class PostgresCommercialRepository {
       technicalSolutionRevisionId: string;
       modelVersionId: string;
       idempotencyKey: string;
-    },
+    } & Partial<MatrixQuoteCostInput>,
     actor: Actor,
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
@@ -739,6 +815,16 @@ export class PostgresCommercialRepository {
         throw new DomainError('invalid_request', '场地方案须先核算项目整单成本');
       const retained = await replayCommand(tx, actor.companyId, input.idempotencyKey, identity);
       if (retained) return retained;
+      if (input.costBasis !== 'PER_M2' || input.turfArea === undefined)
+        throw new DomainError('invalid_request', '请确认矩阵每平方米成本口径并填写计价面积');
+      const scope: MatrixQuoteCostInput = {
+        ...input,
+        costBasis: input.costBasis,
+        turfArea: input.turfArea,
+      };
+      const standardQuoteLines = matrixQuoteCostLines(scope);
+      const turfArea = standardQuoteLines[0]?.quantity;
+      if (!turfArea) throw new DomainError('invalid_request', '草坪计价面积缺失');
       const calculation = (
         await tx.query<{
           specification_model_id: string;
@@ -781,27 +867,12 @@ export class PostgresCommercialRepository {
         : [];
       if (factorTrace.length === 0)
         throw new DomainError('invalid_request', 'Cost calculation has no auditable factor trace');
-      const lines = factorTrace.map((factor, index) => ({
-        key: typeof factor.factorId === 'string' ? factor.factorId : `factor-${String(index + 1)}`,
-        description:
-          typeof factor.factorName === 'string'
-            ? factor.factorName
-            : `成本因子 ${String(index + 1)}`,
-        quantity: {
-          value:
-            typeof factor.quantity === 'string' || typeof factor.quantity === 'number'
-              ? String(factor.quantity)
-              : '0',
-          unit: typeof factor.unitCode === 'string' ? factor.unitCode : 'EA',
-        },
-        unitCost: {
-          amount:
-            typeof factor.unitPrice === 'string' || typeof factor.unitPrice === 'number'
-              ? String(factor.unitPrice)
-              : '0',
-          currency: calculation.currency,
-        },
-      }));
+      const lines = matrixCostEngineLines(
+        factorTrace,
+        calculation.currency,
+        scope,
+        standardQuoteLines,
+      );
       const engineInput: CostEngineInput = {
         modelVersionId: input.modelVersionId,
         currency: calculation.currency,
@@ -812,6 +883,10 @@ export class PostgresCommercialRepository {
           specificationModelId: calculation.specification_model_id,
           pricingMode: calculation.pricing_mode,
           factorTrace,
+          standardQuote: standardQuoteContext({
+            basis: 'ORDER_TOTAL',
+            lines: standardQuoteLines,
+          }),
         },
       };
       const calculated = calculateCost(engineInput, model.rules);
@@ -870,6 +945,8 @@ export class PostgresCommercialRepository {
         technicalSolutionRevisionId: input.technicalSolutionRevisionId,
         opportunityId: solution.opportunity_id,
         matrixCost: calculation.total_cost,
+        costBasis: 'ORDER_TOTAL',
+        turfArea,
         subtotal: calculated.subtotal,
         total: calculated.total,
         currency: calculation.currency,
@@ -1019,7 +1096,17 @@ export class PostgresCommercialRepository {
       ctrs: CTRS_VIEW_SELECT,
       solutions:
         'SELECT r.id,s.id AS "technicalSolutionId",s.opportunity_id AS "opportunityId",s.code,r.revision,r.status,r.ctr_version_id AS "ctrVersionId",r.specification,r.assumptions,r.created_at AS "createdAt" FROM technical_solution_revisions r JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id JOIN opportunities o ON o.id=s.opportunity_id AND o.tenant_id=s.tenant_id',
-      costs: `SELECT d.id,s.opportunity_id AS "opportunityId",d.technical_solution_revision_id AS "technicalSolutionRevisionId",d.cost_model_version_id AS "modelVersionId",d.input_hash AS "inputHash",d.canonical_input AS "canonicalInput",d.canonical_input->'context'->'fieldProject'->'scope' AS "projectScope",d.currency,d.subtotal,d.total,d.trace,d.evaluated_at AS "evaluatedAt",
+      costs: `SELECT d.id,s.opportunity_id AS "opportunityId",d.technical_solution_revision_id AS "technicalSolutionRevisionId",d.cost_model_version_id AS "modelVersionId",d.input_hash AS "inputHash",d.canonical_input AS "canonicalInput",d.canonical_input->'context'->'fieldProject'->'scope' AS "projectScope",d.canonical_input->'context'->'standardQuote' AS "standardQuote",d.currency,d.subtotal,d.total,d.trace,d.evaluated_at AS "evaluatedAt",
+        CASE WHEN d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL THEN 'FIELD_PROJECT'
+             WHEN EXISTS(SELECT 1 FROM cost_matrix_calculations mc WHERE mc.tenant_id=d.tenant_id AND mc.cost_decision_id=d.id)
+               THEN CASE WHEN EXISTS(SELECT 1 FROM cost_matrix_calculations mc WHERE mc.tenant_id=d.tenant_id AND mc.cost_decision_id=d.id AND mc.id::text=d.canonical_input->'context'->>'costMatrixCalculationId')
+                          AND d.canonical_input->'context'->>'sourceType'='SPECIFICATION_MATRIX'
+                          AND d.canonical_input->'context'->'standardQuote'->>'basis'='ORDER_TOTAL'
+                        THEN 'ORDER_TOTAL' ELSE 'UNKNOWN' END
+             WHEN d.canonical_input->'context' ? 'standardQuote'
+               OR d.canonical_input->'context' ? 'costMatrixCalculationId'
+               OR d.canonical_input->'context'->>'sourceType'='SPECIFICATION_MATRIX' THEN 'UNKNOWN'
+             ELSE 'ORDER_TOTAL' END AS "costBasis",
         (SELECT coalesce(jsonb_agg(to_jsonb(l) ORDER BY l.line_number),'[]'::jsonb) FROM cost_sheet_lines l WHERE l.tenant_id=d.tenant_id AND l.decision_id=d.id) lines
         FROM cost_sheet_decisions d JOIN technical_solution_revisions r ON r.id=d.technical_solution_revision_id AND r.tenant_id=d.tenant_id JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id JOIN opportunities o ON o.id=s.opportunity_id AND o.tenant_id=s.tenant_id`,
       policies:
@@ -1978,6 +2065,12 @@ export class PostgresCommercialRepository {
     return this.db.transaction(async (tx) => {
       if (Object.hasOwn(input.context, FIELD_COST_CONTEXT))
         throw new DomainError('invalid_request', '场地成本证据须由项目核算生成');
+      if (
+        Object.hasOwn(input.context, 'standardQuote') ||
+        input.context.sourceType === 'SPECIFICATION_MATRIX' ||
+        Object.hasOwn(input.context, 'costMatrixCalculationId')
+      )
+        throw new DomainError('invalid_request', '规格矩阵报价范围须由矩阵转换生成');
       const identity = commandIdentity('COST_EVALUATE', input.technicalSolutionRevisionId, actor, {
         modelVersionId: input.modelVersionId,
         technicalSolutionRevisionId: input.technicalSolutionRevisionId,
@@ -2091,24 +2184,55 @@ export class PostgresCommercialRepository {
     scopes: readonly DataScope[],
     anchors: readonly ScopeAnchor[],
     correlationId: string,
+    quoteTerms?: {
+      discount: string;
+      lines: readonly {
+        description?: string;
+        quantity: string;
+        unitCode?: string;
+        unitPrice: string;
+      }[];
+    },
   ) {
     return this.db.transaction(async (tx) => {
-      const identity = commandIdentity('POLICY_EVALUATE', input.costDecisionId, actor, {
-        policyVersionId: input.policyVersionId,
-        costDecisionId: input.costDecisionId,
-        context: input.context,
-      });
       const costSubject = (
-        await tx.query<{ opportunity_id: string; canonical_input: JsonObject }>(
-          'SELECT s.opportunity_id,d.canonical_input FROM cost_sheet_decisions d JOIN technical_solution_revisions r ON r.id=d.technical_solution_revision_id AND r.tenant_id=d.tenant_id JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id WHERE d.id=$1 AND d.tenant_id=$2 FOR UPDATE OF d',
+        await tx.query<{
+          opportunity_id: string;
+          canonical_input: JsonObject;
+          matrix_calculation_id: string | null;
+        }>(
+          'SELECT s.opportunity_id,d.canonical_input,(SELECT mc.id FROM cost_matrix_calculations mc WHERE mc.tenant_id=d.tenant_id AND mc.cost_decision_id=d.id) AS matrix_calculation_id FROM cost_sheet_decisions d JOIN technical_solution_revisions r ON r.id=d.technical_solution_revision_id AND r.tenant_id=d.tenant_id JOIN technical_solutions s ON s.id=r.technical_solution_id AND s.tenant_id=r.tenant_id WHERE d.id=$1 AND d.tenant_id=$2 FOR UPDATE OF d',
           [input.costDecisionId, actor.companyId],
         )
       ).rows[0];
       if (!costSubject) throw new DomainError('not_found', 'Cost decision not found');
       await this.requireOpportunityScope(tx, costSubject.opportunity_id, actor, scopes, anchors);
-      if (frozenProjectScope(costSubject.canonical_input)) await requireFieldQuotePilot(tx, actor);
+      const fieldProject = frozenProjectScope(costSubject.canonical_input) !== undefined;
+      if (fieldProject) await requireFieldQuotePilot(tx, actor);
+      const costContext = costSubject.canonical_input.context;
+      // Only new matrix decisions bind the sales rows. Preserve pre-existing command receipts.
+      const identity = commandIdentity('POLICY_EVALUATE', input.costDecisionId, actor, {
+        policyVersionId: input.policyVersionId,
+        costDecisionId: input.costDecisionId,
+        context: input.context,
+        ...(costSubject.matrix_calculation_id &&
+        quoteTerms &&
+        typeof costContext === 'object' &&
+        costContext !== null &&
+        Object.hasOwn(costContext, 'standardQuote')
+          ? { quoteTerms }
+          : {}),
+      });
       const retained = await replayCommand(tx, actor.companyId, input.idempotencyKey, identity);
       if (retained) return retained;
+      const standardQuote = standardQuotePinForDecision(
+        costSubject.canonical_input,
+        costSubject.matrix_calculation_id,
+      );
+      if (standardQuote) {
+        if (!quoteTerms) throw new DomainError('conflict', '矩阵成本须按冻结报价行评估销售政策');
+        assertStandardQuoteLines(standardQuote, quoteTerms.lines);
+      }
       const proposedEconomics = Object.fromEntries(
         ['marginBasisPoints', 'discountBasisPoints'].map((key) => [key, input.context[key]]),
       );
@@ -2133,7 +2257,10 @@ export class PostgresCommercialRepository {
       const context: JsonObject = {
         ...pinnedObject,
         ...proposedEconomics,
-      } as JsonObject;
+        ...(standardQuote && quoteTerms
+          ? { matrixSalesTerms: matrixSalesTerms(quoteTerms.lines, quoteTerms.discount) }
+          : {}),
+      };
       const version = (
         await tx.query<{
           rules: {
@@ -2234,7 +2361,12 @@ export class PostgresCommercialRepository {
       policyVersionId: string;
       costDecisionId: string;
       discount: string;
-      lines: readonly { quantity: string; unitPrice: string }[];
+      lines: readonly {
+        description?: string;
+        quantity: string;
+        unitCode?: string;
+        unitPrice: string;
+      }[];
       idempotencyKey: string;
     },
     actor: Actor,
@@ -2291,6 +2423,7 @@ export class PostgresCommercialRepository {
       scopes,
       anchors,
       correlationId,
+      { lines: input.lines, discount: input.discount },
     );
   }
 
@@ -2360,6 +2493,12 @@ export class PostgresCommercialRepository {
         serverMarginBasisPoints,
         serverDiscountBasisPoints,
       );
+      if (
+        costPin.matrix_calculation_id &&
+        policyEvaluation?.canonical_input.matrixSalesTerms !==
+          matrixSalesTerms(input.lines, input.discount)
+      )
+        throw new DomainError('conflict', '矩阵报价售价或折扣已变化，请重新评估销售政策');
       const opportunity = await this.requireOpportunityScope(
         tx,
         input.opportunityId,
@@ -2507,6 +2646,7 @@ export class PostgresCommercialRepository {
       if (retained) return retained;
       if (!['DRAFT', 'PENDING_APPROVAL'].includes(row.status))
         throw new DomainError('conflict', 'Quote revision cannot be approved');
+      if (decision === 'APPROVED') await assertRevisionCostBasis(tx, actor.companyId, revisionId);
       await tx.query(
         'INSERT INTO quote_approvals(tenant_id,quote_revision_id,decision,approver_id,reason,idempotency_key) VALUES($1,$2,$3,$4,$5,$6)',
         [actor.companyId, revisionId, decision, actor.employeeId, reason, idempotencyKey],
@@ -2567,6 +2707,7 @@ export class PostgresCommercialRepository {
       if (retained) return retained;
       if (!(row.status === 'APPROVED' || (row.status === 'DRAFT' && !row.approval_required)))
         throw new DomainError('conflict', 'Quote revision cannot be issued');
+      await assertRevisionCostBasis(tx, actor.companyId, revisionId);
       await tx.query(
         "UPDATE quote_revisions SET status='ISSUED',issued_at=now() WHERE id=$1 AND tenant_id=$2",
         [revisionId, actor.companyId],

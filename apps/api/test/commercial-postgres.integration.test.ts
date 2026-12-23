@@ -380,6 +380,8 @@ describe('JTF-P1-E05..E10 PostgreSQL acceptance', () => {
       {
         technicalSolutionRevisionId: identifier(solution.id),
         modelVersionId: identifier(model.id),
+        costBasis: 'PER_M2',
+        turfArea: '1',
         idempotencyKey: 'matrix-quote-cost-1',
       },
       actor,

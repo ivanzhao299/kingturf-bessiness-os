@@ -19,6 +19,7 @@ type CalculationContext = Readonly<{
     allow: (body: Record<string, unknown>, fields: readonly string[]) => void;
     uuid: (value: unknown, name: string) => string;
     string: (value: unknown, name: string) => string;
+    decimal: (value: unknown, name: string, nonnegative?: boolean) => string;
     idempotency: (request: ApiRequest) => string;
   }>;
 }>;
@@ -81,8 +82,39 @@ export function costMatrixCalculationRoutes(
       },
       validate: (request, match) => {
         const body = p.objectBody(request.body);
-        p.allow(body, ['technicalSolutionRevisionId', 'modelVersionId']);
+        p.allow(body, [
+          'technicalSolutionRevisionId',
+          'modelVersionId',
+          'costBasis',
+          'turfArea',
+          'installationQuantity',
+          'installationUnitCost',
+          'serviceQuantity',
+          'serviceUnitCost',
+        ]);
         const grant = context.authorize('cost:evaluate', Object.keys(body));
+        const hasMatrixBasis = body.costBasis !== undefined || body.turfArea !== undefined;
+        const hasAddOn =
+          body.installationQuantity !== undefined ||
+          body.installationUnitCost !== undefined ||
+          body.serviceQuantity !== undefined ||
+          body.serviceUnitCost !== undefined;
+        if (hasMatrixBasis && (body.costBasis === undefined || body.turfArea === undefined))
+          throw new DomainError('invalid_request', 'costBasis 和 turfArea 必须同时填写');
+        if (hasMatrixBasis && p.string(body.costBasis, 'costBasis') !== 'PER_M2')
+          throw new DomainError('invalid_request', 'costBasis must be PER_M2');
+        if (!hasMatrixBasis && hasAddOn)
+          throw new DomainError('invalid_request', '配套成本须随矩阵每平方米成本一起提交');
+        if ((body.installationQuantity === undefined) !== (body.installationUnitCost === undefined))
+          throw new DomainError('invalid_request', '安装施工数量和单位成本必须同时填写');
+        if ((body.serviceQuantity === undefined) !== (body.serviceUnitCost === undefined))
+          throw new DomainError('invalid_request', '项目技术服务数量和单位成本必须同时填写');
+        const positiveDecimal = (value: unknown, name: string): string => {
+          const result = p.decimal(value, name);
+          if (result === '0')
+            throw new DomainError('invalid_request', `${name} must be greater than zero`);
+          return result;
+        };
         return {
           grant,
           calculationId: p.uuid(match.params[0], 'calculationId'),
@@ -92,6 +124,32 @@ export function costMatrixCalculationRoutes(
               'technicalSolutionRevisionId',
             ),
             modelVersionId: p.uuid(body.modelVersionId, 'modelVersionId'),
+            ...(body.costBasis === undefined ? {} : { costBasis: 'PER_M2' as const }),
+            ...(body.turfArea === undefined
+              ? {}
+              : { turfArea: positiveDecimal(body.turfArea, 'turfArea') }),
+            ...(body.installationQuantity === undefined
+              ? {}
+              : {
+                  installationQuantity: positiveDecimal(
+                    body.installationQuantity,
+                    'installationQuantity',
+                  ),
+                }),
+            ...(body.installationUnitCost === undefined
+              ? {}
+              : {
+                  installationUnitCost: positiveDecimal(
+                    body.installationUnitCost,
+                    'installationUnitCost',
+                  ),
+                }),
+            ...(body.serviceQuantity === undefined
+              ? {}
+              : { serviceQuantity: positiveDecimal(body.serviceQuantity, 'serviceQuantity') }),
+            ...(body.serviceUnitCost === undefined
+              ? {}
+              : { serviceUnitCost: positiveDecimal(body.serviceUnitCost, 'serviceUnitCost') }),
             idempotencyKey: p.idempotency(request),
           },
         };

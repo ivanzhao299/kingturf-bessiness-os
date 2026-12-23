@@ -185,7 +185,9 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
   if (!quote) return null;
   const { ports, permissions } = state;
   const status = ports.textValue(quote.status, 'DRAFT');
-  const mayWrite = quote.fieldProject !== true || ports.fieldQuotePilot === true;
+  const needsRecalculation = quote.costBasis === 'UNKNOWN' || quote.costBasis === 'PER_M2';
+  const mayWrite =
+    !needsRecalculation && (quote.fieldProject !== true || ports.fieldQuotePilot === true);
   const mayRevise =
     mayWrite && permissions.has('quote:update') && ['ISSUED', 'REJECTED'].includes(status);
   const approvalRequired = quote.approvalRequired === true;
@@ -208,6 +210,9 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
       footer={state.notice === '' ? undefined : <ConsoleNotice message={state.notice} />}
     >
       <QuoteDetail state={state} />
+      {needsRecalculation ? (
+        <p class="console-hint">该版本缺少可核实的整单成本范围，请重新核算后新建报价。</p>
+      ) : null}
       {state.activeForm === null || state.activeForm === 'issue' ? (
         <div class="console-actions" data-testid="kt-quote-actions">
           {state.submitError !== '' ? (

@@ -231,7 +231,13 @@ export function registerQuoteRoutes(app: FastifyRouteGroupApp, scope: FastifyRou
       const entries = array(body.lines, 'lines').map((value, index) => {
         const line = jsonObject(value, `lines[${String(index)}]`);
         return {
+          ...(Object.hasOwn(line, 'description')
+            ? { description: string(line.description, 'description') }
+            : {}),
           quantity: decimal(line.quantity, 'quantity'),
+          ...(Object.hasOwn(line, 'unitCode')
+            ? { unitCode: string(line.unitCode, 'unitCode') }
+            : {}),
           unitPrice: decimal(line.unitPrice, 'unitPrice'),
         };
       });

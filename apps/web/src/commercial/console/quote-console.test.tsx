@@ -68,6 +68,7 @@ const snapshot = (): QuoteSnapshot => ({
   costs: [
     {
       id: 'cost-1',
+      costBasis: 'ORDER_TOTAL',
       opportunityId: 'op-1',
       technicalSolutionRevisionId: 'solution-1',
       currency: 'CNY',
@@ -316,6 +317,160 @@ describe('标准报价快速起草', () => {
 });
 
 describe('U3-COM-3 报价控制台', () => {
+  it('不显示未按整单范围冻结的旧矩阵成本决策', async () => {
+    const base = snapshot();
+    const ports = portsFor(['quote:create'], {
+      initialSnapshot: {
+        ...base,
+        preferredCostDecisionId: 'old-matrix',
+        costs: [
+          ...base.costs,
+          {
+            ...base.costs[0],
+            id: 'old-matrix',
+            costBasis: 'UNKNOWN',
+            canonicalInput: { context: { sourceType: 'SPECIFICATION_MATRIX' } },
+          },
+          { ...base.costs[0], id: 'unit-cost', costBasis: 'PER_M2' },
+        ],
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    const select = element(host.querySelector('select[name="costDecisionId"]'));
+    expect(select.querySelectorAll('option').map((option) => element(option).value)).toEqual([
+      '',
+      'cost-1',
+    ]);
+    expect(select.value).toBe('');
+    expect(host.textContent).toContain('原先选中的成本决策已不在当前列表，请重新选择。');
+  });
+
+  it('旧矩阵成本仅供回看，阻止批准和签发并提示重新核算', async () => {
+    const ports = portsFor(['quote:issue', 'quote:approve', 'quote:update'], {
+      initialSnapshot: {
+        ...snapshot(),
+        quotes: [quote({ status: 'APPROVED', costBasis: 'UNKNOWN' })],
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-open"]')).click();
+    await flush();
+    expect(host.textContent).toContain('请重新核算后新建报价');
+    expect(host.querySelector('[data-testid="kt-quote-issue"]')).toBeNull();
+    expect(host.querySelector('[data-testid="kt-quote-approve"]')).toBeNull();
+  });
+
+  it('切换成本决策后重置并显示对应的冻结行和数量', async () => {
+    const base = snapshot();
+    const standardCost = (id: string, lines: Readonly<Record<string, string>>[]) => ({
+      ...base.costs[0],
+      id,
+      costBasis: 'ORDER_TOTAL',
+      canonicalInput: { context: { standardQuote: { basis: 'ORDER_TOTAL', lines } } },
+    });
+    const ports = portsFor(['quote:create'], {
+      initialSnapshot: {
+        ...base,
+        preferredCostDecisionId: 'cost-1',
+        costs: [
+          standardCost('cost-1', [
+            { description: '人造草坪系统', quantity: '100', unitCode: 'M2' },
+            { description: '铺装施工服务', quantity: '100', unitCode: 'M2' },
+          ]),
+          standardCost('cost-2', [
+            { description: '人造草坪系统', quantity: '50', unitCode: 'M2' },
+            { description: '项目技术服务', quantity: '2', unitCode: 'EA' },
+          ]),
+        ],
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    fillField(host, 'quoteNumber', 'KEEP-123');
+    fillField(host, 'turfPrice', '88');
+    await flush();
+    fillField(host, 'costDecisionId', 'cost-2');
+    await flush();
+    expect(element(host.querySelector('[name="quoteNumber"]')).value).toBe('KEEP-123');
+    expect(element(host.querySelector('[name="turfQuantity"]')).value).toBe('50');
+    expect(host.querySelector('[name="installationQuantity"]')).toBeNull();
+    expect(element(host.querySelector('[name="serviceQuantity"]')).value).toBe('2');
+    expect(element(host.querySelector('[name="turfPrice"]')).value).toBe('');
+    expect(element(host.querySelector('[name="servicePrice"]')).value).toBe('');
+  });
+
+  it('冻结整单成本范围后按成本行数量生成报价并传递完整政策校验行', async () => {
+    const base = snapshot();
+    const ports = portsFor(['quote:create'], {
+      initialSnapshot: {
+        ...base,
+        preferredCostDecisionId: 'cost-1',
+        costs: [
+          {
+            ...base.costs[0],
+            total: '4000',
+            costBasis: 'ORDER_TOTAL',
+            canonicalInput: {
+              context: {
+                standardQuote: {
+                  basis: 'ORDER_TOTAL',
+                  lines: [
+                    { description: '人造草坪系统', quantity: '100', unitCode: 'M2' },
+                    { description: '铺装施工服务', quantity: '100', unitCode: 'M2' },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-create"]')).click();
+    await flush();
+    expect(element(host.querySelector('[name="turfQuantity"]')).value).toBe('100');
+    expect(element(host.querySelector('[name="installationQuantity"]')).value).toBe('100');
+    expect(host.querySelector('[name="serviceQuantity"]')).toBeNull();
+    for (const [name, value] of [
+      ['quoteNumber', 'Q-ORDER-001'],
+      ['costDecisionId', 'cost-1'],
+      ['policyVersionId', 'policy-1'],
+      ['turfPrice', '70'],
+      ['installationPrice', '4'],
+      ['discountPercent', '0'],
+      ['validUntil', '2027-12-31'],
+    ] as const) {
+      fillField(host, name, value);
+      await flush();
+    }
+    element(host.querySelector('.detail-drawer button[type="submit"]')).click();
+    await flush();
+    await flush();
+    expect(ports.submit).toHaveBeenNthCalledWith(
+      1,
+      '/api/v1/quotes/policy-evaluation',
+      expect.objectContaining({
+        lines: [
+          { description: '人造草坪系统', quantity: '100', unitCode: 'M2', unitPrice: '70' },
+          { description: '铺装施工服务', quantity: '100', unitCode: 'M2', unitPrice: '4' },
+        ],
+      }),
+    );
+    expect(ports.submit).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/quotes',
+      expect.objectContaining({
+        lines: [
+          expect.objectContaining({ description: '人造草坪系统', quantity: '100', unitCode: 'M2' }),
+          expect.objectContaining({ description: '铺装施工服务', quantity: '100', unitCode: 'M2' }),
+        ],
+      }),
+    );
+  });
+
   it('同金额成本按方案版次和核算时间辨识，实际重名才展示完整编号', async () => {
     const first = '01234567-0000-4000-8000-000000000001';
     const second = '01234567-0000-4000-8000-000000000002';
@@ -424,9 +579,9 @@ describe('U3-COM-3 报价控制台', () => {
       costDecisionId: 'cost-1',
       discount: '0',
       lines: [
-        { quantity: '8050', unitPrice: '108' },
-        { quantity: '8050', unitPrice: '28' },
-        { quantity: '1', unitPrice: '60000' },
+        { description: '人造草坪系统', quantity: '8050', unitCode: 'M2', unitPrice: '108' },
+        { description: '铺装施工服务', quantity: '8050', unitCode: 'M2', unitPrice: '28' },
+        { description: '项目技术服务', quantity: '1', unitCode: 'EA', unitPrice: '60000' },
       ],
     });
     expect(ports.submit).toHaveBeenNthCalledWith(

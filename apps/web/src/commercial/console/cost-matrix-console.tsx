@@ -48,6 +48,22 @@ export type MatrixPageState = Readonly<{
   setCostModelVersionId: (id: string) => void;
   selectedTechnicalSolutionRevisionId: string;
   setTechnicalSolutionRevisionId: (id: string) => void;
+  standardQuoteBasisConfirmed: boolean;
+  standardQuoteTurfArea: string;
+  standardQuoteInstallationQuantity: string;
+  standardQuoteInstallationUnitCost: string;
+  standardQuoteServiceQuantity: string;
+  standardQuoteServiceUnitCost: string;
+  setStandardQuoteInput: (
+    key:
+      | 'basisConfirmed'
+      | 'turfArea'
+      | 'installationQuantity'
+      | 'installationUnitCost'
+      | 'serviceQuantity'
+      | 'serviceUnitCost',
+    value: string,
+  ) => void;
   open: (matrix: CostMatrixRow | null) => void;
   openAsync: (matrix: CostMatrixRow) => Promise<void>;
   openForm: (kind: MatrixFormKind, factor?: CostMatrixRow) => void;
@@ -185,12 +201,186 @@ const MatrixDetail = ({ state }: Readonly<{ state: MatrixPageState }>) => {
   );
 };
 
+const MatrixQuoteDecisionPanel = ({
+  state,
+  latest,
+}: Readonly<{
+  state: MatrixPageState;
+  latest: Readonly<Record<string, unknown>> | null;
+}>) => {
+  const mayEvaluate = state.permissions.has('cost:evaluate');
+  return (
+    <>
+      {mayEvaluate && latest && typeof latest.id === 'string' ? (
+        <>
+          <label class="field-label">
+            报价成本模型版本
+            <select
+              aria-label="报价成本模型版本"
+              data-testid="kt-matrix-cost-model-version"
+              value={state.selectedCostModelVersionId}
+              onInput={(event) => {
+                state.setCostModelVersionId((event.target as HTMLSelectElement).value);
+              }}
+            >
+              <option value="">请选择已发布成本模型版本</option>
+              {(state.ports.costModelVersions ?? []).map((version) => (
+                <option key={version.value} value={version.value}>
+                  {version.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label class="field-label">
+            已定稿技术方案
+            <select
+              aria-label="已定稿技术方案"
+              data-testid="kt-matrix-technical-solution"
+              value={state.selectedTechnicalSolutionRevisionId}
+              onInput={(event) => {
+                state.setTechnicalSolutionRevisionId((event.target as HTMLSelectElement).value);
+              }}
+            >
+              <option value="">请选择已定稿技术方案</option>
+              {(state.ports.approvedSolutions ?? []).map((solution) => (
+                <option key={solution.value} value={solution.value}>
+                  {solution.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(state.ports.costModelVersions ?? []).length === 0 ? (
+            <p class="field-hint" role="status" data-testid="kt-matrix-cost-model-empty">
+              当前账号没有可用的已发布成本模型版本；请联系成本模型管理员发布后再生成报价成本决策。
+            </p>
+          ) : null}
+          {(state.ports.approvedSolutions ?? []).length === 0 ? (
+            <p class="field-hint" role="status" data-testid="kt-matrix-solution-empty">
+              当前账号没有可用的已定稿技术方案；请先完成技术方案定稿，再生成报价成本决策。
+            </p>
+          ) : null}
+          <p class="field-hint" data-testid="kt-matrix-cost-basis-help">
+            矩阵因子按每平方米成品计价。生成前请核对规格成本口径、销售草坪面积及附加成本。
+          </p>
+          <label class="field-label">
+            <span>
+              <input
+                type="checkbox"
+                aria-label="我已确认矩阵成本口径为每平方米成品"
+                data-testid="kt-matrix-cost-basis"
+                checked={state.standardQuoteBasisConfirmed}
+                onInput={(event) => {
+                  state.setStandardQuoteInput(
+                    'basisConfirmed',
+                    (event.target as HTMLInputElement).checked ? 'true' : '',
+                  );
+                }}
+              />
+              我已确认矩阵成本口径为每平方米成品
+            </span>
+          </label>
+          <label class="field-label">
+            草坪计价面积（㎡）
+            <input
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              aria-label="草坪计价面积（㎡）"
+              data-testid="kt-matrix-turf-area"
+              value={state.standardQuoteTurfArea}
+              onInput={(event) => {
+                state.setStandardQuoteInput('turfArea', (event.target as HTMLInputElement).value);
+              }}
+            />
+          </label>
+          <p class="field-hint">铺装和技术服务按同一价格口径分别计入成本，不填时不加入报价行。</p>
+          <label class="field-label">
+            铺装数量（㎡）
+            <input
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              aria-label="铺装数量（㎡）"
+              value={state.standardQuoteInstallationQuantity}
+              onInput={(event) => {
+                state.setStandardQuoteInput(
+                  'installationQuantity',
+                  (event.target as HTMLInputElement).value,
+                );
+              }}
+            />
+          </label>
+          <label class="field-label">
+            铺装单位成本
+            <input
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              aria-label="铺装单位成本"
+              value={state.standardQuoteInstallationUnitCost}
+              onInput={(event) => {
+                state.setStandardQuoteInput(
+                  'installationUnitCost',
+                  (event.target as HTMLInputElement).value,
+                );
+              }}
+            />
+          </label>
+          <label class="field-label">
+            项目技术服务数量
+            <input
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              aria-label="项目技术服务数量"
+              value={state.standardQuoteServiceQuantity}
+              onInput={(event) => {
+                state.setStandardQuoteInput(
+                  'serviceQuantity',
+                  (event.target as HTMLInputElement).value,
+                );
+              }}
+            />
+          </label>
+          <label class="field-label">
+            项目技术服务单位成本
+            <input
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              aria-label="项目技术服务单位成本"
+              value={state.standardQuoteServiceUnitCost}
+              onInput={(event) => {
+                state.setStandardQuoteInput(
+                  'serviceUnitCost',
+                  (event.target as HTMLInputElement).value,
+                );
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            class="primary"
+            data-testid="kt-matrix-quote-decision"
+            disabled={
+              state.selectedCostModelVersionId === '' ||
+              state.selectedTechnicalSolutionRevisionId === ''
+            }
+            onClick={() => void state.runQuoteCostDecision()}
+          >
+            生成报价成本决策
+          </button>
+        </>
+      ) : null}
+    </>
+  );
+};
+
 const MatrixDrawer = ({ state }: Readonly<{ state: MatrixPageState }>) => {
   const matrix = state.selected;
   if (!matrix) return null;
   const mayManage = state.permissions.has('cost-matrix:manage');
   const mayCalculate = state.permissions.has('cost-matrix:calculate');
-  const mayEvaluate = state.permissions.has('cost:evaluate');
   const calculations = Array.isArray(matrix.calculations) ? matrix.calculations : [];
   const latest = calculations.length > 0 ? state.ports.recordValue(calculations[0]) : null;
   const factors = Array.isArray(matrix.factors) ? matrix.factors : [];
@@ -249,68 +439,7 @@ const MatrixDrawer = ({ state }: Readonly<{ state: MatrixPageState }>) => {
               重算（未税）
             </button>
           ) : null}
-          {mayEvaluate && latest && typeof latest.id === 'string' ? (
-            <>
-              <label class="field-label">
-                报价成本模型版本
-                <select
-                  aria-label="报价成本模型版本"
-                  data-testid="kt-matrix-cost-model-version"
-                  value={state.selectedCostModelVersionId}
-                  onInput={(event) => {
-                    state.setCostModelVersionId((event.target as HTMLSelectElement).value);
-                  }}
-                >
-                  <option value="">请选择已发布成本模型版本</option>
-                  {(state.ports.costModelVersions ?? []).map((version) => (
-                    <option key={version.value} value={version.value}>
-                      {version.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label class="field-label">
-                已定稿技术方案
-                <select
-                  aria-label="已定稿技术方案"
-                  data-testid="kt-matrix-technical-solution"
-                  value={state.selectedTechnicalSolutionRevisionId}
-                  onInput={(event) => {
-                    state.setTechnicalSolutionRevisionId((event.target as HTMLSelectElement).value);
-                  }}
-                >
-                  <option value="">请选择已定稿技术方案</option>
-                  {(state.ports.approvedSolutions ?? []).map((solution) => (
-                    <option key={solution.value} value={solution.value}>
-                      {solution.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {(state.ports.costModelVersions ?? []).length === 0 ? (
-                <p class="field-hint" role="status" data-testid="kt-matrix-cost-model-empty">
-                  当前账号没有可用的已发布成本模型版本；请联系成本模型管理员发布后再生成报价成本决策。
-                </p>
-              ) : null}
-              {(state.ports.approvedSolutions ?? []).length === 0 ? (
-                <p class="field-hint" role="status" data-testid="kt-matrix-solution-empty">
-                  当前账号没有可用的已定稿技术方案；请先完成技术方案定稿，再生成报价成本决策。
-                </p>
-              ) : null}
-              <button
-                type="button"
-                class="primary"
-                data-testid="kt-matrix-quote-decision"
-                disabled={
-                  state.selectedCostModelVersionId === '' ||
-                  state.selectedTechnicalSolutionRevisionId === ''
-                }
-                onClick={() => void state.runQuoteCostDecision()}
-              >
-                生成报价成本决策
-              </button>
-            </>
-          ) : null}
+          <MatrixQuoteDecisionPanel state={state} latest={latest} />
           {mayManage && factors.length > 0 && !matrix.isSystemPreset ? (
             <span class="console-hint">点击因子行可编辑（见下方因子表单选择）</span>
           ) : null}
@@ -531,6 +660,12 @@ export function CostMatrixConsolePage(ports: CostMatrixConsolePorts) {
     editingFactor: signal<CostMatrixRow | null>(null),
     selectedCostModelVersionId: signal(ports.costModelVersions?.[0]?.value ?? ''),
     selectedTechnicalSolutionRevisionId: signal(ports.approvedSolutions?.[0]?.value ?? ''),
+    standardQuoteBasisConfirmed: signal(false),
+    standardQuoteTurfArea: signal(''),
+    standardQuoteInstallationQuantity: signal(''),
+    standardQuoteInstallationUnitCost: signal(''),
+    standardQuoteServiceQuantity: signal(''),
+    standardQuoteServiceUnitCost: signal(''),
     selectedIds: signal<ReadonlySet<string>>(new Set()),
     compareLimitNotice: signal(false),
     comparison: signal<ComparisonState | null>(null),
@@ -557,6 +692,20 @@ export function CostMatrixConsolePage(ports: CostMatrixConsolePorts) {
     ports,
     selectedCostModelVersionId: bundle.selectedCostModelVersionId.value,
     selectedTechnicalSolutionRevisionId: bundle.selectedTechnicalSolutionRevisionId.value,
+    standardQuoteBasisConfirmed: bundle.standardQuoteBasisConfirmed.value,
+    standardQuoteTurfArea: bundle.standardQuoteTurfArea.value,
+    standardQuoteInstallationQuantity: bundle.standardQuoteInstallationQuantity.value,
+    standardQuoteInstallationUnitCost: bundle.standardQuoteInstallationUnitCost.value,
+    standardQuoteServiceQuantity: bundle.standardQuoteServiceQuantity.value,
+    standardQuoteServiceUnitCost: bundle.standardQuoteServiceUnitCost.value,
+    setStandardQuoteInput: (key, value) => {
+      if (key === 'basisConfirmed') bundle.standardQuoteBasisConfirmed.value = value === 'true';
+      if (key === 'turfArea') bundle.standardQuoteTurfArea.value = value;
+      if (key === 'installationQuantity') bundle.standardQuoteInstallationQuantity.value = value;
+      if (key === 'installationUnitCost') bundle.standardQuoteInstallationUnitCost.value = value;
+      if (key === 'serviceQuantity') bundle.standardQuoteServiceQuantity.value = value;
+      if (key === 'serviceUnitCost') bundle.standardQuoteServiceUnitCost.value = value;
+    },
     setTechnicalSolutionRevisionId: (id) => {
       bundle.selectedTechnicalSolutionRevisionId.value = id;
     },
@@ -566,6 +715,12 @@ export function CostMatrixConsolePage(ports: CostMatrixConsolePorts) {
     // 开始下一个动作时清掉上一次的成功提示（与 submitError 同一处）。
     open: (matrix) => {
       bundle.selected.value = matrix;
+      bundle.standardQuoteBasisConfirmed.value = false;
+      bundle.standardQuoteTurfArea.value = '';
+      bundle.standardQuoteInstallationQuantity.value = '';
+      bundle.standardQuoteInstallationUnitCost.value = '';
+      bundle.standardQuoteServiceQuantity.value = '';
+      bundle.standardQuoteServiceUnitCost.value = '';
       bundle.activeForm.value = null;
       bundle.editingFactor.value = null;
       bundle.submitError.value = '';
@@ -573,6 +728,12 @@ export function CostMatrixConsolePage(ports: CostMatrixConsolePorts) {
     },
     openAsync: async (matrix) => {
       bundle.selected.value = matrix;
+      bundle.standardQuoteBasisConfirmed.value = false;
+      bundle.standardQuoteTurfArea.value = '';
+      bundle.standardQuoteInstallationQuantity.value = '';
+      bundle.standardQuoteInstallationUnitCost.value = '';
+      bundle.standardQuoteServiceQuantity.value = '';
+      bundle.standardQuoteServiceUnitCost.value = '';
       bundle.activeForm.value = null;
       bundle.editingFactor.value = null;
       bundle.submitError.value = '';

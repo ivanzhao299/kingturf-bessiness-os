@@ -114,7 +114,13 @@ export function quoteWriteRoutes(context: QuoteContext): readonly RouteDefinitio
         const lines = p.array(body.lines, 'lines').map((entry, index) => {
           const line = p.jsonObject(entry, `lines[${String(index)}]`);
           return {
+            ...(Object.hasOwn(line, 'description')
+              ? { description: p.string(line.description, 'description') }
+              : {}),
             quantity: p.decimal(line.quantity, 'quantity'),
+            ...(Object.hasOwn(line, 'unitCode')
+              ? { unitCode: p.string(line.unitCode, 'unitCode') }
+              : {}),
             unitPrice: p.decimal(line.unitPrice, 'unitPrice'),
           };
         });
