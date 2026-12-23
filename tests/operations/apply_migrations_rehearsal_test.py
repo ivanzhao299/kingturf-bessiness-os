@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,9 @@ am = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(am)
 
 CONTAINER = drill.CONTAINER
+PG_USER = drill.PG_USER
+if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*', PG_USER):
+    raise AssertionError('drill PostgreSQL username is not a safe fixture value')
 HISTORICAL_MIGRATION_COUNT = 82
 APPROVED = ('0073_credential_must_change.sql', '0074_tenant_settings.sql', '0075_login_lockout.sql', '0076_rfq_close_transition.sql', '0077_po_partial_receipt_transition.sql', '0078_manufacturing_published_child_insert_guard.sql', '0079_bom_requires_published_components.sql', '0080_po_draft_cancel.sql', '0081_po_mrp_proposal_reference.sql', '0082_tenant_setting_publish_receipt.sql')
 
@@ -100,7 +104,7 @@ class HostFlowRehearsal(unittest.TestCase):
         (cls.prod / '.release-backups').mkdir()
         (cls.prod / '.release-sha').write_text('01ef0e1fd34c724b21cfd470a41161687020ec5c')
         (cls.prod / '.env.production').write_text(
-            'POSTGRES_USER=kingturf\nPOSTGRES_DB=kingturf\nKINGTURF_WRITE_FENCE=disabled\n')
+            f'POSTGRES_USER={PG_USER}\nPOSTGRES_DB=kingturf\nKINGTURF_WRITE_FENCE=disabled\n')
         (cls.prod / '.env.production').chmod(0o600)  # A4-P1-2 (A-F1): fixture matches the enforced mode
         (cls.prod / 'attachments').mkdir()
         (cls.prod / 'attachments' / 'keep.txt').write_text('attachment-bytes')
