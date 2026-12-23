@@ -190,7 +190,7 @@ const QuoteDrawer = ({ state }: Readonly<{ state: QuotePageState }>) => {
     !needsRecalculation && (quote.fieldProject !== true || ports.fieldQuotePilot === true);
   const mayRevise =
     mayWrite && permissions.has('quote:update') && ['ISSUED', 'REJECTED'].includes(status);
-  const approvalRequired = quote.approvalRequired === true;
+  const approvalRequired = quote.fieldProject === true || quote.approvalRequired === true;
   const mayApprove =
     mayWrite &&
     ['DRAFT', 'PENDING_APPROVAL'].includes(status) &&

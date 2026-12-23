@@ -2,6 +2,7 @@ import type { Actor, ScopeAnchor } from '@kingturf/domain';
 import type { Database } from '@kingturf/database';
 import type { DataScope, JsonObject } from '@kingturf/types';
 import { recordScopeSql } from './scope-sql.ts';
+import { quoteApprovalRequiredSql } from './field-quote-approval.ts';
 
 export type QuoteApprovalTaskPage = Readonly<{
   items: readonly JsonObject[];
@@ -41,6 +42,7 @@ export class PostgresQuoteApprovalTaskRepository {
     }>,
   ): Promise<QuoteApprovalTaskPage> {
     const secured = recordScopeSql(scopes, anchors, actor, 'o', 2);
+
     const values: unknown[] = [actor.companyId, ...secured.values];
     const countValues: unknown[] = [...values];
     const where = [
@@ -48,7 +50,7 @@ export class PostgresQuoteApprovalTaskRepository {
       'o.deleted_at IS NULL',
       secured.sql,
       "r.status IN ('DRAFT','PENDING_APPROVAL')",
-      'spe.approval_required',
+      quoteApprovalRequiredSql(),
     ];
     const query = filter.query?.trim();
     let queryParameter: string | null = null;
@@ -116,7 +118,7 @@ export class PostgresQuoteApprovalTaskRepository {
           'id',r.id,'quoteId',q.id,'quoteNumber',q.quote_number,'revision',r.revision,
           'status',r.status,'opportunityId',o.id,'opportunityName',o.name,
           'customerId',c.id,'customerName',c.name,'currency',r.currency,'total',r.total,
-          'approvalRequired',spe.approval_required,'validUntil',r.valid_until,
+          'approvalRequired',true,'validUntil',r.valid_until,
           'createdAt',r.created_at)
           ELSE jsonb_build_object('id',r.id,'quoteNumber',q.quote_number,'revision',r.revision,'status',r.status)
           END item,r.id AS "cursorId"

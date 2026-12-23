@@ -17,7 +17,6 @@ export type FieldRole =
 const permitted = ['engineer', 'cost', 'policy', 'editor', 'approval', 'issuer'];
 const roles = () =>
   JSON.parse(process.env.MVP_JOURNEY_ROLE_CREDENTIALS ?? '{}') as Record<string, Account>;
-export const hasFieldPilotRoles = () => Object.hasOwn(roles(), 'FIELD_editor');
 
 export function fieldPilotEmployeeIds(): string[] {
   const data = JSON.parse(process.env.MVP_JOURNEY_ACTOR_EMPLOYEES ?? '{}') as Record<

@@ -19,7 +19,6 @@ import {
   expectStandardDocumentStillQueues,
   fieldPilotEmployeeIds,
   fieldPilotPage,
-  hasFieldPilotRoles,
   type FieldRole,
 } from './fixtures/field-pilot-accounts';
 
@@ -113,10 +112,10 @@ for (const width of [1440, 390]) {
     browser,
   }) => {
     test.setTimeout(105000);
-    const staged = hasFieldPilotRoles();
+    const employees = fieldPilotEmployeeIds();
+    expect(new Set(employees).size).toBe(employees.length);
     const opened: Page[] = [];
     const byRole = async (role: FieldRole) => {
-      if (!staged) return admin;
       const page = await fieldPilotPage(browser, role, width);
       opened.push(page);
       return page;
@@ -125,7 +124,7 @@ for (const width of [1440, 390]) {
     await configureFieldQuotePilot(admin, []);
     const denied = await api(admin, 'field-project-previews', { fieldProject: q01Project });
     expect(denied.status).toBe(403);
-    await configureFieldQuotePilot(admin, staged ? fieldPilotEmployeeIds() : undefined);
+    await configureFieldQuotePilot(admin, employees);
     await admin.reload();
     const analyst = await byRole('cost');
     const seeded = await seedField(await byRole('engineer'), analyst);
@@ -175,14 +174,13 @@ for (const width of [1440, 390]) {
     await expect(cost.getByTestId('kt-field-cost-result')).toContainText('9706.3528');
     const decision = (await (await decisionRequest).json()) as { id: string };
     const page = await byRole('editor');
-    if (staged) await page.goto('/#/quotes');
-    else await cost.getByRole('button', { name: '前往场地报价' }).click();
+    await page.goto('/#/quotes');
     await page.getByTestId('kt-quote-create').click();
     const drawer = page.getByRole('dialog', { name: '新建销售报价' });
     if (!(await drawer.getByTestId('kt-field-quote-form').isVisible()))
       await drawer.getByRole('button', { name: '场地报价', exact: true }).click();
     const form = drawer.getByTestId('kt-field-quote-form');
-    if (staged) await form.getByLabel('项目整单成本').selectOption(decision.id);
+    await form.getByLabel('项目整单成本').selectOption(decision.id);
     await expect(form.getByLabel('项目整单成本')).toHaveValue(decision.id);
     await field(form, 'quoteNumber').fill(seeded.quoteNumber);
     await choose(form, 'policyVersionId', policy);
@@ -228,7 +226,7 @@ for (const width of [1440, 390]) {
       expect(missingBasis.status).toBe(400);
     }
     const created = (await response.json()) as { id: string };
-    if (staged && width === 1440) {
+    if (width === 1440) {
       const outside = await byRole('outside');
       await outside.goto('/#/quotes');
       await outside.getByTestId('kt-quote-create').click();
@@ -241,36 +239,33 @@ for (const width of [1440, 390]) {
       expect(JSON.stringify(denied.body)).toContain('当前账号未获场地报价试点权限');
       expect((await api(page, 'quote-revisions/' + created.id + '/issue', {})).status).toBe(403);
     }
-    const approver = width === 1440 ? await byRole('approval') : page;
-    if (width === 1440) {
-      if (staged) await approver.goto('/#/quotes');
-      const pending = approver.getByRole('row').filter({ hasText: seeded.quoteNumber });
-      await pending.getByTestId('kt-quote-open').click();
-      await expect(approver.getByTestId('kt-quote-issue')).toHaveCount(0);
-      const approved = approver.waitForResponse(
-        (item) => item.url().endsWith('/approve') && item.request().method() === 'POST',
-      );
-      await approver.getByTestId('kt-quote-approve').click();
-      await approver
-        .getByRole('dialog')
-        .locator('[name="reason"]')
-        .fill('按合成项目核对规格和单位');
-      await approver.getByRole('button', { name: '确认批准', exact: true }).click();
-      expect((await approved).status()).toBe(200);
-      await expect(pending).toContainText('已批准');
-    }
     const issuer = await byRole('issuer');
-    if (staged) await issuer.goto('/#/quotes');
+    const command = 'quote-revisions/' + created.id + '/issue';
+    expect((await api(issuer, command, {})).status).toBe(409);
+    const approver = await byRole('approval');
+    await approver.goto('/#/quotes');
+    const pending = approver.getByRole('row').filter({ hasText: seeded.quoteNumber });
+    await pending.getByTestId('kt-quote-open').click();
+    await expect(approver.getByTestId('kt-quote-issue')).toHaveCount(0);
+    const approved = approver.waitForResponse(
+      (item) => item.url().endsWith('/approve') && item.request().method() === 'POST',
+    );
+    await approver.getByTestId('kt-quote-approve').click();
+    await approver.getByRole('dialog').locator('[name="reason"]').fill('按合成项目核对规格和单位');
+    await approver.getByRole('button', { name: '确认批准', exact: true }).click();
+    expect((await approved).status()).toBe(200);
+    await expect(pending).toContainText('已批准');
+    await issuer.goto('/#/quotes');
     const row = issuer.getByRole('row').filter({ hasText: seeded.quoteNumber });
-    if (staged || width !== 1440) await row.getByTestId('kt-quote-open').click();
-    if (width === 390) await expect(issuer.getByTestId('kt-quote-approve')).toHaveCount(0);
+    await row.getByTestId('kt-quote-open').click();
+    await expect(issuer.getByTestId('kt-quote-approve')).toHaveCount(0);
     await issuer.getByTestId('kt-quote-issue').click();
     const issue = issuer.waitForResponse(
       (res) => res.url().endsWith('/issue') && res.request().method() === 'POST',
     );
     await issuer.getByRole('alertdialog').getByRole('button', { name: '确认签发' }).click();
     const issued = await issue;
-    expect(issued.ok(), await issued.text()).toBe(true);
+    expect(issued.status(), await issued.text()).toBe(200);
     await expect(row).toContainText('已签发');
     if (width === 1440) {
       const detail = await api(page, `quotes/${created.id}`);

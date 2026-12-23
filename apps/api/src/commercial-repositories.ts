@@ -1,4 +1,8 @@
 import { findIssuedQuoteCustomerPrint } from './quote-print-read.ts';
+import {
+  fieldQuoteApprovalRequired,
+  requireFieldQuoteActorSeparation,
+} from './field-quote-approval.ts';
 import { requireFieldQuotePilot } from './field-quote-pilot.ts';
 import { assertQuotePolicyEvaluation } from './quote-policy-validation.ts';
 import {
@@ -263,7 +267,7 @@ async function assertRevisionCostBasis(
 // / listQuotePage / findQuoteRevision 三处复用，SQL 字节与提取前逐字一致。
 // TD-WF-001：加选 o.customer_id（报价 → 商机 → 客户）。信用评估的创建要求 customerId，而此前视图
 // 不带客户字段，控制台「执行信用评估」拿不到客户、请求发不出去。视图本就 JOIN opportunities，行数不变。
-const QUOTES_VIEW_SELECT = `SELECT r.id,q.id AS "quoteId",q.opportunity_id AS "opportunityId",o.customer_id AS "customerId",q.quote_number AS "quoteNumber",r.revision,r.status,r.opportunity_version AS "opportunityVersion",r.opportunity_snapshot_id AS "opportunitySnapshotId",r.ctr_version_id AS "ctrVersionId",r.technical_solution_revision_id AS "technicalSolutionRevisionId",r.cost_decision_id AS "costDecisionId",r.sales_policy_version_id AS "policyVersionId",r.sales_policy_evaluation_id AS "policyEvaluationId",spe.approval_required AS "approvalRequired",r.currency,r.subtotal,r.discount,r.total,r.cost_total AS "costTotal",r.margin,r.margin_basis_points AS "marginBasisPoints",r.valid_until AS "validUntil",r.issued_at AS "issuedAt",
+const QUOTES_VIEW_SELECT = `SELECT r.id,q.id AS "quoteId",q.opportunity_id AS "opportunityId",o.customer_id AS "customerId",q.quote_number AS "quoteNumber",r.revision,r.status,r.opportunity_version AS "opportunityVersion",r.opportunity_snapshot_id AS "opportunitySnapshotId",r.ctr_version_id AS "ctrVersionId",r.technical_solution_revision_id AS "technicalSolutionRevisionId",r.cost_decision_id AS "costDecisionId",r.sales_policy_version_id AS "policyVersionId",r.sales_policy_evaluation_id AS "policyEvaluationId",(spe.approval_required OR (r.status <> 'ISSUED' AND f.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL)) AS "approvalRequired",r.currency,r.subtotal,r.discount,r.total,r.cost_total AS "costTotal",r.margin,r.margin_basis_points AS "marginBasisPoints",r.valid_until AS "validUntil",r.issued_at AS "issuedAt",
         (SELECT coalesce(jsonb_agg(CASE WHEN f.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL
           THEN to_jsonb(l) || jsonb_build_object('quantity',l.quantity::text,'unit_price',l.unit_price::text,'total',l.total::text)
           ELSE to_jsonb(l) END ORDER BY l.line_number),'[]'::jsonb) FROM quote_lines l WHERE l.tenant_id=r.tenant_id AND l.quote_revision_id=r.id) lines,
@@ -2296,6 +2300,12 @@ export class PostgresCommercialRepository {
         }
         trace.push({ rule: index, matched, reason: rule.reason });
       }
+      approvalRequired = fieldQuoteApprovalRequired(fieldProject, approvalRequired);
+      if (fieldProject) {
+        const reason = '场地报价须经独立审批后签发';
+        reasons.push(reason);
+        trace.push({ rule: 'FIELD_QUOTE_APPROVAL', matched: true, reason });
+      }
       const proposedMarginBasisPoints = Number(context.marginBasisPoints);
       const proposedDiscountBasisPoints = Number(context.discountBasisPoints);
       if (min !== null && proposedMarginBasisPoints < min) {
@@ -2634,8 +2644,9 @@ export class PostgresCommercialRepository {
           status: string;
           approval_required: boolean;
           field_project: boolean;
+          created_by: string;
         }>(
-          "SELECT r.quote_id,r.revision,q.opportunity_id,r.status,spe.approval_required,(d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL) AS field_project FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id JOIN cost_sheet_decisions d ON d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r",
+          "SELECT r.quote_id,r.revision,q.opportunity_id,r.status,r.created_by,spe.approval_required,(d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL) AS field_project FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id JOIN cost_sheet_decisions d ON d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r",
           [revisionId, actor.companyId],
         )
       ).rows[0];
@@ -2646,7 +2657,15 @@ export class PostgresCommercialRepository {
       if (retained) return retained;
       if (!['DRAFT', 'PENDING_APPROVAL'].includes(row.status))
         throw new DomainError('conflict', 'Quote revision cannot be approved');
-      if (decision === 'APPROVED') await assertRevisionCostBasis(tx, actor.companyId, revisionId);
+      if (decision === 'APPROVED') {
+        requireFieldQuoteActorSeparation(
+          row.field_project,
+          { createdBy: row.created_by },
+          actor.employeeId,
+          'approve',
+        );
+        await assertRevisionCostBasis(tx, actor.companyId, revisionId);
+      }
       await tx.query(
         'INSERT INTO quote_approvals(tenant_id,quote_revision_id,decision,approver_id,reason,idempotency_key) VALUES($1,$2,$3,$4,$5,$6)',
         [actor.companyId, revisionId, decision, actor.employeeId, reason, idempotencyKey],
@@ -2695,8 +2714,9 @@ export class PostgresCommercialRepository {
           status: string;
           approval_required: boolean;
           field_project: boolean;
+          created_by: string;
         }>(
-          "SELECT r.quote_id,r.revision,q.opportunity_id,r.status,spe.approval_required,(d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL) AS field_project FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id JOIN cost_sheet_decisions d ON d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r",
+          "SELECT r.quote_id,r.revision,q.opportunity_id,r.status,r.created_by,spe.approval_required,(d.canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL) AS field_project FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id AND q.tenant_id=r.tenant_id JOIN sales_policy_evaluations spe ON spe.id=r.sales_policy_evaluation_id AND spe.tenant_id=r.tenant_id JOIN cost_sheet_decisions d ON d.id=r.cost_decision_id AND d.tenant_id=r.tenant_id WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF r",
           [revisionId, actor.companyId],
         )
       ).rows[0];
@@ -2705,8 +2725,22 @@ export class PostgresCommercialRepository {
       if (row.field_project) await requireFieldQuotePilot(tx, actor);
       const retained = await replayCommand(tx, actor.companyId, idempotencyKey, identity);
       if (retained) return retained;
-      if (!(row.status === 'APPROVED' || (row.status === 'DRAFT' && !row.approval_required)))
+      const needsApproval = fieldQuoteApprovalRequired(row.field_project, row.approval_required);
+      if (!(row.status === 'APPROVED' || (row.status === 'DRAFT' && !needsApproval)))
         throw new DomainError('conflict', 'Quote revision cannot be issued');
+      if (row.field_project) {
+        const approved = await tx.query<{ approver_id: string }>(
+          "SELECT approver_id FROM quote_approvals WHERE tenant_id=$1 AND quote_revision_id=$2 AND decision='APPROVED' ORDER BY decided_at DESC,id DESC LIMIT 1",
+          [actor.companyId, revisionId],
+        );
+        const approverId = approved.rows[0]?.approver_id;
+        requireFieldQuoteActorSeparation(
+          true,
+          { createdBy: row.created_by, ...(approverId ? { approverId } : {}) },
+          actor.employeeId,
+          'issue',
+        );
+      }
       await assertRevisionCostBasis(tx, actor.companyId, revisionId);
       await tx.query(
         "UPDATE quote_revisions SET status='ISSUED',issued_at=now() WHERE id=$1 AND tenant_id=$2",

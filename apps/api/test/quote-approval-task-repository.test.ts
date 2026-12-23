@@ -41,6 +41,9 @@ describe('PostgresQuoteApprovalTaskRepository', () => {
     const [listSql, listValues] = query.mock.calls[1] as unknown as [string, readonly unknown[]];
     expect(listSql).toContain("r.status IN ('DRAFT','PENDING_APPROVAL')");
     expect(listSql).toContain('spe.approval_required');
+    expect(listSql).toContain('cost_sheet_decisions field_decision');
+    expect(listSql).toContain("canonical_input->'context'->'fieldProject'->'scope' IS NOT NULL");
+    expect(listSql).toContain("'approvalRequired',true");
     expect(listSql).toContain('opportunities o');
     expect(listSql).toContain('ORDER BY r.created_at DESC,r.id DESC');
     expect(listSql).toContain('(r.created_at,r.id)<');
