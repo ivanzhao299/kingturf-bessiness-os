@@ -270,9 +270,12 @@ export function createSessionGateway(servers, report, documentId) {
       for (const barrier of held) barrier.release();
       for (const upstream of upstreams) upstream.destroy();
       server.closeAllConnections();
-      await new Promise((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
+      // A failed bind owns no listener. Let the caller finish closing its fixtures.
+      if (server.listening) {
+        await new Promise((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
       report('gateway-cleanup', { listenerGone: !server.listening, blocked });
     },
     assertClean() {

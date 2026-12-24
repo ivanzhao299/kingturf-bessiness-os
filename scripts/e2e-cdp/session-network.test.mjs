@@ -89,6 +89,21 @@ test('session gateway pins explicit loopback ports for every supplied API', () =
   assert.throws(() => createSessionGateway([local], report).select(1));
 });
 
+test('a failed gateway bind cleans up without closing the existing listener', async () => {
+  const owner = createSessionGateway([], () => undefined);
+  const other = createSessionGateway([], () => undefined);
+  await owner.listen();
+  try {
+    await assert.rejects(other.listen(), { code: 'EADDRINUSE' });
+    await other.close();
+    const response = await fetch(sessionOrigin + '/favicon.ico');
+    assert.equal(response.status, 204);
+    owner.assertClean();
+  } finally {
+    await owner.close();
+  }
+});
+
 test('real gateway barrier holds headers before client Cookie delivery, not only body', async () => {
   const upstream = http.createServer((_, res) =>
     res.writeHead(204, { 'x-s4-transaction-complete': 'yes' }).end(),
