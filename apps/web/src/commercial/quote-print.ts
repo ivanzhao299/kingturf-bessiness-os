@@ -61,6 +61,7 @@ export function printIssuedQuote(
     .meta, .lines { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 22px; }
     th, td { padding: 8px; border: 1px solid #dce5e0; text-align: left; overflow-wrap: anywhere; vertical-align: top; }
     th { background: #176846; color: white; font-weight: 600; }
+    .lines th:first-child { padding-inline: 3px; }
     .meta td:nth-child(odd) { background: #f2f6f4; font-weight: 600; }
     .totals { width: 60%; margin: 18px 0 0 auto; }
     .totals div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; }
@@ -73,11 +74,13 @@ export function printIssuedQuote(
     @media screen and (max-width: 600px) {
       header { flex-wrap: wrap; }
       h2 { font-size: 20px; }
+      .meta, .meta tbody { display: block; }
+      .meta tr { display: grid; grid-template-columns: 7em minmax(0, 1fr); }
       .meta td, .lines td { padding: 6px; }
       .lines, .lines tbody, .lines tr, .lines td { display: block; }
       .lines { border: 0; table-layout: auto; }
       .lines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-      .lines colgroup { display: none; }
+      .meta colgroup, .lines colgroup { display: none; }
       .lines tbody tr { border: 1px solid #dce5e0; margin-bottom: 12px; }
       .lines td { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 8px; border: 0; }
       .lines td::before { content: attr(data-label); color: #176846; font-weight: 600; }

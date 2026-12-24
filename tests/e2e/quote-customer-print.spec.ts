@@ -139,6 +139,11 @@ for (const width of [1440, 390]) {
           totalsBottom: totals.bottom,
           footerTop: footer.top,
           footerPosition: getComputedStyle(footerNode).position,
+          metadataLineCounts: Array.from(document.querySelectorAll('.meta td')).map((cell) => {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            return range.getClientRects().length;
+          }),
           rowLabels: Array.from(firstRow.querySelectorAll('td')).map((cell) => cell.dataset.label),
           rowWidths: Array.from(firstRow.querySelectorAll('td')).map(
             (cell) => cell.getBoundingClientRect().width,
@@ -146,6 +151,7 @@ for (const width of [1440, 390]) {
         };
       });
       expect(layout.contentWidth).toBeLessThanOrEqual(layout.screenWidth);
+      expect(layout.metadataLineCounts).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
       expect(layout.footerPosition).toBe('static');
       expect(layout.footerTop).toBeGreaterThanOrEqual(layout.totalsBottom);
       expect(layout.totalsBottom).toBeGreaterThanOrEqual(layout.lastRowBottom);
@@ -154,17 +160,29 @@ for (const width of [1440, 390]) {
       if (width === 390) {
         expect(layout.rowWidths[1]).toBeGreaterThan(100);
       }
+      // A4 minus both 18 mm margins at 96 CSS pixels per inch.
+      await popup.setViewportSize({ width: 657, height: 1000 });
       await popup.emulateMedia({ media: 'print' });
       const printLayout = await popup.evaluate(() => {
         const footer = document.querySelector('footer');
         if (!footer) throw new Error('Missing print footer');
         return {
+          wrappedHeaders: Array.from(document.querySelectorAll('table.lines th')).filter((cell) => {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            return range.getClientRects().length !== 1;
+          }).length,
           footer: getComputedStyle(footer).position,
           metadataRows: document.querySelectorAll('.meta tr').length,
           lines: document.querySelectorAll('table.lines tbody tr').length,
         };
       });
-      expect(printLayout).toEqual({ footer: 'static', metadataRows: 2, lines: 3 });
+      expect(printLayout).toEqual({
+        wrappedHeaders: 0,
+        footer: 'static',
+        metadataRows: 2,
+        lines: 3,
+      });
       const pdf = await popup.pdf({
         format: 'A4',
         path: testInfo.outputPath(`customer-${kind}-${String(width)}.pdf`),
