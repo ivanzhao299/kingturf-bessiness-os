@@ -54,6 +54,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24.13.0
+          package-manager-cache: false
       - name: Verify canonical origin and main history
         id: guard
         run: node scripts/validate_release.mjs
@@ -64,6 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
+      RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
       DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/kingturf_test
       NODE_ENV: test
     services:
@@ -81,23 +83,25 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.validate.outputs.commit_sha }}
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Verify exact candidate checkout
-        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+      - name: Verify and materialize candidate from trusted main history
+        run: python3 -I scripts/materialize_release_candidate.py --candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" --output "$RUNNER_TEMP/release-candidate"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.33.4
       - uses: actions/setup-node@v6
         with:
           node-version: 24.13.0 # A3-P3-11 (A-F1): pin across workflows
-          cache: pnpm
+          package-manager-cache: false
       - run: pnpm ci:local
+        working-directory: ${{ runner.temp }}/release-candidate
 
       - name: Checkout immutable application recovery control
         uses: actions/checkout@v6
         with:
-          ref: ${{ needs.validate.outputs.control_sha }}
+          ref: ${{ github.workflow_sha }}
           path: .release-control
           persist-credentials: false
       - name: Verify image publication provenance
@@ -123,7 +127,8 @@ jobs:
         env:
           API_DIGEST: ${{ inputs.api_digest }}
           WEB_DIGEST: ${{ inputs.web_digest }}
-        run: bash .release-control/scripts/prepare_release_bundle.sh "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST" "$RUNNER_TEMP/recovery-bundle"
+        run: bash "$GITHUB_WORKSPACE/.release-control/scripts/prepare_release_bundle.sh" "$RELEASE_SHA" "$API_DIGEST" "$WEB_DIGEST" "$RUNNER_TEMP/recovery-bundle"
+        working-directory: ${{ runner.temp }}/release-candidate
       - name: Import and verify approved images on isolated runner
         run: python3 .release-control/scripts/oci_image_transport.py import "$RUNNER_TEMP/recovery-bundle" > "$RUNNER_TEMP/recovery-bundle/transport.json"
       - name: Real API and Web startup against fully migrated CI database
@@ -172,12 +177,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.validate.outputs.control_sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 24.13.0
+          package-manager-cache: false
       - name: Revalidate fixed control and candidate main history under production lock
         run: node scripts/validate_release.mjs
       - uses: actions/download-artifact@v4

@@ -202,6 +202,46 @@ class ReleasePipelineContract(unittest.TestCase):
         self.assertIn('"worktree", "add", "--detach"', materializer)
         self.assertIn('merge-base", "--is-ancestor"', materializer)
 
+    def test_emergency_workflows_only_checkout_fixed_control_and_isolate_candidate(self):
+        import yaml
+
+        for path, job in ((ROOT / '.github/workflows/recover-application-images.yml', 'verify'),
+                          (ROLLBACK, 'restore')):
+            with self.subTest(workflow=path.name):
+                jobs = yaml.safe_load(path.read_text())['jobs']
+                for data in jobs.values():
+                    for step in data['steps']:
+                        action = step.get('uses', '')
+                        options = step.get('with', {})
+                        if action.startswith('actions/checkout@'):
+                            self.assertEqual(options['ref'], '${{ github.workflow_sha }}')
+                            self.assertIs(options['persist-credentials'], False)
+                        if action.startswith('actions/setup-node@'):
+                            self.assertIs(options.get('package-manager-cache'), False)
+                            self.assertNotIn('cache', options)
+                        if action.startswith('pnpm/action-setup@'):
+                            self.assertIs(options.get('cache', False), False)
+                        self.assertFalse(action.startswith('actions/cache'))
+                steps = jobs[job]['steps']
+                self.assertEqual(steps[0]['with']['fetch-depth'], 0)
+                self.assertEqual(jobs[job]['env']['RELEASE_CONTROL_SHA'],
+                                 '${{ needs.validate.outputs.control_sha }}')
+                self.assertEqual(steps[1]['run'],
+                                 'python3 -I scripts/materialize_release_candidate.py '
+                                 '--candidate-sha "$RELEASE_SHA" --control-sha "$RELEASE_CONTROL_SHA" '
+                                 '--output "$RUNNER_TEMP/release-candidate"')
+                prepare = next(s for s in steps if s.get('name') == 'Prepare original approved OCI bytes')
+                candidate = '${{ runner.temp }}/release-candidate'
+                self.assertEqual(prepare['working-directory'], candidate)
+                self.assertIn('bash "$GITHUB_WORKSPACE/.release-control/scripts/prepare_release_bundle.sh"',
+                              prepare['run'])
+                fixed = next(s for s in steps if s.get('with', {}).get('path') == '.release-control')
+                self.assertLess(steps.index(fixed), steps.index(prepare))
+                if job == 'verify':
+                    ci = next(s for s in steps if s.get('run') == 'pnpm ci:local')
+                    self.assertEqual(ci['working-directory'], candidate)
+                    self.assertLess(steps.index(ci), steps.index(fixed))
+
     def test_candidate_migration_manifest_uses_B_cwd_and_fixed_C_prepare_script(self):
         import yaml
 
