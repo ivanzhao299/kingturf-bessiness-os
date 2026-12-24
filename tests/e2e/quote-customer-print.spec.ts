@@ -18,9 +18,9 @@ const customer = {
   issuedAt: '2026-12-21T17:00:00.000Z',
   validUntil: '2099-06-30T23:59:59.000Z',
   currency: 'CNY',
-  subtotal: '1050.00',
+  subtotal: '27450.00',
   discount: '50.00',
-  total: '1000.00',
+  total: '27400.00',
   lines: [
     {
       description: '运动草坪',
@@ -28,6 +28,20 @@ const customer = {
       unitCode: 'M2',
       unitPrice: '100.00',
       total: '1050.00',
+    },
+    {
+      description: '铺装施工服务',
+      quantity: '1200',
+      unitCode: 'M2',
+      unitPrice: '20',
+      total: '24000',
+    },
+    {
+      description: '项目技术服务',
+      quantity: '2',
+      unitCode: 'EA',
+      unitPrice: '1200',
+      total: '2400',
     },
   ],
 };
@@ -98,7 +112,7 @@ for (const width of [1440, 390]) {
         '10.5',
         'M2',
         '1050.00',
-        '1000.00',
+        '27400.00',
         '有效期至',
         '签发日期',
       ])
@@ -107,6 +121,50 @@ for (const width of [1440, 390]) {
       await expect(body).not.toContainText(
         /PRIVATE-|275\.411|724\.589|9999\.99|毛利|版本证据|成本|审批意见|第 2 版/u,
       );
+      const layout = await popup.evaluate(() => {
+        const table = document.querySelector('table.lines');
+        const footerNode = document.querySelector('footer');
+        const totalsNode = document.querySelector('.totals');
+        if (!table || !footerNode || !totalsNode) throw new Error('Missing print elements');
+        const footer = footerNode.getBoundingClientRect();
+        const totals = totalsNode.getBoundingClientRect();
+        const rows = Array.from(table.querySelectorAll('tbody tr'));
+        const firstRow = rows[0];
+        const lastRow = rows[rows.length - 1];
+        if (!firstRow || !lastRow) throw new Error('Missing quote lines');
+        return {
+          screenWidth: document.documentElement.clientWidth,
+          contentWidth: document.documentElement.scrollWidth,
+          lastRowBottom: lastRow.getBoundingClientRect().bottom,
+          totalsBottom: totals.bottom,
+          footerTop: footer.top,
+          footerPosition: getComputedStyle(footerNode).position,
+          rowLabels: Array.from(firstRow.querySelectorAll('td')).map((cell) => cell.dataset.label),
+          rowWidths: Array.from(firstRow.querySelectorAll('td')).map(
+            (cell) => cell.getBoundingClientRect().width,
+          ),
+        };
+      });
+      expect(layout.contentWidth).toBeLessThanOrEqual(layout.screenWidth);
+      expect(layout.footerPosition).toBe('static');
+      expect(layout.footerTop).toBeGreaterThanOrEqual(layout.totalsBottom);
+      expect(layout.totalsBottom).toBeGreaterThanOrEqual(layout.lastRowBottom);
+      expect(layout.rowLabels).toEqual(['序号', '产品 / 服务', '数量', '单位', '单价', '金额']);
+      expect(layout.rowWidths.every((value) => value > 0)).toBe(true);
+      if (width === 390) {
+        expect(layout.rowWidths[1]).toBeGreaterThan(100);
+      }
+      await popup.emulateMedia({ media: 'print' });
+      const printLayout = await popup.evaluate(() => {
+        const footer = document.querySelector('footer');
+        if (!footer) throw new Error('Missing print footer');
+        return {
+          footer: getComputedStyle(footer).position,
+          metadataRows: document.querySelectorAll('.meta tr').length,
+          lines: document.querySelectorAll('table.lines tbody tr').length,
+        };
+      });
+      expect(printLayout).toEqual({ footer: 'static', metadataRows: 2, lines: 3 });
       const pdf = await popup.pdf({
         format: 'A4',
         path: testInfo.outputPath(`customer-${kind}-${String(width)}.pdf`),
