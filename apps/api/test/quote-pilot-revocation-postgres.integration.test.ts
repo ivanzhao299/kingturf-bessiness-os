@@ -48,8 +48,10 @@ it('removes the pilot assignment from a live session without altering the formal
       return {
         employeeId,
         roleId,
-        resolve: () =>
-          security.resolveSession(testHash, new Date(), new Date(Date.now() - 3600000)),
+        resolve: () => {
+          const now = new Date();
+          return security.resolveSession(testHash, now, new Date(now.getTime() - 3_600_000));
+        },
         revoke: () => security.revokeSession(testHash),
       };
     };
