@@ -45,36 +45,44 @@ export function registerSalesPolicyRoutes(
     parsers: legacyParsers,
   });
 
-  app.get('/api/v1/sales-policies', async () => {
-    const grant = authorizeQuery(scope.authorization, 'sales-policy:read');
-    const items = await repository.listDefinitions(
-      'policy',
-      scope.authorization.actor,
-      grant.scopes,
-    );
-    return { items };
-  });
+  app.get(
+    '/api/v1/sales-policies',
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } } },
+    async () => {
+      const grant = authorizeQuery(scope.authorization, 'sales-policy:read');
+      const items = await repository.listDefinitions(
+        'policy',
+        scope.authorization.actor,
+        grant.scopes,
+      );
+      return { items };
+    },
+  );
 
-  app.get('/api/v1/sales-policies/:definitionId', async (request, reply) => {
-    const grant = authorizeQuery(scope.authorization, 'sales-policy:read');
-    const definition = await repository.findDefinition(
-      'policy',
-      (request.params as { definitionId: string }).definitionId.toLowerCase(),
-      scope.authorization.actor,
-      grant.scopes,
-    );
-    if (!definition) {
-      void reply.code(404).send({
-        error: {
-          code: 'not_found',
-          message: 'Sales policy not found',
-          correlationId: scope.correlationId,
-        },
-      });
-      return;
-    }
-    return definition;
-  });
+  app.get(
+    '/api/v1/sales-policies/:definitionId',
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } } },
+    async (request, reply) => {
+      const grant = authorizeQuery(scope.authorization, 'sales-policy:read');
+      const definition = await repository.findDefinition(
+        'policy',
+        (request.params as { definitionId: string }).definitionId.toLowerCase(),
+        scope.authorization.actor,
+        grant.scopes,
+      );
+      if (!definition) {
+        void reply.code(404).send({
+          error: {
+            code: 'not_found',
+            message: 'Sales policy not found',
+            correlationId: scope.correlationId,
+          },
+        });
+        return;
+      }
+      return definition;
+    },
+  );
 
   // POST 创建：legacy definitionInput 同解析链 → 201 直通响应。
   app.post('/api/v1/sales-policies', async (request, reply) => {

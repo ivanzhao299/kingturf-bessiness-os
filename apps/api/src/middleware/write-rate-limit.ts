@@ -64,16 +64,22 @@ export function writeRateLimitGroup(route: string): string {
   return 'other-write';
 }
 
+function readRateLimitGroup(route: string): string {
+  if (route === '/api/v1/shipment-releases' || route === '/api/v1/shipment-releases/:id')
+    return 'shipment-release-read';
+  if (route === '/api/v1/opportunities') return 'opportunity-read';
+  // Listing and inspecting quotes must not consume the customer print allowance.
+  if (route === '/api/v1/quotes' || route === '/api/v1/quotes/:revisionId') return 'quote-read';
+  return writeRateLimitGroup(route);
+}
+
 export function writeRateLimitKey(
   actor: WriteRateLimitActor,
   route: string,
   method = 'POST',
 ): string {
   const isRead = ['GET', 'HEAD', 'OPTIONS'].includes(method);
-  const group =
-    isRead && (route === '/api/v1/shipment-releases' || route === '/api/v1/shipment-releases/:id')
-      ? 'shipment-release-read'
-      : writeRateLimitGroup(route);
+  const group = isRead ? readRateLimitGroup(route) : writeRateLimitGroup(route);
   // Contact list/detail/create/update intentionally keep one shared bucket, matching
   // their existing route-level quota. Other domains get independent bounded read and
   // write buckets, so read-heavy source lookups cannot consume a mutation budget.

@@ -171,7 +171,10 @@ export function registerManufacturingRoutingRoutes(
   // 显式 limit 时附 nextCursor（(code,version) keyset）。
   app.get(
     '/api/v1/manufacturing-routings',
-    { schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } },
+    },
     async (request) => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'routing:read');
@@ -202,7 +205,10 @@ export function registerManufacturingRoutingRoutes(
   // GET 详情：additive 只读（findRouting，routing:read + 字段裁剪同读轨）。
   app.get(
     '/api/v1/manufacturing-routings/:routingId',
-    { schema: { response: { 200: detailSchema, 404: notFoundSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: detailSchema, 404: notFoundSchema } },
+    },
     async (request, reply) => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'routing:read');

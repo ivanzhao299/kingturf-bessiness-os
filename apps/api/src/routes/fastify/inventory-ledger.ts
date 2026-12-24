@@ -62,6 +62,7 @@ export function registerInventoryLedgerRoutes(app: FastifyRouteGroupApp, scope: 
   app.get(
     '/api/v1/inventory-movement-sources',
     {
+      config: { rateLimit: { max: 60, timeWindow: 60_000 } },
       schema: {
         response: {
           200: z.object({ items: z.array(z.object({ value: z.string(), label: z.string() })) }),

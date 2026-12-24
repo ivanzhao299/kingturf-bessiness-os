@@ -80,7 +80,10 @@ export function registerActivityRoutes(app: FastifyRouteGroupApp, scope: Fastify
   // GET 列表：additive 只读（customer-activity:read）。
   app.get(
     '/api/v1/customers/:customerId/activities',
-    { schema: { querystring: z.object({ type: z.string().optional() }) } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { querystring: z.object({ type: z.string().optional() }) },
+    },
     async (request) => {
       const repo = requireRepository();
       const customerId = customerIdOf(request);
@@ -107,7 +110,10 @@ export function registerActivityRoutes(app: FastifyRouteGroupApp, scope: Fastify
   // GET 详情：additive 只读（findActivity 行 id+客户绑定匹配；404 信封含 correlationId）。
   app.get(
     '/api/v1/customers/:customerId/activities/:activityId',
-    { schema: { response: { 200: ACTIVITY_ROW_SCHEMA, 404: notFoundSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: ACTIVITY_ROW_SCHEMA, 404: notFoundSchema } },
+    },
     async (request, reply) => {
       const repo = requireRepository();
       const customerId = customerIdOf(request);

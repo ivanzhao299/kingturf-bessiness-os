@@ -139,7 +139,10 @@ export function registerManufacturingItemRoutes(
   // 显式 limit 时附 nextCursor（(sku,version) keyset）。
   app.get(
     '/api/v1/manufacturing-items',
-    { schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } },
+    },
     async (request) => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'manufacturing-item:read');
@@ -170,7 +173,10 @@ export function registerManufacturingItemRoutes(
   // GET 详情：additive 只读（findItem，manufacturing-item:read + 字段裁剪同读轨）。
   app.get(
     '/api/v1/manufacturing-items/:itemId',
-    { schema: { response: { 200: detailSchema, 404: notFoundSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: detailSchema, 404: notFoundSchema } },
+    },
     async (request, reply) => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'manufacturing-item:read');

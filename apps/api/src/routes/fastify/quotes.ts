@@ -141,7 +141,10 @@ export function registerQuoteRoutes(app: FastifyRouteGroupApp, scope: FastifyRou
 
   app.get(
     '/api/v1/quotes',
-    { schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } },
+    },
     async (request) => {
       const grant = authorizeQuery(scope.authorization, 'quote:read');
       const query = request.query;
@@ -170,7 +173,10 @@ export function registerQuoteRoutes(app: FastifyRouteGroupApp, scope: FastifyRou
 
   app.get(
     '/api/v1/quotes/:revisionId',
-    { schema: { response: { 200: revisionDetailSchema, 404: notFoundSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: revisionDetailSchema, 404: notFoundSchema } },
+    },
     async (request, reply) => {
       const grant = authorizeQuery(scope.authorization, 'quote:read');
       const revision = await repository.findQuoteRevision(
