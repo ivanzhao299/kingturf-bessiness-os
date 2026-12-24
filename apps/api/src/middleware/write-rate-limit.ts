@@ -68,6 +68,8 @@ function readRateLimitGroup(route: string): string {
   if (route === '/api/v1/shipment-releases' || route === '/api/v1/shipment-releases/:id')
     return 'shipment-release-read';
   if (route === '/api/v1/opportunities') return 'opportunity-read';
+  if (route === '/api/v1/purchase-orders/proposal-sources')
+    return 'purchase-order-proposal-sources';
   // Listing and inspecting quotes must not consume the customer print allowance.
   if (route === '/api/v1/quotes' || route === '/api/v1/quotes/:revisionId') return 'quote-read';
   return writeRateLimitGroup(route);

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
 import type { ApiRequest } from '../../src/api-types.ts';
@@ -155,6 +156,32 @@ afterEach(() => {
 });
 
 describe('purchase-orders fastify bridge track', () => {
+  it.each(['list', 'sources'])(
+    'keeps the 60 source reads separate from 120 list/detail reads (%s first)',
+    async (first) => {
+      const base = scopeFor();
+      const actor = { ...base.authorization.actor, employeeId: randomUUID() };
+      const scope = { ...base, authorization: { ...base.authorization, actor } };
+      const list = '/api/v1/purchase-orders';
+      const sources = list + '/proposal-sources';
+      const detail = list + '/' + order.id;
+      const get = (pathname: string) => dispatchFastifyRouteGroup(requestFor({ pathname }), scope);
+      const readSixty = async (path: string) => {
+        for (let i = 0; i < 60; i++) expect((await get(path))?.statusCode).toBe(200);
+      };
+      await readSixty(first === 'list' ? list : sources);
+      await readSixty(first === 'list' ? sources : list);
+      await readSixty(detail);
+      for (const path of [sources, list, detail]) {
+        const response = await get(path);
+        expect(response?.statusCode).toBe(429);
+        expect(Number(response?.headers?.['retry-after'])).toBeGreaterThan(0);
+      }
+      expect(repositoryCalls).toHaveLength(180);
+    },
+    30_000,
+  );
+
   it('lists only the fixed buyer-safe proposal DTO under purchase-create authorization', async () => {
     const response = await dispatchFastifyRouteGroup(
       requestFor({ pathname: '/api/v1/purchase-orders/proposal-sources', query: { q: 'YARN' } }),
