@@ -58,16 +58,18 @@ export function createSessionGateway(servers, report, documentId) {
   const allows = (url, method) => {
     try {
       const parsed = new URL(url);
-      const documentList =
+      const initialList =
         method === 'GET' &&
-        url === sessionOrigin + '/api/v1/business-documents?route=opportunities';
+        (url === sessionOrigin + '/api/v1/business-documents?route=opportunities' ||
+          url === sessionOrigin + '/api/v1/business-documents?route=opportunities&limit=8' ||
+          url === sessionOrigin + '/api/v1/opportunities?limit=100');
       return (
-        (url === sessionOrigin + parsed.pathname || documentList) &&
+        (url === sessionOrigin + parsed.pathname || initialList) &&
         parsed.origin === sessionOrigin &&
         !parsed.username &&
         !parsed.password &&
         !parsed.hash &&
-        (documentList ||
+        (initialList ||
           methods.get(parsed.pathname)?.includes(method) ||
           (method === 'GET' &&
             !parsed.search &&

@@ -45,6 +45,28 @@ test('session network exact raw allowlist rejects queries, normalization and unk
     );
 });
 
+test('session gateway permits only exact initial page GET queries for the workspace', () => {
+  const gateway = createSessionGateway([], () => undefined);
+  for (const path of [
+    '/api/v1/opportunities?limit=100',
+    '/api/v1/business-documents?route=opportunities&limit=8',
+  ]) {
+    const url = sessionOrigin + path;
+    assert.equal(gateway.allows(url, 'GET'), true);
+    assert.equal(gateway.allows(url, 'POST'), false);
+    assert.equal(gateway.allows('http://127.0.0.1:4174' + path, 'GET'), false);
+    for (const suffix of ['&limit=8', '&q=abc', '#', '0'])
+      assert.equal(gateway.allows(url + suffix, 'GET'), false);
+  }
+  for (const path of [
+    '/api/v1/opportunities?limit=99',
+    '/api/v1/opportunities?limit=%31%30%30',
+    '/api/v1/business-documents?limit=8&route=opportunities',
+    '/api/v1/business-documents?route=customers&limit=8',
+  ])
+    assert.equal(gateway.allows(sessionOrigin + path, 'GET'), false);
+});
+
 test('session gateway pins explicit loopback ports for every supplied API', () => {
   const local = { origin: 'http://127.0.0.1:12345' };
   const report = () => undefined;
