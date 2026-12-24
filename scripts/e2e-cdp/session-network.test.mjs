@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { prepareOtherTabLogin } from './session-network-dom.mjs';
 import { createSessionGateway, sessionOrigin } from './session-network-gateway.mjs';
 
 test('session network exact raw allowlist rejects queries, normalization and unknown writes', () => {
@@ -171,4 +172,29 @@ test('session gateway switches between the two pinned fixture instances', async 
       await new Promise((resolve) => server.close(resolve));
     }
   }
+});
+
+test('reloading the secondary tab never interrupts a focus-triggered session check', async () => {
+  const events = [];
+  const second = {
+    async send(method) {
+      events.push(method);
+    },
+  };
+  const other = {
+    async evaluate() {
+      events.push('mark legacy session');
+    },
+    async waitFor(condition) {
+      assert.match(condition, /input\[name=login\]/u);
+      events.push('login ready');
+    },
+  };
+  await prepareOtherTabLogin(second, other);
+  assert.deepEqual(events, [
+    'mark legacy session',
+    'Page.reload',
+    'login ready',
+    'Page.bringToFront',
+  ]);
 });
