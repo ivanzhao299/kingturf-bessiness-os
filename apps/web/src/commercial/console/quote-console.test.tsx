@@ -901,6 +901,94 @@ describe('U3-COM-3 报价控制台', () => {
     vi.unstubAllGlobals();
   });
 
+  it('延期修订无损回填六位折扣并保留原金额', async () => {
+    const ports = portsFor(['quote:update'], {
+      initialSnapshot: {
+        ...snapshot(),
+        quotes: [
+          quote({
+            status: 'ISSUED',
+            subtotal: '134585.184',
+            discount: '3162.751824',
+            total: '131422.432176',
+            costTotal: '70246',
+            lines: [
+              {
+                description: '人造草坪系统',
+                quantity: '1500',
+                unit_code: 'M2',
+                unit_price: '72.123456',
+              },
+              { description: '铺装施工服务', quantity: '1200', unit_code: 'M2', unit_price: '20' },
+              { description: '项目技术服务', quantity: '2', unit_code: 'EA', unit_price: '1200' },
+            ],
+          }),
+        ],
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-open"]')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-quote-revise"]')).click();
+    await flush();
+    expect(element(host.querySelector('input[name="discountPercent"]')).value).toBe('2.35');
+    fillField(host, 'validUntil', '2027-01-31');
+    await flush();
+    element(
+      element(host.querySelector('.detail-drawer')).querySelector('button[type="submit"]'),
+    ).click();
+    await flush();
+    expect(ports.submit).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/quotes/quote-1',
+      expect.objectContaining({
+        subtotal: '134585.184',
+        discount: '3162.751824',
+        total: '131422.432176',
+      }),
+      'PUT',
+    );
+  });
+
+  it('场地报价修订按四位折扣精度回填，避免服务端拒绝', async () => {
+    const ports = portsFor(['quote:update'], {
+      fieldQuotePilot: true,
+      initialSnapshot: {
+        ...snapshot(),
+        quotes: [
+          quote({
+            status: 'ISSUED',
+            fieldProject: true,
+            subtotal: '1.234567',
+            discount: '0.029012',
+          }),
+        ],
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-open"]')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-quote-revise"]')).click();
+    await flush();
+    expect(element(host.querySelector('input[name="discountPercent"]')).value).toBe('2.35');
+  });
+
+  it('不可无损还原的旧版要求明确输入折扣', async () => {
+    const ports = portsFor(['quote:update'], {
+      initialSnapshot: {
+        ...snapshot(),
+        quotes: [quote({ status: 'ISSUED', subtotal: '1000000', discount: '0.000001' })],
+      },
+    });
+    const host = mount(ports);
+    element(host.querySelector('[data-testid="kt-quote-open"]')).click();
+    await flush();
+    element(host.querySelector('[data-testid="kt-quote-revise"]')).click();
+    await flush();
+    expect(element(host.querySelector('input[name="discountPercent"]')).value).toBe('');
+    expect(host.textContent).toContain('请明确填写折扣');
+  });
+
   it('修订流：ISSUED + quote:update → PUT /api/v1/quotes/:quoteId', async () => {
     const ports = portsFor(['quote:update'], {
       initialSnapshot: { ...snapshot(), quotes: [quote({ status: 'ISSUED' })] },
