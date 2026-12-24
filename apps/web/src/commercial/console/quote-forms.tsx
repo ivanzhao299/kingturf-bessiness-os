@@ -4,6 +4,7 @@ import type { QuotePageState } from './quote-console';
 import type { QuoteDraft } from '../quote-draft';
 import { quoteCostOptions, standardQuoteLinesOf } from './quote-cost';
 import { FieldQuoteForm } from './field-quote-form';
+import { restoreDiscountPercent } from '../decimal';
 
 // U3-COM-3（G1 拆分）：报价表单子组件（新建/修订/批准/签发），与主列表页共享状态面。
 export { ReviseForm, ApproveForm, CreateForm };
@@ -11,6 +12,11 @@ export { ReviseForm, ApproveForm, CreateForm };
 const ReviseForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
   const quote = state.selected;
   if (!quote) return null;
+  const discountPercent = restoreDiscountPercent(
+    quote.subtotal,
+    quote.discount,
+    quote.fieldProject === true ? 4 : 6,
+  );
   return (
     <FormSection
       title="创建报价修订"
@@ -21,7 +27,11 @@ const ReviseForm = ({ state }: Readonly<{ state: QuotePageState }>) => {
           label: '新整单折扣（%）',
           type: 'number',
           required: true,
-          value: String((Number(quote.discount ?? 0) * 100) / Number(quote.subtotal ?? 1)),
+          value: discountPercent ?? '',
+          hint:
+            discountPercent === null
+              ? '无法按原金额还原折扣率，请明确填写折扣。'
+              : '按原折扣额反算，可能与最初输入的折扣率不同。',
         },
         { name: 'validUntil', label: '新有效期至', type: 'date', required: true },
       ]}

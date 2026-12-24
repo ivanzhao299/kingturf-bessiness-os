@@ -28,6 +28,34 @@ export function multiplyPricingDecimals(left: string, right: string): string {
   return decimalString((scaledDecimal(left) * scaledDecimal(right)) / SCALE);
 }
 
+// The stored discount is truncated to six places. Use the smallest percentage
+// that reproduces it at the supported precision (four places for field quotes).
+export function restoreDiscountPercent(
+  subtotal: unknown,
+  discount: unknown,
+  places: 4 | 6 = 6,
+): string | null {
+  if (
+    (typeof subtotal !== 'string' && typeof subtotal !== 'number') ||
+    (typeof discount !== 'string' && typeof discount !== 'number') ||
+    String(subtotal).trim() === '' ||
+    String(discount).trim() === ''
+  )
+    return null;
+  try {
+    const base = scaledDecimal(String(subtotal));
+    const amount = scaledDecimal(String(discount));
+    if (base <= 0n || amount < 0n || amount >= base) return null;
+    const percentScale = 10n ** BigInt(places);
+    const divisor = 100n * percentScale;
+    const percent = (amount * divisor + base - 1n) / base;
+    if (percent >= divisor || (base * percent) / divisor !== amount) return null;
+    return decimalString(percent * (SCALE / percentScale));
+  } catch {
+    return null;
+  }
+}
+
 export type QuoteLineInput = Readonly<{ quantity: string; unitPrice: string }>;
 export type QuoteEconomics = Readonly<{
   subtotal: string;
