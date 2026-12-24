@@ -45,18 +45,39 @@ test('session network exact raw allowlist rejects queries, normalization and unk
     );
 });
 
+test('session gateway pins explicit loopback ports for every supplied API', () => {
+  const local = { origin: 'http://127.0.0.1:12345' };
+  const report = () => undefined;
+  const gateway = createSessionGateway([local, { origin: 'http://127.0.0.1:65535' }], report);
+  gateway.select(1);
+  for (const origin of [
+    'http://example.invalid:12345',
+    'http://localhost:12345',
+    'https://127.0.0.1:12345',
+    'http://user@127.0.0.1:12345',
+    'http://127.0.0.1:12345/path',
+    'http://127.0.0.1:12345?x=1',
+    'http://127.0.0.1',
+    'http://127.0.0.1:0',
+    'http://127.0.0.1:65536',
+    'http://127.0.0.1:4173',
+  ]) {
+    assert.throws(() => createSessionGateway([local, { origin }], report), /loopback API port/);
+  }
+  assert.throws(() => createSessionGateway([local], report).select(1));
+});
+
 test('real gateway barrier holds headers before client Cookie delivery, not only body', async () => {
   const upstream = http.createServer((_, res) =>
     res.writeHead(204, { 'x-s4-transaction-complete': 'yes' }).end(),
   );
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
-  const gateway = createSessionGateway(
-    [{ origin: `http://127.0.0.1:${upstream.address().port}` }],
-    () => {
-      /* safe reports ignored in unit test */
-    },
-  );
+  const fixture = { origin: `http://127.0.0.1:${upstream.address().port}` };
+  const gateway = createSessionGateway([fixture], () => {
+    /* safe reports ignored in unit test */
+  });
   try {
+    fixture.origin = 'http://127.0.0.1:0'; // Later fixture changes cannot redirect a request.
     await gateway.listen();
     const barrier = gateway.arm('POST', '/api/v1/auth/logout');
     let arrived = false;
@@ -66,7 +87,10 @@ test('real gateway barrier holds headers before client Cookie delivery, not only
         return value;
       },
     );
-    await barrier.ready;
+    await Promise.race([
+      barrier.ready,
+      response.then(() => assert.fail('response bypassed barrier')),
+    ]);
     assert.equal(barrier.status, 204);
     assert.equal(barrier.noAuthCookie, true);
     await delay(100);
@@ -78,5 +102,36 @@ test('real gateway barrier holds headers before client Cookie delivery, not only
     await gateway.close();
     upstream.closeAllConnections();
     await new Promise((resolve) => upstream.close(resolve));
+  }
+});
+
+test('session gateway switches between the two pinned fixture instances', async () => {
+  const servers = [0, 1].map((id) => http.createServer((_, res) => res.end(String(id))));
+  let gateway;
+  try {
+    for (const server of servers) {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
+    }
+    const origins = servers.map((server) => ({
+      origin: `http://127.0.0.1:${server.address().port}`,
+    }));
+    gateway = createSessionGateway(origins, () => undefined);
+    await gateway.listen();
+    origins.reverse();
+    for (const id of [0, 1, 0]) {
+      gateway.select(id);
+      const reply = await fetch(sessionOrigin + '/api/v1/employees');
+      assert.equal(await reply.text(), String(id));
+    }
+    gateway.assertClean();
+  } finally {
+    await gateway?.close();
+    for (const server of servers) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   }
 });

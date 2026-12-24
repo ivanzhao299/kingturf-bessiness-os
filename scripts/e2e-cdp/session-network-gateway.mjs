@@ -22,6 +22,16 @@ export function assertBuiltWeb() {
 }
 
 export function createSessionGateway(servers, report, documentId) {
+  // Keep only fixture ports. Neither the request nor a later mutation of servers
+  // can change the upstream host.
+  const ports = servers.map((server) => {
+    const origin = server?.origin;
+    const match =
+      typeof origin === 'string' && /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/u.exec(origin);
+    const port = match ? Number(match[1]) : 0;
+    assert.ok(port > 0 && port <= 65535 && port !== 4173, 'expected a loopback API port');
+    return port;
+  });
   const methods = new Map(apiMethods);
   for (const path of [
     '/api/v1/opportunities',
@@ -136,10 +146,16 @@ export function createSessionGateway(servers, report, documentId) {
         (item) => item.method === req.method && item.path === url.pathname,
       );
       const barrier = position < 0 ? null : pending.splice(position, 1)[0];
-      const target = new URL(url.pathname + url.search, servers[index].origin);
+      const port = ports[index];
+      assert.ok(port, 'missing loopback API port');
       const upstream = http.request(
-        target,
-        { method: req.method, headers: { ...req.headers, host: target.host } },
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: url.pathname + url.search,
+          method: req.method,
+          headers: { ...req.headers, host: `127.0.0.1:${port}` },
+        },
         async (incoming) => {
           try {
             incoming.pause();
@@ -234,7 +250,7 @@ export function createSessionGateway(servers, report, documentId) {
     arm,
     seen,
     select(instance) {
-      assert.ok(instance === 0 || instance === 1);
+      assert.ok((instance === 0 || instance === 1) && ports[instance]);
       index = instance;
     },
     faultServerError() {
