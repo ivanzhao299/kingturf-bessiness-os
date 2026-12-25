@@ -153,6 +153,11 @@ describe('password and session security', () => {
       actorId: 'admin',
     });
     expect(provisioned?.passwordHash).not.toContain('correct horse battery');
+    // The weak-password lookup digest must never become the persisted verifier.
+    const stored = provisioned?.passwordHash ?? '';
+    expect(stored).toMatch(/^scrypt\$/u);
+    await expect(hasher.verify('correct horse battery', stored)).resolves.toBe(true);
+    await expect(hasher.verify('wrong password', stored)).resolves.toBe(false);
     expect(audits.map((event) => event.action)).toEqual(['auth.identity_provision']);
   });
 });
