@@ -226,25 +226,43 @@ describe('2A sales-order line demand and MRP-to-production allocations (real Pos
       randomUUID(),
     );
     const production = new PostgresProductionRepository(db);
-    const creates = ['A', 'B', 'C'].map((suffix) =>
+    const suffixes = ['A', 'B', 'C'];
+    const createOrder = (suffix: string, plannedQuantity = '1', proposalId = proposal.id) =>
       production.create(
         {
           orderNumber: `2A-WO-${suffix}`,
           itemVersionId: uuid(item.id, 'finished-good version'),
           routingVersionId: uuid(routing.id, 'published routing'),
-          mrpProposalId: proposal.id,
-          plannedQuantity: '1',
+          mrpProposalId: proposalId,
+          plannedQuantity,
           plannedStartAt: '2026-11-27',
           plannedDueAt: '2026-12-10',
           sourceReference: `2A-WO-${suffix}`,
         },
         context,
         randomUUID(),
-      ),
-    );
+      );
+    const creates = suffixes.map((suffix) => createOrder(suffix));
     const created = await Promise.allSettled(creates);
     expect(created.filter((result) => result.status === 'fulfilled')).toHaveLength(2);
-    expect(created.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    expect(created.filter((result) => result.status === 'rejected')).toMatchObject([
+      {
+        reason: {
+          code: 'conflict',
+          message: 'Production order exceeds unallocated MRP proposal quantity',
+        },
+      },
+    ]);
+    const persisted = await db.query<{ order_number: string }>(
+      `SELECT order_number FROM production_orders
+       WHERE tenant_id=$1 AND mrp_proposal_id=$2 ORDER BY order_number`,
+      [context.actor.companyId, proposal.id],
+    );
+    expect(persisted.rows).toEqual(
+      suffixes.flatMap((suffix, index) =>
+        created[index]?.status === 'fulfilled' ? [{ order_number: `2A-WO-${suffix}` }] : [],
+      ),
+    );
     const workOrderAllocations = await db.query<{ count: number; quantity: string }>(
       `SELECT count(*)::int count,sum(a.base_quantity)::text quantity
        FROM production_order_line_allocations a JOIN production_orders o ON o.id=a.production_order_id AND o.tenant_id=a.tenant_id
@@ -266,22 +284,11 @@ describe('2A sales-order line demand and MRP-to-production allocations (real Pos
         .sort()
         .map((sales_order_line_id) => ({ sales_order_line_id, quantity: '1.000000' })),
     ]);
-    await expect(
-      production.create(
-        {
-          orderNumber: '2A-WO-OVER',
-          itemVersionId: uuid(item.id, 'finished-good version'),
-          routingVersionId: uuid(routing.id, 'published routing'),
-          mrpProposalId: proposal.id,
-          plannedQuantity: '0.1',
-          plannedStartAt: '2026-11-27',
-          plannedDueAt: '2026-12-10',
-          sourceReference: '2A-WO-OVER',
-        },
-        context,
-        randomUUID(),
-      ),
-    ).rejects.toMatchObject({ code: 'conflict' });
+    await expect(createOrder('OVER', '0.1')).rejects.toMatchObject({ code: 'conflict' });
+    await expect(createOrder('MISSING', '1', randomUUID())).rejects.toMatchObject({
+      code: 'conflict',
+      message: 'Production order requires a released matching production proposal',
+    });
 
     const purchaseProposal = (
       await db.query<{ id: string; quantity: string; due_at: string }>(
