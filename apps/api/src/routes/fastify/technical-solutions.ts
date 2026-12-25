@@ -75,7 +75,10 @@ export function registerTechnicalSolutionRoutes(
 
   app.get(
     '/api/v1/technical-solutions',
-    { schema: { response: { 200: listResponseSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: listResponseSchema } },
+    },
     async () => {
       const grant = authorizeQuery(scope.authorization, 'technical-solution:read');
       const items = await repository.listCommercialView(
@@ -97,7 +100,10 @@ export function registerTechnicalSolutionRoutes(
 
   app.get(
     '/api/v1/technical-solutions/:revisionId',
-    { schema: { response: { 200: revisionDetailSchema, 404: notFoundSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: revisionDetailSchema, 404: notFoundSchema } },
+    },
     async (request, reply) => {
       const grant = authorizeQuery(scope.authorization, 'technical-solution:read');
       const revision = await repository.findTechnicalSolutionRevision(

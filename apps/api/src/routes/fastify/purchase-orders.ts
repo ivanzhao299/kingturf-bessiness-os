@@ -186,7 +186,10 @@ export function registerPurchaseOrderRoutes(
   // 为 additive 能力（procurement:read 授权同轨）。
   app.get(
     '/api/v1/purchase-orders',
-    { schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } },
+    },
     async (request) => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'procurement:read');
@@ -231,7 +234,10 @@ export function registerPurchaseOrderRoutes(
   // GET 详情：additive 只读（findPurchaseOrder，procurement:read + 字段裁剪同读轨）。
   app.get(
     '/api/v1/purchase-orders/:orderId',
-    { schema: { response: { 200: PURCHASE_ORDER_ROW_SCHEMA, 404: notFoundSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: PURCHASE_ORDER_ROW_SCHEMA, 404: notFoundSchema } },
+    },
     async (request, reply) => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'procurement:read');

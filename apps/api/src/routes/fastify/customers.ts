@@ -49,6 +49,11 @@ const notFoundSchema = z.object({
 
 // pg 将 timestamp 列解析为 Date 对象；legacy 轨经 JSON.stringify 隐式转 ISO 串，
 // 本轨在响应前显式归一化（行为守恒：与 legacy JSON 输出逐字节一致）。
+const customerDetailOptions = () => ({
+  config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+  schema: { response: { 200: CUSTOMER_ROW_SCHEMA, 404: notFoundSchema } },
+});
+
 const normalizeTimestamps = <T>(item: T): T => {
   if (typeof item === 'object' && item !== null) {
     const source = item as Record<string, unknown>;
@@ -148,93 +153,14 @@ export function registerCustomerRoutes(app: FastifyRouteGroupApp, scope: Fastify
   );
 
   // GET 详情（基本信息）：customer:read + 字段裁剪同读轨；404 信封含 correlationId。
-  app.get(
-    '/api/v1/customers/:customerId',
-    { schema: { response: { 200: CUSTOMER_ROW_SCHEMA, 404: notFoundSchema } } },
-    async (request, reply) => {
-      const repo = requireRepository();
-      const grant = authorizeQuery(scope.authorization, 'customer:read');
-      const found = await repo.findCustomer(
-        (request.params as { customerId: string }).customerId.toLowerCase(),
-        scope.authorization.actor,
-        grant.scopes,
-        grant.anchors,
-      );
-      if (!found) {
-        void reply.code(404).send({
-          error: {
-            code: 'not_found',
-            message: 'Customer not found',
-            correlationId: scope.correlationId,
-          },
-        });
-        return;
-      }
-      return permittedDto(
-        normalizeTimestamps(found as unknown as Record<string, unknown>),
-        readFields ?? null,
-      );
-    },
-  );
-
-  // GET 客户 360：legacy customer-360 路由同链（双授权 customer:read +
-  // customer-360:read；sensitive 联系方式门；分区授权折叠；投影 projectCustomer360Result
-  // 导出复用）——响应与 legacy 逐字节一致。
-  app.get('/api/v1/customers/:customerId/360', async (request, reply) => {
+  app.get('/api/v1/customers/:customerId', customerDetailOptions(), async (request, reply) => {
     const repo = requireRepository();
-    const customerId = (request.params as { customerId: string }).customerId.toLowerCase();
-    const readGrant = authorizeQuery(scope.authorization, 'customer:read');
-    const viewGrant = authorizeQuery(scope.authorization, 'customer-360:read');
-    const readable = await repo.findCustomer(
-      customerId,
+    const grant = authorizeQuery(scope.authorization, 'customer:read');
+    const found = await repo.findCustomer(
+      (request.params as { customerId: string }).customerId.toLowerCase(),
       scope.authorization.actor,
-      readGrant.scopes,
-      readGrant.anchors,
-    );
-    if (!readable) {
-      void reply.code(404).send({
-        error: {
-          code: 'not_found',
-          message: 'Customer not found',
-          correlationId: scope.correlationId,
-        },
-      });
-      return;
-    }
-    const fields = scope.authorization.permissions.get('customer-360:read')?.fields;
-    const projection360Context = {
-      repository: repo,
-      authorization: scope.authorization,
-      authorize: (capability: Parameters<typeof authorizeQuery>[1]) =>
-        authorizeQuery(scope.authorization, capability),
-      uuid: (value: unknown, name: string) => uuid(value, name),
-      customerNotFound: () => undefined,
-      permittedDto: <T extends Record<string, unknown>>(value: T, crop: readonly string[] | null) =>
-        permittedDto(value, crop),
-    } as unknown as Parameters<typeof projectCustomer360Result>[0];
-    const found = await repo.customer360(
-      customerId,
-      scope.authorization.actor,
-      viewGrant.scopes,
-      viewGrant.anchors,
-      {
-        email: fields === null || fields?.includes('contacts.email') === true,
-        phone: fields === null || fields?.includes('contacts.phone') === true,
-      },
-      {
-        ...(scope.authorization.permissions.has('customer-ownership:read')
-          ? { ownership: sectionGrant('customer-ownership:read') }
-          : {}),
-        ...(scope.authorization.permissions.has('lead:read')
-          ? { leads: sectionGrant('lead:read') }
-          : {}),
-        ...(scope.authorization.permissions.has('opportunity:read')
-          ? { opportunities: sectionGrant('opportunity:read') }
-          : {}),
-        ...(scope.authorization.permissions.has('customer-activity:read')
-          ? { activities: sectionGrant('customer-activity:read') }
-          : {}),
-      },
+      grant.scopes,
+      grant.anchors,
     );
     if (!found) {
       void reply.code(404).send({
@@ -246,8 +172,89 @@ export function registerCustomerRoutes(app: FastifyRouteGroupApp, scope: Fastify
       });
       return;
     }
-    return projectCustomer360Result(projection360Context, fields, found);
+    return permittedDto(
+      normalizeTimestamps(found as unknown as Record<string, unknown>),
+      readFields ?? null,
+    );
   });
+
+  // GET 客户 360：legacy customer-360 路由同链（双授权 customer:read +
+  // customer-360:read；sensitive 联系方式门；分区授权折叠；投影 projectCustomer360Result
+  // 导出复用）——响应与 legacy 逐字节一致。
+  app.get(
+    '/api/v1/customers/:customerId/360',
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } } },
+    async (request, reply) => {
+      const repo = requireRepository();
+      const customerId = (request.params as { customerId: string }).customerId.toLowerCase();
+      const readGrant = authorizeQuery(scope.authorization, 'customer:read');
+      const viewGrant = authorizeQuery(scope.authorization, 'customer-360:read');
+      const readable = await repo.findCustomer(
+        customerId,
+        scope.authorization.actor,
+        readGrant.scopes,
+        readGrant.anchors,
+      );
+      if (!readable) {
+        void reply.code(404).send({
+          error: {
+            code: 'not_found',
+            message: 'Customer not found',
+            correlationId: scope.correlationId,
+          },
+        });
+        return;
+      }
+      const fields = scope.authorization.permissions.get('customer-360:read')?.fields;
+      const projection360Context = {
+        repository: repo,
+        authorization: scope.authorization,
+        authorize: (capability: Parameters<typeof authorizeQuery>[1]) =>
+          authorizeQuery(scope.authorization, capability),
+        uuid: (value: unknown, name: string) => uuid(value, name),
+        customerNotFound: () => undefined,
+        permittedDto: <T extends Record<string, unknown>>(
+          value: T,
+          crop: readonly string[] | null,
+        ) => permittedDto(value, crop),
+      } as unknown as Parameters<typeof projectCustomer360Result>[0];
+      const found = await repo.customer360(
+        customerId,
+        scope.authorization.actor,
+        viewGrant.scopes,
+        viewGrant.anchors,
+        {
+          email: fields === null || fields?.includes('contacts.email') === true,
+          phone: fields === null || fields?.includes('contacts.phone') === true,
+        },
+        {
+          ...(scope.authorization.permissions.has('customer-ownership:read')
+            ? { ownership: sectionGrant('customer-ownership:read') }
+            : {}),
+          ...(scope.authorization.permissions.has('lead:read')
+            ? { leads: sectionGrant('lead:read') }
+            : {}),
+          ...(scope.authorization.permissions.has('opportunity:read')
+            ? { opportunities: sectionGrant('opportunity:read') }
+            : {}),
+          ...(scope.authorization.permissions.has('customer-activity:read')
+            ? { activities: sectionGrant('customer-activity:read') }
+            : {}),
+        },
+      );
+      if (!found) {
+        void reply.code(404).send({
+          error: {
+            code: 'not_found',
+            message: 'Customer not found',
+            correlationId: scope.correlationId,
+          },
+        });
+        return;
+      }
+      return projectCustomer360Result(projection360Context, fields, found);
+    },
+  );
 
   // POST 创建：legacy customer-base 同解析链（customer:create + allow 三字段）→ 201
   // + mutationDto(customer:read)。TD-WF-013：重复客户编号 / 名称 → 409 + 中文提示。

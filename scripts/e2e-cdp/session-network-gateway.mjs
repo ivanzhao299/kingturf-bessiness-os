@@ -22,6 +22,16 @@ export function assertBuiltWeb() {
 }
 
 export function createSessionGateway(servers, report, documentId) {
+  // Keep only fixture ports. Neither the request nor a later mutation of servers
+  // can change the upstream host.
+  const ports = servers.map((server) => {
+    const origin = server?.origin;
+    const match =
+      typeof origin === 'string' && /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/u.exec(origin);
+    const port = match ? Number(match[1]) : 0;
+    assert.ok(port > 0 && port <= 65535 && port !== 4173, 'expected a loopback API port');
+    return port;
+  });
   const methods = new Map(apiMethods);
   for (const path of [
     '/api/v1/opportunities',
@@ -48,16 +58,18 @@ export function createSessionGateway(servers, report, documentId) {
   const allows = (url, method) => {
     try {
       const parsed = new URL(url);
-      const documentList =
+      const initialList =
         method === 'GET' &&
-        url === sessionOrigin + '/api/v1/business-documents?route=opportunities';
+        (url === sessionOrigin + '/api/v1/business-documents?route=opportunities' ||
+          url === sessionOrigin + '/api/v1/business-documents?route=opportunities&limit=8' ||
+          url === sessionOrigin + '/api/v1/opportunities?limit=100');
       return (
-        (url === sessionOrigin + parsed.pathname || documentList) &&
+        (url === sessionOrigin + parsed.pathname || initialList) &&
         parsed.origin === sessionOrigin &&
         !parsed.username &&
         !parsed.password &&
         !parsed.hash &&
-        (documentList ||
+        (initialList ||
           methods.get(parsed.pathname)?.includes(method) ||
           (method === 'GET' &&
             !parsed.search &&
@@ -136,10 +148,16 @@ export function createSessionGateway(servers, report, documentId) {
         (item) => item.method === req.method && item.path === url.pathname,
       );
       const barrier = position < 0 ? null : pending.splice(position, 1)[0];
-      const target = new URL(url.pathname + url.search, servers[index].origin);
+      const port = ports[index];
+      assert.ok(port, 'missing loopback API port');
       const upstream = http.request(
-        target,
-        { method: req.method, headers: { ...req.headers, host: target.host } },
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: url.pathname + url.search,
+          method: req.method,
+          headers: { ...req.headers, host: `127.0.0.1:${port}` },
+        },
         async (incoming) => {
           try {
             incoming.pause();
@@ -234,7 +252,7 @@ export function createSessionGateway(servers, report, documentId) {
     arm,
     seen,
     select(instance) {
-      assert.ok(instance === 0 || instance === 1);
+      assert.ok((instance === 0 || instance === 1) && ports[instance]);
       index = instance;
     },
     faultServerError() {
@@ -252,9 +270,12 @@ export function createSessionGateway(servers, report, documentId) {
       for (const barrier of held) barrier.release();
       for (const upstream of upstreams) upstream.destroy();
       server.closeAllConnections();
-      await new Promise((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
+      // A failed bind owns no listener. Let the caller finish closing its fixtures.
+      if (server.listening) {
+        await new Promise((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
       report('gateway-cleanup', { listenerGone: !server.listening, blocked });
     },
     assertClean() {

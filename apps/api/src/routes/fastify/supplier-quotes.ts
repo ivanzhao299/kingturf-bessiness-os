@@ -35,6 +35,7 @@ export function registerSupplierQuoteRoutes(app: FastifyRouteGroupApp, scope: Fa
   app.get(
     '/api/v1/supplier-quotes',
     {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
       schema: { querystring: querySchema, response: { 200: listSchema } },
     },
     async (request) => {
@@ -67,7 +68,10 @@ export function registerSupplierQuoteRoutes(app: FastifyRouteGroupApp, scope: Fa
 
   app.get(
     '/api/v1/supplier-quotes/:quoteId',
-    { schema: { response: { 200: quoteSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: quoteSchema } },
+    },
     async (request) => {
       const grant = authorizeQuery(scope.authorization, 'procurement:read');
       const id = uuid((request.params as { quoteId: string }).quoteId, 'quoteId');

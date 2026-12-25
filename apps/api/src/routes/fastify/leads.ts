@@ -132,7 +132,10 @@ export function registerLeadRoutes(app: FastifyRouteGroupApp, scope: FastifyRout
   const listRoute = (path: string, pool: boolean) => {
     app.get(
       path,
-      { schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } } },
+      {
+        config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+        schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } },
+      },
       async (request) => {
         const repo = requireRepository();
         const grant = authorizeQuery(scope.authorization, pool ? 'lead-pool:read' : 'lead:read');
@@ -171,7 +174,10 @@ export function registerLeadRoutes(app: FastifyRouteGroupApp, scope: FastifyRout
   // GET 详情：additive 只读（findLead，lead:read 授权 + 字段裁剪同读轨）。
   app.get(
     '/api/v1/leads/:leadId',
-    { schema: { response: { 200: LEAD_ROW_SCHEMA, 404: notFoundSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: LEAD_ROW_SCHEMA, 404: notFoundSchema } },
+    },
     async (request, reply) => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'lead:read');

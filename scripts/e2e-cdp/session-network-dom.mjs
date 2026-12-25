@@ -15,6 +15,18 @@ const until = async (work, label) => {
   throw new Error(`DOM condition timed out: ${label}`);
 };
 
+export async function prepareOtherTabLogin(second, other) {
+  await other.evaluate(`sessionStorage.setItem('kingturf.session','synthetic-obsolete-presence')`);
+  await second.send('Page.reload');
+  await other.waitFor(
+    `!!document.querySelector('input[name=login]')`,
+    'other tab interactive login',
+  );
+  // Focusing the old workspace starts a session check that the reload can cancel.
+  // Activate the login page only after the old document has been replaced.
+  await second.send('Page.bringToFront');
+}
+
 export async function runSessionDomLifecycle(browser, gateway, fixture, check) {
   const main = await browser.page();
   const second = await browser.page();
@@ -48,15 +60,7 @@ export async function runSessionDomLifecycle(browser, gateway, fixture, check) {
     await page.waitFor(`!!document.querySelector('.app-shell')`, 'restore workspace');
   };
   const changeFromOtherTab = async (user) => {
-    await second.send('Page.bringToFront');
-    await other.evaluate(
-      `sessionStorage.setItem('kingturf.session','synthetic-obsolete-presence')`,
-    );
-    await second.send('Page.reload');
-    await other.waitFor(
-      `!!document.querySelector('input[name=login]')`,
-      'other tab interactive login',
-    );
+    await prepareOtherTabLogin(second, other);
     await other.fill('input[name=login]', user.login);
     await other.fill('input[name=password]', user.password);
     await other.click('form button[type=submit]');

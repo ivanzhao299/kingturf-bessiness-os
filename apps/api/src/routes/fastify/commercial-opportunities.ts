@@ -86,7 +86,10 @@ export function registerCommercialOpportunitiesRoutes(
     throw Object.assign(new Error('Commercial dependency unavailable'), { statusCode: 503 });
   app.get(
     '/api/v1/opportunities',
-    { schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } },
+    },
     async (request) => {
       // 与 node:http 轨同一授权助手与字段遮蔽：capability/scopes/anchors/permittedDto 单一口径。
       const grant = authorizeQuery(scope.authorization, 'opportunity:read');
