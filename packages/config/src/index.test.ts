@@ -18,6 +18,35 @@ const valid = {
   WEBSITE_LEAD_INGEST_SECRET: 'test-website-lead-ingest-secret-at-least-32-characters',
 };
 describe('parseEnvironment', () => {
+  it('preserves the configured PostgreSQL address without normalizing its components', () => {
+    for (const address of [
+      'postgres://localhost/test',
+      'PostgreSQL://user:p%40ss@[::1]:5432/db%2Fname?application_name=ci#fragment',
+      'postgresql://user:a@b@db.local:6543/test?sslmode=require',
+      'postgres://db/test?' + 'a'.repeat(32_768),
+    ]) {
+      expect(parseEnvironment({ ...valid, DATABASE_URL: address }).databaseUrl).toBe(address);
+    }
+  });
+  it('rejects malformed database components without echoing the address', () => {
+    for (const address of [
+      'http://localhost/test',
+      'postgres:///test',
+      'postgres://user:pass@/test',
+      'postgres://host:/test',
+      'postgres://host:abc/test',
+      'postgres://host/',
+      'postgres://host/a/b',
+      'postgres://host/a b',
+      'postgres://host/test?bad value',
+      'postgres://[::1/test',
+    ]) {
+      expect(() => parseEnvironment({ ...valid, DATABASE_URL: address })).toThrow(
+        /^DATABASE_URL must use PostgreSQL$/u,
+      );
+    }
+  });
+
   it('defaults CSP enforcement off and only enables it explicitly', () => {
     expect(parseEnvironment(valid).cspEnforce).toBe(false);
     expect(parseEnvironment({ ...valid, CSP_ENFORCE: 'false' }).cspEnforce).toBe(false);
