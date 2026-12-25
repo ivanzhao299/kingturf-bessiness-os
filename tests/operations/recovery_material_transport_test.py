@@ -879,7 +879,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
             'release-images.yml': ('5e0b2f229fee0c57c2cbab75adb7b04bcd384dd6c218119ec08a831ad6609bc7', [('publish', None)]),
             'release.yml': ('d4e93e1b30a178a9eaa8bdace4195f55fc9216f4402e6ceac99ba80a2f5fd989', [('validate', None), ('build', 'validate'), ('verify', '[validate, build]'), ('m4-viewport', '[validate, build]'), ('m4-report', '[validate, build, verify, m4-viewport]'), ('account-self-service-report', '[validate, build, verify, m4-viewport]'), ('deploy', '[validate, build, verify, m4-viewport, m4-report, account-self-service-report]'), ('post', '[validate, build, verify, m4-report, account-self-service-report, deploy]')]),
             'recover-application-images.yml': ('d9964a1daf3c8ee14644f13b8aa239f7716f2a47598af21c2eee0cceeb3cbd7c', [('validate', None), ('verify', 'validate'), ('deploy', '[validate, verify]')]),
-            'release-rollback.yml': ('08194512bbc712db0e3ca8e26b2db5875bdb8e7bd231288c345b76a0c8b2aee0', [('validate', None), ('restore', 'validate'), ('deploy', '[validate, restore]')]),
+            'release-rollback.yml': ('012951dc295e87d39196e24c19b18e298fe3d0561382431e0384714f6b373800', [('validate', None), ('restore', 'validate'), ('deploy', '[validate, restore]')]),
         }
         for name, (prefix, graph) in contracts.items():
             with self.subTest(workflow=name):
@@ -898,7 +898,7 @@ class RecoveryWorkflowContract(unittest.TestCase):
         approved_login = '      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0'
         expected = {
             'recover-application-images.yml': 'b25c66ebca693775908ed2a4aa11185c9f310f0ed92c472cccc84f0ec5fc124d',
-            'release-rollback.yml': '1e0070c3eb68d7af014dd80e3f3804c1c90bb3d3a58f0c402cfff7a931f406cb',
+            'release-rollback.yml': '4bac98f7d0677da798c595fa73df7801527883a9660fa72c5ca13ba37aafca62',
         }
         for name, sha in expected.items():
             with self.subTest(workflow=name):

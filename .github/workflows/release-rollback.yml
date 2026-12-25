@@ -3,8 +3,8 @@ name: Rollback KingTurf Production Application
 # D1 companion rollback (UI foundation program §9.2). Application-level rollback to a
 # historical main-history commit that was previously released: image digests are
 # resolved from the existing GHCR release tags (no rebuild, no human digest inputs),
-# the fixed control bundle pipeline is reused unchanged, and no migration tooling is
-# invoked — schema compatibility is enforced fail-closed by the host prechecks
+# and only the disposable runner database is initialized. The production schema
+# is never migrated. The host prechecks enforce compatibility before rollback
 # (an older candidate whose manifest disagrees with the production registry refuses).
 
 on:
@@ -61,6 +61,18 @@ jobs:
     env:
       RELEASE_SHA: ${{ needs.validate.outputs.commit_sha }}
       RELEASE_CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}
+    services:
+      postgres:
+        image: postgres:17.7-alpine3.23
+        env:
+          POSTGRES_DB: kingturf_test
+          POSTGRES_USER: kingturf_test
+          POSTGRES_PASSWORD: ephemeral-ci-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kingturf_test -d kingturf_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v6
         with:
@@ -99,7 +111,17 @@ jobs:
       - name: Import and verify approved images on isolated runner
         run: python3 .release-control/scripts/oci_image_transport.py import "$RUNNER_TEMP/recovery-bundle" > "$RUNNER_TEMP/recovery-bundle/transport.json"
       - name: Real API and Web startup against fully migrated CI database
-        run: bash .release-control/scripts/smoke_release_images.sh "$RUNNER_TEMP/recovery-bundle"
+        env:
+          DATABASE_URL: postgresql://kingturf_test:ephemeral-ci-only@127.0.0.1:5432/kingturf_test
+        run: |
+          set -euo pipefail
+          # Use the verified historical image's own schema on the runner only.
+          api=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"]["api"]["local_ref"])' "$RUNNER_TEMP/recovery-bundle/transport.json")
+          for operation in guard-test-target migrate; do
+            docker run --rm --pull never --network host -e NODE_ENV=test -e DATABASE_URL \
+              --entrypoint node "$api" --experimental-transform-types packages/database/src/cli.ts "$operation"
+          done
+          bash .release-control/scripts/smoke_release_images.sh "$RUNNER_TEMP/recovery-bundle"
       - name: Bind fixed control scripts and transfer artifact
         env:
           CONTROL_SHA: ${{ needs.validate.outputs.control_sha }}

@@ -111,11 +111,62 @@ class ReleasePipelineContract(unittest.TestCase):
             'needs: [validate, restore]',
         ):
             self.assertIn(contract, text)
-        # Rollback never touches the schema tooling and never re-runs full CI:
+        # Rollback never migrates production or re-runs full CI:
         # its target is a historical, already-verified candidate and the rollback
         # path must stay fast; preflight fail-closed guards schema compatibility.
         for absent in ('apply_migrations.py', 'release_orchestrator.py', 'pnpm ci:local'):
             self.assertNotIn(absent, text)
+
+    def test_rollback_smoke_initializes_only_the_disposable_database(self):
+        import yaml
+
+        workflow = yaml.safe_load(ROLLBACK.read_text())
+        restore = workflow['jobs']['restore']
+        service = restore.get('services', {}).get('postgres')
+        self.assertIsNotNone(service)
+        self.assertEqual(service['ports'], ['127.0.0.1:5432:5432'])
+        self.assertIn('pg_isready', service['options'])
+        db = service['env']
+        self.assertEqual(db['POSTGRES_DB'], 'kingturf_test')
+        steps = restore['steps']
+        smoke, = [s for s in steps if 'smoke_release_images.sh' in s.get('run', '')]
+        self.assertIn('oci_image_transport.py import', steps[steps.index(smoke) - 1]['run'])
+        self.assertEqual(smoke['env']['DATABASE_URL'],
+                         f"postgresql://{db['POSTGRES_USER']}:{db['POSTGRES_PASSWORD']}"
+                         "@127.0.0.1:5432/kingturf_test")
+        self.assertEqual(ROLLBACK.read_text().count('DATABASE_URL:'), 1)
+        self.assertNotIn('services', workflow['jobs']['deploy'])
+        self.assertIn('bash .release-control/scripts/smoke_release_images.sh', smoke['run'])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = root / 'recovery-bundle'
+            bundle.mkdir()
+            (bundle / 'transport.json').write_text(json.dumps({
+                'images': {'api': {'local_ref': 'approved-api'}}
+            }))
+            control = root / '.release-control/scripts'
+            control.mkdir(parents=True)
+            (control / 'smoke_release_images.sh').write_text('echo smoke\n')
+            docker = root / 'docker'
+            docker.write_text(
+                '#!/bin/bash\nset -eu\n'
+                '[[ "$*" == "run --rm --pull never --network host -e NODE_ENV=test '
+                '-e DATABASE_URL --entrypoint node approved-api --experimental-transform-types '
+                'packages/database/src/cli.ts ${!#}" ]] || exit 10\n'
+                'echo "${!#}"\nif [[ "${!#}" == "$FAIL" ]]; then exit 11; fi\n'
+            )
+            docker.chmod(0o700)
+            for fail, expected in (('guard-test-target', ['guard-test-target']),
+                                   ('migrate', ['guard-test-target', 'migrate']),
+                                   ('', ['guard-test-target', 'migrate', 'smoke'])):
+                with self.subTest(fail=fail):
+                    result = subprocess.run(
+                        ['bash', '-c', smoke['run']], cwd=root, text=True, capture_output=True,
+                        env={**smoke['env'], 'RUNNER_TEMP': tmp, 'FAIL': fail,
+                             'PATH': tmp + os.pathsep + os.environ['PATH']},
+                    )
+                    self.assertEqual(result.returncode, 11 if fail else 0, result.stderr)
+                    self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_legacy_channels_remain_for_emergency_and_maintenance_use(self):
         for name in LEGACY_CHANNELS:
