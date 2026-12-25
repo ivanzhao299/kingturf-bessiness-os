@@ -65,7 +65,7 @@ export function registerCtrRoutes(app: FastifyRouteGroupApp, scope: FastifyRoute
       mutationDto(value, scope.authorization, 'ctr:read'),
   });
 
-  app.get('/api/v1/ctrs', async () => {
+  app.get('/api/v1/ctrs', { config: { rateLimit: { max: 120, timeWindow: 60_000 } } }, async () => {
     const grant = authorizeQuery(scope.authorization, 'ctr:read');
     const items = await repository.listCommercialView(
       'ctrs',
@@ -80,23 +80,27 @@ export function registerCtrRoutes(app: FastifyRouteGroupApp, scope: FastifyRoute
     };
   });
 
-  app.get('/api/v1/ctrs/:ctrId', async (request, reply) => {
-    const grant = authorizeQuery(scope.authorization, 'ctr:read');
-    const ctr = await repository.findCtr(
-      (request.params as { ctrId: string }).ctrId.toLowerCase(),
-      scope.authorization.actor,
-      grant.scopes,
-      grant.anchors,
-    );
-    if (!ctr) {
-      void reply.code(404).send({
-        ...notFoundSchema,
-        error: { ...notFoundSchema.error, correlationId: scope.correlationId },
-      });
-      return;
-    }
-    return permittedDto(ctr as unknown as Record<string, unknown>, readFields ?? null);
-  });
+  app.get(
+    '/api/v1/ctrs/:ctrId',
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } } },
+    async (request, reply) => {
+      const grant = authorizeQuery(scope.authorization, 'ctr:read');
+      const ctr = await repository.findCtr(
+        (request.params as { ctrId: string }).ctrId.toLowerCase(),
+        scope.authorization.actor,
+        grant.scopes,
+        grant.anchors,
+      );
+      if (!ctr) {
+        void reply.code(404).send({
+          ...notFoundSchema,
+          error: { ...notFoundSchema.error, correlationId: scope.correlationId },
+        });
+        return;
+      }
+      return permittedDto(ctr as unknown as Record<string, unknown>, readFields ?? null);
+    },
+  );
 
   // POST 创建：legacy ctrCreateInput 同解析链 → 201 + mutationDto（契约消息一致）。
   app.post('/api/v1/ctrs', async (request, reply) => {

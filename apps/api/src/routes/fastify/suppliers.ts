@@ -72,6 +72,16 @@ const notFoundSchema = z.object({
 
 // pg 将 timestamp 列解析为 Date 对象；legacy 轨经 JSON.stringify 隐式转 ISO 串，
 // 本轨在 zod 响应校验前显式归一化（行为守恒：与 legacy JSON 输出逐字节一致）。
+const supplierListOptions = () => ({
+  config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+  schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } },
+});
+
+const supplierDetailOptions = () => ({
+  config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+  schema: { response: { 200: SUPPLIER_ROW_SCHEMA, 404: notFoundSchema } },
+});
+
 const normalizeTimestamps = <T>(item: T): T => {
   if (typeof item === 'object' && item !== null) {
     const source = item as Record<string, unknown>;
@@ -111,63 +121,55 @@ export function registerSupplierRoutes(app: FastifyRouteGroupApp, scope: Fastify
 
   // GET 列表：视图轨迁移——无查询参数时与 legacy { items } 逐字节一致；
   // 显式 limit 时附 nextCursor（supplier_number keyset）。
-  app.get(
-    '/api/v1/suppliers',
-    { schema: { querystring: listQuerySchema, response: { 200: listResponseSchema } } },
-    async (request) => {
-      const repo = requireRepository();
-      const grant = authorizeQuery(scope.authorization, 'supplier:read');
-      const query = request.query;
-      const filter: SupplierPageFilter = {
-        ...(query.limit === undefined ? {} : { limit: query.limit }),
-        ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-        ...(query.status === undefined ? {} : { status: query.status }),
-      };
-      const result = await repo.listSupplierPage(
-        { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
-        filter,
-      );
-      return {
-        items: result.items.map((item) =>
-          permittedDto(
-            normalizeTimestamps(item as unknown as Record<string, unknown>),
-            readFields ?? null,
-          ),
+  app.get('/api/v1/suppliers', supplierListOptions(), async (request) => {
+    const repo = requireRepository();
+    const grant = authorizeQuery(scope.authorization, 'supplier:read');
+    const query = request.query;
+    const filter: SupplierPageFilter = {
+      ...(query.limit === undefined ? {} : { limit: query.limit }),
+      ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+      ...(query.status === undefined ? {} : { status: query.status }),
+    };
+    const result = await repo.listSupplierPage(
+      { actor: scope.authorization.actor, scopes: grant.scopes, anchors: grant.anchors },
+      filter,
+    );
+    return {
+      items: result.items.map((item) =>
+        permittedDto(
+          normalizeTimestamps(item as unknown as Record<string, unknown>),
+          readFields ?? null,
         ),
-        ...(result.nextCursor === null ? {} : { nextCursor: result.nextCursor }),
-      };
-    },
-  );
+      ),
+      ...(result.nextCursor === null ? {} : { nextCursor: result.nextCursor }),
+    };
+  });
 
   // GET 详情：additive 只读（findSupplier，supplier:read + 字段裁剪同读轨）。
-  app.get(
-    '/api/v1/suppliers/:supplierId',
-    { schema: { response: { 200: SUPPLIER_ROW_SCHEMA, 404: notFoundSchema } } },
-    async (request, reply) => {
-      const repo = requireRepository();
-      const grant = authorizeQuery(scope.authorization, 'supplier:read');
-      const supplierId = uuid((request.params as { supplierId: string }).supplierId, 'supplierId');
-      const found = await repo.findSupplier(supplierId, {
-        actor: scope.authorization.actor,
-        scopes: grant.scopes,
-        anchors: grant.anchors,
+  app.get('/api/v1/suppliers/:supplierId', supplierDetailOptions(), async (request, reply) => {
+    const repo = requireRepository();
+    const grant = authorizeQuery(scope.authorization, 'supplier:read');
+    const supplierId = uuid((request.params as { supplierId: string }).supplierId, 'supplierId');
+    const found = await repo.findSupplier(supplierId, {
+      actor: scope.authorization.actor,
+      scopes: grant.scopes,
+      anchors: grant.anchors,
+    });
+    if (!found) {
+      void reply.code(404).send({
+        error: {
+          code: 'not_found',
+          message: 'Supplier not found',
+          correlationId: scope.correlationId,
+        },
       });
-      if (!found) {
-        void reply.code(404).send({
-          error: {
-            code: 'not_found',
-            message: 'Supplier not found',
-            correlationId: scope.correlationId,
-          },
-        });
-        return;
-      }
-      return permittedDto(
-        normalizeTimestamps(found as unknown as Record<string, unknown>),
-        readFields ?? null,
-      );
-    },
-  );
+      return;
+    }
+    return permittedDto(
+      normalizeTimestamps(found as unknown as Record<string, unknown>),
+      readFields ?? null,
+    );
+  });
 
   // POST 创建：legacy procurementSupplierCreateRoutes 同解析链（allow 七字段 →
   // authorizeQuery(Object.keys(body)) → 解析 → 201 + mutationDto(supplier:read)）。

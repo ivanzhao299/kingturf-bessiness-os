@@ -126,7 +126,10 @@ export function registerGoodsReceiptRoutes(
   // GET 列表：视图轨迁移——响应与 legacy { items } 逐字节一致（收货单不可变事实）。
   app.get(
     '/api/v1/goods-receipts',
-    { schema: { response: { 200: listResponseSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: listResponseSchema } },
+    },
     async () => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'procurement:read');
@@ -149,7 +152,10 @@ export function registerGoodsReceiptRoutes(
   // GET 详情：additive 只读（findGoodsReceipt，procurement:read + 字段裁剪同读轨）。
   app.get(
     '/api/v1/goods-receipts/:receiptId',
-    { schema: { response: { 200: GOODS_RECEIPT_ROW_SCHEMA, 404: notFoundSchema } } },
+    {
+      config: { rateLimit: { max: 120, timeWindow: 60_000 } },
+      schema: { response: { 200: GOODS_RECEIPT_ROW_SCHEMA, 404: notFoundSchema } },
+    },
     async (request, reply) => {
       const repo = requireRepository();
       const grant = authorizeQuery(scope.authorization, 'procurement:read');

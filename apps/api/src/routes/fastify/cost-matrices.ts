@@ -89,26 +89,34 @@ export function registerCostMatrixRoutes(
   });
 
   // GET flat 列表：视图轨迁移（cost-matrix:read）。
-  app.get('/api/v1/cost-matrices', async () => {
-    const grant = authorizeQuery(scope.authorization, 'cost-matrix:read');
-    return {
-      items: await repository.listCostMatrices(scope.authorization.actor, grant.scopes),
-    };
-  });
+  app.get(
+    '/api/v1/cost-matrices',
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } } },
+    async () => {
+      const grant = authorizeQuery(scope.authorization, 'cost-matrix:read');
+      return {
+        items: await repository.listCostMatrices(scope.authorization.actor, grant.scopes),
+      };
+    },
+  );
 
   // GET 详情：getCostMatrix（校验次序与 legacy 一致：授权→uuid→audit 门）。
-  app.get('/api/v1/cost-matrices/:modelId', async (request) => {
-    const grant = authorizeQuery(scope.authorization, 'cost-matrix:read');
-    const modelId = uuid((request.params as { modelId: string }).modelId, 'modelId');
-    const includeAudit =
-      scope.authorization.permissions.get('audit:read')?.scopes.includes('COMPANY') === true;
-    return await repository.getCostMatrix(
-      modelId,
-      scope.authorization.actor,
-      grant.scopes,
-      includeAudit,
-    );
-  });
+  app.get(
+    '/api/v1/cost-matrices/:modelId',
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } } },
+    async (request) => {
+      const grant = authorizeQuery(scope.authorization, 'cost-matrix:read');
+      const modelId = uuid((request.params as { modelId: string }).modelId, 'modelId');
+      const includeAudit =
+        scope.authorization.permissions.get('audit:read')?.scopes.includes('COMPANY') === true;
+      return await repository.getCostMatrix(
+        modelId,
+        scope.authorization.actor,
+        grant.scopes,
+        includeAudit,
+      );
+    },
+  );
 
   // POST 创建：legacy 解析链（matrixInput 导出助手）+ 201 直通响应。
   app.post('/api/v1/cost-matrices', async (request, reply) => {

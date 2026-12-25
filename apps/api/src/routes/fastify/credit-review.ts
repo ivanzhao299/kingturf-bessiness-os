@@ -57,7 +57,7 @@ export function registerCreditReviewRoutes(
   };
   // GET 双列表：qtc 视图轨迁移 + permittedDto（credit:read 字段授权同 legacy）。
   const listRoute = (path: string, view: 'limits' | 'credit') => {
-    app.get(path, async () => {
+    app.get(path, { config: { rateLimit: { max: 120, timeWindow: 60_000 } } }, async () => {
       if (!qtc)
         return {
           statusCode: 503,
@@ -85,30 +85,34 @@ export function registerCreditReviewRoutes(
   listRoute('/api/v1/credit-decisions', 'credit');
 
   // GET 决定详情：additive 只读（credit 视图单行，id 匹配行内 id 字段）。
-  app.get('/api/v1/credit-decisions/:decisionId', async (request, reply) => {
-    const grant = authorizeQuery(scope.authorization, 'credit:read');
-    const decisionId = uuid(
-      (request.params as { decisionId: string }).decisionId,
-      'creditDecisionId',
-    );
-    const rows: readonly Record<string, unknown>[] = await requireQtc(qtc).list('credit', {
-      actor: scope.authorization.actor,
-      scopes: grant.scopes,
-      anchors: grant.anchors,
-    });
-    const row = rows.find((candidate) => candidate.id === decisionId);
-    if (!row) {
-      void reply.code(404).send({
-        error: {
-          code: 'not_found',
-          message: 'Credit decision not found',
-          correlationId: scope.correlationId,
-        },
+  app.get(
+    '/api/v1/credit-decisions/:decisionId',
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } } },
+    async (request, reply) => {
+      const grant = authorizeQuery(scope.authorization, 'credit:read');
+      const decisionId = uuid(
+        (request.params as { decisionId: string }).decisionId,
+        'creditDecisionId',
+      );
+      const rows: readonly Record<string, unknown>[] = await requireQtc(qtc).list('credit', {
+        actor: scope.authorization.actor,
+        scopes: grant.scopes,
+        anchors: grant.anchors,
       });
-      return;
-    }
-    return permitted(row, readFields ?? null);
-  });
+      const row = rows.find((candidate) => candidate.id === decisionId);
+      if (!row) {
+        void reply.code(404).send({
+          error: {
+            code: 'not_found',
+            message: 'Credit decision not found',
+            correlationId: scope.correlationId,
+          },
+        });
+        return;
+      }
+      return permitted(row, readFields ?? null);
+    },
+  );
 
   // POST 设定额度：legacy qtc-credit-writes 同解析链（allow/解析/幂等键/credit:approve）。
   app.post('/api/v1/credit-limits', async (request, reply) => {
