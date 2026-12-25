@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[MRP 并发建工单 TD-MRP-003](exec-plans/tech-debt-tracker.md) 记录建议行加锁和额度冲突的验收条件。
+
 [CodeQL 存量告警治理](exec-plans/tech-debt-tracker.md) 记录 7635b01e 后的限流、密码策略、配置与构建检查以及浏览器验收工具边界。
 
 [标准报价首轮预演修复与岗位权限审查](evidence/quote-round1-2026-12-24.md) 说明修订金额回填、客户稿排版和快捷起草的最小权限方案。

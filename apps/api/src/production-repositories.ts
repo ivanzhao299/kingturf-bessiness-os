@@ -43,6 +43,8 @@ const company = (context: Context) => {
   if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
     throw new DomainError('forbidden', 'Production execution requires company scope');
 };
+const MATCHING_PROPOSAL_REQUIRED =
+  'Production order requires a released matching production proposal';
 const APPROVED_COST_REQUIRED = '工单最新成本版本尚未批准，暂不能关闭工单';
 export const CLOSE_COST_REJECTIONS = {
   'production order close requires approved actual manufacturing cost': APPROVED_COST_REQUIRED,
@@ -104,6 +106,15 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
     return this.db.transaction(async (tx) => {
       company(context);
       const payload = json(input);
+      if (input.mrpProposalId) {
+        // Lock before the order FK takes KEY SHARE. Read capacity in a later
+        // statement so a waiter sees orders committed by the previous holder.
+        const locked = await tx.query(
+          'SELECT 1 FROM mrp_proposals WHERE id=$1 AND tenant_id=$2 FOR UPDATE',
+          [input.mrpProposalId, context.actor.companyId],
+        );
+        if (!locked.rowCount) throw new DomainError('conflict', MATCHING_PROPOSAL_REQUIRED);
+      }
       const order = (
         await tx.query<{ id: string }>(
           `INSERT INTO production_orders(tenant_id,order_number,item_version_id,routing_version_id,bom_version_id,mrp_proposal_id,planned_quantity,planned_start_at,planned_due_at,source_reference,created_by,canonical_hash)
@@ -153,7 +164,7 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
             `SELECT p.quantity::text,p.item_version_id,p.proposal_type,s.state,
               coalesce((SELECT sum(o.planned_quantity) FROM production_orders o JOIN production_order_effective_states os ON os.production_order_id=o.id AND os.tenant_id=o.tenant_id WHERE o.tenant_id=p.tenant_id AND o.mrp_proposal_id=p.id AND os.state<>'CANCELLED'),0)::text reserved_quantity
              FROM mrp_proposals p JOIN mrp_proposal_effective_states s ON s.proposal_id=p.id AND s.tenant_id=p.tenant_id
-             WHERE p.id=$1 AND p.tenant_id=$2 FOR UPDATE OF p`,
+             WHERE p.id=$1 AND p.tenant_id=$2`,
             [input.mrpProposalId, context.actor.companyId],
           )
         ).rows[0];
@@ -162,10 +173,7 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
           proposal.state !== 'RELEASED' ||
           proposal.item_version_id !== input.itemVersionId
         )
-          throw new DomainError(
-            'conflict',
-            'Production order requires a released matching production proposal',
-          );
+          throw new DomainError('conflict', MATCHING_PROPOSAL_REQUIRED);
         if (
           decimalMinor(proposal.reserved_quantity) + decimalMinor(input.plannedQuantity) >
           decimalMinor(proposal.quantity)
