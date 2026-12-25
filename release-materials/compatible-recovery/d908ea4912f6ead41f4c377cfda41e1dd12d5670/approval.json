@@ -1,7 +1,7 @@
 {
-  "approved_at_utc": "2026-12-25T06:08:46+00:00",
+  "approved_at_utc": "2026-12-25T07:35:51+00:00",
   "approved_suffix": [],
-  "approver": "本次用户授权仅限 d908ea49 的 verify_only=true 非生产验证，窗口 6 小时，零迁移。禁止生产迁移、部署、生产权限或试点名单调整及真实报价试签。生产发布须另行批准。",
+  "approver": "用户明确批准 d908ea49 正式验证及生产应用部署，维护窗口 6 小时，零数据库迁移。仅在基线 b0a985fc、108 条登记完全匹配且无待迁移时发布，必要时可按已演练方案受控恢复至 f1593d6e，并完成发布后取证。试点名单及生产权限保持不变，不恢复 UAT 签发权限，禁止真实报价试签。",
   "compatible_recovery": {
     "api_digest": "sha256:515f69a9798c55d0716ba1a42c9ef61879e98088514db3ffa89e5703d75e389a",
     "legacy_business_sha": "b0a985fc24580454637a076b68c2b30528a44a4f",
@@ -15,5 +15,5 @@
   "image_compatibility_mode": "compatible_recovery",
   "release_sha": "d908ea4912f6ead41f4c377cfda41e1dd12d5670",
   "transport_source_sha256": "6ed0427aaf6aa323d9917d326de2126880212c24fdd4f26644fa19f683cecb06",
-  "window_end_utc": "2026-12-25T12:08:46+00:00"
+  "window_end_utc": "2026-12-25T13:35:51+00:00"
 }
