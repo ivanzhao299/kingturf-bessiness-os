@@ -6,7 +6,8 @@ import { sessionOrigin } from './session-network-gateway.mjs';
 const editor = '.business-document-dialog[open]:not(.translation-preview-dialog)';
 const saved = '.contextual-documents[data-route-view="opportunities"] .business-document-open';
 const profileIs = (name) =>
-  `document.querySelector('.profile-chip > span:nth-child(2)')?.textContent===${JSON.stringify('S4 ' + name)}`;
+  globalThis.document.querySelector('.profile-chip > span:nth-child(2)')?.textContent ===
+  'S4 ' + name;
 const until = async (work, label) => {
   for (let i = 0; i < 100; i++) {
     if (await work()) return;
@@ -68,8 +69,18 @@ export async function runSessionDomLifecycle(browser, gateway, fixture, check) {
   };
   const markButton = async (scope, text, key) => {
     await page.waitFor(
-      `(()=>{const n=[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(n=>n.textContent===${JSON.stringify(text)});if(!n)return false;n.dataset.s4Action=${JSON.stringify(key)};return true})()`,
+      (selector, text, key) => {
+        const n = [...globalThis.document.querySelectorAll(selector)].find(
+          (n) => n.textContent === text,
+        );
+        if (!n) return false;
+        n.dataset.s4Action = key;
+        return true;
+      },
       'actual document action exists',
+      scope + ' button',
+      text,
+      key,
     );
     return `[data-s4-action="${key}"]`;
   };
@@ -77,18 +88,31 @@ export async function runSessionDomLifecycle(browser, gateway, fixture, check) {
     await main.send('Page.bringToFront');
     await page.route('opportunities');
     await page.waitFor(
-      `!!document.querySelector(${JSON.stringify(saved)})`,
+      (saved) => !!globalThis.document.querySelector(saved),
       'real saved PG document',
+      saved,
     );
     await page.click(saved);
-    await page.waitFor(`!!document.querySelector(${JSON.stringify(editor)})`, 'real body editor');
     await page.waitFor(
-      `(()=>{const n=document.querySelector(${JSON.stringify(editor + ' .business-document-body')});return n?.textContent.includes('S4 synthetic document body')&&n.contentEditable==='true'})()`,
+      (editor) => !!globalThis.document.querySelector(editor),
+      'real body editor',
+      editor,
+    );
+    await page.waitFor(
+      (selector) => {
+        const n = globalThis.document.querySelector(selector);
+        return (
+          n?.textContent.includes('S4 synthetic document body') && n.contentEditable === 'true'
+        );
+      },
       'real seeded editable body',
+      editor + ' .business-document-body',
     );
     assert.equal(
       await page.evaluate(
-        `document.querySelector(${JSON.stringify(editor)})?.parentElement===document.body`,
+        (editor) =>
+          globalThis.document.querySelector(editor)?.parentElement === globalThis.document.body,
+        editor,
       ),
       true,
     );
@@ -97,7 +121,7 @@ export async function runSessionDomLifecycle(browser, gateway, fixture, check) {
     const before = navigations;
     await page.evaluate(`globalThis.__s4PreviousDocument=document; void 0`);
     await changeFromOtherTab(user);
-    await page.waitFor(profileIs(expectedProfile), 'actual new generation profile');
+    await page.waitFor(profileIs, 'actual new generation profile', expectedProfile);
     assert.ok(navigations > before, 'new identity caused an actual main-frame navigation');
     assert.equal(
       await page.evaluate(
@@ -109,7 +133,7 @@ export async function runSessionDomLifecycle(browser, gateway, fixture, check) {
   try {
     await check('DOM-legacy-presence-cleared-once-then-real-Cookie-restore', async () => {
       await restore();
-      await page.waitFor(profileIs('B'), 'restored B profile');
+      await page.waitFor(profileIs, 'restored B profile', 'B');
       await page.evaluate(
         `sessionStorage.setItem('kingturf.session','synthetic-obsolete-presence');sessionStorage.setItem('kingturf.sessionExpired','synthetic-presence');`,
       );
@@ -130,7 +154,7 @@ export async function runSessionDomLifecycle(browser, gateway, fixture, check) {
         before,
       );
       await main.send('Page.reload');
-      await page.waitFor(profileIs('B'), 'next startup really restores Cookie');
+      await page.waitFor(profileIs, 'next startup really restores Cookie', 'B');
       assert.ok(gateway.seen.filter((row) => row.path === '/api/v1/auth/session').length > before);
     });
     await check(
@@ -219,12 +243,13 @@ export async function runSessionDomLifecycle(browser, gateway, fixture, check) {
     });
     await check('DOM-late-A-document-detail-cannot-open-editor-in-B', async () => {
       await changeFromOtherTab(fixture.a);
-      await page.waitFor(profileIs('A'), 'A before old detail');
+      await page.waitFor(profileIs, 'A before old detail', 'A');
       await main.send('Page.bringToFront');
       await page.route('opportunities');
       await page.waitFor(
-        `!!document.querySelector(${JSON.stringify(saved)})`,
+        (saved) => !!globalThis.document.querySelector(saved),
         'A saved document button',
+        saved,
       );
       const held = gateway.arm('GET', `/api/v1/business-documents/${fixture.documentId}`);
       await page.click(saved);
@@ -234,24 +259,28 @@ export async function runSessionDomLifecycle(browser, gateway, fixture, check) {
       await delay(250);
       assert.equal(
         await page.evaluate(
-          `${profileIs('B')}&&document.querySelectorAll('body > dialog').length===0`,
+          () =>
+            globalThis.document.querySelector('.profile-chip > span:nth-child(2)')?.textContent ===
+              'S4 B' && globalThis.document.querySelectorAll('body > dialog').length === 0,
         ),
         true,
       );
     });
     await check('DOM-late-old-mount-cannot-replace-new-B-workspace', async () => {
       await changeFromOtherTab(fixture.a);
-      await page.waitFor(profileIs('A'), 'A before old mount');
+      await page.waitFor(profileIs, 'A before old mount', 'A');
       const held = gateway.arm('GET', '/api/v1/employees');
       await main.send('Page.reload');
       await until(() => held.status !== null, 'real held old mount header');
       await changeFromOtherTab(fixture.b);
-      await page.waitFor(profileIs('B'), 'new B workspace before old mount release');
+      await page.waitFor(profileIs, 'new B workspace before old mount release', 'B');
       held.release();
       await delay(250);
       assert.equal(
         await page.evaluate(
-          `${profileIs('B')}&&document.querySelectorAll('.app-shell').length===1`,
+          () =>
+            globalThis.document.querySelector('.profile-chip > span:nth-child(2)')?.textContent ===
+              'S4 B' && globalThis.document.querySelectorAll('.app-shell').length === 1,
         ),
         true,
       );

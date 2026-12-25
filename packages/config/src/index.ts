@@ -41,8 +41,25 @@ const PLACEHOLDERS = new Set([
   'secret',
   'local-development-only',
 ]);
-const POSTGRES_CONNECTION_STRING =
-  /^postgres(?:ql)?:\/\/(?:[^\s/?#]+@)?(?:\[[0-9a-f:]+\]|[^\s/:?#]+)(?::[0-9]+)?\/[^\s/?#]+(?:\?[^\s#]*)?(?:#\S*)?$/iu;
+
+// Split at the path boundary before inspecting userinfo. The former single
+// expression could repeatedly retry the entire host at each possible '@'.
+function isPostgresAddress(address: string): boolean {
+  const authority = /^postgres(?:ql)?:\/\/([^\s/?#]+)\/[^\s/?#]+(?:\?[^\s#]*)?(?:#\S*)?$/iu.exec(
+    address,
+  )?.[1];
+  if (!authority) return false;
+  const colon = authority.lastIndexOf(':');
+  const hostPart =
+    colon >= 0 && /^[0-9]+$/u.test(authority.slice(colon + 1))
+      ? authority.slice(0, colon)
+      : authority;
+  // Keep the existing grammar: userinfo and host must both be nonempty.
+  // An '@' at either end can only belong to the host or userinfo itself.
+  const separator = hostPart.lastIndexOf('@', hostPart.length - 2);
+  const host = separator > 0 ? hostPart.slice(separator + 1) : hostPart;
+  return host.length > 0 && (!host.includes(':') || /^\[[0-9a-f:]+\]$/iu.test(host));
+}
 
 function required(env: EnvironmentRecord, key: string): string {
   const value = env[key]?.trim();
@@ -64,7 +81,7 @@ export function parseEnvironment(env: EnvironmentRecord): AppConfig {
   if (!['development', 'test', 'production'].includes(nodeEnv))
     throw new ConfigurationError('NODE_ENV is invalid');
   const databaseUrl = required(env, 'DATABASE_URL');
-  if (!POSTGRES_CONNECTION_STRING.test(databaseUrl)) {
+  if (!isPostgresAddress(databaseUrl)) {
     throw new ConfigurationError('DATABASE_URL must use PostgreSQL');
   }
   const secret = required(env, 'SESSION_SECRET');

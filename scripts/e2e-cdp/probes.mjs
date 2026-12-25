@@ -107,8 +107,10 @@ export async function runProbes({ send, router, runId, report, expectDialog }) {
       ]) {
         await page.viewport(...metrics);
         await page.waitFor(
-          `document.querySelector('.app-shell')?.classList.contains(${JSON.stringify(metrics[2] ? 'mobile' : 'desktop')})===true`,
+          (layout) =>
+            globalThis.document.querySelector('.app-shell')?.classList.contains(layout) === true,
           'live viewport shell class',
+          metrics[2] ? 'mobile' : 'desktop',
         );
         await page.noOverflow();
         await reset();
@@ -146,7 +148,10 @@ export async function runProbes({ send, router, runId, report, expectDialog }) {
       const framesAtFulfillment = await page.evaluate(`globalThis.__cdpPaint.frames`);
       await delay(350);
       assert.equal(
-        await page.evaluate(`globalThis.__cdpPaint.frames>=${framesAtFulfillment + 2}`),
+        await page.evaluate(
+          (minimumFrames) => globalThis.__cdpPaint.frames >= minimumFrames,
+          framesAtFulfillment + 2,
+        ),
         true,
         'paint probe must observe real animation frames',
       );
@@ -252,7 +257,18 @@ export async function runProbes({ send, router, runId, report, expectDialog }) {
           await page.text(selector, expected);
         } catch (error) {
           const state = await page.evaluate(
-            `(() => {const node=document.querySelector(${JSON.stringify(selector)});return {selector:${JSON.stringify(selector)},present:!!node,matches:!!node?.textContent.includes(${JSON.stringify(expected)}),visible:!!node?.getClientRects().length,hash:location.hash};})()`,
+            (selector, expected) => {
+              const node = globalThis.document.querySelector(selector);
+              return {
+                selector: selector,
+                present: !!node,
+                matches: !!node?.textContent.includes(expected),
+                visible: !!node?.getClientRects().length,
+                hash: globalThis.location.hash,
+              };
+            },
+            selector,
+            expected,
           );
           throw new Error(`${error.message}; agreement target ${JSON.stringify(state)}`, {
             cause: error,

@@ -3,6 +3,66 @@ import assert from 'node:assert/strict';
 import { createContext, runInContext } from 'node:vm';
 import { createDriver } from './driver.mjs';
 
+function runtime(context, method, params) {
+  if (method === 'Runtime.evaluate') {
+    if (params.expression === 'globalThis' && !params.returnByValue)
+      return { result: { objectId: 'synthetic-page' } };
+    return { result: { value: runInContext(params.expression, context) } };
+  }
+  assert.equal(params.objectId, 'synthetic-page');
+  if (method === 'Runtime.releaseObject') return {};
+  assert.equal(method, 'Runtime.callFunctionOn');
+  const fn = runInContext(params.functionDeclaration, context);
+  return { result: { value: fn(...params.arguments.map((arg) => arg.value)) } };
+}
+
+test('page data travels as structured CDP arguments, never as source', async () => {
+  const values = [`引号'"\\\n换行`, ['中文', 'A', true], 42];
+  const calls = [];
+  const context = createContext({});
+  const driver = createDriver(async (method, params) => {
+    calls.push([method, params]);
+    return runtime(context, method, params);
+  });
+  const echo = (text, list, number) => ({ text, list, number });
+  for (const text of [values[0], 'second value']) {
+    const result = await driver.evaluate(echo, text, values[1], values[2]);
+    assert.equal(result.text, text);
+    assert.deepEqual(result.list, values[1]);
+    assert.equal(result.number, values[2]);
+  }
+  assert.deepEqual(
+    calls.map(([method]) => method),
+    Array(2).fill(['Runtime.evaluate', 'Runtime.callFunctionOn', 'Runtime.releaseObject']).flat(),
+  );
+  assert.equal(calls[1][1].functionDeclaration, calls[4][1].functionDeclaration);
+  assert.ok(!calls[1][1].functionDeclaration.includes(values[0]));
+  assert.deepEqual(
+    calls[1][1].arguments,
+    values.map((value) => ({ value })),
+  );
+  assert.equal(calls[1][1].returnByValue, true);
+  assert.equal(calls[1][1].awaitPromise, true);
+  await assert.rejects(driver.evaluate('true', values[0]), /require a page function/u);
+});
+
+test('a failed page call releases its handle and retains the original error', async () => {
+  const released = [];
+  const driver = createDriver(async (method, params) => {
+    if (method === 'Runtime.evaluate') return { result: { objectId: 'page-id' } };
+    if (method === 'Runtime.releaseObject') {
+      released.push(params.objectId);
+      throw new Error('context closed');
+    }
+    throw new Error('page call failed');
+  });
+  await assert.rejects(
+    driver.evaluate(() => true),
+    /page call failed/u,
+  );
+  assert.deepEqual(released, ['page-id']);
+});
+
 function syntheticDom({
   positions = [60, 60],
   visible = true,
@@ -50,9 +110,9 @@ function syntheticDom({
     Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
   });
   const send = async (method, params) => {
-    if (method === 'Runtime.evaluate') {
+    if (method.startsWith('Runtime.')) {
       try {
-        return { result: { value: await runInContext(params.expression, context) } };
+        return runtime(context, method, params);
       } catch {
         return { exceptionDetails: {} };
       }
@@ -178,9 +238,8 @@ function delayedViewport({
   const send = async (method, params) => {
     commands.push(method);
     if (method === 'Emulation.setDeviceMetricsOverride') return {};
-    assert.equal(method, 'Runtime.evaluate');
-    polls++;
-    return { result: { value: await runInContext(params.expression, context) } };
+    if (method === 'Runtime.callFunctionOn') polls++;
+    return runtime(context, method, params);
   };
   return { driver: createDriver(send), polls: () => polls, current, commands, expected };
 }

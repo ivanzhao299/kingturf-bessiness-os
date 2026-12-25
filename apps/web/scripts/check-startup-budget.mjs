@@ -21,12 +21,26 @@ function assetPath(reference, html = 'index.html') {
   return path;
 }
 
+// Inspect Vite's static links in place. Removing comments first can splice
+// unrelated fragments into a new tag that never existed in the entry.
+function* staticLinks(html) {
+  const tokens = /<!--|<link\b(?:[^>"']|"[^"]*"|'[^']*')*>/giu;
+  for (let match; (match = tokens.exec(html));) {
+    if (match[0] === '<!--') {
+      const end = html.indexOf('-->', tokens.lastIndex);
+      assert.ok(end !== -1, 'Unterminated HTML comment in startup entry');
+      const comment = html.slice(tokens.lastIndex, end);
+      assert.doesNotMatch(comment, /^-?>|--!>|<!--/u, 'Malformed HTML comment in startup entry');
+      tokens.lastIndex = end + 3;
+    } else {
+      yield match[0];
+    }
+  }
+}
+
 function htmlStylesheets(html, entry) {
   const files = new Set();
-  // Vite emits static links. Handle quote/order/whitespace variants and rel token lists;
-  // commented markup and preload-only links do not load a stylesheet.
-  const source = html.replace(/<!--[\s\S]*?-->/gu, '');
-  for (const [tag] of source.matchAll(/<link\b(?:[^>"']|"[^"]*"|'[^']*')*>/giu)) {
+  for (const tag of staticLinks(html)) {
     const attributes = new Map();
     for (const match of tag
       .replace(/^<link\b|\/?\s*>$/giu, '')

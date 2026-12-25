@@ -291,7 +291,16 @@ export async function runCookieHttpProbe({ send, fixture, unexpected = false }) 
     !csrf.httpOnly;
   if (!attributes) throw new Error('C7: natural loopback Secure Cookie storage failed');
   const visibility = await driver.evaluate(
-    `(() => { const names=document.cookie.split(';').map(part=>part.trim().split('=')[0]); return !names.includes(${JSON.stringify(sessionName)}) && names.includes(${JSON.stringify(csrfName)}) && document.body.dataset.trusted === 'true'; })()`,
+    (sessionName, csrfName) => {
+      const names = globalThis.document.cookie.split(';').map((part) => part.trim().split('=')[0]);
+      return (
+        !names.includes(sessionName) &&
+        names.includes(csrfName) &&
+        globalThis.document.body.dataset.trusted === 'true'
+      );
+    },
+    sessionName,
+    csrfName,
   );
   if (!visibility) throw new Error('Cookie visibility or trusted DOM submission failed');
   await driver.click('#read');
