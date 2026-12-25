@@ -18,7 +18,30 @@ export async function runGovernanceProbes({ page, send, router, check }) {
       await page.text(`${root} h2`, '治理工作台');
       assert.equal(
         await page.evaluate(
-          `(() => {const root=document.querySelector(${JSON.stringify(root)}),surfaces=${JSON.stringify(governanceSurfaces)};if(root.querySelectorAll('.governance-card').length!==surfaces.length)return false;for(const [id,title]of surfaces){const nodes=[...root.querySelectorAll('.governance-card')].filter(card=>card.querySelector('.panel-head > div')?.textContent===title);if(nodes.length!==1)return false;nodes[0].dataset.cdpGovernance=id;}globalThis.__cdpGovernanceWorkspace=root;return root.querySelectorAll('.governance-source').length===20&&root.querySelectorAll('.governance-actions').length===0&&JSON.stringify([...root.querySelectorAll('.governance-metrics strong')].map(node=>node.textContent))===JSON.stringify(['11','49','1','3 / 0']);})()`,
+          (rootSelector, expectedSurfaces) => {
+            const root = globalThis.document.querySelector(rootSelector),
+              surfaces = expectedSurfaces;
+            if (root.querySelectorAll('.governance-card').length !== surfaces.length) return false;
+            for (const [id, title] of surfaces) {
+              const nodes = [...root.querySelectorAll('.governance-card')].filter(
+                (card) => card.querySelector('.panel-head > div')?.textContent === title,
+              );
+              if (nodes.length !== 1) return false;
+              nodes[0].dataset.cdpGovernance = id;
+            }
+            globalThis.__cdpGovernanceWorkspace = root;
+            return (
+              root.querySelectorAll('.governance-source').length === 20 &&
+              root.querySelectorAll('.governance-actions').length === 0 &&
+              JSON.stringify(
+                [...root.querySelectorAll('.governance-metrics strong')].map(
+                  (node) => node.textContent,
+                ),
+              ) === JSON.stringify(['11', '49', '1', '3 / 0'])
+            );
+          },
+          root,
+          governanceSurfaces,
         ),
         true,
       );
@@ -30,9 +53,23 @@ export async function runGovernanceProbes({ page, send, router, check }) {
     await page.click(`${selector} .governance-source > summary`);
     await page.text(`${selector} .table-footnote`, '当前预览前 8 条记录');
     assert.equal(
-      await page.evaluate(
-        `(() => {const root=document.querySelector(${JSON.stringify(selector)}),table=root.querySelector('table');return root.querySelector('details').open&&!!table&&table.getClientRects().length>0&&table.querySelectorAll('tbody > tr').length===8&&JSON.stringify([...table.querySelectorAll('thead th')].map(node=>node.textContent))===JSON.stringify(['名称','编码','启用状态','版本'])&&table.textContent.includes('CDP治理组织01')&&!table.textContent.includes('governance-org-01')&&globalThis.__cdpGovernanceWorkspace===document.querySelector('.governance-workspace');})()`,
-      ),
+      await page.evaluate((selector) => {
+        const root = globalThis.document.querySelector(selector),
+          table = root.querySelector('table');
+        return (
+          root.querySelector('details').open &&
+          !!table &&
+          table.getClientRects().length > 0 &&
+          table.querySelectorAll('tbody > tr').length === 8 &&
+          JSON.stringify(
+            [...table.querySelectorAll('thead th')].map((node) => node.textContent),
+          ) === JSON.stringify(['名称', '编码', '启用状态', '版本']) &&
+          table.textContent.includes('CDP治理组织01') &&
+          !table.textContent.includes('governance-org-01') &&
+          globalThis.__cdpGovernanceWorkspace ===
+            globalThis.document.querySelector('.governance-workspace')
+        );
+      }, selector),
       true,
     );
     await page.noOverflow();
@@ -50,7 +87,10 @@ export async function runGovernanceProbes({ page, send, router, check }) {
       for (const type of ['rawKeyDown', 'keyUp'])
         await send('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode: code });
     assert.equal(
-      await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`),
+      await page.evaluate(
+        (selector) => globalThis.document.querySelector(selector).value,
+        selector,
+      ),
       value,
     );
   };
@@ -61,9 +101,20 @@ export async function runGovernanceProbes({ page, send, router, check }) {
     await page.click(`${audit} .governance-source > summary`);
     await page.text(note, '筛选结果 10 条');
     assert.equal(
-      await page.evaluate(
-        `(() => {const panel=document.querySelector(${JSON.stringify(audit)});globalThis.__cdpGovernanceAudit={panel,query:panel.querySelector('[aria-label="搜索系统日志"]'),select:panel.querySelector('[aria-label="日志结果"]'),table:panel.querySelector('table')};return !!globalThis.__cdpGovernanceAudit.query&&!!globalThis.__cdpGovernanceAudit.select&&!!globalThis.__cdpGovernanceAudit.table;})()`,
-      ),
+      await page.evaluate((audit) => {
+        const panel = globalThis.document.querySelector(audit);
+        globalThis.__cdpGovernanceAudit = {
+          panel,
+          query: panel.querySelector('[aria-label="搜索系统日志"]'),
+          select: panel.querySelector('[aria-label="日志结果"]'),
+          table: panel.querySelector('table'),
+        };
+        return (
+          !!globalThis.__cdpGovernanceAudit.query &&
+          !!globalThis.__cdpGovernanceAudit.select &&
+          !!globalThis.__cdpGovernanceAudit.table
+        );
+      }, audit),
       true,
     );
     await page.fill(query, 'CDP-CORR-09');
@@ -77,9 +128,19 @@ export async function runGovernanceProbes({ page, send, router, check }) {
     await selectOutcome('');
     await page.text(note, '筛选结果 10 条');
     assert.equal(
-      await page.evaluate(
-        `(() => {const old=globalThis.__cdpGovernanceAudit,panel=document.querySelector(${JSON.stringify(audit)});return globalThis.__cdpGovernanceWorkspace===document.querySelector('.governance-workspace')&&old.panel===panel&&old.query===panel.querySelector('[aria-label="搜索系统日志"]')&&old.select===panel.querySelector('[aria-label="日志结果"]')&&old.table!==panel.querySelector('table')&&panel.querySelectorAll('tbody > tr').length===8;})()`,
-      ),
+      await page.evaluate((audit) => {
+        const old = globalThis.__cdpGovernanceAudit,
+          panel = globalThis.document.querySelector(audit);
+        return (
+          globalThis.__cdpGovernanceWorkspace ===
+            globalThis.document.querySelector('.governance-workspace') &&
+          old.panel === panel &&
+          old.query === panel.querySelector('[aria-label="搜索系统日志"]') &&
+          old.select === panel.querySelector('[aria-label="日志结果"]') &&
+          old.table !== panel.querySelector('table') &&
+          panel.querySelectorAll('tbody > tr').length === 8
+        );
+      }, audit),
       true,
     );
     await page.noOverflow();

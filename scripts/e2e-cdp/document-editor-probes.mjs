@@ -21,13 +21,22 @@ export async function runDocumentEditorProbes({ page, send, router, check }) {
     await page.click(button);
     await page.text(`${editor} h2`, 'CDP只读在线文档');
     await page.waitFor(
-      `!!document.querySelector(${JSON.stringify(body)})&&document.querySelector(${JSON.stringify(editor + ' .business-document-page-indicator')})?.textContent.startsWith('第 1 / ')`,
+      (body, indicator) =>
+        !!globalThis.document.querySelector(body) &&
+        globalThis.document.querySelector(indicator)?.textContent.startsWith('第 1 / '),
       'real modal and initial pagination',
+      body,
+      editor + ' .business-document-page-indicator',
     );
   };
   const select = async (selector, value) => {
     const index = await page.evaluate(
-      `(() => {const node=document.querySelector(${JSON.stringify(selector)});return node?[...node.options].findIndex(option=>option.value===${JSON.stringify(value)}):-1;})()`,
+      (selector, value) => {
+        const node = globalThis.document.querySelector(selector);
+        return node ? [...node.options].findIndex((option) => option.value === value) : -1;
+      },
+      selector,
+      value,
     );
     assert.ok(index >= 0, 'existing document option');
     await page.click(selector);
@@ -39,22 +48,41 @@ export async function runDocumentEditorProbes({ page, send, router, check }) {
       for (const type of ['rawKeyDown', 'keyUp'])
         await send('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode: code });
     assert.equal(
-      await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`),
+      await page.evaluate(
+        (selector) => globalThis.document.querySelector(selector).value,
+        selector,
+      ),
       value,
     );
   };
   const mark = async (text, tag) => {
     assert.equal(
       await page.evaluate(
-        `(() => {const root=document.querySelector(${JSON.stringify(editor)}),node=[...root.querySelectorAll('button')].find(button=>button.textContent===${JSON.stringify(text)});if(!node)return false;node.dataset.cdpDocumentAction=${JSON.stringify(tag)};return true;})()`,
+        (editor, text, tag) => {
+          const root = globalThis.document.querySelector(editor),
+            node = [...root.querySelectorAll('button')].find(
+              (button) => button.textContent === text,
+            );
+          if (!node) return false;
+          node.dataset.cdpDocumentAction = tag;
+          return true;
+        },
+        editor,
+        text,
+        tag,
       ),
       true,
     );
     return `${editor} [data-cdp-document-action="${tag}"]`;
   };
   await page.waitFor(
-    `!!document.querySelector(${JSON.stringify(button)})&&[...document.querySelectorAll('.business-document-register')].every(node=>!node.textContent.includes('正在加载'))`,
+    (button) =>
+      !!globalThis.document.querySelector(button) &&
+      [...globalThis.document.querySelectorAll('.business-document-register')].every(
+        (node) => !node.textContent.includes('正在加载'),
+      ),
     'all allowed saved-document reads complete',
+    button,
   );
   const listCounts = Object.fromEntries(
     Object.entries(router.counts()).filter(([name]) => name.startsWith('documentList:')),
@@ -69,9 +97,24 @@ export async function runDocumentEditorProbes({ page, send, router, check }) {
       await open();
       await page.text(body, 'CDP-V2 current body');
       assert.equal(
-        await page.evaluate(
-          `(() => {const root=document.querySelector(${JSON.stringify(editor)}),body=root.querySelector('.business-document-body');return body.contentEditable==='false'&&body.querySelectorAll('h2').length===1&&body.querySelectorAll('p').length===120&&!body.querySelector('script')&&[...body.querySelectorAll('*')].every(node=>node.attributes.length===0)&&globalThis.__cdpDocumentUnsafe===undefined&&['保存为新版本','翻译文档','发送给客户'].every(label=>{const nodes=[...root.querySelectorAll('button')].filter(node=>node.textContent===label);return nodes.length===1&&nodes[0].hidden;});})()`,
-        ),
+        await page.evaluate((editor) => {
+          const root = globalThis.document.querySelector(editor),
+            body = root.querySelector('.business-document-body');
+          return (
+            body.contentEditable === 'false' &&
+            body.querySelectorAll('h2').length === 1 &&
+            body.querySelectorAll('p').length === 120 &&
+            !body.querySelector('script') &&
+            [...body.querySelectorAll('*')].every((node) => node.attributes.length === 0) &&
+            globalThis.__cdpDocumentUnsafe === undefined &&
+            ['保存为新版本', '翻译文档', '发送给客户'].every((label) => {
+              const nodes = [...root.querySelectorAll('button')].filter(
+                (node) => node.textContent === label,
+              );
+              return nodes.length === 1 && nodes[0].hidden;
+            })
+          );
+        }, editor),
         true,
       );
       await page.noOverflow();
@@ -83,32 +126,38 @@ export async function runDocumentEditorProbes({ page, send, router, check }) {
     await open();
     await page.click(`${editor} [data-document-pagination] [aria-label="下一页"]`);
     await page.waitFor(
-      `document.querySelector(${JSON.stringify(editor + ' .business-document-page-indicator')}).textContent.startsWith('第 2 / ')`,
+      (indicator) => globalThis.document.querySelector(indicator).textContent.startsWith('第 2 / '),
       'original page navigation RAF',
+      editor + ' .business-document-page-indicator',
     );
     await page.click(`${editor} [data-document-pagination] [aria-label="上一页"]`);
     await page.waitFor(
-      `document.querySelector(${JSON.stringify(editor + ' .business-document-page-indicator')}).textContent.startsWith('第 1 / ')`,
+      (indicator) => globalThis.document.querySelector(indicator).textContent.startsWith('第 1 / '),
       'previous page',
+      editor + ' .business-document-page-indicator',
     );
     await select(`${editor} .business-document-page-select`, 'a4-landscape');
     assert.equal(
       await page.evaluate(
-        `document.querySelector(${JSON.stringify(editor + ' .business-document-workspace')}).dataset.pageSize`,
+        (selector) => globalThis.document.querySelector(selector).dataset.pageSize,
+        editor + ' .business-document-workspace',
       ),
       'a4-landscape',
     );
     await select(`${editor} .business-document-zoom-select`, '1.25');
     assert.equal(
       await page.evaluate(
-        `document.querySelector(${JSON.stringify(editor + ' .business-document-workspace')}).style.getPropertyValue('--document-zoom')`,
+        (selector) =>
+          globalThis.document.querySelector(selector).style.getPropertyValue('--document-zoom'),
+        editor + ' .business-document-workspace',
       ),
       '1.25',
     );
     await select(`${editor} .business-document-page-select`, 'adaptive');
     assert.equal(
       await page.evaluate(
-        `document.querySelector(${JSON.stringify(editor + ' [data-document-pagination]')}).hidden`,
+        (selector) => globalThis.document.querySelector(selector).hidden,
+        editor + ' [data-document-pagination]',
       ),
       true,
     );
@@ -118,14 +167,19 @@ export async function runDocumentEditorProbes({ page, send, router, check }) {
     await page.click(preview);
     assert.equal(
       await page.evaluate(
-        `document.querySelector(${JSON.stringify(editor + ' .business-document-workspace')}).dataset.viewMode`,
+        (selector) => globalThis.document.querySelector(selector).dataset.viewMode,
+        editor + ' .business-document-workspace',
       ),
       'preview',
     );
     await page.click(edit);
     assert.equal(
       await page.evaluate(
-        `document.querySelector(${JSON.stringify(editor + ' .business-document-workspace')}).dataset.viewMode==='edit'&&document.querySelector(${JSON.stringify(body)}).contentEditable==='false'`,
+        (selector, body) =>
+          globalThis.document.querySelector(selector).dataset.viewMode === 'edit' &&
+          globalThis.document.querySelector(body).contentEditable === 'false',
+        editor + ' .business-document-workspace',
+        body,
       ),
       true,
     );
@@ -133,9 +187,18 @@ export async function runDocumentEditorProbes({ page, send, router, check }) {
   });
   await check('document-editor-history-preview-keeps-current-version', async () => {
     assert.equal(
-      await page.evaluate(
-        `(() => {const root=document.querySelector(${JSON.stringify(editor)});for(const version of [1,2]){const node=[...root.querySelectorAll('.business-document-version')].find(button=>button.querySelector('strong')?.textContent==='V'+version);if(!node)return false;node.dataset.cdpDocumentVersion=String(version);}globalThis.__cdpEditorBody=root.querySelector('.business-document-body');return true;})()`,
-      ),
+      await page.evaluate((editor) => {
+        const root = globalThis.document.querySelector(editor);
+        for (const version of [1, 2]) {
+          const node = [...root.querySelectorAll('.business-document-version')].find(
+            (button) => button.querySelector('strong')?.textContent === 'V' + version,
+          );
+          if (!node) return false;
+          node.dataset.cdpDocumentVersion = String(version);
+        }
+        globalThis.__cdpEditorBody = root.querySelector('.business-document-body');
+        return true;
+      }, editor),
       true,
     );
     await page.click(`${editor} [data-cdp-document-version="1"]`);
@@ -144,7 +207,10 @@ export async function runDocumentEditorProbes({ page, send, router, check }) {
     await page.text(`${editor} .dialog-heading .muted`, '当前版本 V2');
     assert.equal(
       await page.evaluate(
-        `globalThis.__cdpEditorBody===document.querySelector(${JSON.stringify(body)})&&document.querySelector(${JSON.stringify(body)}).contentEditable==='false'`,
+        (body) =>
+          globalThis.__cdpEditorBody === globalThis.document.querySelector(body) &&
+          globalThis.document.querySelector(body).contentEditable === 'false',
+        body,
       ),
       true,
     );

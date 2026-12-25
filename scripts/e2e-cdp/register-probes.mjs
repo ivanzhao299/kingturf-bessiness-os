@@ -13,7 +13,12 @@ export async function runRegisterProbes({ page, send, router, check }) {
   };
   const select = async (selector, value) => {
     const index = await page.evaluate(
-      `(() => {const node=document.querySelector(${JSON.stringify(selector)});return node?[...node.options].findIndex(option=>option.value===${JSON.stringify(value)}):-1;})()`,
+      (selector, value) => {
+        const node = globalThis.document.querySelector(selector);
+        return node ? [...node.options].findIndex((option) => option.value === value) : -1;
+      },
+      selector,
+      value,
     );
     assert.ok(index >= 0, 'real select option must exist');
     await page.click(selector);
@@ -21,7 +26,10 @@ export async function runRegisterProbes({ page, send, router, check }) {
     for (let step = 0; step < index; step++) await key('ArrowDown', 40);
     await key('Enter', 13);
     assert.equal(
-      await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`),
+      await page.evaluate(
+        (selector) => globalThis.document.querySelector(selector).value,
+        selector,
+      ),
       value,
       'real keyboard selection must reach the original change handler',
     );
@@ -47,7 +55,10 @@ export async function runRegisterProbes({ page, send, router, check }) {
   const click = (name) => page.click(`[data-cdp-register-control="${name}"]`);
   const advanced = async () => {
     if (
-      !(await page.evaluate(`document.querySelector(${JSON.stringify(tools + ' details')}).open`))
+      !(await page.evaluate(
+        (selector) => globalThis.document.querySelector(selector).open,
+        tools + ' details',
+      ))
     )
       await click('advanced');
   };
@@ -62,9 +73,14 @@ export async function runRegisterProbes({ page, send, router, check }) {
   const initialRequests = router.counts().quotes;
   await check('register-pagination-search-sort-preserves-nodes', async () => {
     assert.equal(await rows(), 10);
-    await page.evaluate(
-      `globalThis.__cdpRegister={list:document.querySelector('.quote-list'),tools:document.querySelector(${JSON.stringify(tools)}),header:document.querySelector('.quote-list > .record-register-head'),first:document.querySelector('.quote-list > .quote-card')}`,
-    );
+    await page.evaluate((tools) => {
+      globalThis.__cdpRegister = {
+        list: globalThis.document.querySelector('.quote-list'),
+        tools: globalThis.document.querySelector(tools),
+        header: globalThis.document.querySelector('.quote-list > .record-register-head'),
+        first: globalThis.document.querySelector('.quote-list > .quote-card'),
+      };
+    }, tools);
     await click('next');
     assert.equal(await rows(), 2);
     await click('previous');
@@ -80,9 +96,15 @@ export async function runRegisterProbes({ page, send, router, check }) {
     await click('reset');
     assert.equal(await rows(), 10);
     assert.equal(
-      await page.evaluate(
-        `(() => {const old=globalThis.__cdpRegister;return old.list===document.querySelector('.quote-list')&&old.tools===document.querySelector(${JSON.stringify(tools)})&&old.header===document.querySelector('.quote-list > .record-register-head')&&old.first===document.querySelector('.quote-list > .quote-card');})()`,
-      ),
+      await page.evaluate((tools) => {
+        const old = globalThis.__cdpRegister;
+        return (
+          old.list === globalThis.document.querySelector('.quote-list') &&
+          old.tools === globalThis.document.querySelector(tools) &&
+          old.header === globalThis.document.querySelector('.quote-list > .record-register-head') &&
+          old.first === globalThis.document.querySelector('.quote-list > .quote-card')
+        );
+      }, tools),
       true,
     );
     assert.equal(router.counts().quotes, initialRequests, 'local list operations must not fetch');
