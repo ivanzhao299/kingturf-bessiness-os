@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type AuthorizationContext } from '@kingturf/domain';
 import type { JsonObject } from '@kingturf/types';
@@ -142,6 +143,52 @@ describe('technical-solutions fastify bridge track', () => {
     });
     expect(call?.args[5]).toBe('corr-1');
   });
+
+  it('keeps one write quota across solutions, isolated by tenant, employee and traffic', async () => {
+    const repo = repository();
+    const forActor = (employeeId: string, companyId: string) => {
+      const scope = scopeFor(null, repo);
+      return {
+        ...scope,
+        authorization: {
+          ...scope.authorization,
+          actor: { ...scope.authorization.actor, employeeId, companyId },
+        },
+      };
+    };
+    const employee = randomUUID();
+    const company = randomUUID();
+    const scope = forActor(employee, company);
+    const update = (who = scope) =>
+      dispatchFastifyRouteGroup(
+        requestFor({
+          method: 'PUT',
+          pathname: '/api/v1/technical-solutions/' + randomUUID(),
+          body: { ctrVersionId: revision.ctrVersionId, specification: {}, assumptions: ['测试'] },
+        }),
+        who,
+      );
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      for (let n = 0; n < 120; n++) expect((await update())?.statusCode).toBe(200);
+      const denied = await update();
+      expect(denied?.statusCode).toBe(429);
+      expect(denied?.body).toMatchObject({ error: { code: 'rate_limited' } });
+      expect(Number(denied?.headers?.['retry-after'])).toBe(60);
+      expect(repositoryCalls).toHaveLength(120);
+      expect((await dispatchFastifyRouteGroup(requestFor(), scope))?.statusCode).toBe(200);
+      expect((await update(forActor(randomUUID(), company)))?.statusCode).toBe(200);
+      expect((await update(forActor(employee, randomUUID())))?.statusCode).toBe(200);
+      clock.mockReturnValue(now + 60_001);
+      expect((await update())?.statusCode).toBe(200);
+      expect(
+        repositoryCalls.filter((call) => call.method === 'createTechnicalSolutionRevision'),
+      ).toHaveLength(123);
+    } finally {
+      clock.mockRestore();
+    }
+  }, 30_000);
 
   it('PUT 负例：未知字段/非 uuid/空假设/非布尔 final 全部 400 且不触仓储', async () => {
     const valid = {

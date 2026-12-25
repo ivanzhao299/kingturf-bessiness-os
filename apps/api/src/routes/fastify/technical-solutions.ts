@@ -131,7 +131,7 @@ export function registerTechnicalSolutionRoutes(
 
   app.put(
     '/api/v1/technical-solutions/:solutionId',
-    { schema: { body: updateBodySchema } },
+    { config: { rateLimit: { max: 120, timeWindow: 60_000 } }, schema: { body: updateBodySchema } },
     async (request) => {
       const body = request.body;
       const grant = authorizeQuery(
