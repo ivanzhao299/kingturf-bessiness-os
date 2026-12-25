@@ -101,6 +101,36 @@ test('ignores commented links and preload-only links', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(bytes(result).css, 0);
 });
+test('comments cannot join two text fragments into a stylesheet tag', () => {
+  const result = run({
+    html: '<li<!-- gap -->nk rel=stylesheet href=/missing.css><!-- one --><!-- two --><link rel=stylesheet href=/assets/style.css>',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(bytes(result).css, gz(result.files['assets/style.css']));
+});
+test('counts links on both sides of comments and ignores commented missing assets', () => {
+  const result = run({
+    html: '<link rel=stylesheet href=/assets/style.css><!-- <link rel=stylesheet href=/missing.css> --><link rel=stylesheet href=/assets/extra.css>',
+    assets: { 'assets/extra.css': '.extra{display:block}' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    bytes(result).css,
+    gz(result.files['assets/style.css']) + gz(result.files['assets/extra.css']),
+  );
+});
+test('fails closed on an unterminated comment in the generated entry', () => {
+  const result = run({ html: '<!-- <link rel=stylesheet href=/assets/style.css>' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unterminated HTML comment/u);
+});
+test('rejects ambiguous comment boundaries instead of dropping a real link', () => {
+  for (const start of ['<!-->', '<!--->', '<!-- note --!>', '<!-- nested <!--']) {
+    const result = run({ html: start + '<link rel=stylesheet href=/assets/style.css>-->' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Malformed HTML comment/u);
+  }
+});
 test('fails for an HTML stylesheet file missing from dist', () => {
   const result = run({ html: '<link rel="stylesheet" href="/assets/missing.css">' });
   assert.notEqual(result.status, 0);
