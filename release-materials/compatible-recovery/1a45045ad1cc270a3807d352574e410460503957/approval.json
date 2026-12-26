@@ -1,7 +1,7 @@
 {
-  "approved_at_utc": "2026-12-25T12:26:11+00:00",
+  "approved_at_utc": "2026-12-25T23:55:41+00:00",
   "approved_suffix": [],
-  "approver": "本次用户授权仅限 1a45045a 的 verify_only=true 非生产验证，窗口 6 小时，零迁移。禁止生产迁移、部署、生产队列处理、生产权限或试点名单调整及真实报价试签。生产发布须另行批准。",
+  "approver": "用户明确批准 1a45045a 正式验证及生产应用部署，维护窗口 6 小时，零数据库迁移。仅在基线 d908ea49、108 条登记完全匹配且无待迁移时发布，必要时可按已演练方案受控恢复至 112fdf73，并完成发布后取证。试点名单及生产权限保持不变，不恢复 UAT 签发权限，禁止真实报价试签，禁止处理生产队列。",
   "compatible_recovery": {
     "api_digest": "sha256:9f0882c411a43d564449293f233ebbe6102ce6c7c9eda7d9eaa53ca6fae9d350",
     "legacy_business_sha": "d908ea4912f6ead41f4c377cfda41e1dd12d5670",
@@ -15,5 +15,5 @@
   "image_compatibility_mode": "compatible_recovery",
   "release_sha": "1a45045ad1cc270a3807d352574e410460503957",
   "transport_source_sha256": "dc5c5f6588a2b7d75cd1eaa51a4552be131cbf0b84673ad16ac6f1e22a7e828d",
-  "window_end_utc": "2026-12-25T18:26:11+00:00"
+  "window_end_utc": "2026-12-26T05:55:41+00:00"
 }
