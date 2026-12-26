@@ -1,0 +1,19 @@
+{
+  "approved_at_utc": "2026-12-26T08:47:25+00:00",
+  "approved_suffix": [],
+  "approver": "本次用户授权仅限 1c417b10 的 verify_only=true 非生产验证，窗口 6 小时，零迁移。禁止生产迁移、部署、生产队列处理、生产权限或试点名单调整及真实报价试签。生产发布须另行批准。",
+  "compatible_recovery": {
+    "api_digest": "sha256:3529571bc550253d39a6efb9c16243e0f0c92843b9a9ff55b5663ea8822b69d8",
+    "legacy_business_sha": "1a45045ad1cc270a3807d352574e410460503957",
+    "recovery_bundle_sha256": "5c925950112c0505061c40b5a036c710f0dfc978cd34ed9168d04cfee26c6812",
+    "recovery_main_sha": "1c417b10a229b66d182a4a6d80307fed0c541976",
+    "recovery_release_sha": "b9783a2abf62ae92372a5cf78b563b29470a15cc",
+    "report_sha256": "30cd69d06d1a64a39f46702d34bc34a3671fd784601063ac0321f2eab3e2675e",
+    "target_manifest_sha256": "c5b4139412fec21a214942aad3938420dcaf745d8754679065ddb4a1d0a371a2",
+    "web_digest": "sha256:5b3d6407f0d52b47cef48293de92639c549453e8af7a38feb86df2ada0432329"
+  },
+  "image_compatibility_mode": "compatible_recovery",
+  "release_sha": "1c417b10a229b66d182a4a6d80307fed0c541976",
+  "transport_source_sha256": "4258039ad4e84b6f33623daf5db47d6867a3029f8a747c74fcfba9dfe6fe9f5b",
+  "window_end_utc": "2026-12-26T14:47:25+00:00"
+}
