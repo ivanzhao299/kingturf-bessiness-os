@@ -13,6 +13,7 @@ export const STATUS_FILTERS: readonly CustomerStatusFilter[] = [
 ];
 
 export type CustomerBundle = Readonly<{
+  detailSequence: { current: number };
   customers: Signal<readonly CustomerRow[]>;
   statusFilter: Signal<CustomerStatusFilter>;
   search: Signal<string>;
@@ -60,6 +61,8 @@ export type CustomerPageState = Customer360State &
     permissions: ReadonlySet<string>;
     ports: CustomerConsolePorts;
     open: (row: CustomerRow | null) => void;
+    invalidateDetail: (row: CustomerRow) => void;
+    revalidateDetail: (row: CustomerRow) => void;
     openForm: (kind: CustomerFormKind) => void;
     contactForm: boolean;
     openContactForm: () => void;

@@ -39,3 +39,27 @@ it('ignores obsolete customer failures while surfacing the latest failure', asyn
   customer360.mockRejectedValueOnce(new Error('retry required'));
   await expect(controller.selectCustomer('latest')).rejects.toThrow('retry required');
 });
+
+it('reads the requested 360 without falling back to a previously selected customer', async () => {
+  const customer360 = vi
+    .fn()
+    .mockResolvedValueOnce({ customer: { id: 'old' } })
+    .mockResolvedValueOnce({ customer: { id: 'new' } })
+    .mockRejectedValueOnce(new Error('not found'));
+  const controller = new CrmController(new Set(['customer:read', 'customer-360:read']), {
+    customer360,
+  } as unknown as CrmApi);
+  await controller.selectCustomer('old');
+  expect((await controller.readCustomer360('new'))?.customer.id).toBe('new');
+  await expect(controller.readCustomer360('new')).rejects.toThrow('not found');
+  expect(customer360.mock.calls).toEqual([['old'], ['new'], ['new']]);
+});
+
+it('does not request 360 data without both customer permissions', async () => {
+  const customer360 = vi.fn();
+  for (const scope of ['customer:read', 'customer-360:read'] as const) {
+    const controller = new CrmController(new Set([scope]), { customer360 } as unknown as CrmApi);
+    await expect(controller.readCustomer360('c')).resolves.toBeNull();
+  }
+  expect(customer360).not.toHaveBeenCalled();
+});

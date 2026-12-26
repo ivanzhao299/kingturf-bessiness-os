@@ -565,10 +565,7 @@ export function appendCustomerConsole(content: HTMLElement, controller: CrmContr
       await controller.createCustomer(payload as Parameters<typeof controller.createCustomer>[0]);
       return null;
     },
-    load360: async (customerId) => {
-      await controller.selectCustomer(customerId);
-      return controller.selected;
-    },
+    load360: (customerId) => controller.readCustomer360(customerId),
     createActivity: async (customerId, payload) => {
       // 活动创建走 controller.createActivity（additive：customer-activity:create 门 +
       // 360 刷新），POST /api/v1/customers/:id/activities 生产由 Fastify 桥轨认领。

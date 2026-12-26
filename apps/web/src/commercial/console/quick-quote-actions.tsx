@@ -1,24 +1,30 @@
 import { useRef, useState } from 'preact/hooks';
 import { failureMessage } from '../../shared/api-error-message';
-import { recordValue, textValue } from '../../shared/business-format';
+import { textValue } from '../../shared/business-format';
 import { draftFor, quoteOpportunities, type QuoteLauncher } from '../quote-draft';
 import type { Opportunity } from '../types';
-import type { CustomerRow } from './customer-ports';
+import type { CustomerConsolePorts, CustomerRow } from './customer-ports';
 
 export function CustomerQuoteAction({
   customer,
   view,
   start,
+  readCustomer,
+  invalidate,
   close,
 }: Readonly<{
   customer: CustomerRow;
   view: CustomerRow;
   start: QuoteLauncher['open'];
+  readCustomer: CustomerConsolePorts['load360'];
+  invalidate: () => void;
   close: () => void;
 }>) {
   const [selectedId, select] = useState('');
+  const [loading, setLoading] = useState(false);
+  const pending = useRef(false);
+  const button = useRef<HTMLButtonElement>(null);
   const customerId = textValue(customer.id, '');
-  const current = recordValue(view.customer);
   const opportunities = quoteOpportunities(view, customerId);
   if (!opportunities.length && Array.isArray(view.opportunities) && view.opportunities.length > 0)
     return <p class="console-hint">无法核对客户与商机关联，请刷新或核对可见范围。</p>;
@@ -28,6 +34,29 @@ export function CustomerQuoteAction({
     opportunities.length === 1
       ? opportunities[0]
       : opportunities.find((row) => row.id === selectedId);
+  const open = async () => {
+    if (!selected || pending.current) return;
+    pending.current = true;
+    setLoading(true);
+    try {
+      const fresh = await readCustomer(customerId);
+      if (!button.current?.isConnected || button.current.closest('[hidden]')) return;
+      const linked = fresh
+        ? quoteOpportunities(fresh, customerId).find((row) => row.id === selected.id)
+        : undefined;
+      if (!fresh || !linked) {
+        invalidate();
+        return;
+      }
+      start(draftFor(customerId, fresh, linked));
+      close();
+    } catch {
+      if (button.current?.isConnected && !button.current.closest('[hidden]')) invalidate();
+    } finally {
+      pending.current = false;
+      setLoading(false);
+    }
+  };
   return (
     <div class="console-actions">
       {opportunities.length > 1 ? (
@@ -35,6 +64,7 @@ export function CustomerQuoteAction({
           aria-label="报价商机"
           style={{ maxWidth: '100%' }}
           value={selectedId}
+          disabled={loading}
           onInput={(event) => {
             select(event.currentTarget.value);
           }}
@@ -54,11 +84,10 @@ export function CustomerQuoteAction({
         type="button"
         class="primary compact"
         data-testid="kt-customer-quote"
-        disabled={!selected}
+        ref={button}
+        disabled={!selected || loading}
         onClick={() => {
-          if (!selected) return;
-          start(draftFor(customerId, { ...view, customer: { ...customer, ...current } }, selected));
-          close();
+          void open();
         }}
       >
         起草报价
