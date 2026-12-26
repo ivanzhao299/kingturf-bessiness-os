@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[客户转交后旧联系人带入报价 TD-CRM-016](exec-plans/tech-debt-tracker.md) 记录旧抽屉复现、授权边界及重验条件。
+
 [MRP 空冻结 BOM 测试隔离 TD-TEST-044](exec-plans/tech-debt-tracker.md) 记录重复建库、清理冲突和隔离回归条件。
 
 [MRP 并发建工单 TD-MRP-003](exec-plans/tech-debt-tracker.md) 记录建议行加锁和额度冲突的验收条件。

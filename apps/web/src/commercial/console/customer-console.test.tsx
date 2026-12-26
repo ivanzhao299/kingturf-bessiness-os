@@ -738,7 +738,7 @@ describe('CRM-UX 抽屉操作区', () => {
     await flush();
     expect(host.querySelector('[data-testid="kt-customer-360"]')).toBeNull();
     expect(host.textContent).toContain('客户 360 加载中');
-    release({ ...view360, contacts: [] });
+    release({ ...view360, customer: rows[1], contacts: [] });
     await flush();
     expect(section(host, 'kt-customer-360').textContent).not.toContain('Buyer Zhang');
   });

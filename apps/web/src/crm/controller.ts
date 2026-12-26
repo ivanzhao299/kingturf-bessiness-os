@@ -170,6 +170,11 @@ export class CrmController {
     const start = (this.leadPage - 1) * this.pageSize;
     return this.visibleLeads().slice(start, start + this.pageSize);
   }
+  // 控制台自行处理抽屉的请求次序。只返回本次授权读取的结果，不回退到共享选中项。
+  public async readCustomer360(id: string): Promise<Customer360 | null> {
+    if (!visibleCrmSections(this.permissions).customer360) return null;
+    return this.api.customer360(id);
+  }
   public async selectCustomer(id: string): Promise<void> {
     if (!visibleCrmSections(this.permissions).customer360) return;
     const sequence = ++this.customerSelectionSequence;

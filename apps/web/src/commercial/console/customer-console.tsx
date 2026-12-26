@@ -1,3 +1,10 @@
+import {
+  createDetailRevalidator,
+  invalidateCustomerDetail,
+  loadCredit,
+  loadDetail,
+  useCustomerDrawerRefresh,
+} from './customer-drawer-lifecycle';
 import { signal } from '@preact/signals';
 import {
   DataTable,
@@ -17,7 +24,6 @@ import {
   customerStatsOf,
   customerStatusLabel,
   customerStatusTone,
-  recordOf,
   type CustomerCreditSummary,
 } from '../../crm/crm-ux';
 import { failureMessage } from '../../shared/api-error-message';
@@ -97,6 +103,7 @@ const filteredCustomers = (state: CustomerPageState): readonly CustomerRow[] =>
 
 const CustomerDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => {
   const customer = state.selected;
+  const anchor = useCustomerDrawerRefresh(customer, state.revalidateDetail);
   if (!customer) return null;
   const { ports, permissions } = state;
   const status = ports.textValue(customer.status, 'PROSPECT');
@@ -110,7 +117,7 @@ const CustomerDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => {
       footer={state.notice === '' ? undefined : <ConsoleNotice message={state.notice} />}
     >
       {/* 操作区置顶：打开抽屉即可记录联系人/活动，无需滚过 360 内容。 */}
-      <div class="console-actions" data-testid="kt-customer-actions">
+      <div ref={anchor} class="console-actions" data-testid="kt-customer-actions">
         <StatusBadge tone={customerStatusTone(status)}>{customerStatusLabel(status)}</StatusBadge>
         <span class="console-label">编号</span>
         {ports.textValue(customer.customerNumber, '—')}
@@ -153,6 +160,10 @@ const CustomerDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => {
           customer={customer}
           view={state.view360}
           start={ports.startQuote}
+          readCustomer={ports.load360}
+          invalidate={() => {
+            state.invalidateDetail(customer);
+          }}
           close={() => {
             state.open(null);
           }}
@@ -221,7 +232,7 @@ const CustomerDrawer = ({ state }: Readonly<{ state: CustomerPageState }>) => {
       ) : null}
       {state.view360 ? (
         <Customer360Detail {...state} />
-      ) : (
+      ) : state.submitError ? null : (
         <p class="console-hint">客户 360 加载中…</p>
       )}
       {/* TD-WF-014④：添加联系人 / 活动的行内表单开合后，把键盘焦点带回抽屉。 */}
@@ -345,43 +356,6 @@ const CustomerView = (state: CustomerPageState) => {
   );
 };
 
-// TD-CRM-006：信用概要加载（宿主未注入端口时不请求）。失败不吞——原因显示在信用概要卡内并提供
-// 重试，不写入抽屉的提交错误位，不影响 360 其它分区。
-function loadCredit(bundle: CustomerBundle, ports: CustomerConsolePorts, row: CustomerRow): void {
-  if (ports.loadCredit === undefined) return;
-  bundle.creditError.value = '';
-  const id = ports.textValue(row.id ?? row.customerNumber, '');
-  ports
-    .loadCredit(id)
-    .then((summary) => {
-      if (bundle.selected.value === row) bundle.credit.value = summary;
-    })
-    .catch((error: unknown) => {
-      if (bundle.selected.value !== row) return;
-      bundle.credit.value = undefined;
-      bundle.creditError.value = failureMessage(error, '信用概要加载失败');
-    });
-}
-
-// G2 压平：360 详情加载（选中行变化即异步拉取；失败经提交错误面呈现）。
-function loadDetail(bundle: CustomerBundle, ports: CustomerConsolePorts, row: CustomerRow): void {
-  const id = ports.textValue(row.id ?? row.customerNumber, '');
-  bundle.credit.value = undefined;
-  bundle.creditError.value = '';
-  ports
-    .load360(id)
-    .then((view) => {
-      if (bundle.selected.value !== row) return;
-      bundle.view360.value = view;
-      // 360 响应未内嵌信用分区且宿主提供数据通道时，另行加载信用概要。
-      if (view === null || Object.keys(recordOf(view.credit)).length > 0) return;
-      loadCredit(bundle, ports, row);
-    })
-    .catch((error: unknown) => {
-      fail(error, bundle, '客户 360 加载失败');
-    });
-}
-
 const fail = (
   error: unknown,
   bundle: Pick<CustomerBundle, 'selected' | 'activeForm' | 'submitError' | 'loadError'>,
@@ -391,20 +365,6 @@ const fail = (
   if (bundle.selected.value !== null || bundle.activeForm.value !== null)
     bundle.submitError.value = message;
   else bundle.loadError.value = message;
-};
-
-/** 提交成功后重取 360：抽屉仍是同一客户才落位，随后收起对应表单。 */
-const reload360 = async (
-  bundle: CustomerBundle,
-  ports: CustomerConsolePorts,
-  form: 'contactForm' | 'activityForm',
-): Promise<void> => {
-  const customer = bundle.selected.value;
-  if (!customer) return;
-  const fresh = await ports.load360(ports.textValue(customer.id, ''));
-  if (fresh !== null && bundle.selected.value === customer) bundle.view360.value = fresh;
-  bundle[form].value = false;
-  bundle.submitError.value = '';
 };
 
 // 表单未填的可选字段初值是空串而非 undefined：空串必须归一为 null，否则服务端会对 ''
@@ -431,8 +391,10 @@ const addActivity = async (
       summary: values.summary ?? '',
       details: {},
     });
-    await reload360(bundle, ports, 'activityForm');
-    bundle.notice.value = '已保存活动';
+    if (bundle.selected.value !== customer) return;
+    await loadDetail(bundle, ports, customer, 'activityForm');
+    if (bundle.selected.value === customer && bundle.view360.value)
+      bundle.notice.value = '已保存活动';
   } catch (error: unknown) {
     fail(error, bundle, '活动创建失败');
   } finally {
@@ -458,8 +420,10 @@ const addContact = async (
       phone: blankToNull(values.phone),
       primary: values.primary === 'true',
     });
-    await reload360(bundle, ports, 'contactForm');
-    bundle.notice.value = `已保存联系人 ${values.name ?? ''}`;
+    if (bundle.selected.value !== customer) return;
+    await loadDetail(bundle, ports, customer, 'contactForm');
+    if (bundle.selected.value === customer && bundle.view360.value)
+      bundle.notice.value = `已保存联系人 ${values.name ?? ''}`;
   } catch (error: unknown) {
     fail(error, bundle, '联系人创建失败');
   } finally {
@@ -553,6 +517,7 @@ const loadMoreCustomers = async (
 
 export function CustomerConsolePage(ports: CustomerConsolePorts) {
   const bundle: CustomerBundle = {
+    detailSequence: { current: 0 },
     customers: signal<readonly CustomerRow[]>([...ports.initialCustomers]),
     statusFilter: signal<CustomerStatusFilter>('ALL'),
     search: signal(''),
@@ -574,6 +539,10 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
     nextCursor: signal(ports.initialNextCursor ?? null),
     serverSummary: signal(ports.initialSummary ?? null),
     followUpRevision: signal(0),
+  };
+  const revalidateDetail = createDetailRevalidator(bundle, ports);
+  const invalidateDetail = (row: CustomerRow): void => {
+    invalidateCustomerDetail(bundle, row);
   };
   const closeForm = (): void => {
     bundle.activeForm.value = null;
@@ -634,6 +603,8 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
       activeForm: bundle.activeForm.value,
       permissions: ports.permissions,
       ports,
+      invalidateDetail,
+      revalidateDetail,
       view: bundle.view360.value ?? {},
       now,
       contactsVisible: bundle.contactsVisible.value,
@@ -659,6 +630,7 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
       },
       // 开始下一个动作时清掉上一次的成功提示（与 submitError 同一处）。
       open: (row) => {
+        bundle.detailSequence.current += 1;
         bundle.selected.value = row;
         bundle.activeForm.value = null;
         bundle.submitError.value = '';
@@ -670,7 +642,7 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
         bundle.activityForm.value = false;
         // 隐私默认：每次打开（或切换客户）联系方式回到遮蔽态。
         bundle.contactsVisible.value = false;
-        if (row !== null) loadDetail(bundle, ports, row);
+        if (row !== null) void loadDetail(bundle, ports, row);
       },
       openForm: (kind) => {
         bundle.activeForm.value = kind;
@@ -723,7 +695,7 @@ export function CustomerConsolePage(ports: CustomerConsolePorts) {
       refreshFollowUps: () => {
         bundle.followUpRevision.value += 1;
         const current = bundle.selected.value;
-        if (current !== null) loadDetail(bundle, ports, current);
+        if (current !== null) void loadDetail(bundle, ports, current);
       },
       runCreate,
     };

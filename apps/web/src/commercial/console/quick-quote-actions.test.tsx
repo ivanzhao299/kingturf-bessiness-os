@@ -21,12 +21,23 @@ function mount(source: Readonly<Record<string, unknown>>) {
   const host = installGlobalTestDom().document.createElement('div');
   const start = vi.fn();
   const close = vi.fn();
+  const readCustomer = vi.fn().mockResolvedValue(source);
+  const invalidate = vi.fn();
   render(
-    <CustomerQuoteAction customer={customer} view={source} start={start} close={close} />,
+    <CustomerQuoteAction
+      customer={customer}
+      view={source}
+      start={start}
+      close={close}
+      readCustomer={readCustomer}
+      invalidate={invalidate}
+    />,
     host,
   );
   const button = () => host.querySelector('[data-testid="kt-customer-quote"]') as TestElement;
-  return { host, start, close, button };
+  const mountedButton = host.querySelector('[data-testid="kt-customer-quote"]');
+  if (mountedButton) Object.assign(mountedButton, { isConnected: true, closest: () => null });
+  return { host, start, close, button, readCustomer, invalidate };
 }
 
 describe('客户与商机起草入口', () => {
@@ -39,6 +50,7 @@ describe('客户与商机起草入口', () => {
     await Promise.resolve();
     expect(button().disabled).toBe(false);
     button().click();
+    await Promise.resolve();
     expect(start).toHaveBeenCalledWith({
       customerId: 'school',
       customerName: '学校',
@@ -49,13 +61,14 @@ describe('客户与商机起草入口', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it('仅有一条可核对的商机时直接进入，过滤其他客户的记录', () => {
+  it('仅有一条可核对的商机时直接进入，过滤其他客户的记录', async () => {
     const { host, button, start } = mount({
       ...view,
       opportunities: [first, { ...second, customerId: 'other' }],
     });
     expect(host.querySelector('select')).toBeNull();
     button().click();
+    await Promise.resolve();
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ opportunityId: 'op-1' }));
   });
 
