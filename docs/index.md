@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[MRP 空冻结 BOM 测试隔离 TD-TEST-044](exec-plans/tech-debt-tracker.md) 记录重复建库、清理冲突和隔离回归条件。
+
 [MRP 并发建工单 TD-MRP-003](exec-plans/tech-debt-tracker.md) 记录建议行加锁和额度冲突的验收条件。
 
 [CodeQL 存量告警治理](exec-plans/tech-debt-tracker.md) 记录 7635b01e 后的限流、密码策略、配置与构建检查以及浏览器验收工具边界。

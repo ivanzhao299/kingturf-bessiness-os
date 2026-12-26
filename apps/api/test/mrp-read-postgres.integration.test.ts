@@ -1264,104 +1264,108 @@ describe('MRP additive reads and bridged writes on real PostgreSQL (MFG-6)', () 
       rows(secondDetail?.bomEdges).some((edge) => edge.bomVersionId === identifier(backdatedBom)),
     ).toBe(true);
   });
+});
+
+describe('MRP empty BOM snapshots on real PostgreSQL (MFG-6)', () => {
+  // 空目录不能复用上组的 BOM。只创建一套 schema，迁移和清理均在测试体计时之外。
+  let emptyFixture: Awaited<ReturnType<typeof ownedPostgres>>;
+  beforeEach(async () => {
+    emptyFixture = await ownedPostgres('mrp_bom_empty');
+    return emptyFixture.close;
+  }, 60_000);
 
   it('区分空冻结 BOM 目录与会受回溯发布影响的历史重构', async () => {
-    const emptyFixture = await ownedPostgres('mrp_bom_empty');
-    try {
-      const emptyManufacturing = new PostgresManufacturingRepository(emptyFixture.db);
-      const emptyMrp = new PostgresMrpRepository(emptyFixture.db);
-      const createItem = (sku: string, itemType: string) =>
-        emptyManufacturing.createItem(
-          {
-            sku,
-            name: sku,
-            itemType,
-            baseUnitCode: 'EA',
-            specification: {},
-            effectiveAt: '2025-06-01T00:00:00Z',
-            publish: true,
-          },
-          emptyFixture.context,
-          randomUUID(),
-        );
-      const product = await createItem('MRP-EMPTY-FG', 'FINISHED_GOOD');
-      const component = await createItem('MRP-EMPTY-COMP', 'RAW_MATERIAL');
-      const productVersionId = identifier(product);
-      await emptyMrp.createDemand(
+    const emptyManufacturing = new PostgresManufacturingRepository(emptyFixture.db);
+    const emptyMrp = new PostgresMrpRepository(emptyFixture.db);
+    const createItem = (sku: string, itemType: string) =>
+      emptyManufacturing.createItem(
         {
-          itemVersionId: productVersionId,
-          sourceType: 'TEST_ALGORITHM',
-          sourceId: randomUUID(),
-          requiredAt: '2026-02-01',
-          quantity: '1',
-          priority: 1,
+          sku,
+          name: sku,
+          itemType,
+          baseUnitCode: 'EA',
+          specification: {},
+          effectiveAt: '2025-06-01T00:00:00Z',
+          publish: true,
         },
         emptyFixture.context,
         randomUUID(),
       );
-      const result = await emptyMrp.run(
-        { runNumber: 'MRP-EMPTY-BOM', asOf: '2026-01-01T00:00:00Z', horizonEnd: '2026-03-01' },
-        emptyFixture.context,
-        randomUUID(),
-      );
-      const runId = identifier(result);
-      const legacyId = randomUUID();
-      const tenantId = emptyFixture.context.actor.companyId;
-      // 旧计算批次在 0100 前只有运行和需求快照，BOM 目录未落库。
-      await emptyFixture.db.query(
-        `INSERT INTO mrp_runs(id,tenant_id,run_number,status,as_of,horizon_end,freeze_until,input_hash,computed_at,created_by)
+    const product = await createItem('MRP-EMPTY-FG', 'FINISHED_GOOD');
+    const component = await createItem('MRP-EMPTY-COMP', 'RAW_MATERIAL');
+    const productVersionId = identifier(product);
+    await emptyMrp.createDemand(
+      {
+        itemVersionId: productVersionId,
+        sourceType: 'TEST_ALGORITHM',
+        sourceId: randomUUID(),
+        requiredAt: '2026-02-01',
+        quantity: '1',
+        priority: 1,
+      },
+      emptyFixture.context,
+      randomUUID(),
+    );
+    const result = await emptyMrp.run(
+      { runNumber: 'MRP-EMPTY-BOM', asOf: '2026-01-01T00:00:00Z', horizonEnd: '2026-03-01' },
+      emptyFixture.context,
+      randomUUID(),
+    );
+    const runId = identifier(result);
+    const legacyId = randomUUID();
+    const tenantId = emptyFixture.context.actor.companyId;
+    // 旧计算批次在 0100 前只有运行和需求快照，BOM 目录未落库。
+    await emptyFixture.db.query(
+      `INSERT INTO mrp_runs(id,tenant_id,run_number,status,as_of,horizon_end,freeze_until,input_hash,computed_at,created_by)
            SELECT $3,tenant_id,'MRP-BOM-LEGACY',status,as_of,horizon_end,freeze_until,input_hash,computed_at,created_by
            FROM mrp_runs WHERE tenant_id=$1 AND id=$2`,
-        [tenantId, runId, legacyId],
-      );
-      await emptyFixture.db.query(
-        `INSERT INTO mrp_demand_snapshots(tenant_id,mrp_run_id,demand_signal_id,item_version_id,required_at,quantity,source_type,source_id,canonical_hash)
+      [tenantId, runId, legacyId],
+    );
+    await emptyFixture.db.query(
+      `INSERT INTO mrp_demand_snapshots(tenant_id,mrp_run_id,demand_signal_id,item_version_id,required_at,quantity,source_type,source_id,canonical_hash)
            SELECT tenant_id,$3,demand_signal_id,item_version_id,required_at,quantity,source_type,source_id,canonical_hash
            FROM mrp_demand_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2`,
-        [tenantId, runId, legacyId],
-      );
-      const parts = { ...NO_PARTS, bom: true };
-      expect(await emptyMrp.findRun(legacyId, emptyFixture.context, parts)).toMatchObject({
-        bomEvidence: 'LEGACY_RECONSTRUCTED',
-        bomEdges: [],
-      });
-      expect(
-        await emptyFixture.db.query<{ count: number }>(
-          'SELECT jsonb_array_length(bom_versions)::integer count FROM mrp_run_bom_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2',
-          [emptyFixture.context.actor.companyId, runId],
-        ),
-      ).toMatchObject({ rows: [{ count: 0 }] });
-      const laterBom = await emptyManufacturing.createBom(
-        {
-          code: 'BOM-MRP-EMPTY-BACKDATED',
-          name: 'Later BOM',
-          productItemId: identifier(product, 'itemId'),
-          productItemVersionId: productVersionId,
-          outputQuantity: '1',
-          effectiveAt: '2025-12-01T00:00:00Z',
-          publish: true,
-          lines: [
-            {
-              componentItemVersionId: identifier(component),
-              quantity: '2',
-              scrapBasisPoints: 0,
-              substitutes: [],
-            },
-          ],
-        },
-        emptyFixture.context,
-        randomUUID(),
-      );
-      expect(await emptyMrp.findRun(runId, emptyFixture.context, parts)).toMatchObject({
-        bomEvidence: 'FROZEN',
-        bomEdges: [],
-      });
-      expect(await emptyMrp.findRun(legacyId, emptyFixture.context, parts)).toMatchObject({
-        bomEvidence: 'LEGACY_RECONSTRUCTED',
-        bomEdges: [{ bomVersionId: identifier(laterBom) }],
-      });
-    } finally {
-      await emptyFixture.close();
-    }
+      [tenantId, runId, legacyId],
+    );
+    const parts = { ...NO_PARTS, bom: true };
+    expect(await emptyMrp.findRun(legacyId, emptyFixture.context, parts)).toMatchObject({
+      bomEvidence: 'LEGACY_RECONSTRUCTED',
+      bomEdges: [],
+    });
+    expect(
+      await emptyFixture.db.query<{ count: number }>(
+        'SELECT jsonb_array_length(bom_versions)::integer count FROM mrp_run_bom_snapshots WHERE tenant_id=$1 AND mrp_run_id=$2',
+        [emptyFixture.context.actor.companyId, runId],
+      ),
+    ).toMatchObject({ rows: [{ count: 0 }] });
+    const laterBom = await emptyManufacturing.createBom(
+      {
+        code: 'BOM-MRP-EMPTY-BACKDATED',
+        name: 'Later BOM',
+        productItemId: identifier(product, 'itemId'),
+        productItemVersionId: productVersionId,
+        outputQuantity: '1',
+        effectiveAt: '2025-12-01T00:00:00Z',
+        publish: true,
+        lines: [
+          {
+            componentItemVersionId: identifier(component),
+            quantity: '2',
+            scrapBasisPoints: 0,
+            substitutes: [],
+          },
+        ],
+      },
+      emptyFixture.context,
+      randomUUID(),
+    );
+    expect(await emptyMrp.findRun(runId, emptyFixture.context, parts)).toMatchObject({
+      bomEvidence: 'FROZEN',
+      bomEdges: [],
+    });
+    expect(await emptyMrp.findRun(legacyId, emptyFixture.context, parts)).toMatchObject({
+      bomEvidence: 'LEGACY_RECONSTRUCTED',
+      bomEdges: [{ bomVersionId: identifier(laterBom) }],
+    });
   });
 });
