@@ -88,6 +88,12 @@ export function printIssuedQuote(
     }
     @media print {
       body { font-size: 11pt; }
+      .lines { table-layout: auto; }
+      .lines colgroup { display: none; }
+      .lines th, .lines td { padding-inline: 4px; }
+      .lines th { color: #174b35; background: #f2f6f4; white-space: nowrap; }
+      .lines td:nth-child(3), .lines td:nth-child(n+5), .totals strong { white-space: nowrap; }
+      .lines.compact { font-size: 9pt; }
       thead { display: table-header-group; }
       tr, .totals, footer { break-inside: avoid; }
     }
@@ -172,6 +178,8 @@ export function printIssuedQuote(
       textValue(item.total, ''),
     ].entries()) {
       const cell = popup.document.createElement('td');
+      // Leave space for full-precision quantities and prices on the same A4 sheet.
+      if ((column === 2 || column >= 4) && value.length > 18) table.classList.add('compact');
       cell.dataset.label = labels[column] ?? '';
       cell.textContent = value;
       row.append(cell);

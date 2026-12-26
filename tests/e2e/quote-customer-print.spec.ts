@@ -18,9 +18,9 @@ const customer = {
   issuedAt: '2026-12-21T17:00:00.000Z',
   validUntil: '2099-06-30T23:59:59.000Z',
   currency: 'CNY',
-  subtotal: '27450.00',
+  subtotal: '200003460.00',
   discount: '50.00',
-  total: '27400.00',
+  total: '200003410.00',
   lines: [
     {
       description: '运动草坪',
@@ -31,10 +31,10 @@ const customer = {
     },
     {
       description: '铺装施工服务',
-      quantity: '1200',
+      quantity: '10000000.5',
       unitCode: 'M2',
       unitPrice: '20',
-      total: '24000',
+      total: '200000010',
     },
     {
       description: '项目技术服务',
@@ -45,6 +45,25 @@ const customer = {
     },
   ],
 };
+
+// Background graphics are optional in the print dialog. Check the ink on white paper.
+function contrastOnPaper(color: string) {
+  const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/u.exec(color);
+  if (!rgb) throw new Error(`Expected opaque header ink, received ${color}`);
+  const [red = 0, green = 0, blue = 0] = rgb.slice(1).map((part) => {
+    const value = Number(part) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 1.05 / (0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05);
+}
+
+function fitsOnOneLine(cell: Element) {
+  const range = document.createRange();
+  range.selectNodeContents(cell);
+  const bounds = cell.getBoundingClientRect();
+  const rects = Array.from(range.getClientRects());
+  return rects.length === 1 && rects.every((r) => r.left >= bounds.left && r.right <= bounds.right);
+}
 
 for (const width of [1440, 390]) {
   for (const fieldProject of [false, true]) {
@@ -110,9 +129,11 @@ for (const width of [1440, 390]) {
         '第 1 版',
         '运动草坪',
         '10.5',
+        '10000000.5',
+        '200000010',
         'M2',
         '1050.00',
-        '27400.00',
+        '200003410.00',
         '有效期至',
         '签发日期',
       ])
@@ -160,6 +181,11 @@ for (const width of [1440, 390]) {
       if (width === 390) {
         expect(layout.rowWidths[1]).toBeGreaterThan(100);
       }
+      const numbers = popup.locator(
+        '.lines tbody :is(td:nth-child(3), td:nth-child(5), td:nth-child(6))',
+      );
+      await expect(numbers).toHaveCount(9);
+      for (const cell of await numbers.all()) expect(await cell.evaluate(fitsOnOneLine)).toBe(true);
       // A4 minus both 18 mm margins at 96 CSS pixels per inch.
       await popup.setViewportSize({ width: 657, height: 1000 });
       await popup.emulateMedia({ media: 'print' });
@@ -183,6 +209,17 @@ for (const width of [1440, 390]) {
         metadataRows: 2,
         lines: 3,
       });
+      const inks = await popup
+        .locator('.lines th')
+        .evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).color));
+      expect(inks).toHaveLength(6);
+      expect.soft(Math.min(...inks.map(contrastOnPaper))).toBeGreaterThanOrEqual(4.5);
+      for (const cell of await numbers.all()) {
+        expect.soft(await cell.evaluate(fitsOnOneLine), await cell.innerText()).toBe(true);
+      }
+      expect(await popup.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        657,
+      );
       const pdf = await popup.pdf({
         format: 'A4',
         path: testInfo.outputPath(`customer-${kind}-${String(width)}.pdf`),
