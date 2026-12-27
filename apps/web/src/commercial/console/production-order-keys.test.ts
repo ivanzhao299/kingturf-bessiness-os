@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   executionIdempotencyKey,
   executionKeyStamp,
@@ -13,7 +13,7 @@ const at = new Date(2026, 10, 24, 9, 5, 7);
 const token = (): string => 'A1B2';
 
 describe('execution idempotency key', () => {
-  it('形状为 工单号-RPT-yyyyMMddHHmmss-四位随机（本地时间），领退料用 MAT', () => {
+  it('使用注入的后缀和本地时间区分报工 RPT 与领退料 MAT', () => {
     expect(executionKeyStamp(at)).toBe('20261124090507');
     expect(executionIdempotencyKey('WO-KT-2026-RETURN-DEMO', 'RPT', at, token)).toBe(
       'WO-KT-2026-RETURN-DEMO-RPT-20261124090507-A1B2',
@@ -49,15 +49,34 @@ describe('execution idempotency key', () => {
     expect(numeric).toMatch(STABLE_CODE);
   });
 
-  it('缺省随机源取 Web Crypto：四位大写字母或数字，同一秒内连续生成彼此不同', () => {
-    const keys = new Set(
-      Array.from({ length: 200 }, () => executionIdempotencyKey('WO-KT-2026-001', 'RPT', at)),
-    );
-    expect(keys.size).toBe(200);
-    for (const key of keys) {
-      expect(key).toMatch(STABLE_CODE);
-      expect(key).toMatch(/-RPT-20261124090507-[A-Z0-9]{4}$/u);
+  it.each(['RPT', 'MAT'] as const)('%s 同秒保留旧版取模时会碰撞的全部随机位', (kind) => {
+    const words = [0, 0xabcdef01, 0xffffffff, 1];
+    const source = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((array) => {
+      if (!(array instanceof Uint32Array)) throw new Error('Expected Uint32Array');
+      expect(array).toHaveLength(4);
+      array.set(words);
+      return array;
+    });
+    try {
+      const order = 'ABCDEFGHIJKL-1234';
+      const first = executionIdempotencyKey(order, kind, at);
+      // 旧版每个随机字对 36 取模，1 和 37 会生成相同字符。
+      words[3] = 37;
+      const second = executionIdempotencyKey(order, kind, at);
+      expect(second).not.toBe(first);
+      expect(first).toBe(`ABCDEFGHIJKL-${kind}-20261124090507-00000000ABCDEF01FFFFFFFF00000001`);
+      expect(second).toBe(`ABCDEFGHIJKL-${kind}-20261124090507-00000000ABCDEF01FFFFFFFF00000025`);
+      expect(first).toHaveLength(64);
+      expect(first).toMatch(STABLE_CODE);
+    } finally {
+      source.mockRestore();
     }
+  });
+
+  it('真实 Web Crypto 后缀为 32 位大写十六进制', () => {
+    expect(executionIdempotencyKey('WO-1', 'RPT', at)).toMatch(
+      /^WO-1-RPT-20261124090507-[0-9A-F]{32}$/u,
+    );
   });
 
   it('不同时刻生成不同的键', () => {
