@@ -367,9 +367,22 @@ describe('MFG-5 shop floor writes against real PostgreSQL', () => {
       });
     });
 
+    // 新版满长键与旧版四位后缀键都应正常入账。
     it.each([
-      ['草纱', 'yarn', 'yarnLot', '12.5', 'WO-MFG5-YARN-ISSUE'],
-      ['PP 复合底布（BOM 的第二个组件）', 'backing', 'backingLot', '9.75', 'WO-MFG5-BACKING-ISSUE'],
+      [
+        '草纱',
+        'yarn',
+        'yarnLot',
+        '12.5',
+        'ABCDEFGHIJKL-MAT-20261124090507-00000000ABCDEF01FFFFFFFF00000001',
+      ],
+      [
+        'PP 复合底布（BOM 的第二个组件）',
+        'backing',
+        'backingLot',
+        '9.75',
+        'WO-MFG5-1-MAT-20261124090507-A1B2',
+      ],
     ] as const)(
       'still issues a batch of a BOM component normally (201) and posts it to the ledger: %s',
       async (_label, item, lot, quantity, key) => {
@@ -512,8 +525,9 @@ describe('MFG-5 shop floor writes against real PostgreSQL', () => {
 
     it('legal report returns 201 and the rejected over-plan report returns 409 with a Chinese hint', async () => {
       const correlation = randomUUID();
+      const key = 'ABCDEFGHIJKL-RPT-20261124090507-00000000ABCDEF01FFFFFFFF00000001';
       const legal = await send(
-        { method: 'POST', pathname: reportsPath(), body: reportBody(10, '10.25', 'WO-MFG5-RPT-1') },
+        { method: 'POST', pathname: reportsPath(), body: reportBody(10, '10.25', key) },
         undefined,
         correlation,
       );
@@ -523,7 +537,7 @@ describe('MFG-5 shop floor writes against real PostgreSQL', () => {
         operationId: operation(10),
         goodQuantity: '10.25',
         laborMinutes: '12.5',
-        idempotencyKey: 'WO-MFG5-RPT-1',
+        idempotencyKey: key,
       });
       expect(await written(correlation)).toEqual({ movements: 0, audit: 1, outbox: 1 });
       // 工单计划 1000：再报 1000 使累计 1010.25 超过计划——触发器拒绝。
@@ -555,7 +569,7 @@ describe('MFG-5 shop floor writes against real PostgreSQL', () => {
       const report = await send({
         method: 'POST',
         pathname: reportsPath(),
-        body: reportBody(20, '8', 'WO-MFG5-RPT-3'),
+        body: reportBody(20, '8', 'WO-MFG5-1-RPT-20261124090507-A1B2'),
       });
       expect(report.statusCode).toBe(201);
       const reportId = identifier(report.body);
