@@ -129,7 +129,7 @@ describe.each([
       await admin.close();
     });
 
-    it('replays a committed production transition by tenant key without duplicating evidence', async () => {
+    it('isolates transition and operation report replays by tenant without duplicating evidence', async () => {
       const createOrder = async (orderNumber: string, sourceReference: string) =>
         production.create(
           {
@@ -287,6 +287,40 @@ describe.each([
       );
       expect(otherTenantReceipt.sequence).toBe(2);
       expect(otherTenantReceipt.receiptId).not.toBe(first.receiptId);
+      const reportInTenant = async (id: string, actor: typeof context.actor) => {
+        const scope = { ...context, actor };
+        await production.transition(
+          id,
+          'IN_PROGRESS',
+          { ...input, idempotencyKey: randomUUID() },
+          scope,
+          randomUUID(),
+        );
+        const operation = await db.query<{ id: string }>(
+          'SELECT id FROM production_order_operations WHERE tenant_id=$1 AND production_order_id=$2 ORDER BY sequence LIMIT 1',
+          [actor.companyId, id],
+        );
+        const operationId = operation.rows[0]?.id;
+        if (!operationId) throw new Error('Tenant operation missing');
+        const body = {
+          operationId,
+          goodQuantity: '1',
+          scrapQuantity: '0',
+          laborMinutes: '1',
+          machineMinutes: '1',
+          startedAt: '2026-08-17T08:00:00Z',
+          completedAt: '2026-08-17T08:01:00Z',
+          notes: 'Cross-tenant replay',
+          idempotencyKey: 'SHARED-REPORT',
+        };
+        const receipt = await production.reportOperation(id, body, scope, randomUUID());
+        expect(await production.reportOperation(id, body, scope, randomUUID())).toEqual(receipt);
+        return receipt.id;
+      };
+      const reportId = await reportInTenant(order.id as string, context.actor);
+      expect(
+        await reportInTenant(secondTenantOrder.id as string, secondTenantContext.actor),
+      ).not.toBe(reportId);
 
       const evidenceCounts = await db.query<{
         audit_count: number;
@@ -330,18 +364,19 @@ describe.each([
         context,
         randomUUID(),
       );
-      await production.transactMaterial(
+      const issueInput = {
+        transactionType: 'ISSUE',
+        itemVersionId: materialVersion,
+        lotId: materialLot,
+        locationId: location,
+        quantity: '10',
+        reason: 'BOM issue',
+        occurredAt: '2026-08-17T08:00:00Z',
+        idempotencyKey: 'WO-1-ISSUE',
+      } as const;
+      const issue = await production.transactMaterial(
         order.id as string,
-        {
-          transactionType: 'ISSUE',
-          itemVersionId: materialVersion,
-          lotId: materialLot,
-          locationId: location,
-          quantity: '10',
-          reason: 'BOM issue',
-          occurredAt: '2026-08-17T08:00:00Z',
-          idempotencyKey: 'WO-1-ISSUE',
-        },
+        issueInput,
         context,
         randomUUID(),
       );
@@ -363,19 +398,20 @@ describe.each([
       const listed = await production.list(context);
       const operation = (listed[0]?.operations as { id: string }[])[0];
       expect(operation).toBeDefined();
+      const reportInput = {
+        operationId: operation?.id ?? '',
+        goodQuantity: '10',
+        scrapQuantity: '1',
+        laborMinutes: '60',
+        machineMinutes: '55',
+        startedAt: '2026-08-17T08:00:00Z',
+        completedAt: '2026-08-17T09:00:00Z',
+        notes: 'Completed',
+        idempotencyKey: 'WO-1-REPORT',
+      };
       const report = await production.reportOperation(
         order.id as string,
-        {
-          operationId: operation?.id ?? '',
-          goodQuantity: '10',
-          scrapQuantity: '1',
-          laborMinutes: '60',
-          machineMinutes: '55',
-          startedAt: '2026-08-17T08:00:00Z',
-          completedAt: '2026-08-17T09:00:00Z',
-          notes: 'Completed',
-          idempotencyKey: 'WO-1-REPORT',
-        },
+        reportInput,
         context,
         randomUUID(),
       );
@@ -631,6 +667,13 @@ describe.each([
         context,
         randomUUID(),
       );
+      // 关单后仍可确认已提交的执行回执，不重新执行库存或报工写入。
+      expect(
+        await production.transactMaterial(order.id as string, issueInput, context, randomUUID()),
+      ).toEqual(issue);
+      expect(
+        await production.reportOperation(order.id as string, reportInput, context, randomUUID()),
+      ).toEqual(report);
       const result = (await production.list(context))[0];
       expect(result?.state).toBe('CLOSED');
       expect(result?.materials).toHaveLength(2);
@@ -1481,7 +1524,7 @@ describe.each([
           context,
           randomUUID(),
         ),
-      ).rejects.toMatchObject({ code: '23505' });
+      ).rejects.toMatchObject({ code: 'conflict' });
       await expect(
         production.transactMaterial(
           order.id,
@@ -1503,10 +1546,15 @@ describe.each([
         randomUUID(),
       );
       const finalReturn = material('9', 'RETURN', `R1-RETURN-9-${outputQuantity}`);
-      await production.transactMaterial(order.id, finalReturn, context, randomUUID());
+      const original = await production.transactMaterial(
+        order.id,
+        finalReturn,
+        context,
+        randomUUID(),
+      );
       await expect(
         production.transactMaterial(order.id, finalReturn, context, randomUUID()),
-      ).rejects.toMatchObject({ code: '23505' });
+      ).resolves.toEqual(original);
       expect(
         (
           await db.query<{ issued: string; returned: string; net: string }>(
