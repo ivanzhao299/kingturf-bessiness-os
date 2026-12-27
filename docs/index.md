@@ -1,5 +1,7 @@
 # docs/index.md（全部文档索引）
 
+[员工重新确认后审批冲突 TD-GOV-012](exec-plans/tech-debt-tracker.md) 记录旧版本提交的复现条件及双视口验收范围。
+
 [工单执行幂等键 TD-MFG-027、028](exec-plans/tech-debt-tracker.md) 记录随机键修复及同键重放的授权和验收边界。
 
 [客户转交后旧联系人带入报价 TD-CRM-016](exec-plans/tech-debt-tracker.md) 记录旧抽屉复现、授权边界及重验条件。
