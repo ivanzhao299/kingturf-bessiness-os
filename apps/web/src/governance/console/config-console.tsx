@@ -8,6 +8,7 @@ import {
   type DataTableColumn,
   type FormSectionField,
 } from '@kingturf/ui';
+import { RequestError } from '../../http';
 import { failureMessage } from '../../shared/api-error-message';
 import { ConsoleNotice } from '../../shared/console-notice';
 import { FocusAnchor } from '../../shared/focus-anchor';
@@ -174,15 +175,16 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
   const detail = signal<Row | null>(null);
   const detailError = signal('');
   let detailRequest = 0;
-  const review = createTaskReview(() => {
-    actionError.value = '';
-  });
+  const review = createTaskReview(
+    (id): Row | undefined => rowsOf(spec.entity.path).find((row) => row.id === id),
+    actionError,
+  );
   const decisionReceipt = signal<DecisionReceipt | null>(null);
   let decisionReceiptRequest = 0;
   const tables = new Map(
     [spec.entity, ...(spec.extraEntities ?? [])].map((entity) => [
       entity.path,
-      createTable(entity.path, ports),
+      createTable(entity.path, ports, review.onRows),
     ]),
   );
   const tableFor = (path: string) => {
@@ -290,11 +292,7 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
         confirm.value = { action, target: submit.target ?? '', settle };
       });
       if (!accepted) return;
-      if (
-        decisionTaskId &&
-        (review.state(decisionTaskId) ||
-          ctx.versionOf(spec.entity.path, decisionTaskId) !== submit.payload.version)
-      ) {
+      if (decisionTaskId && !review.canConfirm(decisionTaskId, submit.payload.version)) {
         actionError.value = '待办版本已变化，请重新核对后提交。';
         return;
       }
@@ -307,6 +305,7 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
       } else {
         await ports.submit(submit.path, submit.payload, submit.method);
         if (decisionTaskId) {
+          review.complete(decisionTaskId);
           ++decisionReceiptRequest;
           decisionReceipt.value = {
             taskId: decisionTaskId,
@@ -318,6 +317,8 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
         } else notice.value = `${action.submitLabel}成功`;
       }
     } catch (error) {
+      if (decisionTaskId && error instanceof RequestError && error.status === 409)
+        review.invalidate(decisionTaskId, submit.payload.version);
       actionError.value = failureMessage(error, '配置操作失败');
       return;
     }
@@ -350,12 +351,11 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
     ctx,
     openRow,
     review,
-    reloadTask: async (taskId: string, taskVersion: number) => {
+    reloadTask: async (taskId: string) => {
       await refresh(spec.entity.path);
-      if (selectedId.value !== taskId) return;
-      const latest = rowsOf(spec.entity.path).find((row) => spec.entity.rowId(row) === taskId);
-      if (latest && typeof latest.version === 'number' && latest.version > taskVersion)
-        await openRow(latest);
+      if (selectedId.value !== taskId || tableFor(spec.entity.path).error.value) return;
+      const latest = review.reloadableRow(taskId);
+      if (latest) await openRow(latest);
     },
   };
 }
@@ -373,7 +373,7 @@ function workflowTaskRebindFor(
     detail: Row | null;
     cached: CachedWorkflowRebind | null;
     review: ReturnType<typeof createTaskReview>;
-    reloadTask: (taskId: string, taskVersion: number) => Promise<void>;
+    reloadTask: (taskId: string) => Promise<void>;
   }>,
 ): Readonly<{
   cached: CachedWorkflowRebind | null;
@@ -384,9 +384,7 @@ function workflowTaskRebindFor(
     spec.route !== 'governance/tasks' ||
     selected === null ||
     detail === null ||
-    (detail.sourceVersion !== null &&
-      detail.sourceStale !== true &&
-      input.review.state(textOf(selected.id))?.version !== selected.taskVersion) ||
+    !input.review.showRebind(selected, detail) ||
     !['OPEN', 'CLAIMED'].includes(textOf(selected.status)) ||
     typeof selected.taskVersion !== 'number' ||
     typeof selected.instanceVersion !== 'number'
@@ -405,7 +403,7 @@ function workflowTaskRebindFor(
       typeof detail.sourceCurrentVersion === 'number' ? detail.sourceCurrentVersion : 0,
     sourceId: textOf(selected.subject_id),
     review: input.review,
-    onComplete: () => input.reloadTask(taskId, taskVersion),
+    onComplete: () => input.reloadTask(taskId),
   };
   const next =
     cached?.taskId === taskId ? cached : { taskId, panel: WorkflowTaskRebind(rebindProps) };
@@ -413,7 +411,7 @@ function workflowTaskRebindFor(
   return { cached: next, component: next.panel.component };
 }
 
-function createTable(path: string, ports: ConsolePorts) {
+function createTable(path: string, ports: ConsolePorts, onRows: () => void) {
   const initial = ports.initialView(path);
   const rows = signal(initial.items.map(recordOf));
   const cursor = signal(initial.nextCursor);
@@ -444,6 +442,7 @@ function createTable(path: string, ports: ConsolePorts) {
       if (request !== generation) return;
       if (!more) applied = filters;
       rows.value = [...(more ? rows.value : []), ...page.items.map(recordOf)];
+      if (path === '/api/v1/workflow-tasks') onRows();
       cursor.value = page.nextCursor;
       error.value = '';
     } catch (reason) {

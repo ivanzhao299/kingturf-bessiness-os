@@ -728,13 +728,23 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
       element(host.querySelector('[data-testid="kt-workflow-task-rebind"] button')).click();
       await flush();
     };
-    const decide = async (id = task.id) => {
+    const form = () => element(host.querySelector('[data-testid="kt-cfg-form-decide"]'));
+    const query = async () => {
+      element(host.querySelector('form.console-filters')).dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      );
+      await flush();
+    };
+    const prepare = async (id = task.id) => {
       element(host.querySelector('[data-testid="kt-cfg-action-decide"]')).click();
       await flush();
-      const form = element(host.querySelector('[data-testid="kt-cfg-form-decide"]'));
-      fill(form, 'taskId', id);
-      fill(form, 'decision', 'approve');
-      await submitForm(form);
+      fill(form(), 'taskId', id);
+      fill(form(), 'decision', 'approve');
+      await flush();
+    };
+    const decide = async (id = task.id) => {
+      await prepare(id);
+      await submitForm(form());
     };
     const accept = async () => {
       element(host.querySelector('[role="alertdialog"] button.primary')).click();
@@ -750,10 +760,139 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
       submit,
       open,
       rebind,
+      form,
+      query,
+      prepare,
       decide,
       accept,
     };
   }
+
+  function expectCleared(f: ReturnType<typeof rebindFixture>) {
+    for (const name of ['decision', 'comment'])
+      expect(element(f.form().querySelector(`[name="${name}"]`)).value).toBe('');
+  }
+
+  it('另一标签页升版后清空旧输入，读到匹配的历史前不得审批', async () => {
+    const f = rebindFixture();
+    await f.prepare();
+    fill(f.form(), 'comment', '旧版意见');
+    await f.query();
+    expectCleared(f);
+    await f.decide();
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(f.host.textContent).toContain('核对最新任务历史');
+    await f.open(); // stale history
+    await f.decide();
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    f.fetchRecord.mockRejectedValueOnce(new RequestError('Forbidden', 403));
+    await f.open();
+    await f.decide();
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(f.submit).not.toHaveBeenCalled();
+    await f.open();
+    expectCleared(f);
+    await f.decide();
+    await f.accept();
+    expect(f.submit).toHaveBeenCalledExactlyOnceWith(
+      '/api/v1/workflow-tasks/task-a/decisions',
+      { decision: 'approve', comment: null, version: 4 },
+      'POST',
+    );
+  });
+
+  it('任务号和任务版本不变但员工资料更新时，也要清空旧意见', async () => {
+    const f = rebindFixture();
+    await f.prepare(f.other.id);
+    fill(f.form(), 'comment', '原资料');
+    const changed = { ...f.other, sourceCurrentVersion: 8, sourceStale: true };
+    f.fetchPage.mockResolvedValueOnce({ items: [f.task, changed], nextCursor: null });
+    await f.query();
+    expectCleared(f);
+    await f.decide(f.other.id);
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(f.submit).not.toHaveBeenCalled();
+  });
+
+  it('重绑回执丢失后只读核对，不复用旧意见或补发写入', async () => {
+    const f = rebindFixture();
+    await f.prepare();
+    fill(f.form(), 'comment', '原审批意见');
+    await f.open();
+    f.submit.mockRejectedValueOnce(new TypeError('断线'));
+    await f.rebind();
+    expectCleared(f);
+    expect(f.host.textContent).toContain('重试读取待办');
+    await f.decide();
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    f.fetchPage.mockRejectedValueOnce(new Error('列表不可用'));
+    await f.rebind();
+    expect(f.fetchRecord).toHaveBeenCalledTimes(1);
+    await f.rebind();
+    expect(f.fetchPage).toHaveBeenCalledTimes(2);
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    expectCleared(f);
+    await f.decide();
+    await f.accept();
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    expect(f.submit).toHaveBeenLastCalledWith(
+      '/api/v1/workflow-tasks/task-a/decisions',
+      { decision: 'approve', comment: null, version: 4 },
+      'POST',
+    );
+  });
+
+  it('重绑断线后读取证实仍然过期，允许人工重试重绑但不放行审批', async () => {
+    const f = rebindFixture();
+    await f.open();
+    f.submit.mockRejectedValueOnce(new Error('断线'));
+    await f.rebind();
+    f.fetchPage.mockResolvedValueOnce({ items: [f.task], nextCursor: null });
+    f.fetchRecord.mockResolvedValueOnce({ ...f.task, task: f.task });
+    await f.rebind();
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    expect(f.host.textContent).toContain('确认原员工的新版本并记录审计');
+    await f.decide();
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    await f.rebind();
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    expect(f.submit.mock.calls[1]?.[0]).toContain('/source-rebind');
+    await f.decide();
+    await f.accept();
+    expect(f.submit).toHaveBeenCalledTimes(3);
+  });
+
+  it('确认时查询已升版，关闭确认框后仍须重读，切换其他任务不受影响', async () => {
+    const f = rebindFixture();
+    await f.decide();
+    await f.query();
+    await f.accept();
+    expect(f.submit).not.toHaveBeenCalled();
+    expectCleared(f);
+    await f.decide(f.other.id);
+    element(f.host.querySelector('[role="alertdialog"] button.secondary')).click();
+    await flush();
+    await f.decide();
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(f.submit).not.toHaveBeenCalled();
+  });
+
+  it('服务端冲突后不得通过查询复用旧决定，未开始编辑的任务可正常提交', async () => {
+    const f = rebindFixture();
+    await f.decide();
+    f.submit.mockRejectedValueOnce(new RequestError('版本冲突', 409));
+    await f.accept();
+    expectCleared(f);
+    await f.query();
+    await f.decide();
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    const g = rebindFixture();
+    await g.query();
+    await g.decide();
+    await g.accept();
+    expect(g.submit).toHaveBeenCalledTimes(1);
+  });
 
   it('重新确认后旧版本不能审批，列表同步后只提交一次新版本', async () => {
     const f = rebindFixture();
@@ -821,7 +960,8 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     await flush();
     f.fetchRecord.mockRejectedValueOnce(new Error('历史读取失败'));
     await f.rebind();
-    await submitForm(form());
+    expectCleared(f);
+    await f.decide();
     expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
     expect(f.host.textContent).toContain('核对最新任务历史');
     expect(f.submit).toHaveBeenCalledTimes(1);
