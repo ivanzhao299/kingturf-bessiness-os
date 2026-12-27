@@ -8,6 +8,7 @@ import {
   type DataTableColumn,
   type FormSectionField,
 } from '@kingturf/ui';
+import { RequestError } from '../../http';
 import { failureMessage } from '../../shared/api-error-message';
 import { ConsoleNotice } from '../../shared/console-notice';
 import { FocusAnchor } from '../../shared/focus-anchor';
@@ -15,7 +16,7 @@ import { recordOf, textOf, type ConsolePorts } from './ports';
 import { VersionCompare } from './version-compare';
 import { createVersionCompare } from './version-compare-state';
 import type { VersionSpec } from './version-model';
-import { WorkflowTaskRebind } from './workflow-task-rebind';
+import { createTaskReview, WorkflowTaskRebind } from './workflow-task-rebind';
 import { WorkflowTaskHistory, workflowTaskHistoryFailure } from './workflow-task-history';
 
 // UI-M2b：六配置页（master-data/numbering/rules/workflow/notifications/system）通用
@@ -174,12 +175,16 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
   const detail = signal<Row | null>(null);
   const detailError = signal('');
   let detailRequest = 0;
+  const review = createTaskReview(
+    (id): Row | undefined => rowsOf(spec.entity.path).find((row) => row.id === id),
+    actionError,
+  );
   const decisionReceipt = signal<DecisionReceipt | null>(null);
   let decisionReceiptRequest = 0;
   const tables = new Map(
     [spec.entity, ...(spec.extraEntities ?? [])].map((entity) => [
       entity.path,
-      createTable(entity.path, ports),
+      createTable(entity.path, ports, review.onRows),
     ]),
   );
   const tableFor = (path: string) => {
@@ -220,7 +225,9 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
           ? `${spec.entity.path}/${textOf(row.id)}/history`
           : spec.entity.path + '/' + textOf(row.id);
       const result = await ports.fetchRecord(path);
-      if (request === detailRequest) detail.value = result;
+      if (request !== detailRequest) return;
+      detail.value = result;
+      if (spec.route === 'governance/tasks') review.observeHistory(row, result);
     } catch (reason) {
       if (request === detailRequest) detailError.value = failureMessage(reason, '详情读取失败');
     }
@@ -275,15 +282,20 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
       actionError.value = failureMessage(error, '输入无法解析');
       return;
     }
-    const decisionTaskId =
-      action.id === 'decide'
-        ? /^\/api\/v1\/workflow-tasks\/([^/]+)\/decisions$/u.exec(submit.path)?.[1]
-        : undefined;
+    const decisionTaskId = action.id === 'decide' ? values.taskId : undefined;
+    if (decisionTaskId) {
+      actionError.value = review.blockReason(decisionTaskId, submit.payload.version);
+      if (actionError.value) return;
+    }
     if (action.confirmation) {
       const accepted = await new Promise<boolean>((settle) => {
         confirm.value = { action, target: submit.target ?? '', settle };
       });
       if (!accepted) return;
+      if (decisionTaskId && !review.canConfirm(decisionTaskId, submit.payload.version)) {
+        actionError.value = '待办版本已变化，请重新核对后提交。';
+        return;
+      }
     }
     try {
       if (action.id === 'allocate' || action.id === 'evaluate') {
@@ -293,6 +305,7 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
       } else {
         await ports.submit(submit.path, submit.payload, submit.method);
         if (decisionTaskId) {
+          review.complete(decisionTaskId);
           ++decisionReceiptRequest;
           decisionReceipt.value = {
             taskId: decisionTaskId,
@@ -304,6 +317,8 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
         } else notice.value = `${action.submitLabel}成功`;
       }
     } catch (error) {
+      if (decisionTaskId && error instanceof RequestError && error.status === 409)
+        review.invalidate(decisionTaskId, submit.payload.version);
       actionError.value = failureMessage(error, '配置操作失败');
       return;
     }
@@ -335,7 +350,13 @@ function createConfigState(spec: ConfigPageSpec, ports: ConsolePorts) {
     rowsOf,
     ctx,
     openRow,
-    refresh,
+    review,
+    reloadTask: async (taskId: string) => {
+      await refresh(spec.entity.path);
+      if (selectedId.value !== taskId || tableFor(spec.entity.path).error.value) return;
+      const latest = review.reloadableRow(taskId);
+      if (latest) await openRow(latest);
+    },
   };
 }
 
@@ -351,20 +372,19 @@ function workflowTaskRebindFor(
     selected: Row | null;
     detail: Row | null;
     cached: CachedWorkflowRebind | null;
-    refresh: (path?: string) => Promise<void>;
-    rowsOf: (path: string) => readonly Row[];
-    openRow: (row: Row) => Promise<void>;
+    review: ReturnType<typeof createTaskReview>;
+    reloadTask: (taskId: string) => Promise<void>;
   }>,
 ): Readonly<{
   cached: CachedWorkflowRebind | null;
   component: preact.ComponentType | null;
 }> {
-  const { spec, ports, selected, detail, cached, refresh, rowsOf, openRow } = input;
+  const { spec, ports, selected, detail, cached } = input;
   if (
     spec.route !== 'governance/tasks' ||
     selected === null ||
     detail === null ||
-    (detail.sourceVersion !== null && detail.sourceStale !== true) ||
+    !input.review.showRebind(selected, detail) ||
     !['OPEN', 'CLAIMED'].includes(textOf(selected.status)) ||
     typeof selected.taskVersion !== 'number' ||
     typeof selected.instanceVersion !== 'number'
@@ -372,24 +392,18 @@ function workflowTaskRebindFor(
     return { cached, component: null };
 
   const taskId = textOf(selected.id);
+  const taskVersion = selected.taskVersion;
   const rebindProps = {
     ports,
     taskId,
-    taskVersion: selected.taskVersion,
+    taskVersion,
     instanceVersion: selected.instanceVersion,
     sourceVersion: typeof detail.sourceVersion === 'number' ? detail.sourceVersion : null,
     sourceCurrentVersion:
       typeof detail.sourceCurrentVersion === 'number' ? detail.sourceCurrentVersion : 0,
     sourceId: textOf(selected.subject_id),
-    onComplete: () => {
-      void (async () => {
-        await refresh(spec.entity.path);
-        const latest = rowsOf(spec.entity.path).find(
-          (row) => spec.entity.rowId(row) === spec.entity.rowId(selected),
-        );
-        if (latest) await openRow(latest);
-      })();
-    },
+    review: input.review,
+    onComplete: () => input.reloadTask(taskId),
   };
   const next =
     cached?.taskId === taskId ? cached : { taskId, panel: WorkflowTaskRebind(rebindProps) };
@@ -397,7 +411,7 @@ function workflowTaskRebindFor(
   return { cached: next, component: next.panel.component };
 }
 
-function createTable(path: string, ports: ConsolePorts) {
+function createTable(path: string, ports: ConsolePorts, onRows: () => void) {
   const initial = ports.initialView(path);
   const rows = signal(initial.items.map(recordOf));
   const cursor = signal(initial.nextCursor);
@@ -428,6 +442,7 @@ function createTable(path: string, ports: ConsolePorts) {
       if (request !== generation) return;
       if (!more) applied = filters;
       rows.value = [...(more ? rows.value : []), ...page.items.map(recordOf)];
+      if (path === '/api/v1/workflow-tasks') onRows();
       cursor.value = page.nextCursor;
       error.value = '';
     } catch (reason) {
@@ -565,7 +580,8 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
       rowsOf,
       ctx,
       openRow,
-      refresh,
+      review,
+      reloadTask,
     } = createConfigState(spec, ports);
     const Appendix = spec.appendix?.(ports);
     let cachedRebind: CachedWorkflowRebind | null = null;
@@ -587,9 +603,8 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
         selected,
         detail: detail.value,
         cached: cachedRebind,
-        refresh,
-        rowsOf,
-        openRow,
+        review,
+        reloadTask,
       });
       cachedRebind = rebind.cached;
       const RebindTask = rebind.component;
@@ -694,6 +709,8 @@ export function ConfigConsolePage(spec: ConfigPageSpec) {
           {action ? (
             <div data-testid={`kt-cfg-form-${action.id}`}>
               <FormSection
+                key={review.formKey.value}
+                {...(action.id === 'decide' ? { onFieldChange: review.onFieldChange } : {})}
                 title={action.title}
                 description={action.description}
                 fields={action.fields(ctx)}

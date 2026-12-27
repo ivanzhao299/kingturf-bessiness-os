@@ -93,6 +93,61 @@ async function latestHistory(
   };
 }
 
+type Page = import('@playwright/test').Page;
+
+async function fillOldDecision(page: Page, id: string) {
+  const form = page.getByTestId('kt-cfg-form-decide');
+  if (!(await form.count())) await page.getByTestId('kt-cfg-action-decide').click();
+  await form.locator('[name="taskId"]').selectOption(id);
+  await form.locator('[name="decision"]').selectOption('reject');
+  await form.locator('[name="comment"]').fill('仅适用于旧版');
+}
+
+async function expectCleared(page: Page) {
+  const form = page.getByTestId('kt-cfg-form-decide');
+  await expect(form.locator('[name="decision"]')).toHaveValue('');
+  await expect(form.locator('[name="comment"]')).toHaveValue('');
+}
+
+async function queryAndReview(
+  page: Page,
+  id: string,
+  step: string,
+  employeeId: string,
+  version: number,
+) {
+  const list = page.waitForResponse((r) => pathOf(r.url()) === '/api/v1/workflow-tasks' && r.ok());
+  await page
+    .locator('form.console-filters')
+    .getByRole('button', { name: '查询', exact: true })
+    .click();
+  const rows = (await (await list).json()) as PageEnvelope<WorkflowTask>;
+  expect(rows.items.find((row) => row.id === id)?.taskVersion).toBe(version);
+  const form = page.getByTestId('kt-cfg-form-decide');
+  await expectCleared(page);
+  await fillOldDecision(page, id);
+  await form.getByRole('button', { name: '提交审批决定' }).click();
+  await expect(form.getByRole('alert')).toContainText('核对最新任务历史');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  const history = page.waitForResponse(
+    (r) => pathOf(r.url()) === `/api/v1/workflow-tasks/${id}/history` && r.ok(),
+  );
+  await page
+    .getByRole('row')
+    .filter({ hasText: step })
+    .filter({ hasText: employeeId })
+    .getByTestId('kt-cfg-open')
+    .click();
+  const data = (await (await history).json()) as WorkflowHistory;
+  expect(data.task.version).toBe(version);
+  expect(data.sourceStale).toBe(false);
+  expect(data.decisions).toHaveLength(0);
+  await expect(page.getByRole('dialog').getByTestId('kt-workflow-task-history')).toContainText(
+    '重新绑定审计',
+  );
+  await expectCleared(page);
+}
+
 testJourneyAcrossViewports(
   'm0-governance-smoke',
   'D1-EMPLOYEE-WORKFLOW',
@@ -363,6 +418,23 @@ testJourneyAcrossViewports(
       [assertion('stale_decision_rejected', true, rejectedDecision.status() === 409)],
     );
 
+    await expectCleared(page);
+    await fillOldDecision(page, staleTask.id);
+    // A separate tab has no in-memory rebind state. Its draft must also expire.
+    const otherTab = await page.context().newPage();
+    await otherTab.setViewportSize({ width: viewport.width, height: viewport.height });
+    await otherTab.goto(new URL('/#/governance/tasks', baseUrl).href);
+    await fillOldDecision(otherTab, staleTask.id);
+    await page.bringToFront();
+    const writes: string[] = [];
+    page.context().on('request', (request) => {
+      const path = pathOf(request.url());
+      if (
+        request.method() === 'POST' &&
+        /^\/api\/v1\/workflow-tasks\/[^/]+\/(?:decisions|source-rebind)$/u.test(path)
+      )
+        writes.push(path);
+    });
     const staleHistoryAgainPromise = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
@@ -373,6 +445,30 @@ testJourneyAcrossViewports(
     await staleHistoryAgainPromise;
     const staleRebind = page.getByTestId('kt-workflow-task-rebind');
     await expect(staleRebind).toContainText(employee.id);
+    // Hold the actual refresh until the already-open form tries to use the retired version.
+    const taskList = (url: URL) => url.pathname === '/api/v1/workflow-tasks';
+    let resumeList!: () => void;
+    const held = new Promise<void>((resolve) => {
+      resumeList = resolve;
+    });
+    await page.route(
+      taskList,
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const listRequested = page.waitForRequest((request) => taskList(new URL(request.url())));
+    const versions: unknown[] = [];
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        pathOf(request.url()) === `/api/v1/workflow-tasks/${staleTask.id}/decisions`
+      ) {
+        versions.push((request.postDataJSON() as { version: unknown }).version);
+      }
+    });
     const staleRebindResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
@@ -446,7 +542,40 @@ testJourneyAcrossViewports(
       return response;
     }
 
-    await decide(staleTask.id, 'workflow.decision');
+    try {
+      await listRequested;
+      await page.getByRole('button', { name: '关闭详情' }).click();
+      await decisionForm.getByRole('button', { name: '提交审批决定' }).click();
+      await expect(decisionForm.getByRole('alert')).toContainText('请等待待办刷新');
+      await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      expect(versions).toEqual([]);
+    } finally {
+      resumeList();
+    }
+    await expect(
+      staleRow.getByRole('cell', { name: `v${String(updatedEmployee.version)}`, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await otherTab.bringToFront();
+    await queryAndReview(otherTab, staleTask.id, 'D1-REVIEW', employee.id, rebound.taskVersion);
+    await otherTab.close();
+    await page.bringToFront();
+    await expectCleared(page);
+    await fillOldDecision(page, staleTask.id);
+    await decisionForm.getByRole('button', { name: '提交审批决定' }).click();
+    await expect(decisionForm.getByRole('alert')).toContainText('核对最新任务历史');
+    await staleRow.getByTestId('kt-cfg-open').click();
+    await expect(page.getByTestId('kt-workflow-task-history')).toContainText('重新绑定审计');
+    await expect(decisionForm.locator('[name="decision"]')).toHaveValue('');
+    expect(versions).toEqual([]);
+    await expectCleared(page);
+    const confirmed = await decide(staleTask.id, 'workflow.decision');
+    expect(confirmed.request().postDataJSON()).toMatchObject({
+      decision: 'approve',
+      comment: null,
+      version: rebound.taskVersion,
+    });
+    expect(versions).toEqual([rebound.taskVersion]);
     const confirmedHistory = await latestHistory(page, staleTask.id);
     expect(confirmedHistory.statusCode).toBe(200);
     expect(confirmedHistory.body.sourceVersion).toBe(updatedEmployee.version);
@@ -479,6 +608,7 @@ testJourneyAcrossViewports(
     );
 
     // A historical null-version task can only reconfirm its original authorized employee too.
+    await fillOldDecision(page, legacyTask.id);
     const legacyHistoryResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
@@ -515,19 +645,55 @@ testJourneyAcrossViewports(
         ),
       ],
     );
-    const legacyRebindResponsePromise = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        pathOf(response.url()) === `/api/v1/workflow-tasks/${legacyTask.id}/source-rebind`,
+    // Drop only the receipt. The real server must have committed before the connection is lost.
+    const legacyPath = `/api/v1/workflow-tasks/${legacyTask.id}/source-rebind`;
+    let committed!: (response: import('@playwright/test').APIResponse) => void;
+    const serverResponse = new Promise<import('@playwright/test').APIResponse>((resolve) => {
+      committed = resolve;
+    });
+    await page.route(
+      (url) => url.pathname === legacyPath,
+      async (route) => {
+        committed(await route.fetch({ maxRetries: 0 }));
+        await route.abort('connectionreset');
+      },
+      { times: 1 },
     );
-    await page
-      .getByTestId('kt-workflow-task-rebind')
-      .getByRole('button', { name: '确认原员工并记录审计' })
-      .click();
-    const legacyRebindResponse = await legacyRebindResponsePromise;
+    const panel = page.getByTestId('kt-workflow-task-rebind');
+    const lost = page.waitForEvent(
+      'requestfailed',
+      (r) => pathOf(r.url()) === legacyPath && r.method() === 'POST',
+    );
+    await panel.getByRole('button', { name: '确认原员工并记录审计' }).click();
+    await lost;
+    const legacyRebindResponse = await serverResponse;
     expect(legacyRebindResponse.status()).toBe(200);
-    const legacyRebound = (await legacyRebindResponse.json()) as { sourceVersion: number };
+    const legacyRebound = (await legacyRebindResponse.json()) as {
+      sourceVersion: number;
+      taskVersion: number;
+    };
     expect(legacyRebound.sourceVersion).toBe(updatedEmployee.version);
+    expect(legacyRebound.taskVersion).toBeGreaterThan(legacyTask.taskVersion);
+    await expect(panel.getByRole('alert')).toBeVisible();
+    // A failed read must not replay the rebind or enable the draft.
+    const retry = panel.getByRole('button', { name: '重试读取待办' });
+    await expect(retry).toBeVisible();
+    await page.route(taskList, (route) => route.abort('connectionreset'), { times: 1 });
+    const readFailed = page.waitForEvent(
+      'requestfailed',
+      (r) => taskList(new URL(r.url())) && r.method() === 'GET',
+    );
+    await retry.click();
+    await readFailed;
+    await expect(retry).toBeEnabled();
+    expect(writes).toHaveLength(3);
+    await page.getByRole('button', { name: '关闭详情' }).click();
+    await expectCleared(page);
+    await fillOldDecision(page, legacyTask.id);
+    await decisionForm.getByRole('button', { name: '提交审批决定' }).click();
+    await expect(decisionForm.getByRole('alert')).toContainText('请等待待办刷新');
+    await expect(confirmation).toHaveCount(0);
+    await queryAndReview(page, legacyTask.id, 'D1-LEGACY', employee.id, legacyRebound.taskVersion);
     const legacyDetail = page.getByRole('dialog');
     await expect(legacyDetail.getByTestId('kt-workflow-task-history')).toContainText(
       '重新绑定审计',
@@ -552,7 +718,18 @@ testJourneyAcrossViewports(
       ],
     );
 
-    await decide(legacyTask.id, 'workflow.legacy-decision');
+    const legacyDecision = await decide(legacyTask.id, 'workflow.legacy-decision');
+    expect(legacyDecision.request().postDataJSON()).toMatchObject({
+      decision: 'approve',
+      comment: null,
+      version: legacyRebound.taskVersion,
+    });
+    expect(writes).toEqual([
+      `/api/v1/workflow-tasks/${staleTask.id}/source-rebind`,
+      `/api/v1/workflow-tasks/${staleTask.id}/decisions`,
+      legacyPath,
+      `/api/v1/workflow-tasks/${legacyTask.id}/decisions`,
+    ]);
     const legacyFinalHistory = await latestHistory(page, legacyTask.id);
     expect(legacyFinalHistory.statusCode).toBe(200);
     expect(legacyFinalHistory.body.sourceVersion).toBe(updatedEmployee.version);

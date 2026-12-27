@@ -613,9 +613,9 @@ export const TASKS_PAGE: ConfigPageSpec = {
         field: (row) => {
           if (row.sourceVersion == null)
             return ['OPEN', 'CLAIMED'].includes(textOf(row.status)) ? '待确认' : '历史未绑定';
-          if (row.sourceStale === true)
-            return `已变化 · 当前 v${textOf(row.sourceCurrentVersion, '—')}`;
-          return `v${textOf(row.sourceVersion)}`;
+          const version = row.sourceStale === true ? row.sourceCurrentVersion : row.sourceVersion;
+          const label = typeof version === 'number' ? String(version) : textOf(version, '—');
+          return row.sourceStale === true ? `已变化 · 当前 v${label}` : `v${label}`;
         },
       },
     ],
