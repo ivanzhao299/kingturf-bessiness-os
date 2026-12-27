@@ -1,7 +1,7 @@
 {
-  "approved_at_utc": "2026-12-27T02:08:33+00:00",
+  "approved_at_utc": "2026-12-27T03:55:06+00:00",
   "approved_suffix": [],
-  "approver": "本次用户授权仅限 2247c678 的 verify_only=true 非生产验证，窗口 6 小时，零迁移。禁止生产迁移、部署、生产队列处理、生产权限或试点名单调整及真实报价试签。生产发布须另行批准。",
+  "approver": "用户明确批准 2247c678 正式验证及生产应用部署，维护窗口 6 小时，零数据库迁移。仅在基线 1c417b10、108 条登记完全匹配且无待迁移时发布，必要时按已审工作流受控恢复，健康旧版优先恢复原镜像，兼容恢复版为 228f17a7，并完成发布后取证。试点名单及生产权限保持不变，不恢复 UAT 签发权限，禁止真实报价试签，禁止处理生产队列。",
   "compatible_recovery": {
     "api_digest": "sha256:4a2a76194a90bc4e962f4561da4ff56bacebc9527f3873ab68ac6b62ae10a6a6",
     "legacy_business_sha": "1c417b10a229b66d182a4a6d80307fed0c541976",
@@ -15,5 +15,5 @@
   "image_compatibility_mode": "compatible_recovery",
   "release_sha": "2247c678e5584fc3675d98c3ee411575cfd93276",
   "transport_source_sha256": "589ab633d510160d95df4205ccc697e0af8deafcbed2a8f937a43f5b350c35ad",
-  "window_end_utc": "2026-12-27T08:08:33+00:00"
+  "window_end_utc": "2026-12-27T09:55:06+00:00"
 }
