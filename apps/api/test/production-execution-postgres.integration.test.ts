@@ -6,6 +6,12 @@ import { buildApp, type ApiDependencies, type ApiRequest } from '../src/app.js';
 import { dispatchFastifyRouteGroup } from '../src/routes/fastify/registry.js';
 import { PostgresManufacturingRepository } from '../src/manufacturing-repositories.js';
 import { PostgresProductionRepository } from '../src/production-repositories.js';
+import {
+  bounded,
+  controlledTransaction,
+  signal,
+  waitForBlocking,
+} from './fixtures/controlled-transaction.js';
 import { ownedPostgres } from './fixtures/owned-postgres.js';
 
 // MFG-5：车间执行写路径的真库契约（TD-TEST-022：仓储替身执行不到 SQL，触发器与前置校验只有
@@ -85,10 +91,11 @@ describe('MFG-5 shop floor writes against real PostgreSQL', () => {
     request: ApiRequest,
     authorization = allAccess(),
     correlationId = randomUUID(),
+    production = repository,
   ): Promise<{ statusCode: number; body: JsonObject }> => {
     const response = await dispatchFastifyRouteGroup(request, {
       authorization,
-      dependencies: { production: repository, commercial: {} } as unknown as ApiDependencies,
+      dependencies: { production, commercial: {} } as unknown as ApiDependencies,
       correlationId,
     });
     if (!response) throw new Error('Execution write not claimed by the bridge');
@@ -503,7 +510,7 @@ describe('MFG-5 shop floor writes against real PostgreSQL', () => {
   // 409 + 触发器提示文字。这里用真实库让真实触发器拒绝：领料一侧已在上文覆盖（409 / 201 /
   // 触发器仍权威），本组补报工与成品卷入库——合法提交 201、超计划报工与超报工良品入库
   // 得到带触发器文字的 409，且被拒绝的关联 ID 下什么都没写入。
-  describe('trigger rejections surfaced as business conflicts on the bridge', () => {
+  describe('execution guards and receipts on the bridge', () => {
     const reportsPath = () => `/api/v1/production-orders/${identifier(order)}/operation-reports`;
     const rollsPath = () => `/api/v1/production-orders/${identifier(order)}/finished-rolls`;
     const operation = (sequence: number): string => {
@@ -674,6 +681,214 @@ describe('MFG-5 shop floor writes against real PostgreSQL', () => {
           message: '工单尚未开工，不能报工',
           correlationId: expect.any(String) as string,
         },
+      });
+    });
+
+    describe('TD-MFG-028 execution receipt replay', () => {
+      const empty = { movements: 0, audit: 0, outbox: 0 };
+      const requestFor = (
+        kind: 'REPORT' | 'ISSUE' | 'RETURN',
+        key: string,
+        quantity = '1',
+        lot = yarnLot,
+      ) => ({
+        method: 'POST',
+        pathname: kind === 'REPORT' ? reportsPath() : materialsPath(),
+        body:
+          kind === 'REPORT'
+            ? reportBody(10, quantity, key)
+            : material(kind, identifier(yarn), lot, quantity, key),
+      });
+      const keyCount = async (kind: string, key: string) =>
+        (
+          await state().db.query<{ n: number }>(
+            kind === 'REPORT'
+              ? 'SELECT count(*)::int AS n FROM production_operation_reports WHERE tenant_id=$1 AND idempotency_key=$2'
+              : 'SELECT count(*)::int AS n FROM production_material_transactions WHERE tenant_id=$1 AND idempotency_key=$2',
+            [state().company, key],
+          )
+        ).rows[0]?.n;
+
+      it.each(['REPORT', 'ISSUE'] as const)(
+        '%s rechecks identity, write scope and current read projection',
+        async (kind) => {
+          // 两张表的键空间独立。
+          const key = 'WO-SHARED-20261124090507-A1B2';
+          const request = requestFor(kind, key);
+          const original = await send(request);
+          expect(original.statusCode).toBe(201);
+          const grant = kind === 'REPORT' ? 'production:report' : 'production:material';
+          const field = kind === 'REPORT' ? 'goodQuantity' : 'quantity';
+          const noWrites = async (auth: AuthorizationContext, req: ApiRequest = request) => {
+            const correlation = randomUUID();
+            const result = await send(req, auth, correlation);
+            expect(await written(correlation)).toEqual(empty);
+            return result;
+          };
+          expect(await noWrites(allAccess())).toEqual(original);
+          expect((await noWrites(authorize('production:read'))).statusCode).toBe(403);
+          const limited = (
+            capability: PermissionKey,
+            scopes: readonly ('TEAM' | 'COMPANY')[],
+            fields: string[] | null,
+          ) => ({
+            ...allAccess(),
+            permissions: new Map(allAccess().permissions).set(capability, { scopes, fields }),
+          });
+          expect((await noWrites(limited(grant, ['TEAM'], null))).statusCode).toBe(403);
+          expect((await noWrites(limited(grant, ['COMPANY'], ['idempotencyKey']))).statusCode).toBe(
+            403,
+          );
+          expect(await noWrites(authorize(grant))).toEqual({
+            statusCode: 201,
+            body: { id: original.body.id },
+          });
+          expect(await noWrites(limited('production:read', ['COMPANY'], [field]))).toEqual({
+            statusCode: 201,
+            body: { id: original.body.id, [field]: original.body[field] },
+          });
+
+          const employeeId = randomUUID();
+          await state().db.query(
+            'INSERT INTO employees(id,company_id,organization_id,employee_number,display_name,normalized_email) VALUES($1,$2,$3,$4,$5,$6)',
+            [
+              employeeId,
+              state().company,
+              state().team,
+              kind,
+              'Replay peer',
+              kind.toLowerCase() + '@owned.test',
+            ],
+          );
+          const peer = { ...allAccess(), actor: { ...context().actor, employeeId } };
+          const otherOrder = {
+            ...request,
+            pathname: request.pathname.replace(identifier(order), randomUUID()),
+          };
+          for (const conflict of [
+            await noWrites(peer),
+            await noWrites(allAccess(), otherOrder),
+            await noWrites(allAccess(), requestFor(kind, key, '2')),
+          ]) {
+            expect(conflict.statusCode).toBe(409);
+            expect(conflict.body.error).toEqual({
+              code: 'conflict',
+              message: '幂等键已用于其他提交，请核对原提交',
+              correlationId: expect.any(String) as string,
+            });
+          }
+          const legacy = buildApp({
+            auth: {
+              authenticate: () => Promise.resolve(allAccess()),
+            } as unknown as ApiDependencies['auth'],
+            organizations: {} as ApiDependencies['organizations'],
+            employees: {} as ApiDependencies['employees'],
+            production: repository,
+          });
+          const retry = await legacy.dispatch({
+            ...request,
+            headers: { authorization: 'Bearer fixture' },
+          });
+          expect(retry.statusCode).toBe(201);
+          expect(retry.body).toEqual(original.body);
+        },
+      );
+
+      it.each(['REPORT', 'ISSUE', 'RETURN'] as const)(
+        '%s serializes same-key requests across two live connections',
+        async (kind) => {
+          if (kind === 'RETURN')
+            await repository.transactMaterial(
+              identifier(order),
+              material('ISSUE', identifier(yarn), yarnLot, '5'),
+              context(),
+              randomUUID(),
+            );
+          for (const mode of ['same', 'changed', 'rollback'] as const) {
+            const key = `WO-${kind}-${mode.toUpperCase()}`;
+            const { db } = state();
+            const writtenBy = signal<number>();
+            const resume = signal<undefined>();
+            const waiter = controlledTransaction(db);
+            // 保持首次写入未提交，确认第二个连接正在等同一把锁后再提交或回滚。
+            const writer = new PostgresProductionRepository({
+              query: db.query.bind(db),
+              transaction: (work) =>
+                db.transaction(async (tx) => {
+                  const result = await work(tx);
+                  const pid = (await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))
+                    .rows[0]?.pid;
+                  if (!pid) throw new Error('Missing writer pid');
+                  writtenBy.resolve(pid);
+                  await resume.promise;
+                  if (mode === 'rollback')
+                    throw new DomainError('conflict', 'Forced rollback after evidence');
+                  return result;
+                }),
+            });
+            const firstId = randomUUID(),
+              secondId = randomUUID();
+            const request = requestFor(kind, key);
+            const first = send(request, allAccess(), firstId, writer);
+            let second: ReturnType<typeof send> | undefined;
+            try {
+              const pid = await bounded(writtenBy.promise);
+              second = send(
+                requestFor(kind, key, mode === 'changed' ? '2' : '1'),
+                allAccess(),
+                secondId,
+                new PostgresProductionRepository(waiter.db),
+              );
+              const blocked = await bounded(waiter.started);
+              await waitForBlocking(db, blocked, pid);
+              const locks = await db.query(
+                'SELECT locktype FROM pg_locks WHERE pid=$1 AND NOT granted',
+                [blocked],
+              );
+              expect(locks.rows).toContainEqual({ locktype: 'advisory' });
+              resume.resolve(undefined);
+              const [a, b] = await bounded(Promise.all([first, second]));
+              expect(a.statusCode).toBe(mode === 'rollback' ? 409 : 201);
+              expect(b.statusCode).toBe(mode === 'changed' ? 409 : 201);
+              if (mode === 'same') expect(b.body).toEqual(a.body);
+              if (mode === 'rollback')
+                expect(a.body.error).toMatchObject({ message: 'Forced rollback after evidence' });
+              expect(await keyCount(kind, key)).toBe(1);
+              const once = { movements: kind === 'REPORT' ? 0 : 1, audit: 1, outbox: 1 };
+              expect(await written(firstId)).toEqual(mode === 'rollback' ? empty : once);
+              expect(await written(secondId)).toEqual(mode === 'rollback' ? once : empty);
+            } finally {
+              resume.resolve(undefined);
+              await Promise.allSettled([first, second]);
+            }
+          }
+        },
+        15000,
+      );
+
+      it('rolls back a rejected return including its movement, then accepts the same key', async () => {
+        const lot = await seedLot(identifier(yarn), 'REPLAY-RETURN-LOT', 'RELEASED', 10);
+        const key = 'WO-RETURN-AFTER-ROLLBACK';
+        const request = requestFor('RETURN', key, '1', lot);
+        const correlation = randomUUID();
+        const failed = await send(request, allAccess(), correlation);
+        expect(failed.statusCode).toBe(409);
+        expect(failed.body.error).toMatchObject({
+          message: '退料数量超过该物料在本工单的累计领用量，请核对退料数量',
+        });
+        expect(await written(correlation)).toEqual(empty);
+        expect(await keyCount('RETURN', key)).toBe(0);
+        await repository.transactMaterial(
+          identifier(order),
+          material('ISSUE', identifier(yarn), lot, '1'),
+          context(),
+          randomUUID(),
+        );
+        const first = await send(request);
+        expect(first.statusCode).toBe(201);
+        expect(await send(request)).toEqual(first);
+        expect((await send(requestFor('ISSUE', key, '1', lot))).statusCode).toBe(409);
+        expect(await keyCount('RETURN', key)).toBe(1);
       });
     });
   });

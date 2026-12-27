@@ -43,6 +43,51 @@ const company = (context: Context) => {
   if (!context.scopes.includes('COMPANY') && !context.scopes.includes('GROUP'))
     throw new DomainError('forbidden', 'Production execution requires company scope');
 };
+
+// 锁与查回执分两条语句执行。READ COMMITTED 下，等待者拿锁后才能读到先前提交。
+// 领料和退料共享物料表的唯一键。报工有独立的键空间。
+async function executionReceipt(
+  tx: SqlClient,
+  kind: 'material' | 'report',
+  orderId: string,
+  input: Readonly<{ idempotencyKey: string }>,
+  actor: Actor,
+) {
+  await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+    `production-${kind}:${actor.companyId}:${input.idempotencyKey}`,
+  ]);
+  const previous = (
+    await tx.query<{
+      id: string;
+      production_order_id: string;
+      actor_id: string;
+      canonical_hash: string;
+      inventory_movement_id: string | null;
+    }>(
+      kind === 'material'
+        ? `SELECT id,production_order_id,actor_id,canonical_hash,inventory_movement_id
+           FROM production_material_transactions WHERE tenant_id=$1 AND idempotency_key=$2`
+        : `SELECT id,production_order_id,operator_id AS actor_id,canonical_hash,NULL::uuid AS inventory_movement_id
+           FROM production_operation_reports WHERE tenant_id=$1 AND idempotency_key=$2`,
+      [actor.companyId, input.idempotencyKey],
+    )
+  ).rows[0];
+  if (!previous) return null;
+  if (
+    previous.production_order_id !== orderId ||
+    previous.actor_id !== actor.employeeId ||
+    previous.canonical_hash !== hash(input)
+  )
+    throw new DomainError('conflict', '幂等键已用于其他提交，请核对原提交');
+  // 与首次响应共用已校验的输入格式，避免数据库数值和时间回读改变回执。
+  return json({
+    id: previous.id,
+    productionOrderId: orderId,
+    ...(kind === 'material' ? { inventoryMovementId: previous.inventory_movement_id } : {}),
+    ...input,
+  });
+}
+
 const MATCHING_PROPOSAL_REQUIRED =
   'Production order requires a released matching production proposal';
 const APPROVED_COST_REQUIRED = '工单最新成本版本尚未批准，暂不能关闭工单';
@@ -386,6 +431,8 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
+      const receipt = await executionReceipt(tx, 'material', id, input, context.actor);
+      if (receipt) return receipt;
       if (input.transactionType === 'ISSUE')
         await this.assertIssueComponent(tx, id, input.itemVersionId, context.actor.companyId);
       const movementType = input.transactionType;
@@ -460,6 +507,8 @@ export class PostgresProductionRepository extends PostgresProductionReadReposito
   ) {
     return this.db.transaction(async (tx) => {
       company(context);
+      const receipt = await executionReceipt(tx, 'report', id, input, context.actor);
+      if (receipt) return receipt;
       const row = (
         await tx.query<{ id: string }>(
           `INSERT INTO production_operation_reports(tenant_id,production_order_id,production_order_operation_id,good_quantity,scrap_quantity,labor_minutes,machine_minutes,started_at,completed_at,operator_id,notes,idempotency_key,correlation_id,canonical_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
