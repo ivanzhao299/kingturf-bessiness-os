@@ -668,6 +668,220 @@ describe('UI-M2b 配置页控制台（六页通用面）', () => {
     );
   });
 
+  function holdTaskPage() {
+    type Page = Awaited<ReturnType<ConsolePorts['fetchPage']>>;
+    let resolve!: (page: Page) => void;
+    const promise = new Promise<Page>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  function rebindFixture(otherStale = false) {
+    const task = {
+      id: 'task-a',
+      status: 'OPEN',
+      step_key: 'review',
+      subject_type: 'employee',
+      subject_id: 'employee-a',
+      sourceVersion: 6,
+      sourceCurrentVersion: 7,
+      sourceStale: true,
+      version: 3,
+      taskVersion: 3,
+      instanceVersion: 2,
+    };
+    const fresh = {
+      ...task,
+      sourceVersion: 7,
+      sourceStale: false,
+      version: 4,
+      taskVersion: 4,
+      instanceVersion: 3,
+    };
+    const other = { ...(otherStale ? task : fresh), id: 'task-b', subject_id: 'employee-b' };
+    const path = '/api/v1/workflow-tasks';
+    const fetchPage = vi
+      .fn<ConsolePorts['fetchPage']>()
+      .mockResolvedValue({ items: [fresh, other], nextCursor: null });
+    const fetchRecord = vi
+      .fn()
+      .mockImplementation((url: string) => {
+        const row = url === path + '/task-b/history' ? other : fresh;
+        return Promise.resolve({ ...row, task: row });
+      })
+      .mockResolvedValueOnce({ ...task, task });
+    const submit = vi.fn<ConsolePorts['submit']>().mockResolvedValue(undefined);
+    const ports = portsFor('governance/tasks', { [path]: [task, other] }, ['workflow:decide'], {
+      fetchPage,
+      fetchRecord,
+      submit,
+    });
+    const page = configConsoleFor('governance/tasks');
+    if (!page) throw new Error('missing tasks page');
+    const host = mount(page, ports);
+    const open = async (index = 0) => {
+      element(host.querySelectorAll('[data-testid="kt-cfg-open"]')[index]).click();
+      await flush();
+    };
+    const rebind = async () => {
+      element(host.querySelector('[data-testid="kt-workflow-task-rebind"] button')).click();
+      await flush();
+    };
+    const decide = async (id = task.id) => {
+      element(host.querySelector('[data-testid="kt-cfg-action-decide"]')).click();
+      await flush();
+      const form = element(host.querySelector('[data-testid="kt-cfg-form-decide"]'));
+      fill(form, 'taskId', id);
+      fill(form, 'decision', 'approve');
+      await submitForm(form);
+    };
+    const accept = async () => {
+      element(host.querySelector('[role="alertdialog"] button.primary')).click();
+      await flush();
+    };
+    return {
+      host,
+      task,
+      fresh,
+      other,
+      fetchPage,
+      fetchRecord,
+      submit,
+      open,
+      rebind,
+      decide,
+      accept,
+    };
+  }
+
+  it('重新确认后旧版本不能审批，列表同步后只提交一次新版本', async () => {
+    const f = rebindFixture();
+    expect(f.host.textContent).toContain('已变化 · 当前 v7');
+    const page = holdTaskPage();
+    f.fetchPage.mockReturnValueOnce(page.promise);
+    await f.open();
+    await f.rebind();
+    await f.decide();
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(f.host.textContent).toContain('请等待待办刷新');
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    page.resolve({ items: [f.fresh], nextCursor: null });
+    await flush();
+    await f.decide();
+    await f.accept();
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    expect(f.submit).toHaveBeenLastCalledWith(
+      '/api/v1/workflow-tasks/task-a/decisions',
+      { decision: 'approve', comment: null, version: 4 },
+      'POST',
+    );
+  });
+
+  it('刷新失败和旧快照不放行，只重读任务，不重复提交重新确认', async () => {
+    const f = rebindFixture();
+    f.fetchPage
+      .mockRejectedValueOnce(new Error('网络中断'))
+      .mockResolvedValueOnce({ items: [f.task], nextCursor: null });
+    await f.open();
+    await f.rebind();
+    for (let n = 0; n < 2; n++) {
+      await f.decide();
+      expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(f.host.textContent).toContain('重试读取待办');
+      await f.rebind();
+    }
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    await f.decide();
+    await f.accept();
+    expect(f.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it('切换两个过期待办再返回时，重试只读列表，不重复登记确认', async () => {
+    const f = rebindFixture(true);
+    f.fetchPage.mockResolvedValueOnce({ items: [f.task, f.other], nextCursor: null });
+    await f.open();
+    await f.rebind();
+    await f.open(1);
+    f.fetchRecord.mockResolvedValueOnce({ ...f.task, task: f.task });
+    await f.open();
+    expect(f.host.textContent).toContain('重试读取待办');
+    await f.rebind();
+    expect(f.fetchPage).toHaveBeenCalledTimes(2);
+    expect(f.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('重读历史失败时拦截决定，版本核对后清空旧判断和审批意见', async () => {
+    const f = rebindFixture();
+    await f.open();
+    await f.decide();
+    const form = () => element(f.host.querySelector('[data-testid="kt-cfg-form-decide"]'));
+    fill(form(), 'comment', '仅适用于原版本');
+    element(f.host.querySelector('[role="alertdialog"] button.secondary')).click();
+    await flush();
+    f.fetchRecord.mockRejectedValueOnce(new Error('历史读取失败'));
+    await f.rebind();
+    await submitForm(form());
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(f.host.textContent).toContain('核对最新任务历史');
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    f.fetchRecord.mockResolvedValueOnce({ ...f.task, task: f.task });
+    await f.open();
+    await submitForm(form());
+    expect(f.host.querySelector('[role="alertdialog"]')).toBeNull();
+    await f.open();
+    expect(element(form().querySelector('[name="decision"]')).value).toBe('');
+    expect(element(form().querySelector('[name="comment"]')).value).toBe('');
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    await f.decide();
+    await f.accept();
+    expect(f.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it('重新确认期间另一任务仍可审批，迟到的列表不会抢回详情', async () => {
+    const f = rebindFixture();
+    const page = holdTaskPage();
+    f.fetchPage.mockReturnValueOnce(page.promise);
+    await f.open();
+    await f.rebind();
+    await f.open(1);
+    await f.decide(f.other.id);
+    page.resolve({ items: [f.fresh, f.other], nextCursor: null });
+    await flush();
+    expect(f.fetchRecord).toHaveBeenCalledTimes(2);
+    expect(f.host.querySelector('[data-testid="kt-cfg-version-sidebar"]')?.textContent).toContain(
+      'employee-b',
+    );
+    await f.accept();
+    expect(f.submit).toHaveBeenLastCalledWith(
+      '/api/v1/workflow-tasks/task-b/decisions',
+      { decision: 'approve', comment: null, version: 4 },
+      'POST',
+    );
+  });
+
+  it('确认框打开后任务已重新绑定，不替用户将旧决定套用到新版本', async () => {
+    const f = rebindFixture();
+    await f.decide();
+    await f.open();
+    await f.rebind();
+    await f.accept();
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    expect(f.host.textContent).toContain('待办版本已变化');
+  });
+
+  it('刷新后审批仍可能被服务端拒绝，不自动重试或显示成功回执', async () => {
+    const f = rebindFixture();
+    await f.open();
+    await f.rebind();
+    f.submit.mockRejectedValueOnce(new RequestError('版本冲突', 409));
+    await f.decide();
+    await f.accept();
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    expect(f.host.querySelector('[data-testid="kt-workflow-decision-receipt"]')).toBeNull();
+    expect(f.host.textContent).toContain('版本冲突');
+  });
+
   it('来源已失效的终态任务显示最小审计摘要而非空历史', async () => {
     const task = {
       id: 'task-terminal',

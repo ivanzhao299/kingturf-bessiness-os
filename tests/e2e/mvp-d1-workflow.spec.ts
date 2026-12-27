@@ -373,6 +373,30 @@ testJourneyAcrossViewports(
     await staleHistoryAgainPromise;
     const staleRebind = page.getByTestId('kt-workflow-task-rebind');
     await expect(staleRebind).toContainText(employee.id);
+    // Hold the actual refresh until the already-open form tries to use the retired version.
+    const taskList = (url: URL) => url.pathname === '/api/v1/workflow-tasks';
+    let resumeList!: () => void;
+    const held = new Promise<void>((resolve) => {
+      resumeList = resolve;
+    });
+    await page.route(
+      taskList,
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const listRequested = page.waitForRequest((request) => taskList(new URL(request.url())));
+    const versions: unknown[] = [];
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        pathOf(request.url()) === `/api/v1/workflow-tasks/${staleTask.id}/decisions`
+      ) {
+        versions.push((request.postDataJSON() as { version: unknown }).version);
+      }
+    });
     const staleRebindResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
@@ -446,7 +470,28 @@ testJourneyAcrossViewports(
       return response;
     }
 
+    try {
+      await listRequested;
+      await page.getByRole('button', { name: '关闭详情' }).click();
+      await decisionForm.getByRole('button', { name: '提交审批决定' }).click();
+      await expect(decisionForm.getByRole('alert')).toContainText('请等待待办刷新');
+      await expect(page.getByRole('alertdialog')).toHaveCount(0);
+      expect(versions).toEqual([]);
+    } finally {
+      resumeList();
+    }
+    await expect(
+      staleRow.getByRole('cell', { name: `v${String(updatedEmployee.version)}`, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await decisionForm.getByRole('button', { name: '提交审批决定' }).click();
+    await expect(decisionForm.getByRole('alert')).toContainText('核对最新任务历史');
+    await staleRow.getByTestId('kt-cfg-open').click();
+    await expect(page.getByTestId('kt-workflow-task-history')).toContainText('重新绑定审计');
+    await expect(decisionForm.locator('[name="decision"]')).toHaveValue('');
+    expect(versions).toEqual([]);
     await decide(staleTask.id, 'workflow.decision');
+    expect(versions).toEqual([rebound.taskVersion]);
     const confirmedHistory = await latestHistory(page, staleTask.id);
     expect(confirmedHistory.statusCode).toBe(200);
     expect(confirmedHistory.body.sourceVersion).toBe(updatedEmployee.version);
