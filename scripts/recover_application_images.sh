@@ -69,6 +69,41 @@ run_ssh "RELEASE_SHA='$RELEASE_SHA' RELEASE_CONTROL_SHA='$RELEASE_CONTROL_SHA' p
 if ! "$forward_recovery"; then
   run_ssh "python3 '$remote/controls/oci_image_transport.py' import '$remote' > '$remote/transport.json'"
 fi
+# Diagnostics are independent of the required release gates and recovery decisions.
+observer=scripts/operations/release_observation.py
+finish_observation() {
+  local result=$? probe_status=unavailable
+  trap - EXIT
+  set +e
+  if kill -TERM "$probe_pid" 2>/dev/null; then
+    for _ in {1..50}; do
+      kill -0 "$probe_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$probe_pid" 2>/dev/null; then
+      kill -KILL "$probe_pid" 2>/dev/null
+    elif wait "$probe_pid" && test -s "$artifact/results/public-probes.jsonl"; then
+      probe_status=recorded
+    fi
+  fi
+  if [[ "$probe_status" != recorded && -s "$artifact/results/public-probes.jsonl" ]]; then
+    probe_status=partial
+  fi
+  timeout -k 2s 10s ssh "${ssh_args[@]}" "$PROD_SSH_USER@$PROD_SSH_HOST" \
+    "python3 -B - collect '$remote'" < "$observer" 2>/dev/null |
+    python3 "$observer" export "$artifact/results" "$probe_status" 2>/dev/null ||
+    echo '::warning::Release observation incomplete'
+  exit "$result"
+}
+previous=()
+if old_sha=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["previous_sha"])' < "$artifact/results/precheck.jsonl" 2>/dev/null) &&
+  [[ "$old_sha" =~ ^[0-9a-f]{40}$ && "$old_sha" != "$RELEASE_SHA" ]]; then
+  previous=(--previous-sha "$old_sha")
+fi
+python3 scripts/operations/release_probe.py --expected-sha "$RELEASE_SHA" "${previous[@]}" \
+  --output "$artifact/results/public-probes.jsonl" </dev/null >/dev/null 2>&1 &
+probe_pid=$!
+trap finish_observation EXIT
 run_ssh "RELEASE_SHA='$RELEASE_SHA' RELEASE_CONTROL_SHA='$RELEASE_CONTROL_SHA' python3 '$remote/controls/application_release.py' backup '$remote' > '$remote/backup-report.json'"
 # Backup stops API only after import, then takes joint materials and rehearses the restore.
 # Switch consumes that frozen recovery point; failures recover the previous application.

@@ -76,3 +76,13 @@ This rehearsal deliberately emits `isolated_b_to_r_rehearsal_v1` with `formal_re
 - Queue counts are aggregate across tenants, matching operational backlog monitoring; the sampler never returns event identities or payloads.
 - A real isolated trigger/recovery run using a local API image plus read-only source overlays passed; the evidence and remaining release gate are recorded in `docs/evidence/m4-runtime-monitoring-2026-12-02.md`. Repeat against the exact final merged image before treating it as candidate evidence.
 - The migration drill requires a fully committed candidate and matching local API image. A working tree migration, partial image, or unbound recovery approval is not a release receipt.
+
+## Application switch evidence (TD-REL-022)
+
+After precheck and image import, the application release runner starts three independent read-only GET loops. The existing required health, readiness and version gates and the recovery decision stay in control. The sampler stops on runner exit or after 600 seconds. The existing results artifact includes these files when available.
+
+- `public-probes.jsonl` records UTC start and end times, monotonic elapsed milliseconds, HTTP status when received, and a category per attempt. The default interval is two seconds per endpoint with a three-second socket timeout. Sequence numbers reflect completion order. Only the expected and previous approved SHA can appear. A timeout on one route leaves the others running.
+- `release-timeline.jsonl` contains host UTC events. Repeated events can reflect a second start after the write fence is lifted or recovery. Docker timestamps show container start and the latest successful health check retained at inspection. Compare them with the host observation time and allow for clock differences across hosts.
+- `observation.json` reports evidence availability. The runner marks early sampler expiry or incomplete data as `partial`. The host uses its existing access to read at most the last 2 MiB of the current ingress log. Status counts cover whole seconds from the first timeline event through the last complete second, including synthetic requests. Rotation, truncation, missing prior coverage or unparsed lines can limit the sample. Missing access is `unavailable`. A missing artifact, early precheck failure or incomplete observation cannot establish zero errors.
+
+For an isolated run supply `--origin http://127.0.0.1:PORT` to `scripts/operations/release_probe.py`, with `--expected-sha`, optional `--previous-sha` and a new `--output` path. Keep transitions, non-200 responses, transport errors and malformed responses separate. The gap between successes cannot establish outage duration or affected user counts. No automatic retries of business operations are involved.

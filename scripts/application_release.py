@@ -21,6 +21,67 @@ PROJECT = 'kingturf-erp-production'
 REGISTRY_SQL = "BEGIN READ ONLY; SET LOCAL statement_timeout='5s'; SELECT jsonb_agg(jsonb_build_object('name',name,'checksum',checksum,'applied_at',applied_at) ORDER BY name) FROM schema_migrations; COMMIT;"
 
 
+# Best-effort diagnostics only. Never include command output or exception text.
+TIMELINE_EVENTS = frozenset((
+    'stop_api_begin', 'stop_api_complete', 'drain_complete', 'backup_begin',
+    'backup_complete', 'restore_begin', 'restore_verified', 'switch_begin',
+    'switch_requested', 'container_healthy', 'loopback_verified', 'public_verified',
+    'deployment_complete', 'operation_failed', 'recovery_begin',
+    'recovery_complete', 'recovery_failed', 'fence_retained',
+))
+
+
+def timeline_timestamp(value):
+    if not isinstance(value, str) or not re.fullmatch(
+            r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z', value):
+        return None
+    try:
+        datetime.fromisoformat(value[:-1] + '+00:00')
+    except ValueError:
+        return None
+    return value if not value.startswith('0001-') else None
+
+
+def timeline(bundle, event, *, service=None, started_at=None, healthy_at=None):
+    try:
+        if event not in TIMELINE_EVENTS:
+            return
+        record = {'schema_version': 1, 'event': event, 'at': datetime.now(timezone.utc).isoformat()}
+        if event == 'container_healthy' and service in ('api', 'web'):
+            record['service'] = service
+            for key, value in (('started_at', started_at), ('healthy_at', healthy_at)):
+                valid = timeline_timestamp(value)
+                if valid:
+                    record[key] = valid
+        fd = os.open(bundle / 'release-timeline.jsonl',
+                     os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        with os.fdopen(fd, 'a', encoding='utf-8') as stream:
+            stream.write(json.dumps(record, sort_keys=True) + '\n')
+    except Exception:
+        # Observability must never change release or recovery behavior.
+        pass
+
+
+def timeline_runtime(bundle, runtime):
+    for service in ('api', 'web'):
+        try:
+            identity = runtime['images'][service]['container_id']
+            if not isinstance(identity, str) or not re.fullmatch(r'[0-9a-f]{64}', identity):
+                continue
+            # Export only timings, never Docker environment or health output.
+            fmt = ('{{.State.StartedAt}} {{.State.Health.Status}}'
+                   '{{range .State.Health.Log}}{{if eq .ExitCode 0}} {{json .End}}{{end}}{{end}}')
+            result = subprocess.run(['docker', 'inspect', '--format', fmt, identity],
+                                    capture_output=True, timeout=1)
+            fields = result.stdout.decode('ascii').split()
+            if result.returncode == 0 and len(fields) >= 2 and fields[1] == 'healthy':
+                timeline(bundle, 'container_healthy', service=service, started_at=fields[0],
+                         healthy_at=json.loads(fields[-1]) if len(fields) > 2 else None)
+        except Exception:
+            # Inspect is optional and must not influence the existing health checks.
+            pass
+
+
 def command(args, *, data=None, timeout=120, env=None):
     p = subprocess.run(args, input=data, capture_output=True, timeout=timeout, env=env)
     images.require(p.returncode == 0, 'Application release operation failed: ' + ' '.join(map(str, args[:3])))
@@ -318,9 +379,12 @@ def prepare_forward_recovery(bundle, source_sha256):
         gate.validate_forward_source(source, expected, approval['release_sha'])
         same_failed_api(json.loads(command(['docker', 'inspect', PROJECT+'-api-1']))[0], source)
         verify_forward_unchanged(bundle)
+        timeline(bundle, 'stop_api_begin')
         stop_bound_api(source['api_container_id'], source['api_image_id'])
+        timeline(bundle, 'stop_api_complete')
         forward_checkpoint(bundle, 'STOPPED', api_stopped=True)
         assert_drained()
+        timeline(bundle, 'drain_complete')
         verify_forward_unchanged(bundle)
         # Full deployment preflight still runs after this preparation in the shell.
         forward_checkpoint(bundle, 'PREPARED')
@@ -500,6 +564,7 @@ def recover_compatible_application(bundle, before):
             if attempt == 44:
                 raise
             time.sleep(2)
+    timeline_runtime(bundle, runtime)
     private_json(bundle / 'compatible-runtime.json', runtime)
     marker = ROOT / ('.release-sha.compatible-'+bundle.name+'.tmp')
     private_write(marker, target['release_sha'].encode())
@@ -535,6 +600,7 @@ def backup(bundle):
     try:
         require_api_scope(api)
         require_source(json.loads(command(['docker', 'inspect', PROJECT+'-api-1']))[0])
+        timeline(bundle, 'stop_api_begin')
         stop_bound_api(api['Id'], api['Image'])
     except Exception:
         try:
@@ -545,12 +611,15 @@ def backup(bundle):
             set_forward_fence(bundle, True)  # Persisted only; the unknown runtime is not certified fenced.
         raise
     checkpoint(bundle,'API_STOPPED')
+    timeline(bundle, 'stop_api_complete')
     assert_drained()
+    timeline(bundle, 'drain_complete')
     verify_unchanged(bundle)
     directory = ROOT / '.release-backups'
     directory.mkdir(mode=0o700, exist_ok=True)
     prefix = directory / ('application-' + bundle.name)
     images.require(not prefix.with_suffix('.dump').exists(), 'Recovery point already exists; preserve it and use a new run')
+    timeline(bundle, 'backup_begin')
     dump = command(['docker', 'exec', PROJECT+'-postgres-1', 'sh', '-c', 'exec pg_dump --format=custom --username="$POSTGRES_USER" "$POSTGRES_DB"'], timeout=180)
     images.require(bool(dump), 'Empty recovery dump')
     dump_path = prefix.with_suffix('.dump')
@@ -566,9 +635,11 @@ def backup(bundle):
         archive.add(ROOT / 'infra/docker/compose.production.yaml', arcname='compose.production.yaml')
     os.chmod(attach, 0o600)
     os.chmod(config, 0o600)
+    timeline(bundle, 'backup_complete')
     # Restore only into a disposable, network-isolated PostgreSQL container on tmpfs.
     scratch = 'kt-app-restore-' + bundle.name
     pg_image = json.loads(command(['docker', 'inspect', PROJECT+'-postgres-1']))[0]['Image']
+    timeline(bundle, 'restore_begin')
     command(['docker', 'run', '-d', '--pull', 'never', '--network', 'none', '--name', scratch, '--label', 'kingturf.application-recovery=' + bundle.name, '--tmpfs', '/var/lib/postgresql/data', '-e', 'POSTGRES_USER=verify', '-e', 'POSTGRES_DB=verification', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', pg_image])
     try:
         for attempt in range(30):
@@ -581,6 +652,7 @@ def backup(bundle):
         command(['docker', 'exec', '-i', scratch, 'pg_restore', '--username=verify', '--dbname=verification', '--no-owner', '--no-acl', '--exit-on-error'], data=dump, timeout=180)
         restored = json.loads(command(['docker', 'exec', scratch, 'psql', '-X', '-qAt', '-U', 'verify', '-d', 'verification', '-c', REGISTRY_SQL]))
         images.require(restored == before['registry'], 'Isolated restore migration metadata differs')
+        timeline(bundle, 'restore_verified')
     finally:
         command(['docker', 'rm', '-f', scratch])
     assert_drained()
@@ -645,6 +717,7 @@ def switch(bundle):
         images.require(images.checksum(ROOT/path) == evidence['sha256'], 'Recovery file checksum changed')
     assert_drained()
     checkpoint(bundle,'SWITCHING_APPLICATION')
+    timeline(bundle, 'switch_begin')
     env_path = ROOT / '.env.production'
     lines = env_path.read_text().splitlines()
     replacements = {f'KINGTURF_{s.upper()}_IMAGE':i['local_ref'].split('@')[0] for s,i in identities.items()}
@@ -660,21 +733,26 @@ def switch(bundle):
     env.update(replacements)
     # No postgres recreation, build, registry access, DDL or automatic retry.
     compose('up', '-d', '--no-deps', '--pull', 'never', 'api', 'web', env=env)
+    timeline(bundle, 'switch_requested')
     for attempt in range(45):
         try:
             runtime = images.verify_runtime(bundle)
             probe('http://127.0.0.1:4332', approval['release_sha'])
+            timeline(bundle, 'loopback_verified')
             break
         except (RuntimeError, OSError):
             if attempt == 44:
                 raise
             time.sleep(2)
     probe('https://erp.kingturf.cn', approval['release_sha'])
+    timeline(bundle, 'public_verified')
+    timeline_runtime(bundle, runtime)
     verify_unchanged(bundle)
     if gated:
         if forward:
             verify_forward_unchanged(bundle)
         runtime = unfence_forward_candidate(bundle, approval, env, runtime, forward=forward)
+        timeline_runtime(bundle, runtime)
         verify_unchanged(bundle)
     atomic_json(bundle/'runtime.json', runtime)
     # Marker only changes after runtime identity, internal/public probes and no DDL.
@@ -685,6 +763,7 @@ def switch(bundle):
     # Every successful application-only release advances the in-file compatibility
     # record; the next precheck rerun of this candidate stays byte-strict.
     advance_image_evidence(ROOT, bundle, approval, identities)
+    timeline(bundle, 'deployment_complete')
     return {'deployment':'PASS','sha':approval['release_sha'],'migration_registry':'FULLY_MATCHED','migration_execution':'NOT_INVOKED','recovery_images':'RETAINED','images':runtime['images']}
 
 
@@ -708,6 +787,7 @@ def main():
             verify_unchanged(args.bundle)
             result=images.verify_runtime(args.bundle)
     except Exception as failure:
+        timeline(args.bundle, 'operation_failed')
         # Ruling 11 diagnosis: the wrapper must not swallow the original failure —
         # keep the chain (traceback prints both) and echo the repr to stderr so
         # the Actions log carries the exact inner error without host access.
@@ -720,14 +800,18 @@ def main():
             phase = json.loads(state.read_bytes()).get('phase') if state.exists() else None
             if (args.action == 'switch' and phase in ('SWITCHING_APPLICATION', 'DEPLOYED')) or (args.action == 'backup' and phase in ('STOPPING_API', 'API_STOPPED')) or (args.action == 'postcheck' and phase == 'DEPLOYED'):
                 retain_forward_fence(args.bundle)
+                timeline(args.bundle, 'fence_retained')
             raise RuntimeError('Forward application recovery stopped; retained private evidence and write fence; no previous-image restart') from failure
         phase = json.loads(state.read_bytes()).get('phase') if state.exists() else None
         before_path = args.bundle / 'before.json'
         before = json.loads(before_path.read_bytes()) if before_path.exists() else {}
         if 'compatible_recovery' in before and phase in ('STOPPING_API', 'API_STOPPED', 'SWITCHING_APPLICATION', 'DEPLOYED'):
             try:
+                timeline(args.bundle, 'recovery_begin')
                 recover_compatible_application(args.bundle, before)
+                timeline(args.bundle, 'recovery_complete')
             except Exception as recovery_failure:
+                timeline(args.bundle, 'recovery_failed')
                 try:
                     hold_compatible_fence(args.bundle, before)
                 except Exception as hold_failure:
@@ -737,8 +821,11 @@ def main():
             raise RuntimeError('Candidate release failed; approved compatible application R recovered; candidate remains failed') from failure
         if state.exists() and json.loads(state.read_bytes())['phase'] in ('STOPPING_API','API_STOPPED','SWITCHING_APPLICATION'):
             try:
+                timeline(args.bundle, 'recovery_begin')
                 recover_previous_application(args.bundle)
+                timeline(args.bundle, 'recovery_complete')
             except Exception as recovery_failure:
+                timeline(args.bundle, 'recovery_failed')
                 checkpoint(args.bundle,'RECOVERY_FAILED')
                 print(f'recovery failure: {recovery_failure!r}', file=sys.stderr)
                 raise RuntimeError('Application recovery failed; inspect retained private host evidence') from recovery_failure
