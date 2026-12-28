@@ -200,6 +200,8 @@ class CompatibleApplicationRecoveryTest(unittest.TestCase):
         self.assertEqual((h.root/'.release-sha').read_text(), self.rsha)
         self.assertEqual(h.fence(), 'disabled')
         self.assertEqual(json.loads((h.bundle/'application-state.json').read_bytes())['phase'], 'RECOVERED_COMPATIBLE_APPLICATION')
+        timeline = [json.loads(line)['event'] for line in (h.bundle/'release-timeline.jsonl').read_text().splitlines()]
+        self.assertEqual(timeline[-3:], ['operation_failed', 'recovery_begin', 'recovery_complete'])
         ar.verify_unchanged(h.bundle)
 
     def test_b_failure_after_unfence_still_recovers_r_without_starting_l(self):
