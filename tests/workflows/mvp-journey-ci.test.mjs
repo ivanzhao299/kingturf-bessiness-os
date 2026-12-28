@@ -336,8 +336,8 @@ test('workflow wires unconditional report upload and an always-run aggregate che
   assert.match(controlRunner, /git diff --quiet HEAD --/u);
   assert.doesNotMatch(release, /^\s*cache:\s*pnpm\s*$/mu);
   assert.doesNotMatch(release, /actions\/cache@/u);
-  assert.match(release, /actions\/upload-artifact@v4/u);
-  assert.match(release, /actions\/download-artifact@v4/u);
+  assert.match(release, /actions\/upload-artifact@v7/u);
+  assert.match(release, /actions\/download-artifact@v8/u);
   assert.match(release, /needs\.build\.outputs\.api_digest/u);
   assert.match(release, /needs\.build\.outputs\.web_digest/u);
   assert.match(release, /if-no-files-found:\s*error/u);

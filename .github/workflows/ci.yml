@@ -89,7 +89,7 @@ jobs:
             console.log(`Selected ${value.selectedSuites.join(", ")} for ${value.changedPathCount} changed paths; SHA-256 ${value.changedPathDigest}`);
           '
       - name: Retain selection receipt
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mvp-journey-selection-${{ github.run_id }}
           path: ${{ runner.temp }}/mvp-journey-selection.json
@@ -139,7 +139,7 @@ jobs:
         run: pnpm journey:smoke:governance
       - name: Retain sanitized browser evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mvp-journey-evidence-${{ github.run_id }}
           path: ${{ runner.temp }}/mvp-journey/journey-evidence.json
@@ -197,7 +197,7 @@ jobs:
         run: pnpm journey:batch:local
       - name: Retain verified account journey evidence for this attempt
         if: matrix.suite == 'account-self-service'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mvp-account-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -211,7 +211,7 @@ jobs:
           retention-days: 14
       - name: Retain same-run business journey evidence
         if: always() && matrix.suite != 'account-self-service'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mvp-journey-${{ matrix.suite }}-${{ github.run_id }}
           path: |
@@ -232,7 +232,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: always()
         continue-on-error: true
         with:
@@ -241,7 +241,7 @@ jobs:
       - name: Retrieve required account evidence for this attempt
         if: always() && contains(fromJSON(needs.select-changes.outputs.batch_suites || '[]'), 'account-self-service')
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mvp-account-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mvp-account-proof

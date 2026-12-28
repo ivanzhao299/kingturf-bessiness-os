@@ -55,7 +55,7 @@ jobs:
             -o UserKnownHostsFile="$SSH_KNOWN_HOSTS_FILE" -o KexAlgorithms=curve25519-sha256 \
             -o ConnectTimeout=20 -p "$PROD_SSH_PORT" "$PROD_SSH_USER@$PROD_SSH_HOST" \
             'python3 -I -B -' < scripts/operations/inspect_stopped_0093.py | tee "$RUNNER_TEMP/stopped-0093.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: stopped-0093-readonly-inspection
           path: ${{ runner.temp }}/stopped-0093.json
