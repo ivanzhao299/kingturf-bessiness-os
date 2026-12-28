@@ -568,6 +568,20 @@ E1先行固定证据：[authorization守恒候选/773例旧新探针](evidence/e
 | [takeover-status](agent-memory/takeover-status.md)                                               | 常驻 |
 | [task-sequence](agent-memory/task-sequence.md)                                                   | 常驻 |
 
+## 开发环境治理
+
+- [环境治理入口、技术差异与常用命令](development-environment/governance.md)
+- [工作树、磁盘及 Docker 基线](development-environment/baseline-audit.md)
+- [任务内回收的授权与保护](development-environment/cleanup-policy.md)
+- [任务登记、证据归档及收尾](development-environment/task-lifecycle.md)
+- [工作树分类、合并基准与存量保护](development-environment/worktree-management.md)
+- [只读 Stop Hook](development-environment/codex-integration.md)
+- [权限、空间及异常处理](development-environment/troubleshooting.md)
+- [原 AGENTS.md 段落迁移映射](development-environment/agents-migration-map.md)
+- [UX 批次与发布历史原文](development-environment/agents-release-history.md)
+- [Harness 施工检查点原文](development-environment/agents-harness-checkpoints.md)
+- [专项验证与独立审查](development-environment/verification-report.md)
+
 ## docs/deployment（部署运维，2 篇）
 
 > D4 裁决：常驻。PRODUCTION_PARK_HOST 为生产主机细节 runbook（RELIABILITY.md 引用）；FEISHU 同步为在用流程（最近更新 2026-08-24）。
