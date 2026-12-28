@@ -1,0 +1,16 @@
+{
+  "description": "Remind the current KingTurf task owner to review closeout.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$(git rev-parse --show-toplevel)/scripts/maintenance/stop.py\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}
