@@ -57,7 +57,7 @@ jobs:
             'timeout 210s python3 -I -B -' < scripts/operations/inspect_production_capacity.py \
             > "$RUNNER_TEMP/production-capacity.json"
           python3 -m json.tool "$RUNNER_TEMP/production-capacity.json" > /dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
         with:
           name: production-capacity-report

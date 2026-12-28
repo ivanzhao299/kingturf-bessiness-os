@@ -897,8 +897,8 @@ class RecoveryWorkflowContract(unittest.TestCase):
     def test_recovery_and_rollback_bind_control_lists_and_login_pin(self):
         approved_login = '      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0'
         expected = {
-            'recover-application-images.yml': 'b25c66ebca693775908ed2a4aa11185c9f310f0ed92c472cccc84f0ec5fc124d',
-            'release-rollback.yml': '4bac98f7d0677da798c595fa73df7801527883a9660fa72c5ca13ba37aafca62',
+            'recover-application-images.yml': '562fea7f0fec05c70e0ea0f41ef7045ed7309777a0a0c5c4fe9dc4f7c1a65cd6',
+            'release-rollback.yml': 'f71c04146c36ae318bf3bdb6846bd4ddce6988fa5fcbe6d19b1c336cb3014f2c',
         }
         for name, sha in expected.items():
             with self.subTest(workflow=name):

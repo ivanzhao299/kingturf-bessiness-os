@@ -12,13 +12,17 @@ const WORKFLOWS_DIR = fileURLToPath(new URL('../../.github/workflows/', import.m
 const FIRST_PARTY_OWNER = 'actions';
 const FULL_SHA = /^[0-9a-f]{40}$/;
 
-function shaPinningViolations() {
-  const violations = [];
+function workflowFiles() {
   const files = readdirSync(WORKFLOWS_DIR)
     .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
     .sort();
   assert.ok(files.length > 0, `${WORKFLOWS_DIR} 未发现 workflow 文件：路径解析可能已失效`);
-  for (const file of files) {
+  return files;
+}
+
+function shaPinningViolations() {
+  const violations = [];
+  for (const file of workflowFiles()) {
     const lines = readFileSync(join(WORKFLOWS_DIR, file), 'utf8').split('\n');
     lines.forEach((line, index) => {
       const match = line.match(/^\s*(?:-\s+)?uses:\s*([^\s#]+)/);
@@ -41,4 +45,22 @@ function shaPinningViolations() {
 
 test('A-F3a：全部第三方 workflow action 引用钉 full-length commit SHA', () => {
   assert.deepEqual(shaPinningViolations(), []);
+});
+
+test('工作流工件动作使用已验证的运行时版本', () => {
+  const versions = new Map([
+    ['actions/upload-artifact', 'v7'],
+    ['actions/download-artifact', 'v8'],
+  ]);
+  for (const file of workflowFiles()) {
+    const lines = readFileSync(join(WORKFLOWS_DIR, file), 'utf8').split('\n');
+    lines.forEach((line, index) => {
+      const match = line.match(
+        /^\s*(?:-\s+)?uses:\s*['"]?(actions\/(?:upload|download)-artifact)@([^\s#'"]+)/,
+      );
+      if (match) {
+        assert.equal(match[2], versions.get(match[1]), `${file}:${index + 1}: ${match[1]}`);
+      }
+    });
+  }
 });

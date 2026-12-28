@@ -230,7 +230,7 @@ jobs:
           MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-mvp-journey/journey-evidence.json
       - name: Retain sanitized candidate image evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mvp-candidate-image-evidence-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/candidate-mvp-journey/journey-evidence.json
@@ -327,7 +327,7 @@ jobs:
           PYTHON
       - name: Retain sanitized candidate migration and runtime recovery evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/release-rehearsals/
@@ -349,7 +349,7 @@ jobs:
           PYTHON
           tar -C "$RUNNER_TEMP/recovery-bundle" -czf "$RUNNER_TEMP/recovery-bundle.tar.gz" .
           (cd "$RUNNER_TEMP" && sha256sum recovery-bundle.tar.gz > recovery-bundle.sha256)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: approved-application-image-bundle
           path: |
@@ -441,7 +441,7 @@ jobs:
           E2E_LOCAL_OUT: ${{ runner.temp }}/candidate-j04-${{ matrix.viewport }}
           MVP_JOURNEY_REPORT_PATH: ${{ runner.temp }}/candidate-j04-${{ matrix.viewport }}/journey-evidence.json
       - name: Retain J04 ${{ matrix.viewport }} evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mvp-j04-${{ matrix.viewport }}-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: |
@@ -451,7 +451,7 @@ jobs:
           retention-days: 90
       - name: Retain M4 ${{ matrix.viewport }} evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mvp-m4-${{ matrix.viewport }}-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/candidate-m4-${{ matrix.viewport }}/journey-evidence.json
@@ -478,7 +478,7 @@ jobs:
             --job-id "$GITHUB_JOB-${{ matrix.viewport }}"
       - name: Retain raw and bound account self-service ${{ matrix.viewport }} evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: account-self-service-${{ matrix.viewport }}-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -521,22 +521,22 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: .release-control
       - name: Download this run's desktop M4 report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mvp-m4-desktop-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/m4/desktop
       - name: Download this run's mobile M4 report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mvp-m4-mobile-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/m4/mobile
       - name: Download desktop J04 evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mvp-j04-desktop-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/m4/j04-desktop
       - name: Download mobile J04 evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mvp-j04-mobile-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/m4/j04-mobile
@@ -607,7 +607,7 @@ jobs:
             printf -- '- M4 report SHA-256: `%s`\n' "$report_sha256"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Retain verified aggregate M4 report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: |
@@ -656,12 +656,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: .release-control
       - name: Download this run's desktop raw account report and binding
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: account-self-service-desktop-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/account/desktop
       - name: Download this run's mobile raw account report and binding
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: account-self-service-mobile-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/account/mobile
@@ -703,7 +703,7 @@ jobs:
             printf -- '- Binding SHA-256: `%s`\n' "$BINDING_SHA256"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Retain verified aggregate account self-service report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: account-self-service-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -761,7 +761,7 @@ jobs:
       - name: Revalidate fixed control and candidate main history under production lock
         run: node scripts/validate_release.mjs
       - name: Download this run's verified M4 release report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/verified-m4
@@ -777,7 +777,7 @@ jobs:
             --commit-sha "$RELEASE_SHA" --run-id "$MVP_JOURNEY_RUN_ID" \
             --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST"
       - name: Download this run's verified account self-service release report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: account-self-service-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/verified-account
@@ -806,7 +806,7 @@ jobs:
           cd "$RUNNER_TEMP/verified-m4"
           printf '%s  %s\n' "$J04_SHA256" j04-evidence.sha256 | sha256sum -c -
           sha256sum -c j04-evidence.sha256
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: approved-application-image-bundle
           path: ${{ runner.temp }}/approved-bundle
@@ -824,7 +824,7 @@ jobs:
           python3 scripts/oci_image_transport.py verify "$RUNNER_TEMP/approved-bundle/extracted"
           test "$PROD_DEPLOY_PATH" = /data/kingturf-erp
       - name: Download this run's candidate migration and runtime rehearsal evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/verified-candidate-rehearsals
@@ -1000,7 +1000,7 @@ jobs:
           grep -q '"step": "done"' "$RUNNER_TEMP/results/migration-log.jsonl"
       - name: Upload migration evidence
         if: always() && steps.plan.outputs.has_pending == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: migration-evidence
           path: ${{ runner.temp }}/results/
@@ -1026,7 +1026,7 @@ jobs:
           (cd "$evidence_dir" && sha256sum public-web-static.json > public-web-static.sha256)
       - name: Upload public release evidence only
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: application-recovery-evidence
           path: ${{ runner.temp }}/approved-bundle/results/
@@ -1038,19 +1038,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: application-recovery-evidence
           path: evidence
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/verified-m4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: account-self-service-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/verified-account
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: candidate-rehearsals-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/verified-candidate-rehearsals
@@ -1132,7 +1132,7 @@ jobs:
           pathlib.Path('evidence/release-receipt.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
           PYTHON
       - name: Retain bound release receipt
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-verification-receipt-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}
           path: evidence/release-receipt.json

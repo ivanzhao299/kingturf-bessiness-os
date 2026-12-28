@@ -182,7 +182,7 @@ jobs:
             --api-digest "$API_DIGEST" --web-digest "$WEB_DIGEST" \
             --output "$RUNNER_TEMP/compatible-recovery-material"
       - name: Retain original recovery material
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: compatible-recovery-material-${{ inputs.commit_sha }}
           path: ${{ runner.temp }}/compatible-recovery-material/

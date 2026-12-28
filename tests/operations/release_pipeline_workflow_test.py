@@ -461,8 +461,8 @@ class ReleasePipelineContract(unittest.TestCase):
         # jobs must not consume or populate that mutable cross-workflow state.
         ci_text = (ROOT / '.github/workflows/ci.yml').read_text()
         self.assertIn('cache: pnpm', ci_text)
-        self.assertIn('actions/upload-artifact@v4', release_text)
-        self.assertIn('actions/download-artifact@v4', release_text)
+        self.assertIn('actions/upload-artifact@v7', release_text)
+        self.assertIn('actions/download-artifact@v8', release_text)
         self.assertIn('mvp-m4-report-${{ needs.validate.outputs.commit_sha }}-${{ github.run_id }}', release_text)
 
 

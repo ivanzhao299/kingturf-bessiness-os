@@ -57,7 +57,7 @@ jobs:
             'nice -n 10 timeout 100s python3 -I -B -' < scripts/operations/inspect_release_activity.py \
             > "$RUNNER_TEMP/production-release-activity.json"
           python3 -m json.tool "$RUNNER_TEMP/production-release-activity.json" > /dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
         with:
           name: production-release-activity
