@@ -19,3 +19,4 @@ __pycache__/
 # Local development maintenance data and task-owned workspaces
 /tmp/.kingturf-maintenance/
 /.kingturf-maintenance-owned/
+/.worktrees/

@@ -23,7 +23,7 @@ def notice(event):
     if pending:
         names = ", ".join(pending[:5])
         suffix = f" (+{len(pending) - 5})" if len(pending) > 5 else ""
-        return {"systemMessage": f"KingTurf task closeout pending: {names}{suffix}. Review maintenance:task."}
+        return {"systemMessage": f"KingTurf task closeout pending: {names}{suffix}. Review maintenance:closeout."}
     return {}
 
 

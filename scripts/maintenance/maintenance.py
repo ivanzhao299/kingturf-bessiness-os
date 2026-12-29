@@ -10,6 +10,7 @@ import time
 from contextlib import ExitStack
 
 from audit import THRESHOLDS, audit, markdown
+from closeout import closeout, markdown as closeout_markdown
 from common import context, directory, identity, require, valid_id
 from reclaim import cleanup, pid_namespace, producer_exited, resource_version
 from registry import (
@@ -175,6 +176,11 @@ def parser():
     clean.add_argument("--expires", type=int)
     clean.add_argument("--apply", action="store_true")
     clean.add_argument("--approve")
+    finish = commands.add_parser("closeout", help="Read-only task closeout")
+    finish.add_argument("id")
+    finish.add_argument("--session")
+    finish.add_argument("--ref", default="refs/remotes/origin/main")
+    finish.add_argument("--format", choices=("json", "markdown"), default="markdown")
     return root
 
 
@@ -186,6 +192,12 @@ def main():
             return task_command(args, main_tree, tree)
         if args.command == "cleanup":
             cleanup_command(args, main_tree, tree)
+        elif args.command == "closeout":
+            result = closeout(main_tree, tree, args.id, session(args), args.ref)
+            if args.format == "json":
+                emit(result)
+            else:
+                print(closeout_markdown(result))
         else:
             inventory_command(args, main_tree)
         return 0

@@ -177,6 +177,20 @@ def describe_worktrees(main, reference, details):
     return rows, ref_head
 
 
+def tmp_worktree_ancestors(main, rows):
+    """Use Git's registered paths, including missing worktrees."""
+    tmp = main / "tmp"
+    groups = {}
+    for row in rows:
+        tree = Path(row["path"])
+        if tree.is_relative_to(tmp):
+            for parent in (tree, *tree.parents):
+                if not parent.is_relative_to(tmp):
+                    break
+                groups.setdefault(str(parent), []).append(str(tree))
+    return dict(sorted(groups.items()))
+
+
 def alerts(report, thresholds):
     found = []
     project = report.get("scan", {})
@@ -222,6 +236,7 @@ def audit(main, reference, mode, seconds, details, thresholds):
         "started": started, "mode": mode, "reference": reference, "reference_head": ref_head,
         "root": str(main), "worktrees": rows, "linux": allocated(main), "linux_tmp": allocated("/tmp"),
         "windows": windows_space(), "task_view": task_view, "docker": docker_metadata() if details and mode != "worktrees" else {"omitted": mode},
+        "tmp_worktree_ancestors": tmp_worktree_ancestors(main, rows),
         "worktree_mount_boundaries": [
             row["path"] for row in rows if row["path"] in mounts and row["path"] != str(main)
         ],
@@ -274,6 +289,11 @@ def markdown(report):
         lines.append(f"| {label(row['path'])} | {row['branch'] or 'detached'} | {row['head']} | "
                      f"{row['location']} | {row.get('unique_vs_ref', '?')} | {row.get('status', '?')} | "
                      f"{row['locked']} / {row['prunable']} | {row['process_use']} |")
+    tmp = Path(report["root"]) / "tmp"
+    lines.extend(["", "## tmp paths containing registered worktrees", ""])
+    for path, trees in report["tmp_worktree_ancestors"].items():
+        if Path(path) == tmp or Path(path).parent == tmp:
+            lines.append(f"- {label(path)}: {len(trees)} registered (including missing paths)")
     lines.extend(["", "## Alerts", ""])
     lines.extend(f"- {item['severity']} {label(item['scope'])} {item['value']:.2f}"
                  for item in report["alerts"])

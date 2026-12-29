@@ -9,6 +9,7 @@
 | `pnpm maintenance:worktrees --format json` | 工作树清单、合并基准及归属线索   |
 | `pnpm maintenance:task list`               | 查看共享任务登记                 |
 | `pnpm maintenance:cleanup --help`          | 预览及复核已登记资源             |
+| `pnpm maintenance:closeout TASK_ID`        | 合并后复查任务工作树、证据及资源 |
 | `pnpm maintenance:test`                    | 临时仓库回归，接入 test 和覆盖率 |
 
 自动化采集用 `pnpm --silent maintenance:audit --format json`。默认 Markdown 适合终端阅读。将原始清单、运行记录和机器路径保存在本机忽略位置。仓库提交只收聚合结果和复核说明。
@@ -28,6 +29,8 @@
 | policy／package 脚本 | 适配 Python CLI、金特夫阈值和独立运行目录             |
 
 金特夫保留 Vite SPA、Node HTTP API、PostgreSQL 17、Docker Compose、Playwright 及原发布和验收机制。工具识别深层工作树，外部树只读分类。回收按任务目录和资源租约约束，其他 Codex 会话可以继续工作。
+
+沿用金凤凰 PR #766 的合并后收尾流程。金特夫用 `maintenance:closeout` 汇总现有任务登记、Git 检查和缓存预演，并在工作树盘点中标出 `tmp/` 下包括已缺失登记在内的目录边界。
 
 ## 操作入口
 
