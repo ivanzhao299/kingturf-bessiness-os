@@ -27,6 +27,7 @@
     "maintenance:worktrees": "python3 -B scripts/maintenance/maintenance.py worktrees",
     "maintenance:task": "python3 -B scripts/maintenance/maintenance.py task",
     "maintenance:cleanup": "python3 -B scripts/maintenance/maintenance.py cleanup",
+    "maintenance:closeout": "python3 -B scripts/maintenance/maintenance.py closeout",
     "maintenance:test": "python3 -B -m unittest discover -s scripts/maintenance -p 'test_*.py'",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

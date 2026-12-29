@@ -96,6 +96,51 @@ class Fixture(unittest.TestCase):
         self.assertEqual(result["record"]["allocated_after"], 0)
         self.assertEqual(json.loads(self.apply(resource, plan).stdout)["state"], "already_reclaimed")
 
+    def test_closeout_from_retained_tree_previews_and_preserves_evidence(self):
+        tree = self.repo / "tmp" / "task-tree"
+        self.git("worktree", "add", "--detach", str(tree))
+        resource, path = self.cache(completed=False, cwd=tree)
+        evidence = tree / ".local-acceptance" / "receipt.txt"
+        evidence.parent.mkdir()
+        evidence.write_text("fixture evidence")
+        archived = json.loads(self.task("archive", TASK, str(evidence.relative_to(tree)), cwd=tree).stdout)
+        self.task("register", TASK, "report", str(evidence.relative_to(tree)), cwd=tree)
+        self.task("state", TASK, "completed", "--accepted", cwd=tree)
+        state = self.repo / "tmp" / STATE / "tasks.json"
+        before = state.read_bytes()
+        params = ("closeout", TASK, "--session", OWNER, "--ref", "main", "--format", "json")
+        report = json.loads(self.cli(*params).stdout)
+        self.assertEqual(report["worktree"]["unique_vs_ref"], 0)
+        self.assertIn("Tracked changes, untracked or ignored content require review",
+                      report["worktree"]["blockers"])
+        self.assertEqual(report["resources"][0]["id"], resource)
+        self.assertEqual(report["resources"][0]["state"], "preview")
+        self.assertGreater(report["resources"][0]["allocated_bytes"], 0)
+        self.assertEqual(report["evidence"], [archived])
+        self.assertEqual(report["retained_notes"][0]["policy"], "retain")
+        self.assertEqual(state.read_bytes(), before)
+        self.assertTrue(path.is_dir())
+        self.assertTrue(evidence.is_file())
+        self.cli("closeout", TASK, "--session", "other", ok=False)
+
+    def test_closeout_holds_interrupted_task_and_worktree_with_nested_registration(self):
+        parent = self.repo / "tmp" / "parent-run"
+        self.git("worktree", "add", "--detach", str(parent))
+        child = parent / "tmp" / "nested" / "child-tree"
+        self.git("worktree", "add", "--detach", str(child))
+        _, path = self.cache(completed=False, cwd=parent)
+        self.task("state", TASK, "interrupted", cwd=parent)
+        child.rename(child.with_name("moved-tree"))
+        report = json.loads(self.cli("closeout", TASK, "--session", OWNER, "--format", "json").stdout)
+        self.assertIn("Task acceptance not recorded", report["worktree"]["blockers"])
+        self.assertIn("Contains registered worktrees", report["worktree"]["blockers"])
+        self.assertEqual(report["worktree"]["nested_worktrees"], [str(child)])
+        self.assertEqual(report["resources"][0]["state"], "retain")
+        self.assertTrue(path.is_dir())
+        rows = json.loads(self.cli("worktrees", "--format", "json").stdout)
+        self.assertEqual(set(rows["tmp_worktree_ancestors"][str(parent)]), {str(parent), str(child)})
+        self.assertTrue(next(row for row in rows["worktrees"] if row["path"] == str(child))["prunable"])
+
     def test_owned_dependencies_and_other_paths(self):
         resource, path = self.cache("dependencies", "index.js", completed=False)
         protected = {

@@ -573,7 +573,7 @@ E1先行固定证据：[authorization守恒候选/773例旧新探针](evidence/e
 - [环境治理入口、技术差异与常用命令](development-environment/governance.md)
 - [工作树、磁盘及 Docker 基线](development-environment/baseline-audit.md)
 - [任务内回收的授权与保护](development-environment/cleanup-policy.md)
-- [任务登记、证据归档及收尾](development-environment/task-lifecycle.md)
+- [任务登记、证据归档及合并后收尾演练](development-environment/task-lifecycle.md)
 - [工作树分类、合并基准与存量保护](development-environment/worktree-management.md)
 - [只读 Stop Hook](development-environment/codex-integration.md)
 - [权限、空间及异常处理](development-environment/troubleshooting.md)
