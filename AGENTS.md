@@ -32,7 +32,7 @@
 
 每个子任务应说明范围、问题和期望输出。代理应区分事实与推断，并在关键结论中提供 file:line、符号名或原文证据。报告“未找到”“不存在”等否定结论时，说明搜索范围和搜索式。
 
-默认角色边界如下：scout 负责只读探索和事实收集，reviewer 负责深度分析、风险识别和候选方案，frontier 负责高歧义、高风险或冲突结论的升级判断。子代理可以提出候选方案；主代理负责最终取舍、文件修改、外部写入和最终验证。
+默认角色边界如下：scout 负责只读探索和事实收集，reviewer 负责深度分析、风险识别和候选方案，frontier 负责高歧义、高风险或冲突结论的升级判断。普通轻量单会话由主代理按授权修改和验证。正式多会话 SDLC 由主协调取舍、派发和只读裁定，实施与验证由独立执行者承担。受限子代理可按指派修改本地白名单文档、登记新工作树并做静态验证。外部动作须由另获授权的独立执行会话承担。
 
 子代理不得读取、回显或提交 secrets、tokens、私钥或完整连接串；不得执行删除、重置、覆盖、部署、推送、发消息或其他外部写入操作。测试、构建和格式化可能产生文件，只有任务明确要求时才执行，并报告写入范围。
 
@@ -52,9 +52,11 @@
 
 ## 工作方式与规范索引
 
+正式多会话任务按[SDLC 多会话工作流](docs/development-environment/sdlc-multi-session-workflow.md)核对角色、准入、版本和交接，使用[工作包模板](docs/development-environment/sdlc-work-package-templates.md)。普通轻量任务继续遵守本文件现行约束。
+
 Harness 施工于 2026-10-21 竣工，常驻契约继续执行。
 
-- 新对话和子代理从本项目目录及对应任务工作树开展。审查分工与结果记在本项目，供主对话核对。改动前先读相关 docs，改动后同步受影响文档和 [docs/index.md](docs/index.md)。关键决策以仓库落盘为准。
+- 新对话和子代理从本项目目录及对应任务工作树开展。审查分工与结果记在本项目，供主对话核对。改动前先读相关 docs，改动后同步受影响文档和 [docs/index.md](docs/index.md)。可公开的技术决策记录与适宜的脱敏索引在仓库留存。真实授权以可信原始来源、候选和实际接收为准，私有材料及可暴露真实位置的指针留在本机受控位置。
 - 阶段和子批次独立提交，通过门禁后在对应的活动计划进度段记录证据与回滚点。Harness 各施工批次的旧 §7 已随[原计划](docs/exec-plans/completed/harness-migration.md)归档。新问题见[技术债台账](docs/exec-plans/tech-debt-tracker.md)。
 - 边界与工程入口见[架构](ARCHITECTURE.md)、[核心信念](docs/design-docs/core-beliefs.md)、[门禁](docs/GATES.md)、[可靠性](docs/RELIABILITY.md)、[质量评分](docs/QUALITY_SCORE.md)与[归档的 Harness 规则](docs/exec-plans/completed/harness-2026-10-21.md)。ADR、工程规格、验收证据、任务档案见文档索引，保留其来源与归并决策 D4。
 - UX 波次、U3 迁移与第 1–11 次发布见[原入口历史记录](docs/development-environment/agents-release-history.md)及[发布证据](docs/evidence/ux-wave-release-2026-11-24.md#17-第十一次发布-120d6fc2026-11-27北京时间)。后续正式发布按发布档案核实。

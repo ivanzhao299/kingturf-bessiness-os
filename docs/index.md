@@ -1,5 +1,9 @@
 # docs/index.md（全部文档索引）
 
+[SDLC 多会话工作流](development-environment/sdlc-multi-session-workflow.md) 是正式多会话任务的角色、准入与交接规范入口。
+
+[SDLC 工作包模板](development-environment/sdlc-work-package-templates.md) 提供工作包、独审、决定和交接的记录字段。
+
 [员工重新确认后审批冲突 TD-GOV-012](exec-plans/tech-debt-tracker.md) 记录旧版本提交、回执丢失和双标签页复用旧意见的复现条件及双视口验收范围。
 
 [工单执行幂等键 TD-MFG-027、028](exec-plans/tech-debt-tracker.md) 记录随机键修复及同键重放的授权和验收边界。
