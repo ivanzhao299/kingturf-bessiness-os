@@ -15,6 +15,8 @@ import {
 } from './coverage-inventory.mjs';
 import { runOwned } from './coverage-process.mjs';
 import { checkCoverageExemptions } from './coverage-exemptions.mjs';
+import { loadAdmission } from './kt-coverage-admission.mjs';
+import { acceptHistorical, aggregateIncremental } from './kt-coverage-aggregate.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // Set only from the first real six-package measurement; never auto-update a baseline.
@@ -90,8 +92,12 @@ async function collect() {
     JSON.stringify({ ...expected, inventory }, null, 2),
   );
   const manifest = { schemaVersion: 1, ...expected, packages: [] };
+  // PR-only, exact trusted evidence. A missing/invalid/changed proof takes the unchanged native full path.
+  const admission =
+    mode === 'check' ? acceptHistorical(root, inventory, loadAdmission(root)) : null;
+  const executedOwners = admission ? admission.run : coverageRoots;
   const reports = {};
-  for (const owner of coverageRoots) {
+  for (const owner of executedOwners) {
     const output = resolve(directory, owner.replaceAll('/', '-'));
     assert(!existsSync(output), 'package output must not exist before its real execution');
     const result = await run(
@@ -140,8 +146,24 @@ async function collect() {
     inventory,
     'production sources changed during coverage',
   );
-  validateRunManifest(manifest, expected, inventory, directory);
-  const summary = summarizeReports(root, inventory, reports);
+  let summary, resultManifest;
+  if (admission) {
+    const combined = aggregateIncremental(
+      root,
+      inventory,
+      manifest,
+      expected,
+      directory,
+      reports,
+      admission,
+    );
+    summary = combined.summary;
+    resultManifest = combined.manifest;
+  } else {
+    validateRunManifest(manifest, expected, inventory, directory);
+    summary = summarizeReports(root, inventory, reports);
+    resultManifest = manifest;
+  }
   const baselinePath = resolve(
     root,
     'docs/evidence/harness-stage5-coverage-baseline-2026-10-17.json',
@@ -164,7 +186,7 @@ async function collect() {
     baseline = fixed.summary;
   }
   const deficits = coverageDeficits(summary, baseline);
-  const record = { manifest, inventory, summary, deficits };
+  const record = { manifest: resultManifest, inventory, summary, deficits };
   writeFileSync(resolve(directory, 'result.json'), JSON.stringify(record, null, 2));
   console.log(
     JSON.stringify({
@@ -179,8 +201,32 @@ async function collect() {
       repositoryLines: summary.repositories,
       deficits,
       report: relative(root, resolve(directory, 'result.json')),
+      execution: admission ? 'incremental' : 'native-full',
+      executedOwners: [...executedOwners],
+      reusedOwners: admission?.reuse ?? [],
+      priorRun: admission?.provenance ?? null,
     }),
   );
+  if (
+    mode === 'check' &&
+    deficits.length === 0 &&
+    process.env.GITHUB_ACTIONS === 'true' &&
+    process.env.GITHUB_EVENT_NAME === 'pull_request' &&
+    process.env.KT_COVERAGE_RECEIPT_PATH
+  ) {
+    // A proof candidate requires a retained actual outcome even when it falls back to native-full.
+    // The preflight output, not a PR-controlled "incremental=true" flag, makes upload mandatory.
+    assert(process.env.GITHUB_OUTPUT, 'PR coverage result output missing');
+    writeFileSync(
+      process.env.GITHUB_OUTPUT,
+      'incremental=' +
+        Boolean(admission) +
+        '\ncoverage_result_path=' +
+        resolve(directory, 'result.json') +
+        '\n',
+      { flag: 'a' },
+    );
+  }
   if (mode === 'check' && deficits.length > 0) {
     console.error(
       'Coverage gate failed. Inspect result.json uncovered files, add real execution tests or restore ' +

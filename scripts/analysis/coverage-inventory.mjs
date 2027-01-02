@@ -244,6 +244,24 @@ export function coverageDeficits(summary, baseline) {
 // expected is minted in memory before this invocation launches Vitest, not reconstructed
 // from a report found on disk. Each package owns a previously absent output directory.
 export function validateRunManifest(manifest, expected, inventory, reportsDirectory) {
+  return validateExecutedCoverage(manifest, expected, inventory, reportsDirectory, coverageRoots);
+}
+
+// The native full entry above still requires all seven actual process executions.
+// The incremental caller must separately prove the complementary historical package set.
+export function validateExecutedCoverage(
+  manifest,
+  expected,
+  inventory,
+  reportsDirectory,
+  executedOwners,
+) {
+  assert(
+    Array.isArray(executedOwners) &&
+      new Set(executedOwners).size === executedOwners.length &&
+      executedOwners.every((owner) => coverageRoots.includes(owner)),
+    'invalid current execution owners',
+  );
   assert.equal(manifest.schemaVersion, 1);
   for (const key of ['runId', 'head', 'inventoryHash', 'startedAtMs'])
     assert.equal(manifest[key], expected[key], 'coverage provenance mismatch: ' + key);
@@ -254,7 +272,7 @@ export function validateRunManifest(manifest, expected, inventory, reportsDirect
   assert(manifest.finishedAtMs >= manifest.startedAtMs);
   assert.deepEqual(
     manifest.packages.map((entry) => entry.owner).sort(),
-    [...coverageRoots].sort(),
+    [...executedOwners].sort(),
     'missing or duplicate package execution',
   );
   for (const entry of manifest.packages) {

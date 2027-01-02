@@ -11,6 +11,9 @@ permissions:
 
 jobs:
   quality:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     # TD-GATE-004: run 46997184338 passed API and web tests before the 30-minute limit
     # stopped the rest of ci:local. Leave time for package checks, build and audit.
@@ -41,6 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 2 # Exact PR merge tree and base/head parents; no full history required.
           persist-credentials: false # A3-P2-9 (A-F1)
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -49,9 +53,58 @@ jobs:
         with:
           node-version: 24.13.0
           cache: pnpm
+      - name: Retrieve optional protected-main native proof
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+        id: coverage-admission
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KT_POSTGRES_SERVICE: ${{ job.services.postgres.id }}
+          KT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$KT_BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 0
+          control=$(mktemp -d "$RUNNER_TEMP/kt-trusted-control-XXXXXXXX")
+          for name in kt-coverage-plan.mjs kt-coverage-admission.mjs; do
+            git show "$KT_BASE_SHA:scripts/analysis/$name" > "$control/$name" || exit 0
+          done
+          node "$control/kt-coverage-admission.mjs"
       - name: Assert third-party actions are SHA-pinned (A-F3a)
         run: node --test tests/workflows/actions-sha-pinning.test.mjs
-      - run: pnpm ci:local
+      - name: Validate incremental proof admission contract
+        run: node --test scripts/analysis/kt-coverage-plan.test.mjs
+      - name: Mark current native quality start
+        run: printf 'KT_NATIVE_COVERAGE_BEGIN_MS=%s\n' "$(node -p 'Date.now()')" >> "$GITHUB_ENV"
+      - id: quality-run
+        run: pnpm ci:local
+        env:
+          KT_POSTGRES_SERVICE: ${{ job.services.postgres.id }}
+          KT_COVERAGE_RECEIPT_PATH: ${{ steps.coverage-admission.outputs.receipt_path }}
+          KT_COVERAGE_RECEIPT_SHA256: ${{ steps.coverage-admission.outputs.receipt_sha256 }}
+      - name: Retain required PR coverage proof outcome
+        if: steps.coverage-admission.outputs.receipt_path != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: kt-pr-coverage-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.quality-run.outputs.coverage_result_path }}
+          if-no-files-found: error
+          retention-days: 2
+      - name: Prepare optional current native coverage proof
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: native-coverage
+        continue-on-error: true
+        env:
+          KT_POSTGRES_SERVICE: ${{ job.services.postgres.id }}
+        run: node scripts/analysis/kt-native-coverage-proof.mjs
+      - name: Retain current native full coverage proof
+        if: steps.native-coverage.outputs.ready == 'true'
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: kt-native-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.native-coverage.outputs.path }}
+          if-no-files-found: error
+          retention-days: 2
 
   select-changes:
     name: Select enabled journey checks

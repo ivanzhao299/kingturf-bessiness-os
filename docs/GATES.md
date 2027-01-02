@@ -11,6 +11,8 @@
 
 ## CI 链（`pnpm ci:local`，GitHub Actions `ci.yml` 执行同一命令）
 
+> **PR 增量覆盖率政策（限定例外，须人工审查）**：同仓库 main PR 的实际合并树可在可信原生完整 main push 证明、环境/闭包/原始报告及平台元数据全部匹配时复用未受影响包的历史证据；其余包仍验证本次真实进程，所有源码与原门槛、冻结基线重新统计。缺失或不可信证明自动回原七包完整执行。其它 15 步、岗位链、角色/安全、迁移及发布前后门禁不减；main push、本地、手动和正式发布/恢复仍走原完整原生七包检查。特别是不得将历史包标成本次执行。
+
 2026-11-26（TD-GATE-008）：规定路径 `release-materials/compatible-recovery/*/report.json` 保存实际manual原报告的不可变字节，已通过既有.prettierignore精确排除格式改写。批准、descriptor与transport-source等其余JSON继续格式检查；原报告内容、来源、时序与摘要仍由严格材料门和automatic原件绑定核验。先登记／独立fix及六项真实formatter边界见[集成验收§9.2](evidence/ux-wave-integration-2026-11-26.md#92-不可变恢复报告的格式门禁冲突)。
 
 2026-11-26（TD-GATE-007）：测试、数据库 guard 与迁移继续在 `NODE_ENV=test` 下运行；build 子命令显式 `NODE_ENV=production`，与发行镜像编译模式一致。浏览器验收须使用该 production 构建并与实际镜像逐文件原字节对账，不能沿用旧 test 构建结果。因果实验与旧回执边界见[集成验收 §5](evidence/ux-wave-integration-2026-11-26.md#5-production-构建口径纠正td-gate-007)。
